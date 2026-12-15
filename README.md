@@ -494,11 +494,13 @@ OpenTV is built on and inspired by the open-source AI creative tooling, video pr
 
 ## Contributors
 
-Thanks to everyone who contributes code, drama templates, director skills, feedback, and issues.
+Thanks to everyone who contributes code, drama templates, director skills, feedback, and issues — view the full list on [GitHub Contributors](https://github.com/nexu-io/opentv/graphs/contributors).
 
+<!-- Re-enable contrib.rocks avatar wall once the repository is switched from Private to Public:
 <a href="https://github.com/nexu-io/opentv/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=nexu-io/opentv&amp;max=500&amp;columns=20&amp;anon=1" alt="OpenTV contributors" />
 </a>
+-->
 
 ## Star History
 
