@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/assets/readme/opentv-logo.svg" width="360" alt="OpenTV"></p>
 
-<p align="center"><strong>The Open-Source LibTV Alternative — Ship Viral Short Dramas &amp; AI Films at 1/10 Cost</strong></p>
+<p align="center"><strong>Open-Source Higgsfield &amp; LibTV — The Industrial AI Film, Short Drama &amp; Motion Comic Production Pipeline · 1/10 Cost, One Command to Final MP4</strong></p>
 
 <p align="center">
   <img src="docs/assets/readme/opentv-hero.webp" width="100%" alt="OpenTV — The Open-Source LibTV & AI Film Studio. Create 9:16 short dramas, motion comics, and AI films on an infinite canvas with BYOA agents and 1/10-cost multimodal models.">
@@ -30,12 +30,30 @@
 
 # Introducing OpenTV
 
-**OpenTV** (`opendesign.tv`) is the **open-source, local-first LibTV & Higgsfield alternative** — turning **GPT 6.3 Astra**, **Codex**, **Claude Code**, **DeepSeek**, or any local coding agent into an infinite-canvas AI video, short drama (短剧), and motion comic (漫剧) studio.
+> **Not just a clip generator — an end-to-end industrial AI Film, Short Drama & Motion Comic production pipeline.**
+> From a raw novel or one-line brief to a broadcast-ready MP4: script breakdown → character & voice lock → multi-shot infinite canvas → 1/10-cost rendering → lip-sync & multi-track FFmpeg master.
 
-- 🚀 **BYOA — Direct Films with Your Own Agent.** Connect your coding and reasoning agents over **22 MCP tools** to extract characters, wire repeatable infinite-canvas DAGs, run LLM nodes on scripts and media, or fine-tune any single node by hand.
+| **1/10 Cost** (`$0.015/s`) | **52.8% – 76%** Saved | **$1.50 – $3.50 / Ep** | **631+** Live Models | **22** Atomic MCP Tools | **100%** Local-First |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| MiniMax H3 Dev vs `$0.125/s` Seedance 2.5 | Verified across live short drama & comic runs | 60s vertical drama vs `$15–$50+` cloud stacks | AtlasCloud + OpenDesign + BYOK (`52` curated) | Stdio + `/mcp` for Codex, Antigravity & Claude Code | Plain local folder + `.opentv.zip` + FFmpeg SRT |
+
+**OpenTV** (`opendesign.tv`) is the **open-source, local-first LibTV & Higgsfield alternative** — turning **GPT 6.3 Astra**, **Codex**, **Claude Code**, **DeepSeek**, or any local coding agent into a full industrial AI Film, short drama (短剧), and motion comic (漫剧) studio.
+
+- 🚀 **BYOA — Direct Entire Films with Your Own Agent.** Connect coding and reasoning agents over **22 MCP tools** to extract characters, wire repeatable infinite-canvas DAGs, run LLM nodes on scripts and media, or fine-tune any single node by hand.
 - 💸 **BYOK + 1/10-Cost Video Economics.** Skip 3×–10× cloud credit markups. Mix **MiniMax H3 Dev** (`$0.015/s`), **HappyWan** (`$0.045/s`), **MAGI-2** (`$0.080/s`), and **Nano Banana 3** (`$0.017/img`) — cutting 60s drama production from `$15–$50+` down to **`~$1.50–$3.50`**.
 - 🎬 **Infinite Canvas ↔ Storyboard + FFmpeg Master.** Author 7 node types with 50-step Undo/Redo, A/B model branching, and `v1/v2` take history, then switch to **Storyboard Mode** for **Character & Style Consistency Lock**, multi-track timeline editing, and muxed **SRT** MP4 export.
 - 💻 **Local-First Desktop App & Dual-Mode Access.** Every project lives in a plain local folder with `.opentv.zip` portability and an Electron desktop app. Run **100% login-free with BYOK** or connect **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_en)** for unified multimodal plans.
+
+### Two Industrial Workflows, One Studio
+
+```text
+[1. Idea / Novel] ──▶ [2. Entity Lock] ──▶ [3. Infinite Canvas DAG] ──▶ [4. 1/10-Cost Render] ──▶ [5. Storyboard + FFmpeg Master]
+   Script & Beats      Extract Characters     Text/Script → Director       Nano Banana 3 / H3       Consistency Lock · Multi-Track
+   from Raw Text       & Distinct Voices      → Image → Video → Audio      HappyWan · Lip-Sync      Timeline · Muxed mov_text SRT
+```
+
+1. **Industrial AI Film Pipeline (7-Node End-to-End Loop):** `Text / Novel` → `Script` → `Director` (shot breakdown + entity extraction) → `Image` (`Nano Banana 3` / `GPT Image 2.5`, `$0.003–$0.017/img`) → `Video` (`MiniMax H3` `$0.015/s`, `HappyWan` `$0.045/s`, `MAGI-2` `$0.08/s`, first/last frame, `Ref2V`, extend & upscale) → `Audio & Lip-Sync` (multi-speaker TTS + BGM/SFX + `VEED Lip-Sync` `$0.013`) → `Editor` (local FFmpeg normalization + muxed `mov_text` SRT master).
+2. **Serialized Motion Comic & Short-Drama Factory:** Locks `StoryEntity[]` character sheets, visual styles, and speaker voices across every cut; tracks per-node `v1 / v2` take history and side-by-side A/B model benchmarks; supports 4 built-in one-click remix templates + custom saved templates for repeatable serialized episodes.
 
 <a id="quick-start"></a>
 

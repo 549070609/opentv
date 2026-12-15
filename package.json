@@ -1,12 +1,14 @@
 {
   "name": "opentv",
   "version": "0.1.0",
-  "description": "The open-source LibTV & Higgsfield alternative — local-first, Agent-native infinite-canvas AI video, short drama, and motion comic studio",
+  "description": "Open-source LibTV & Higgsfield alternative — the industrial AI Film, Short Drama & Motion Comic production pipeline for 20+ AI agents",
   "license": "Apache-2.0",
   "keywords": [
+    "ai-film",
     "ai-video",
     "short-drama",
     "motion-comic",
+    "video-pipeline",
     "video-generation",
     "infinite-canvas",
     "storyboard",

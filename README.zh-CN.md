@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/assets/readme/opentv-logo.svg" width="360" alt="OpenTV"></p>
 
-<p align="center"><strong>开源版 LibTV 替代方案 —— 用 1/10 成本打造爆款 AI 短剧、漫剧与电影大片</strong></p>
+<p align="center"><strong>开源版 Higgsfield &amp; LibTV —— 工业级 AI Film、短剧与漫剧全流程生产管线 · 1/10 成本直出成片</strong></p>
 
 <p align="center">
   <img src="docs/assets/readme/opentv-hero.webp" width="100%" alt="OpenTV —— 开源版 LibTV & AI 影视工作站。用 BYOA 本地 Agent 与 1/10 成本多模态模型，在无限画布上一站式创作 9:16 短剧、漫剧与商业大片。">
@@ -30,12 +30,30 @@
 
 # 认识 OpenTV
 
-**OpenTV**（`opendesign.tv`）是**开源、本地优先的 LibTV & Higgsfield 替代方案**——把 **GPT 6.3 Astra**、**Codex**、**Claude Code**、**DeepSeek** 或任意本地编程 Agent 变成你的无限画布 AI 视频、短剧与漫剧工作站。
+> **不止是单点生视频工具，而是一整条工业级 AI Film、短剧与漫剧生产管线。**
+> 从一句话创意或小说原文直出可发行成片：剧本拆镜 → 角色/画风与音色锁定 → 无限画布多镜编排 → 1/10 成本渲染 → 口型同步与多轨 FFmpeg 字幕成片。
 
-- 🚀 **BYOA —— 用你自己的 Agent 执导大片。** 通过 **22 个原子 MCP 工具** 接入本地编程/推理 Agent，自动提取角色、搭出可复现的无限画布 DAG、用高级 LLM 节点处理剧本与素材，也随时支持单节点手动精调。
+| **1/10 成本**（`$0.015/s`） | **实测省 52.8%–76%** | **单集 `$1.50–$3.50`** | **631+ 实时模型** | **22 个原子 MCP 工具** | **100% 本地资产主权** |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| MiniMax H3 Dev 对比 `$0.125/s` 旗舰价 | 两部真机生成短剧/漫剧实测账单 | 60 秒竖屏短剧对比传统云端 `$15–$50+` | AtlasCloud + OpenDesign + BYOK（52 款精选） | 原生接入 Codex / Antigravity / Claude Code | 本地文件夹即工程 + `.opentv.zip` + FFmpeg SRT |
+
+**OpenTV**（`opendesign.tv`）是**开源、本地优先的 LibTV & Higgsfield 替代方案**——把 **GPT 6.3 Astra**、**Codex**、**Claude Code**、**DeepSeek** 或任意本地编程 Agent 变成一套完整的工业级 AI Film、短剧与漫剧生产工作站。
+
+- 🚀 **BYOA —— 用你自己的 Agent 执导整部作品。** 通过 **22 个原子 MCP 工具** 接入本地编程/推理 Agent，自动提取角色、搭出可复现的无限画布 DAG、用高级 LLM 节点处理剧本与素材，也随时支持单节点手动精调。
 - 💸 **BYOK + 1/10 成本视频经济性。** 告别云端平台 3×–10× 积分溢价：自由混搭 **MiniMax H3 Dev**（`$0.015/s`）、**HappyWan**（`$0.045/s`）、**MAGI-2**（`$0.080/s`）与 **Nano Banana 3**（`$0.017/张`），60 秒短剧成本从 `$15–$50+` 直降至 **`~$1.50–$3.50`**。
 - 🎬 **无限画布 ↔ 故事板 + FFmpeg 成片交付。** 7 类专业节点、50 步撤销重做、A/B 同镜对比与 `v1/v2` 多版本历史；一键切换 **故事板模式**，支持 **角色与画风一致性锁**、多轨时间轴与内嵌 **SRT** 字幕导出。
 - 💻 **本地桌面端、双模网关与完整资产主权。** 项目全部落盘为本地目录，支持 `.opentv.zip` 迁移与 Electron 桌面端；可 **100% 免登录 BYOK** 运行，也可一键连接 **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_zh)** 多模态套餐。
+
+### 一套工作站，跑通两条工业级管线
+
+```text
+[1. 创意 / 小说] ──▶ [2. 实体锁定] ──▶ [3. 无限画布 DAG] ──▶ [4. 1/10 成本渲染] ──▶ [5. 故事板 + FFmpeg 成片]
+   剧本与分镜           提取角色与         文本/脚本 → 导演台       Nano Banana 3 / H3       一致性锁 · 多轨时间轴
+   节拍输入             差异化音色         → 图片 → 视频 → 音频     HappyWan · 口型同步      内嵌 mov_text SRT 字幕
+```
+
+1. **AI Film 工业级全流程（7 节点全闭环）：** `Text / Novel` → `Script` → `Director`（自动拆镜 + 实体提取）→ `Image`（`Nano Banana 3` / `GPT Image 2.5`，`$0.003–$0.017/张`）→ `Video`（`MiniMax H3` `$0.015/s`、`HappyWan` `$0.045/s`、`MAGI-2` `$0.08/s`，支持首尾帧、`Ref2V`、续写与高清放大）→ `Audio & Lip-Sync`（多音色 TTS + BGM/SFX + `VEED Lip-Sync` `$0.013`）→ `Editor`（本地 FFmpeg 分辨率归一 + 软字幕 `mov_text` SRT 成片）。
+2. **漫剧 / 短剧批量流水线：** 跨镜头锁定 `StoryEntity[]` 角色三视图、画风与配音音色，避免每镜抽卡换脸；内置单节点 `v1 / v2` 多版本历史回溯与同镜双模型 A/B 对比；配合 4 套内置一键复用模板与自定义模板实现稳定量产。
 
 <a id="快速开始"></a>
 
