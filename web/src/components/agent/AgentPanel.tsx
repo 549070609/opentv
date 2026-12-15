@@ -14,6 +14,7 @@ import {
   Send,
   Slash,
   Sparkles,
+  Square,
   Upload,
   X,
   AlertCircle,
@@ -21,8 +22,10 @@ import {
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import type { AgentExecutionMode, AssetRef, MentionItem } from '@shared/types';
-import { useAppStore } from '@/store/useAppStore';
+import { useAgentTextModels, useAppStore } from '@/store/useAppStore';
 import { SelectDropdown } from '../common/SelectDropdown';
+import { api, ApiError } from '@/api/client';
+import { AgentConfirmDialog, AgentErrorNotice } from './AgentFeedback';
 import '../canvas/workspace-panels.css';
 
 const QUICK_AGENT_PROMPTS_ZH = [
@@ -85,13 +88,17 @@ export const AgentPanel: React.FC = () => {
   const projectAssets = useAppStore((s) => s.projectAssets);
   const createSession = useAppStore((s) => s.createSession);
   const setActiveSession = useAppStore((s) => s.setActiveSession);
+  const loadSessions = useAppStore((s) => s.loadSessions);
   const sendAgentMessage = useAppStore((s) => s.sendAgentMessage);
   const uploadAsset = useAppStore((s) => s.uploadAsset);
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [input, setInput] = useState('');
-  const [selectedAgentId, setSelectedAgentId] = useState('opentv-native');
-  const [selectedModelId, setSelectedModelId] = useState('openai/gpt-6.3-astra-codex');
+  const defaultAgent = useAppStore((s) => s.userSettings.defaultAgent?.agentId);
+  const [agentChoice, setSelectedAgentId] = useState<string>();
+  const selectedAgentId = agentChoice ?? localAgents.find((a) => a.id === defaultAgent && a.installed)?.id ?? 'opentv-native';
+  const [modelChoice, setSelectedModelId] = useState<string>();
+  const { textModels, selectedModelId, defaultModelId } = useAgentTextModels(selectedAgentId, modelChoice);
   const [execMode, setExecMode] = useState<AgentExecutionMode>('auto');
   const [mentions, setMentions] = useState<MentionItem[]>([]);
   const [attachments, setAttachments] = useState<AssetRef[]>([]);
@@ -100,6 +107,7 @@ export const AgentPanel: React.FC = () => {
   const [slashOpen, setSlashOpen] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
   const [sending, setSending] = useState(false);
+  const [stoppingSession, setStoppingSession] = useState<string>();
 
   // Floating drag coordinates
   const [floatPos, setFloatPos] = useState({ x: 0, y: 96 });
@@ -119,10 +127,18 @@ export const AgentPanel: React.FC = () => {
   const activeSessionId = activeProjectId ? activeSessionMap[activeProjectId] : undefined;
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? sessions[0];
 
+  const streaming = activeSession?.messages.at(-1)?.streaming;
+  const stopping = !!stoppingSession && stoppingSession === activeSession?.id;
   useEffect(() => {
+    if (stoppingSession && !sessions.find((s) => s.id === stoppingSession)?.messages.at(-1)?.streaming) {
+      setStoppingSession(undefined);
+    }
+  }, [sessions, stoppingSession]);
+
+  useEffect(() => {
+    setSelectedAgentId(activeSession?.agentId === 'builtin' ? 'opentv-native' : activeSession?.agentId);
+    setSelectedModelId(activeSession?.modelId);
     if (activeSession) {
-      if (activeSession.agentId) setSelectedAgentId(activeSession.agentId);
-      if (activeSession.modelId) setSelectedModelId(activeSession.modelId);
       if (activeSession.mode) setExecMode(activeSession.mode);
     }
   }, [activeSession?.id]);
@@ -175,7 +191,6 @@ export const AgentPanel: React.FC = () => {
     };
   }, []);
 
-  const textModels = useMemo(() => models.filter((m) => m.modality === 'text'), [models]);
   const canvasNodes = canvas?.nodes ?? [];
   const selectedNodes = useMemo(
     () => canvasNodes.filter((n) => selectedNodeIds.includes(n.id)),
@@ -285,9 +300,25 @@ export const AgentPanel: React.FC = () => {
     }
   };
 
+  const handleStop = async () => {
+    if (!activeProjectId || !activeSession || stopping) return;
+    const sessionId = activeSession.id;
+    setStoppingSession(sessionId);
+    try {
+      const result = await api.abortAgentTurn(activeProjectId, sessionId);
+      if (result.ok) return; // Keep Stop disabled until the terminal frame.
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) {
+        pushToast(isZh ? '停止生成失败，请重试。' : 'Could not stop generation. Please retry.', 'error');
+      }
+    }
+    await loadSessions(activeProjectId);
+    setStoppingSession((id) => id === sessionId ? undefined : id);
+  };
+
   const handleSend = async (overrideText?: string) => {
     const text = (overrideText ?? input).trim();
-    if (!text || !activeProjectId || sending) return;
+    if (!text || !activeProjectId || sending || streaming) return;
     const prevInput = input;
     const currentMentions = mentions;
     const currentAttachments = attachments;
@@ -350,6 +381,7 @@ export const AgentPanel: React.FC = () => {
 
   return (
     <aside className={panelClass} style={panelStyle} aria-label="OpenTV Agent">
+      <AgentConfirmDialog />
       {/* Clean Single-Row Header matching LibTV */}
       <div
         className="otv-agent-header"
@@ -476,7 +508,8 @@ export const AgentPanel: React.FC = () => {
               ariaLabel={isZh ? '选择 Agent 模型' : 'Select Agent Model'}
               options={textModels.map((m) => ({
                 value: m.id,
-                label: m.displayName,
+                label: (m.providerKind === 'opendesign-account' ? m.displayName + ' (OpenDesign)' : m.displayName)
+                  + (m.id === defaultModelId ? (locale === 'zh-CN' ? ' · 默认' : ' · Default') : ''),
               }))}
             />
           </div>
@@ -522,6 +555,14 @@ export const AgentPanel: React.FC = () => {
               </div>
             ) : (
               <div key={msg.id} className="otv-msg-assistant">
+                {msg.thinking && (
+                  <details className="otv-tool-chip">
+                    <summary>{isZh ? '思考' : 'Thinking'}<ChevronDown size={12} aria-hidden="true" /></summary>
+                    <div className="otv-muted" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                      {msg.thinking}
+                    </div>
+                  </details>
+                )}
                 {msg.toolCalls && msg.toolCalls.length > 0 && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                     {msg.toolCalls.map((tc) => (
@@ -557,6 +598,7 @@ export const AgentPanel: React.FC = () => {
                 <div>
                   {msg.content || (msg.streaming ? (isZh ? '思考与编排工作流中...' : 'Orchestrating workflow...') : '')}
                 </div>
+                {msg.turnError && <AgentErrorNotice error={msg.turnError} />}
               </div>
             ),
           )
@@ -778,12 +820,12 @@ export const AgentPanel: React.FC = () => {
                 variant="primary"
                 size="sm"
                 className="otv-btn-primary"
-                loading={sending}
-                disabled={!input.trim() || !activeProjectId}
-                icon={sending ? undefined : <Send size={12} aria-hidden="true" />}
-                onClick={() => void handleSend()}
+                loading={!streaming && sending}
+                disabled={!activeProjectId || (streaming ? stopping : !input.trim())}
+                icon={streaming ? <Square size={12} aria-hidden="true" /> : <Send size={12} aria-hidden="true" />}
+                onClick={() => streaming ? void handleStop() : void handleSend()}
               >
-                <span>{isZh ? '发送' : 'Send'}</span>
+                <span>{streaming ? (isZh ? '停止' : 'Stop') : (isZh ? '发送' : 'Send')}</span>
               </Button>
             </div>
           </div>

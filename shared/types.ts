@@ -356,6 +356,7 @@ export interface ModelDescriptor {
   supportsAudioOutput?: boolean;
   supportsFirstLastFrame?: boolean;
   supportsReferenceImages?: boolean;
+  isDefault?: boolean;
   featured?: boolean;
 }
 
@@ -417,7 +418,24 @@ export interface AgentToolCall {
   error?: string;
 }
 
+export interface AgentTurnError {
+  code?: string;
+  message?: string;
+  details?: { resetAt?: string | number; rechargeUrl?: string; recharge_url?: string };
+}
+
+export interface AgentConfirmation {
+  projectId: string;
+  sessionId: string;
+  requestId: string;
+  toolName: string;
+  title: string;
+  detail: string;
+}
+
 export interface AgentMessage {
+  thinking?: string;
+  turnError?: AgentTurnError;
   id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
@@ -505,6 +523,8 @@ export type AppEventType =
   | 'assets:updated'
   | 'node:updated'
   | 'job:progress'
+  | 'agent:thinking'
+  | 'agent:confirm'
   | 'agent:delta'
   | 'agent:tool'
   | 'agent:done'
