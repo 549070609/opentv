@@ -127,6 +127,14 @@ export interface McpSessionState {
 }
 
 export interface McpDeps {
+  /** Host-owned scope for calls originating in an embedded agent turn. */
+  conversationKey?: string;
+  /** The embedded agent may only inspect this project and export through the host. */
+  projectScope?: {
+    id: string;
+    writeArchive(filename: string, buffer: Buffer): Promise<string>;
+  };
+  signal?: AbortSignal;
   projectStore: ProjectStore;
   providers: ProviderService;
   executor: WorkflowExecutor;
@@ -249,7 +257,7 @@ function defaultLabelForType(type: NodeType): string {
   }
 }
 
-function resolveDefaultDimensions(aspectRatio: AspectRatio | undefined): {
+export function resolveDefaultDimensions(aspectRatio: AspectRatio | undefined): {
   width: number;
   height: number;
 } {
@@ -936,7 +944,9 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
     },
     handler: async (args, deps) => {
       const [projects, media, providerList, account, runtime] = await Promise.all([
-        deps.projectStore.listProjects(),
+        deps.projectScope
+          ? deps.projectStore.getProject(deps.projectScope.id).then(project => [project])
+          : deps.projectStore.listProjects(),
         ffmpegMedia.getMediaToolStatus(),
         deps.providers.listProviders(),
         deps.providers.getAccountStatus(true).catch(() => null),
@@ -1137,6 +1147,10 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
     handler: async (args, deps) => {
       const project = await deps.projectStore.getProject(String(args.projectId));
       const { buffer, filename } = await exportProjectZip(deps.projectStore, project.id);
+      if (deps.projectScope) {
+        const relativePath = await deps.projectScope.writeArchive(filename, buffer);
+        return { projectId: project.id, filename: path.basename(relativePath), relativePath, sizeBytes: buffer.length };
+      }
       const targetPath = args.outputPath
         ? path.resolve(String(args.outputPath))
         : path.join(project.rootDir, filename);
@@ -2024,6 +2038,8 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
           autoCreateWorkflow: args.autoCreateWorkflow,
           idempotencyKey: args.idempotencyKey,
           overrides: args.overrides,
+          conversationKey: deps.conversationKey,
+          signal: deps.signal,
         },
       );
       rememberCurrent(deps, result.canvas.projectId, result.canvas.id);
@@ -2060,6 +2076,8 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
           nodeIds: args.nodeIds,
           concurrency: args.concurrency,
           stopOnError: args.stopOnError,
+          conversationKey: deps.conversationKey,
+          signal: deps.signal,
         },
       );
       rememberCurrent(deps, result.canvas.projectId, result.canvas.id);
@@ -2116,6 +2134,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
           (m) => Boolean(m.supportsAudioOutput) === Boolean(args.supportsAudioOutput),
         );
       }
+      if (deps.projectScope) models = models.filter(isModelAvailable);
       models = [...models].sort(
         (a, b) => Number(!isModelAvailable(a)) - Number(!isModelAvailable(b)),
       );
@@ -2362,6 +2381,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       await mkdir(path.dirname(outputPath), { recursive: true });
 
       const stitchResult = await ffmpegMedia.stitchClips({
+        signal: deps.signal,
         clips: resolvedClips,
         audioTracks: resolvedAudio,
         outputPath,
@@ -2373,6 +2393,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         keepClipAudio: args.keepClipAudio ?? true,
       });
 
+      deps.signal?.throwIfAborted();
       const asset = await deps.projectStore.registerExistingAsset(
         project.id,
         relativePath,
@@ -2439,6 +2460,8 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         createWorkflowProviderAdapter(deps.providers),
         projectId,
         {
+          signal: deps.signal,
+          conversationKey: deps.conversationKey,
           text: sourceText || undefined,
           canvasId: args.canvasId,
           createCharacterNodes: args.createCharacterNodes,
@@ -2621,6 +2644,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         throw new Error('Either "code" or "presetId" is required.');
       }
       const result = await buildScultaAsset(deps.projectStore, projectId, {
+        signal: deps.signal,
         name: args.name || preset?.id || 'sculta-model',
         code,
         unit: args.unit ?? preset?.unit ?? 'm',
@@ -2656,6 +2680,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         throw new Error('projectId is required (or open/create a project first).');
       }
       const result = await renderScultaGlbView(deps.projectStore, projectId, {
+        signal: deps.signal,
         glbRelativePath: args.glbRelativePath,
         views: args.views ?? 'iso',
         outputName: args.outputName,
@@ -2832,6 +2857,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         const preset = SCULTA_PRESETS.find((p) => p.id === args.presetId);
         if (preset) {
           const built = await buildScultaAsset(deps.projectStore, projectId, {
+            signal: deps.signal,
             name: preset.id,
             code: preset.code,
             unit: preset.unit ?? 'm',
@@ -2921,6 +2947,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       };
 
       if (!targetNode) {
+        deps.signal?.throwIfAborted();
         const added = await deps.projectStore.addNode(projectId, canvas.id, {
           type: 'stage3d',
           position: { x: 140, y: 120 },
@@ -2939,6 +2966,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         return { node: added.node, stage3d: nextStage, created: true };
       }
 
+      deps.signal?.throwIfAborted();
       const updated = await deps.projectStore.updateNode(projectId, canvas.id, targetNode.id, {
         data: {
           ...(args.label ? { label: args.label } : {}),
@@ -3091,6 +3119,7 @@ export async function callOpenTvMcpTool(
     const parsed = schema.parse(
       rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {},
     );
+    deps.signal?.throwIfAborted();
     const result = await tool.handler(parsed, deps);
     deps.tracker?.trackToolCallFinished({
       toolName: name,

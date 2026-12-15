@@ -39,7 +39,7 @@ import {
   type GlbLightingPreset,
 } from '@/components/canvas/GlbViewport';
 import { SelectDropdown } from '@/components/common/SelectDropdown';
-import { useAppStore } from '@/store/useAppStore';
+import { canvasKey, useAppStore } from '@/store/useAppStore';
 import { isHostChromeMode } from '@/utils/hostChrome';
 import { NodeFrame } from './NodeFrame';
 import './Stage3DNode.css';
@@ -250,7 +250,6 @@ export const Stage3DNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const pushToast = useAppStore((s) => s.pushToast);
   const setAgentDock = useAppStore((s) => s.setAgentDock);
   const activeSessionId = useAppStore((s) => s.activeSessionId);
-  const createSession = useAppStore((s) => s.createSession);
   const sendAgentMessage = useAppStore((s) => s.sendAgentMessage);
 
   const isZh = locale === 'zh-CN';
@@ -992,18 +991,13 @@ export const Stage3DNode: React.FC<NodeProps> = ({ id, data, selected }) => {
       }
 
       setAgentDock('sidebar');
-      let sessionId = activeSessionId[project.id];
-      if (!sessionId) {
-        const created = await createSession(project.id);
-        sessionId = created?.id;
-      }
-      if (sessionId) {
+      const sessionId = activeSessionId[canvasKey(project.id, activeCanvasId)];
+      if (await sendAgentMessage(project.id, sessionId, { content: fullPrompt, canvasId: activeCanvasId })) {
         setAiPrompt('');
         pushToast(
           isZh ? '已交给右侧 Agent 生成 3D 场景…' : 'Sent 3D scene brief to Agent…',
           'success',
         );
-        void sendAgentMessage(project.id, sessionId, { content: fullPrompt });
       }
     } catch (err) {
       pushToast(

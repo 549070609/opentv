@@ -50,7 +50,7 @@ export function HomeView() {
   const selectedAgentId = localAgents.find(a => a.id === (agentChoice ?? defaultAgent) && a.installed)?.id ?? 'opentv-native';
   const [modelChoices, setModelChoices] = useState<Record<string, string>>({});
   const setSelectedModelId = (id: string) => setModelChoices(prev => ({ ...prev, [selectedAgentId]: id }));
-  const { textModels, selectedModelId, selectedKey, defaultId: defaultKey, canUseModel } = useAgentTextModels(selectedAgentId, undefined, modelChoices[selectedAgentId]);
+  const { textModels, selectedModelId, selectedKey, defaultId: defaultKey, canUseModel } = useAgentTextModels(selectedAgentId, undefined, modelChoices[selectedAgentId], 'session');
   const modelOptions = useMemo(() => {
     const providerNames = new Map(providers.map(p => [p.id, p.name]));
     const agentName = localAgents.find(a => a.id === selectedAgentId)?.label;

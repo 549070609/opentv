@@ -1,3 +1,4 @@
+import { getTranslations } from '@/i18n';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AtSign,
@@ -27,6 +28,8 @@ import type {
   AgentFollowUpMode,
   AgentPermissionMode,
 } from '@shared/agent-types';
+import { defaultAgentId } from '@shared/agent-selection';
+import { isAgentAssetPath } from '@shared/agent-import';
 import {
   resolveLegacyCanvasId,
   sessionBelongsToCanvas,
@@ -35,6 +38,7 @@ import {
 import type { AgentExecutionMode, AgentSession, MentionItem } from '@shared/types';
 import { api } from '@/api/client';
 import { useAgentTextModels } from '../../store/useAgentTextModels';
+import { hasPendingSelection, saveAgentSelection, resolveAgentSend } from '@/store/agentSend';
 import { canvasKey, useAppStore } from '@/store/useAppStore';
 import { AgentModelPicker } from './AgentModelPicker';
 import { ExecutionTimeline } from './ExecutionTimeline';
@@ -79,6 +83,7 @@ export const AgentPanel: React.FC = () => {
   const compactAgentSession = useAppStore((s) => s.compactAgentSession);
 
   const isZh = locale === 'zh-CN';
+  const feedback = getTranslations(locale).agentFeedback;
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
   const legacyCanvasId = useMemo(
     () => resolveLegacyCanvasId(activeProject?.canvases),
@@ -111,16 +116,22 @@ export const AgentPanel: React.FC = () => {
   );
 
   // Draft agent/model/reasoning before a session exists
-  const rawDefId = userSettings.defaultAgent?.agentId;
-  const defaultAgentId =
-    !rawDefId || rawDefId === 'builtin' || rawDefId === 'native' ? 'opentv-native' : rawDefId;
   const defaultReasoning = userSettings.defaultAgent?.reasoning;
 
-  const rawActiveId = activeSession?.agentId ?? defaultAgentId;
+  const rawActiveId = activeSession?.agentId ?? defaultAgentId(userSettings.defaultAgent?.agentId);
   const currentAgentId =
     rawActiveId === 'builtin' || rawActiveId === 'native' ? 'opentv-native' : rawActiveId;
-  const selection = useAgentTextModels(currentAgentId, activeSession?.modelId ?? userSettings.defaultAgent?.modelId);
-  const currentModelId = selection.selectedModelId;
+  const selection = useAgentTextModels(
+    currentAgentId, activeSession?.modelId ?? userSettings.defaultAgent?.modelId, undefined, 'session',
+  );
+  const { textModels, selectedModelId: currentModelId } = selection;
+  const signedIn = useAppStore(s => s.accountStatus?.signedIn);
+  const needsSelection = currentAgentId === 'opentv-native' && !!activeSession?.modelId && !currentModelId;
+  // A signed-out preset can still be previewed in the picker. Only a
+  // currently available model may be submitted with the conversation.
+  const previewModelId = needsSelection && !signedIn
+    ? textModels.find(m => m.id === activeSession?.modelId && m.providerKind === 'atlascloud')?.id
+    : undefined;
   const currentReasoning = activeSession?.reasoning ?? defaultReasoning;
   const currentMode: AgentExecutionMode = activeSession?.mode ?? draftMode;
   const currentPermissionMode: AgentPermissionMode = activeSession?.permissionMode ?? draftPermissionMode;
@@ -289,40 +300,15 @@ export const AgentPanel: React.FC = () => {
     [isZh],
   );
 
-  const ensureSession = async (targetCanvasId?: string) => {
-    if (!activeProjectId) return null;
-    if (activeSession) return activeSession;
-    return createSession(activeProjectId, {
-      agentId: defaultAgentId,
-      modelId: currentModelId,
-      reasoning: defaultReasoning,
-      mode: currentMode,
-      permissionMode: currentPermissionMode,
-      canvasId: targetCanvasId ?? activeCanvasId ?? undefined,
-    });
-  };
-
   const handleModelPickerSelect = async (next: {
     agentId: string;
     modelId: string;
     reasoning?: string;
   }) => {
-    if (activeProjectId && activeSession) {
-      await updateAgentSession(activeProjectId, activeSession.id, {
-        agentId: next.agentId,
-        modelId: next.modelId,
-        reasoning: next.reasoning ?? '',
-      });
-    } else if (activeProjectId) {
-      await createSession(activeProjectId, {
-        agentId: next.agentId,
-        modelId: next.modelId,
-        reasoning: next.reasoning,
-        mode: currentMode,
-        permissionMode: currentPermissionMode,
-        canvasId: activeCanvasId ?? undefined,
-      });
-    }
+    if (!activeProjectId || !activeCanvasId) return;
+    await saveAgentSelection(activeProjectId, activeCanvasId, activeSession?.id, next, id => id
+      ? updateAgentSession(activeProjectId, id, { ...next, reasoning: next.reasoning ?? '' })
+      : createSession(activeProjectId, { ...next, mode: currentMode, permissionMode: currentPermissionMode, canvasId: activeCanvasId }));
   };
 
   const handleSendText = async (
@@ -333,28 +319,38 @@ export const AgentPanel: React.FC = () => {
     },
   ) => {
     const trimmed = textToSend.trim();
-    if (!trimmed || !activeProjectId || !selection.canUseModel()) return;
-    if (!currentModelId) {
-      pushToast(isZh ? '暂无可用模型，请在设置中检查模型配置。' : 'No models available. Check model settings.', 'warning');
+    if (!trimmed || !activeProjectId || !activeCanvasId) return;
+    const targetCanvasId = activeCanvasId;
+    const key = canvasKey(activeProjectId, targetCanvasId);
+    const pending = hasPendingSelection(key);
+    if (!pending && activeSession && !currentModelId) {
+      const signIn = signedIn === false && activeSession?.modelId?.startsWith('opendesign:');
+      pushToast(signIn ? feedback.auth : needsSelection ? feedback.model :
+        (isZh ? '暂无可用模型，请在设置中检查模型配置。' : 'No models available. Check model settings.'), 'warning');
       return;
     }
-    const targetCanvasId = activeCanvasId ?? undefined;
-    const sess = await ensureSession(targetCanvasId);
-    if (!sess) return;
+    if (!pending && activeSession && !selection.canUseModel()) return;
+    const target = await resolveAgentSend(
+      activeProjectId, targetCanvasId, activeSession, {
+        content: trimmed, reasoning: currentReasoning, mode: currentMode, permissionMode: currentPermissionMode,
+      }, currentModelId,
+    );
+    if (!target) return;
+    const { session: sess, modelId } = target;
 
     const currentMentions = extra?.clearInput !== false ? mentions : [];
     if (extra?.clearInput !== false) {
-      setInput('');
-      setMentions([]);
+      setInput(value => value === textToSend ? '' : value);
+      setMentions(value => value === mentions ? [] : value);
       setMentionOpen(false);
       setSlashOpen(false);
     }
 
-    await startAgentTurn(activeProjectId, sess.id, {
+    const accepted = await startAgentTurn(activeProjectId, sess.id, {
       content: trimmed,
-      agentId: currentAgentId,
-      modelId: currentModelId,
-      reasoning: currentReasoning,
+      agentId: sess.agentId,
+      modelId,
+      reasoning: pending ? sess.reasoning : currentReasoning,
       mode: currentMode,
       permissionMode: currentPermissionMode,
       followUpMode,
@@ -363,6 +359,32 @@ export const AgentPanel: React.FC = () => {
       choiceCardResponse: extra?.choiceCardResponse,
       canvasId: targetCanvasId,
     });
+    if (!accepted && extra?.clearInput !== false) {
+      const current = useAppStore.getState();
+      if (current.activeProjectId !== activeProjectId || current.activeCanvasId !== targetCanvasId ||
+          current.activeSessionId[key] !== sess.id) return;
+      setInput(value => value || textToSend);
+      setMentions(value => value.length ? value : currentMentions);
+    }
+  };
+
+  const attachFiles = async (files: File[]) => {
+    if (!activeProjectId) return;
+    const store = useAppStore.getState();
+    for (const file of files) {
+      if (!isAgentAssetPath(file.webkitRelativePath || file.name)) {
+        store.pushToast(feedback.fileType, 'warning');
+        continue;
+      }
+      try {
+        const asset = await store.uploadAsset(activeProjectId, file);
+        if (useAppStore.getState().activeProjectId === activeProjectId) {
+          setInput(prev => [prev.trim(), asset.relativePath].filter(Boolean).join(' ') + ' ');
+        }
+      } catch {
+        store.pushToast(feedback.importFailed, 'error');
+      }
+    }
   };
 
   const addMention = (item: MentionItem) => {
@@ -785,6 +807,18 @@ export const AgentPanel: React.FC = () => {
 
         <div className="otv-agent-composer-box">
           <textarea
+            onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
+            onDrop={e => {
+              if (!e.dataTransfer.files.length) return;
+              e.stopPropagation();
+              e.preventDefault();
+              void attachFiles(Array.from(e.dataTransfer.files));
+            }}
+            onPaste={e => {
+              if (!e.clipboardData.files.length) return;
+              e.preventDefault();
+              void attachFiles(Array.from(e.clipboardData.files));
+            }}
             rows={2}
             value={input}
             onChange={(e) => {
@@ -839,7 +873,8 @@ export const AgentPanel: React.FC = () => {
               </Button>
               <AgentModelPicker
                 agentId={currentAgentId}
-                modelId={currentModelId}
+                modelId={previewModelId ?? currentModelId}
+                emptyLabel={needsSelection ? feedback.chooseModel : undefined}
                 reasoning={currentReasoning}
                 align="end"
                 compact
@@ -883,8 +918,8 @@ export const AgentPanel: React.FC = () => {
                 }}
                 title={
                   currentPermissionMode === 'on-request'
-                    ? isZh ? '关键写入前弹出确认' : 'Ask before edits'
-                    : isZh ? '自动授权工具执行' : 'Auto-approve tools'
+                    ? feedback.ask
+                    : feedback.auto
                 }
               >
                 <ShieldCheck size={11} />
