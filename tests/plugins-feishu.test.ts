@@ -12,6 +12,7 @@ import puppeteer from 'puppeteer-core';
 import { createServer } from '../server/index.ts';
 import { PluginError } from '../server/plugins/errors.ts';
 import {
+  collectLarkCliCandidates,
   parseFeishuDocInput,
   validateFeishuMediaToken,
   type ExecFileLike,
@@ -304,6 +305,26 @@ describe('OpenTV Document Plugins (Feishu Dual-Mode & Markdown Importer)', () =>
     assert.equal(validateFeishuMediaToken('imgToken_12345'), 'imgToken_12345');
     assert.throws(() => validateFeishuMediaToken('-flag'), PluginError);
     assert.throws(() => validateFeishuMediaToken('../etc/passwd'), PluginError);
+
+    // Windows @larksuite/cli npm global install resolves native bin/lark-cli.exe without executing .cmd shims
+    const winCandidates = collectLarkCliCandidates(
+      {
+        PATH: 'C:\\Users\\demo\\AppData\\Roaming\\npm;C:\\Tools',
+        APPDATA: 'C:\\Users\\demo\\AppData\\Roaming',
+        OPENTV_LARK_CLI_BIN: 'C:\\Users\\demo\\AppData\\Roaming\\npm\\lark-cli.cmd',
+      },
+      'win32',
+    );
+    assert.ok(
+      winCandidates.includes(
+        'C:\\Users\\demo\\AppData\\Roaming\\npm\\node_modules\\@larksuite\\cli\\bin\\lark-cli.exe',
+      ),
+      'Expected Windows npm global @larksuite/cli native .exe candidate',
+    );
+    assert.ok(
+      !winCandidates.some((c) => c?.toLowerCase().endsWith('.cmd')),
+      'Windows candidates must never include .cmd shims for shell-free execFile',
+    );
   });
 
   it('parses Markdown titles, structured shots, and enforces empty/oversized guards', () => {
@@ -443,12 +464,14 @@ title: Frontmatter 标题
     assert.equal(fetched.revisionId, 14);
     assert.deepEqual(fetched.imageTokens, ['imgCliToken001']);
 
-    // Verify exact execFile argv had query parameters stripped
+    // Verify exact execFile argv passes --as user and strips query parameters
     const fetchCall = cliCalls.find((c) => c.args[0] === 'docs' && c.args[1] === '+fetch');
     assert.ok(fetchCall);
     assert.deepEqual(fetchCall.args, [
       'docs',
       '+fetch',
+      '--as',
+      'user',
       '--doc',
       'https://acme.feishu.cn/docx/Abcdef12345678901234',
       '--doc-format',
@@ -482,6 +505,60 @@ title: Frontmatter 标题
     assert.ok(imported.entities.length >= 2);
     assert.ok(imported.createdCharacterNodes.length >= 1);
     assert.ok(imported.canvas.nodes.some((n) => n.id === imported.node.id));
+
+    // Verify media download also passes --as user explicitly
+    const mediaCall = cliCalls.find((c) => c.args[0] === 'docs' && c.args[1] === '+media-download');
+    assert.ok(mediaCall);
+    assert.ok(mediaCall.args.includes('--as') && mediaCall.args.includes('user'));
+
+    // Verify official lark-cli structured missing_scope error envelope is parsed cleanly
+    const scopeErrRegistry = new PluginRegistry({
+      store,
+      providers,
+      workflowProviders: MOCK_WORKFLOW_PROVIDERS,
+      feishuDeps: {
+        findLarkCli: async () => '/mock/bin/lark-cli',
+        execFile: async (_bin, args) => {
+          if (args[0] === 'auth') {
+            return {
+              stdout: JSON.stringify({
+                identities: { user: { available: true, status: 'ready', tokenStatus: 'valid' } },
+              }),
+              stderr: '',
+            };
+          }
+          const err = Object.assign(new Error('Command failed'), {
+            stderr: JSON.stringify({
+              ok: false,
+              identity: 'user',
+              error: {
+                type: 'authorization',
+                subtype: 'missing_scope',
+                code: 99991679,
+                message: 'Missing required scope',
+                missing_scopes: ['docx:document:readonly'],
+                hint: 'Run `lark-cli auth login --domain docs`',
+              },
+            }),
+          });
+          throw err;
+        },
+        env: {},
+      },
+    });
+    await assert.rejects(
+      () =>
+        scopeErrRegistry.fetchFeishuDoc({
+          docUrl: 'https://acme.feishu.cn/docx/Abcdef12345678901234',
+          mode: 'lark-cli',
+        }),
+      (err: unknown) =>
+        err instanceof PluginError &&
+        err.code === 'FEISHU_CLI_MISSING_SCOPE' &&
+        err.statusCode === 401 &&
+        err.message.includes('docx:document:readonly') &&
+        err.message.includes('lark-cli auth login --domain docs'),
+    );
   });
 
   it('supports Mode B (mock Feishu OpenAPI), credential redaction, wiki resolution, fallback, REST API, and MCP tool', async () => {

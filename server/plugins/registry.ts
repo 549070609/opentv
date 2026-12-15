@@ -26,6 +26,7 @@ import { PluginError } from './errors.ts';
 import {
   acquireFeishuTenantToken,
   checkFeishuReadiness,
+  checkLarkCliStatus,
   downloadFeishuMediaImage,
   fetchFeishuDocument,
   MAX_FEISHU_DOWNLOAD_IMAGES,
@@ -475,6 +476,13 @@ export class PluginRegistry {
       }
 
       if (mediaMode === 'lark-cli' || sharedTenantToken) {
+        let cliIdentity: 'user' | 'bot' | undefined;
+        if (mediaMode === 'lark-cli') {
+          const cliStatus = await checkLarkCliStatus(this.feishuDeps);
+          if (cliStatus.identity === 'user' || cliStatus.identity === 'bot') {
+            cliIdentity = cliStatus.identity;
+          }
+        }
         const tokensToFetch = imageTokens.slice(0, MAX_FEISHU_DOWNLOAD_IMAGES);
         for (let i = 0; i < tokensToFetch.length; i += 1) {
           const token = tokensToFetch[i];
@@ -484,7 +492,11 @@ export class PluginRegistry {
               mediaMode,
               creds,
               this.feishuDeps,
-              { apiBase: effectiveApiBase, tenantToken: sharedTenantToken },
+              {
+                apiBase: effectiveApiBase,
+                tenantToken: sharedTenantToken,
+                asIdentity: cliIdentity,
+              },
             );
             const savedImg = await this.store.saveAssetBuffer(project.id, {
               buffer: media.buffer,

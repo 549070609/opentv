@@ -514,11 +514,11 @@ export function PluginImporterWorkbench({
                     : `Signed in${feishuStatus?.larkCli.userName ? ` (${feishuStatus.larkCli.userName})` : ''}${feishuStatus?.larkCli.version ? ` · v${feishuStatus.larkCli.version}` : ''}. Zero-config reading ready.`
                   : feishuStatus?.larkCli.installed
                     ? isZh
-                      ? '已检测到 lark-cli，但尚未登录；请在终端运行 `lark-cli auth login`，或改用右侧 OpenAPI 凭据。'
-                      : 'lark-cli detected but not signed in. Run `lark-cli auth login` or configure OpenAPI credentials.'
+                      ? '已检测到 lark-cli，但尚未登录；请在终端运行 `lark-cli auth login --recommend`，或改用右侧 OpenAPI 凭据。'
+                      : 'lark-cli detected but not signed in. Run `lark-cli auth login --recommend` or configure OpenAPI credentials.'
                     : isZh
-                      ? '未检测到本机 lark-cli；可配置飞书 OpenAPI 凭据，或切换到 Markdown 标签直接粘贴剧本。'
-                      : 'lark-cli not found in PATH. Configure Feishu OpenAPI credentials or switch to the Markdown tab.'}
+                      ? '未检测到本机 lark-cli；可运行 `npx @larksuite/cli@latest install` 一键安装，或配置飞书 OpenAPI / 切换 Markdown 导入。'
+                      : 'lark-cli not found in PATH. Run `npx @larksuite/cli@latest install`, configure OpenAPI credentials, or use the Markdown tab.'}
               </div>
             </div>
 

@@ -11,7 +11,7 @@ import type {
   FeishuOpenApiStatus,
   FetchedDocumentResult,
 } from '../../shared/types.ts';
-import { findExecutable, pathCandidates } from '../executables.ts';
+import { findExecutable, localPath, pathCandidates } from '../executables.ts';
 import { redactSecrets } from '../mcp/doctor.ts';
 import { PluginError } from './errors.ts';
 import { extractTitleFromMarkdown, MAX_MARKDOWN_CHARS } from './markdown-import.ts';
@@ -238,23 +238,42 @@ function buildLarkCliEnv(deps?: FeishuPluginDeps): NodeJS.ProcessEnv {
   };
 }
 
-export async function findLarkCliBinary(
+export function collectLarkCliCandidates(
   env: Readonly<Record<string, string | undefined>> = process.env,
-): Promise<string | undefined> {
+  platform: NodeJS.Platform = process.platform,
+): Array<string | undefined> {
   // On Windows, Node >= 22.18 rejects .cmd/.bat shims via shell-free execFile (EINVAL).
-  // Require a native .exe binary so execFile stays strictly shell-free.
-  const names = process.platform === 'win32' ? ['lark-cli.exe'] : ['lark-cli'];
+  // @larksuite/cli exposes `bin: { "lark-cli": "scripts/run.js" }` (producing lark-cli.cmd in PATH)
+  // while bundling the native Go binary at `node_modules/@larksuite/cli/bin/lark-cli.exe`.
+  const names = platform === 'win32' ? ['lark-cli.exe'] : ['lark-cli'];
   const explicitBin = env.OPENTV_LARK_CLI_BIN?.trim() || undefined;
   const safeExplicitBin =
-    explicitBin && (process.platform !== 'win32' || explicitBin.toLowerCase().endsWith('.exe'))
+    explicitBin && (platform !== 'win32' || explicitBin.toLowerCase().endsWith('.exe'))
       ? explicitBin
       : undefined;
   const candidates: Array<string | undefined> = [
     safeExplicitBin,
-    ...pathCandidates(names, env.PATH ?? ''),
+    ...pathCandidates(names, env.PATH ?? '', platform),
   ];
 
-  if (process.platform !== 'win32') {
+  if (platform === 'win32') {
+    const seenWinDirs = new Set<string>();
+    const addWinNpmRoot = (dir: string | undefined) => {
+      const clean = dir && localPath(dir, 'win32');
+      if (!clean || seenWinDirs.has(clean.toLowerCase())) return;
+      seenWinDirs.add(clean.toLowerCase());
+      candidates.push(
+        path.win32.join(clean, 'node_modules', '@larksuite', 'cli', 'bin', 'lark-cli.exe'),
+        path.win32.join(clean, '..', 'node_modules', '@larksuite', 'cli', 'bin', 'lark-cli.exe'),
+      );
+    };
+    for (const entry of (env.PATH ?? '').split(path.win32.delimiter)) {
+      addWinNpmRoot(entry);
+    }
+    if (env.APPDATA) {
+      addWinNpmRoot(path.win32.join(env.APPDATA, 'npm'));
+    }
+  } else {
     const home = os.homedir();
     candidates.push(
       path.join(path.dirname(process.execPath), 'lark-cli'),
@@ -264,7 +283,13 @@ export async function findLarkCliBinary(
       path.join(home, '.npm-global', 'bin', 'lark-cli'),
     );
   }
-  return findExecutable(candidates);
+  return candidates;
+}
+
+export async function findLarkCliBinary(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<string | undefined> {
+  return findExecutable(collectLarkCliCandidates(env, process.platform));
 }
 
 function redactFeishuMessage(
@@ -274,14 +299,92 @@ function redactFeishuMessage(
   return redactSecrets(raw, { ...process.env, ...extraSecrets });
 }
 
-function extractErrorOutput(error: unknown, extraSecrets: Record<string, string | undefined> = {}): string {
+interface ParsedLarkCliError {
+  message: string;
+  isAuth: boolean;
+  missingScopes?: string[];
+}
+
+function formatLarkCliErrorEnvelope(
+  rawJsonText: string,
+  extraSecrets: Record<string, string | undefined> = {},
+): ParsedLarkCliError | null {
+  const trimmed = rawJsonText.trim();
+  if (!trimmed.startsWith('{')) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as {
+      ok?: unknown;
+      error?: {
+        type?: unknown;
+        subtype?: unknown;
+        message?: unknown;
+        hint?: unknown;
+        missing_scopes?: unknown;
+      };
+      message?: unknown;
+    };
+    if (!parsed || typeof parsed !== 'object' || parsed.ok !== false) return null;
+    const errObj = parsed.error && typeof parsed.error === 'object' ? parsed.error : undefined;
+    const baseMsg = String(errObj?.message || parsed.message || 'lark-cli returned an error').trim();
+    const missingScopes = Array.isArray(errObj?.missing_scopes)
+      ? errObj.missing_scopes.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      : [];
+    const hint = typeof errObj?.hint === 'string' && errObj.hint.trim() ? errObj.hint.trim() : undefined;
+    const subtype = typeof errObj?.subtype === 'string' ? errObj.subtype : '';
+    const errType = typeof errObj?.type === 'string' ? errObj.type : '';
+
+    const parts = [baseMsg];
+    if (missingScopes.length > 0) {
+      parts.push(`Missing scopes: ${missingScopes.join(', ')}`);
+    }
+    if (hint) {
+      parts.push(hint);
+    } else if (missingScopes.length > 0) {
+      parts.push('Run `lark-cli auth login --domain docs` to grant document read permissions.');
+    }
+
+    const isAuth =
+      errType === 'authorization' ||
+      errType === 'authentication' ||
+      subtype === 'missing_scope' ||
+      missingScopes.length > 0 ||
+      /login|unauth|token|permission|scope|401|403/i.test(baseMsg);
+
+    return {
+      message: redactFeishuMessage(parts.join(' · '), extraSecrets),
+      isAuth,
+      ...(missingScopes.length > 0 ? { missingScopes } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function extractErrorOutput(
+  error: unknown,
+  extraSecrets: Record<string, string | undefined> = {},
+): ParsedLarkCliError {
   if (error && typeof error === 'object') {
     const err = error as Error & { stderr?: string; stdout?: string; code?: string | number; killed?: boolean };
-    if (err.killed) return 'Command timed out';
+    if (err.killed) return { message: 'Command timed out', isAuth: false };
+    for (const candidate of [err.stderr, err.stdout]) {
+      if (typeof candidate === 'string' && candidate.trim()) {
+        const envelope = formatLarkCliErrorEnvelope(candidate, extraSecrets);
+        if (envelope) return envelope;
+      }
+    }
     const pieces = [err.stderr?.trim(), err.stdout?.trim(), err.message?.trim()].filter(Boolean);
-    return redactFeishuMessage(pieces.join(' | ') || 'Unknown CLI error', extraSecrets);
+    const message = redactFeishuMessage(pieces.join(' | ') || 'Unknown CLI error', extraSecrets);
+    return {
+      message,
+      isAuth: /login|unauth|token|permission|scope|401|403/i.test(message),
+    };
   }
-  return redactFeishuMessage(String(error ?? 'Unknown error'), extraSecrets);
+  const message = redactFeishuMessage(String(error ?? 'Unknown error'), extraSecrets);
+  return {
+    message,
+    isAuth: /login|unauth|token|permission|scope|401|403/i.test(message),
+  };
 }
 
 export async function checkLarkCliStatus(
@@ -375,7 +478,7 @@ export async function checkLarkCliStatus(
         ? userReady
           ? `User identity ready${user?.userName ? ` (${user.userName})` : ''}`
           : 'Bot identity ready'
-        : user?.message || bot?.message || 'Not signed in. Run `lark-cli auth login`.',
+        : user?.message || bot?.message || 'Not signed in. Run `lark-cli auth login --recommend`.',
     };
   } catch (error) {
     return {
@@ -383,7 +486,7 @@ export async function checkLarkCliStatus(
       ...(version ? { version } : {}),
       loggedIn: false,
       identity: 'none',
-      message: extractErrorOutput(error).slice(0, 240),
+      message: extractErrorOutput(error).message.slice(0, 240),
     };
   }
 }
@@ -448,49 +551,53 @@ function normalizeLarkCliMarkdown(rawContent: string): { titleFromTag?: string; 
 export async function fetchFeishuDocViaCli(
   parsed: ParsedFeishuDoc,
   deps: FeishuPluginDeps = {},
+  opts?: { asIdentity?: 'user' | 'bot' },
 ): Promise<FetchedDocumentResult> {
   const env = deps.env ?? process.env;
   const bin = deps.findLarkCli ? await deps.findLarkCli() : await findLarkCliBinary(env);
   if (!bin) {
     throw new PluginError(
       'FEISHU_CLI_NOT_INSTALLED',
-      'lark-cli is not installed on this machine. Install lark-cli or configure Feishu OpenAPI credentials.',
+      'lark-cli is not installed on this machine. Run `npx @larksuite/cli@latest install` or configure Feishu OpenAPI credentials.',
       400,
     );
   }
 
   const runExec = deps.execFile ?? defaultExecFile;
   const childEnv = buildLarkCliEnv(deps);
+  const fetchArgs = [
+    'docs',
+    '+fetch',
+    ...(opts?.asIdentity ? ['--as', opts.asIdentity] : []),
+    '--doc',
+    parsed.cliTarget,
+    '--doc-format',
+    'markdown',
+    '--detail',
+    'simple',
+  ];
   let stdout = '';
   try {
-    const res = await runExec(
-      bin,
-      [
-        'docs',
-        '+fetch',
-        '--doc',
-        parsed.cliTarget,
-        '--doc-format',
-        'markdown',
-        '--detail',
-        'simple',
-      ],
-      {
-        timeout: CLI_FETCH_TIMEOUT_MS,
-        maxBuffer: CLI_MAX_BUFFER_BYTES,
-        windowsHide: true,
-        env: childEnv,
-      },
-    );
+    const res = await runExec(bin, fetchArgs, {
+      timeout: CLI_FETCH_TIMEOUT_MS,
+      maxBuffer: CLI_MAX_BUFFER_BYTES,
+      windowsHide: true,
+      env: childEnv,
+    });
     stdout = res.stdout;
   } catch (error) {
-    const details = extractErrorOutput(error);
-    const isAuth = /login|unauth|token|permission|scope|401|403/i.test(details);
-    const isTimeout = /timed out|timeout/i.test(details);
+    const parsedErr = extractErrorOutput(error);
+    const isTimeout = /timed out|timeout/i.test(parsedErr.message);
     throw new PluginError(
-      isTimeout ? 'FEISHU_CLI_TIMEOUT' : isAuth ? 'FEISHU_CLI_AUTH_ERROR' : 'FEISHU_CLI_FETCH_FAILED',
-      `lark-cli failed to fetch document: ${details}`,
-      isTimeout ? 504 : isAuth ? 401 : 502,
+      isTimeout
+        ? 'FEISHU_CLI_TIMEOUT'
+        : parsedErr.missingScopes?.length
+          ? 'FEISHU_CLI_MISSING_SCOPE'
+          : parsedErr.isAuth
+            ? 'FEISHU_CLI_AUTH_ERROR'
+            : 'FEISHU_CLI_FETCH_FAILED',
+      `lark-cli failed to fetch document: ${parsedErr.message}`,
+      isTimeout ? 504 : parsedErr.isAuth ? 401 : 502,
     );
   }
 
@@ -506,10 +613,21 @@ export async function fetchFeishuDocViaCli(
   }
 
   if (payload.ok === false) {
-    const errMsg = redactFeishuMessage(
-      String(payload.error?.message || payload.message || payload.error || 'lark-cli returned an error'),
+    const parsedEnvelope = formatLarkCliErrorEnvelope(stdout);
+    const errMsg =
+      parsedEnvelope?.message ||
+      redactFeishuMessage(
+        String(payload.error?.message || payload.message || payload.error || 'lark-cli returned an error'),
+      );
+    throw new PluginError(
+      parsedEnvelope?.missingScopes?.length
+        ? 'FEISHU_CLI_MISSING_SCOPE'
+        : parsedEnvelope?.isAuth
+          ? 'FEISHU_CLI_AUTH_ERROR'
+          : 'FEISHU_CLI_FETCH_FAILED',
+      `lark-cli error: ${errMsg}`,
+      parsedEnvelope?.isAuth ? 401 : 502,
     );
-    throw new PluginError('FEISHU_CLI_FETCH_FAILED', `lark-cli error: ${errMsg}`, 502);
   }
 
   const doc = (payload.data?.document ?? payload.data ?? payload) as Record<string, unknown>;
@@ -1025,7 +1143,10 @@ export async function fetchFeishuDocument(
   const mode = opts.mode ?? creds.preferredMode ?? 'auto';
 
   if (mode === 'lark-cli') {
-    return fetchFeishuDocViaCli(parsed, deps);
+    const cliStatus = await checkLarkCliStatus(deps);
+    const asIdentity =
+      cliStatus.identity === 'user' || cliStatus.identity === 'bot' ? cliStatus.identity : undefined;
+    return fetchFeishuDocViaCli(parsed, deps, { asIdentity });
   }
   if (mode === 'openapi') {
     return fetchFeishuDocViaOpenApi(parsed, creds, deps);
@@ -1036,8 +1157,10 @@ export async function fetchFeishuDocument(
   const hasOpenApi = Boolean(creds.appId && creds.appSecret);
 
   if (cliStatus.installed && cliStatus.loggedIn) {
+    const asIdentity =
+      cliStatus.identity === 'user' || cliStatus.identity === 'bot' ? cliStatus.identity : undefined;
     try {
-      return await fetchFeishuDocViaCli(parsed, deps);
+      return await fetchFeishuDocViaCli(parsed, deps, { asIdentity });
     } catch (cliError) {
       if (hasOpenApi) {
         const res = await fetchFeishuDocViaOpenApi(parsed, creds, deps);
@@ -1061,8 +1184,8 @@ export async function fetchFeishuDocument(
   throw new PluginError(
     'FEISHU_NOT_READY',
     cliStatus.installed
-      ? 'Local lark-cli is not signed in and Feishu OpenAPI credentials are not configured. Run `lark-cli auth login`, configure App ID/Secret, or paste Markdown directly.'
-      : 'Neither local lark-cli nor Feishu OpenAPI credentials are available. Install & log in with `lark-cli`, configure App ID/Secret, or paste Markdown directly.',
+      ? 'Local lark-cli is not signed in and Feishu OpenAPI credentials are not configured. Run `lark-cli auth login --recommend`, configure App ID/Secret, or paste Markdown directly.'
+      : 'Neither local lark-cli nor Feishu OpenAPI credentials are available. Run `npx @larksuite/cli@latest install`, configure App ID/Secret, or paste Markdown directly.',
     400,
   );
 }
@@ -1138,7 +1261,7 @@ export async function downloadFeishuMediaImage(
   mode: 'lark-cli' | 'openapi',
   creds: FeishuOpenApiCredentials,
   deps: FeishuPluginDeps = {},
-  opts?: { apiBase?: FeishuApiBase; tenantToken?: string },
+  opts?: { apiBase?: FeishuApiBase; tenantToken?: string; asIdentity?: 'user' | 'bot' },
 ): Promise<{ buffer: Buffer; ext: string; mimeType: string }> {
   const token = validateFeishuMediaToken(rawToken);
 
@@ -1151,24 +1274,32 @@ export async function downloadFeishuMediaImage(
     const runExec = deps.execFile ?? defaultExecFile;
     const childEnv = buildLarkCliEnv(deps);
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'opentv-feishu-media-'));
+    const downloadArgs = [
+      'docs',
+      '+media-download',
+      ...(opts?.asIdentity ? ['--as', opts.asIdentity] : []),
+      '--token',
+      token,
+      '--type',
+      'media',
+      '--output',
+      './media',
+      '--overwrite',
+    ];
     try {
       try {
-        await runExec(
-          bin,
-          ['docs', '+media-download', '--token', token, '--type', 'media', '--output', './media', '--overwrite'],
-          {
-            cwd: tmpDir,
-            timeout: CLI_MEDIA_TIMEOUT_MS,
-            maxBuffer: 1024 * 1024,
-            windowsHide: true,
-            env: childEnv,
-          },
-        );
+        await runExec(bin, downloadArgs, {
+          cwd: tmpDir,
+          timeout: CLI_MEDIA_TIMEOUT_MS,
+          maxBuffer: 1024 * 1024,
+          windowsHide: true,
+          env: childEnv,
+        });
       } catch (error) {
-        const details = extractErrorOutput(error, { FEISHU_APP_SECRET: creds.appSecret });
+        const parsedErr = extractErrorOutput(error, { FEISHU_APP_SECRET: creds.appSecret });
         throw new PluginError(
           'FEISHU_MEDIA_DOWNLOAD_FAILED',
-          `lark-cli failed to download media: ${details}`,
+          `lark-cli failed to download media: ${parsedErr.message}`,
           502,
         );
       }
