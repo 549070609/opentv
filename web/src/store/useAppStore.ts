@@ -945,10 +945,24 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch {
       // ignore
     }
+    const previousContentLocale = templateContentLocale(get().locale);
     document.documentElement.lang = locale;
     setRuntimeLocale(locale);
     set({ locale });
     syncTrackingLocale(locale);
+    // Template names come localized from the server (zh / en only). Reload the
+    // catalog when its content language changes, ignoring stale responses.
+    const contentLocale = templateContentLocale(locale);
+    if (contentLocale !== previousContentLocale && get().templates.length > 0) {
+      void api
+        .listTemplates({ locale: contentLocale })
+        .then((templates) => {
+          if (templateContentLocale(get().locale) === contentLocale) set({ templates });
+        })
+        .catch(() => {
+          // keep the current catalog if the backend is unavailable
+        });
+    }
   },
 
   setDefaultAspectRatio: (defaultAspectRatio) => set({ defaultAspectRatio }),

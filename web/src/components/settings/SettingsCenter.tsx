@@ -193,10 +193,11 @@ export function SettingsCenter() {
         (item) =>
           item.labelEn.toLowerCase().includes(q) ||
           item.labelZh.toLowerCase().includes(q) ||
+          tx(item.labelZh, item.labelEn).toLowerCase().includes(q) ||
           item.keywords.toLowerCase().includes(q),
       ),
     })).filter((g) => g.items.length > 0);
-  }, [navSearch]);
+  }, [navSearch, locale]);
 
   const copyText = (text: string, id: string) => {
     void navigator.clipboard?.writeText(text);

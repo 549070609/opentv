@@ -1,5 +1,5 @@
 // Generated: English inline source string -> Japanese.
-// Keys must match the English argument passed to tx() exactly.
+// Keys must match the English argument passed to tx() (or its explicit key) exactly.
 export const jaInline: Record<string, string> = {
   " (Copy)": " (コピー)",
   " (Recommended)": "（おすすめ）",
@@ -160,7 +160,8 @@ export const jaInline: Record<string, string> = {
   "BGM": "BGM",
   "BGM Track": "BGMトラック",
   "BYOK": "BYOK",
-  "Back": "背面",
+  "Back": "戻る",
+  "Back (camera angle)": "背面",
   "Back to Canvas": "キャンバスに戻る",
   "Back to Create": "作成に戻る",
   "Back to Home": "ホームに戻る",

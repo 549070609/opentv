@@ -1,5 +1,5 @@
 // Generated: English inline source string -> Korean.
-// Keys must match the English argument passed to tx() exactly.
+// Keys must match the English argument passed to tx() (or its explicit key) exactly.
 export const koInline: Record<string, string> = {
   " (Copy)": " (사본)",
   " (Recommended)": " (추천)",
@@ -160,7 +160,8 @@ export const koInline: Record<string, string> = {
   "BGM": "BGM",
   "BGM Track": "BGM 트랙",
   "BYOK": "BYOK",
-  "Back": "후면",
+  "Back": "뒤로",
+  "Back (camera angle)": "후면",
   "Back to Canvas": "캔버스로 돌아가기",
   "Back to Create": "만들기로 돌아가기",
   "Back to Home": "홈으로 돌아가기",

@@ -442,7 +442,7 @@ export const Stage3DNode: React.FC<NodeProps> = ({ id, data, selected }) => {
 
   const stage = useMemo(
     () => resolveStageState(nodeData.stage3d, isZh),
-    [nodeData.stage3d, isZh],
+    [nodeData.stage3d, isZh, locale],
   );
 
   const [presets, setPresets] = useState<ScultaPreset[]>([]);

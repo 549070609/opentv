@@ -576,7 +576,7 @@ export const ScultaStudioModal: React.FC<ScultaStudioModalProps> = ({
                   { value: 'quad', label: tx('4 视角 Quad', 'Quad (4-view)') },
                   { value: 'iso', label: tx('等轴 Iso', 'Iso') },
                   { value: 'front', label: tx('正面 Front', 'Front') },
-                  { value: 'back', label: tx('背面 Back', 'Back') },
+                  { value: 'back', label: tx('背面 Back', 'Back', undefined, 'Back (camera angle)') },
                   { value: 'left', label: tx('左侧 Left', 'Left') },
                   { value: 'right', label: tx('右侧 Right', 'Right') },
                   { value: 'top', label: tx('俯视 Top', 'Top') },

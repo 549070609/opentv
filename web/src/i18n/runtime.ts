@@ -30,13 +30,20 @@ export function isLocale(value: unknown): value is Locale {
 /** Map a BCP-47 tag (navigator.language, ?lang=, etc.) to a supported locale. */
 export function normalizeLocale(tag: string | null | undefined): Locale | null {
   if (!tag) return null;
-  const v = tag.trim().toLowerCase();
-  if (!v) return null;
-  if (v.startsWith('zh')) return 'zh-CN';
-  if (v.startsWith('ja')) return 'ja-JP';
-  if (v.startsWith('ko')) return 'ko-KR';
-  if (v.startsWith('en')) return 'en-US';
-  return null;
+  // Match on the primary language subtag only, so e.g. `kok-IN` is not read as Korean.
+  const primary = tag.trim().toLowerCase().split(/[-_]/)[0];
+  switch (primary) {
+    case 'zh':
+      return 'zh-CN';
+    case 'ja':
+      return 'ja-JP';
+    case 'ko':
+      return 'ko-KR';
+    case 'en':
+      return 'en-US';
+    default:
+      return null;
+  }
 }
 
 const INLINE: Partial<Record<Locale, Record<string, string>>> = {
@@ -61,10 +68,22 @@ function format(template: string, args: ReadonlyArray<unknown>): string {
   });
 }
 
-export function tx(zh: string, en: string, args?: ReadonlyArray<unknown>): string {
+function lookup(locale: Locale, key: string): string | undefined {
+  const dict = INLINE[locale];
+  // Own keys only: user-provided names such as `__proto__` or `constructor`
+  // must never resolve to Object.prototype members.
+  return dict && Object.hasOwn(dict, key) ? dict[key] : undefined;
+}
+
+/**
+ * @param key Optional dictionary key for ja / ko when the same English source
+ *   string needs different translations in different places (e.g. "Back" as a
+ *   navigation button vs. "Back" as a camera angle).
+ */
+export function tx(zh: string, en: string, args?: ReadonlyArray<unknown>, key?: string): string {
   let out: string;
   if (current === 'zh-CN') out = zh;
   else if (current === 'en-US') out = en;
-  else out = INLINE[current]?.[en] ?? en;
+  else out = lookup(current, key ?? en) ?? en;
   return args ? format(out, args) : out;
 }
