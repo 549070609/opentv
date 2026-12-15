@@ -137,3 +137,14 @@ The optional portable target has its own filename and skips the updater.
   the chosen install path and projects survive without duplicate entries.
 - Uninstall while open and after a normal exit. Confirm shortcuts and
   program files are removed, projects survive and no sidecar remains.
+
+## Manual candidate workflow
+
+Desktop candidates runs only via workflow_dispatch. It creates Actions
+artifacts for native Mac arm64 and Intel, Windows x64 NSIS and Linux x64.
+It never tags or publishes releases. Unsigned is the default. On a trusted
+revision, sign=true makes only the macOS packaging step consume the five
+Apple organization secrets. The signed build requires Developer ID, hardened
+runtime, JIT permission on both the main app and the Node-mode Helper,
+and a stapled notarization ticket on the app. Check Gatekeeper on a fresh
+Mac and test the actual downloaded DMG and extracted ZIP on both chips.
