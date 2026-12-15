@@ -680,6 +680,7 @@ export interface AppState {
     description?: string;
     initialPrompt?: string;
     launchAgent?: boolean;
+    permissionMode?: AgentPermissionMode;
     agentId?: string;
     modelId?: string;
     reasoning?: string;
@@ -1711,20 +1712,17 @@ function createAppStore(
       const sessions = (get().sessions[project.id] ?? []).filter((s) =>
         sessionBelongsToCanvas(s, targetCanvasId, legacyCanvasId),
       );
-      const session =
-        sessions[0] ??
-        (await get().createSession(project.id, {
-          canvasId: targetCanvasId,
-          agentId: input.agentId,
-          modelId: input.modelId,
-          reasoning: input.reasoning,
-        }));
-      void get().startAgentTurn(project.id, session.id, {
+      const launch = {
         canvasId: targetCanvasId,
-        content: input.initialPrompt.trim(),
         agentId: input.agentId,
         modelId: input.modelId,
         reasoning: input.reasoning,
+        permissionMode: input.permissionMode,
+      };
+      const session = sessions[0] ?? (await get().createSession(project.id, launch));
+      void get().startAgentTurn(project.id, session.id, {
+        ...launch,
+        content: input.initialPrompt.trim(),
         mode: 'auto',
       });
     }
