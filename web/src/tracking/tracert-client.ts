@@ -1,5 +1,6 @@
 import * as sdk from '@powerformer/tracert';
-import { OPENTV_PRODUCT, sanitizeTrackingProperties, type BrowserTrackingRuntimeConfig } from '@shared/tracking-config';
+import type { EventDraft } from '@powerformer/tracert';
+import { buildUtmContextAttribution, buildUtmEventProperties, type UtmAttributionSnapshot, OPENTV_PRODUCT, sanitizeTrackingProperties, type BrowserTrackingRuntimeConfig } from '@shared/tracking-config';
 import type { ClientSurface } from './tracert';
 
 // Keep the SDK and its plugins behind the same consent-gated import.
@@ -7,6 +8,7 @@ export function createTrackingClient(
   targetTracert: NonNullable<BrowserTrackingRuntimeConfig['tracert']>,
   surface: ClientSurface,
   getLocale: () => string,
+  syncInboundUtmAttribution: () => UtmAttributionSnapshot,
 ) {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const plugins = [
@@ -43,13 +45,31 @@ export function createTrackingClient(
     queueStorage: surface === 'desktop' ? 'localStorage' : 'sessionStorage',
     plugins,
     beforeSend(draft) {
+      const snapshot = syncInboundUtmAttribution();
+      const utmProps = buildUtmEventProperties(snapshot);
+      const utmContext = buildUtmContextAttribution(snapshot);
       const cleaned = sanitizeTrackingProperties({
         product: OPENTV_PRODUCT,
         surface,
+        ...utmProps,
         ...(draft.properties ?? {}),
       });
+      const nextAttribution = utmContext
+        ? (sanitizeTrackingProperties({
+            ...(draft.context.attribution ?? {}),
+            ...utmContext,
+          }) as EventDraft['context']['attribution'])
+        : draft.context.attribution;
       return {
         ...draft,
+        ...(nextAttribution
+          ? {
+              context: {
+                ...draft.context,
+                attribution: nextAttribution,
+              },
+            }
+          : {}),
         properties: cleaned,
       };
     },

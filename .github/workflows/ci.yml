@@ -154,6 +154,7 @@ jobs:
             tests/mounted-css.test.ts \
             tests/mounted-ui.test.ts \
             tests/unit.test.ts \
+            tests/templates-cms.test.ts \
             tests/tracert-tracking.test.ts \
             tests/router-spa.test.ts \
             tests/mcp-agent.test.ts \

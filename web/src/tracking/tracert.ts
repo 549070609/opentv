@@ -1,15 +1,29 @@
 import type { AccountStatus } from '@shared/types';
 import {
+  buildOpenDesignOutboundUrl,
+  buildUtmSnapshotHeaders,
+  generateTrackingUuid,
+  hasUtmParams,
   OPENTV_PRODUCT,
   parseBrowserTrackingRuntimeConfig,
+  parseUtmFromSearchParams,
   readTrackingRuntimeConfigFromDocument,
   sanitizeTrackingProperties,
+  sanitizeUtmTouch,
   type BrowserTrackingRuntimeConfig,
+  type BuiltOutboundLink,
+  type OutboundAttributionInput,
+  type OutboundConversionTarget,
   type TrackingLockReason,
+  type UtmAttributionSnapshot,
+  type UtmTouch,
 } from '@shared/tracking-config';
 import type { Tracert as TracertClient } from '@powerformer/tracert';
 
 export type ClientSurface = 'web' | 'desktop';
+
+export const FIRST_TOUCH_STORAGE_KEY = 'opentv.tracking.first_touch' as const;
+export const SESSION_UTM_STORAGE_KEY = 'opentv.tracking.session_utm' as const;
 
 export interface WebTrackingStatus {
   readonly configured: boolean;
@@ -23,6 +37,8 @@ interface InitWebTrackingInput {
   readonly telemetryEnabled: boolean;
   readonly locale?: string;
   readonly account?: AccountStatus | null;
+  /** False when disabling only because /api/settings bootstrap failed transiently (preserve persisted first_touch). */
+  readonly clearStoredOnDisable?: boolean;
 }
 
 interface QueuedEvent {
@@ -40,6 +56,27 @@ export function registerTrackingLoader(loader: TrackingLoader): void {
   loadTracking = loader;
 }
 
+interface RawLandingSnapshot {
+  readonly search: string;
+  readonly hostname: string;
+  readonly referrer: string;
+  readonly capturedAt: string;
+}
+
+function captureInitialLanding(): RawLandingSnapshot | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    return {
+      search: window.location?.search ?? '',
+      hostname: window.location?.hostname ?? '',
+      referrer: typeof document !== 'undefined' ? (document.referrer ?? '') : '',
+      capturedAt: new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
 let runtimeConfig: BrowserTrackingRuntimeConfig | null = null;
 let runtimeConfigPromise: Promise<BrowserTrackingRuntimeConfig | null> | null = null;
 let tracertClient: TracertClient | null = null;
@@ -49,8 +86,151 @@ let currentLocale = 'zh';
 let latestAccount: AccountStatus | null = null;
 let lastIdentifiedUserId: string | null = null;
 let bootQueue: QueuedEvent[] = [];
+let pendingInitialLanding: RawLandingSnapshot | null = captureInitialLanding();
+let lastSeenLocationSearch: string | null = null;
+let utmSyncedOnce = false;
+let currentUtmSnapshot: UtmAttributionSnapshot = Object.freeze({
+  firstTouch: null,
+  sessionUtm: null,
+});
 const statusListeners = new Set<() => void>();
 let cachedStatusSnapshot: WebTrackingStatus | null = null;
+
+function safeLocalStorage(): Storage | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeSessionStorage(): Storage | null {
+  try {
+    return typeof window !== 'undefined' ? window.sessionStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function readStoredUtm(storage: Storage | null, key: string): UtmTouch | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return null;
+    return sanitizeUtmTouch(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredUtm(storage: Storage | null, key: string, touch: UtmTouch): void {
+  if (!storage) return;
+  try {
+    storage.setItem(key, JSON.stringify(touch));
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
+}
+
+function removeStoredUtm(storage: Storage | null, key: string): void {
+  if (!storage) return;
+  try {
+    storage.removeItem(key);
+  } catch {
+    // Ignore storage access errors.
+  }
+}
+
+function resetInMemoryUtmAttribution(
+  options: { readonly preservePendingLanding?: boolean } = {},
+): void {
+  currentUtmSnapshot = Object.freeze({ firstTouch: null, sessionUtm: null });
+  if (!options.preservePendingLanding) {
+    pendingInitialLanding = null;
+    lastSeenLocationSearch = null;
+  }
+  utmSyncedOnce = false;
+}
+
+function clearStoredUtmAttribution(): void {
+  resetInMemoryUtmAttribution();
+  removeStoredUtm(safeLocalStorage(), FIRST_TOUCH_STORAGE_KEY);
+  removeStoredUtm(safeSessionStorage(), SESSION_UTM_STORAGE_KEY);
+}
+
+function applyInboundTouch(
+  state: { firstTouch: UtmTouch | null; sessionUtm: UtmTouch | null },
+  inbound: UtmTouch | null,
+  local: Storage | null,
+  session: Storage | null,
+): void {
+  if (!inbound) return;
+  if (!state.firstTouch) {
+    state.firstTouch = inbound;
+    writeStoredUtm(local, FIRST_TOUCH_STORAGE_KEY, inbound);
+  }
+  if (hasUtmParams(inbound)) {
+    state.sessionUtm = inbound;
+    writeStoredUtm(session, SESSION_UTM_STORAGE_KEY, inbound);
+  } else if (!state.sessionUtm && inbound.referring_domain) {
+    state.sessionUtm = inbound;
+    writeStoredUtm(session, SESSION_UTM_STORAGE_KEY, inbound);
+  }
+}
+
+function syncInboundUtmAttribution(): UtmAttributionSnapshot {
+  if (!shouldCollectNow()) {
+    return currentUtmSnapshot;
+  }
+  const currentSearch = typeof window !== 'undefined' ? (window.location?.search ?? '') : '';
+  if (utmSyncedOnce && !pendingInitialLanding && currentSearch === lastSeenLocationSearch) {
+    return currentUtmSnapshot;
+  }
+
+  const local = safeLocalStorage();
+  const session = safeSessionStorage();
+  const state = {
+    firstTouch: readStoredUtm(local, FIRST_TOUCH_STORAGE_KEY),
+    sessionUtm: readStoredUtm(session, SESSION_UTM_STORAGE_KEY),
+  };
+
+  if (pendingInitialLanding) {
+    const landing = pendingInitialLanding;
+    pendingInitialLanding = null;
+    lastSeenLocationSearch = landing.search;
+    const initialTouch = parseUtmFromSearchParams(landing.search, {
+      referrer: landing.referrer,
+      currentHost: landing.hostname,
+      capturedAt: landing.capturedAt,
+    });
+    applyInboundTouch(state, initialTouch, local, session);
+  }
+
+  if (typeof window !== 'undefined' && currentSearch !== lastSeenLocationSearch) {
+    lastSeenLocationSearch = currentSearch;
+    const currentTouch = parseUtmFromSearchParams(currentSearch, {
+      referrer: typeof document !== 'undefined' ? (document.referrer ?? '') : '',
+      currentHost: window.location?.hostname ?? '',
+      capturedAt: new Date().toISOString(),
+    });
+    applyInboundTouch(state, currentTouch, local, session);
+  }
+
+  if (!state.firstTouch && runtimeConfig?.installUtm) {
+    const installTouch = sanitizeUtmTouch(runtimeConfig.installUtm);
+    if (installTouch) {
+      state.firstTouch = installTouch;
+      writeStoredUtm(local, FIRST_TOUCH_STORAGE_KEY, installTouch);
+    }
+  }
+
+  utmSyncedOnce = true;
+  currentUtmSnapshot = Object.freeze({
+    firstTouch: state.firstTouch,
+    sessionUtm: state.sessionUtm,
+  });
+  return currentUtmSnapshot;
+}
 
 function buildStatusSnapshot(): WebTrackingStatus {
   const cfg = runtimeConfig ?? readTrackingRuntimeConfigFromDocument();
@@ -101,7 +281,11 @@ export function detectClientSurface(): ClientSurface {
 export function isBrowserDntEnabled(): boolean {
   try {
     if (typeof navigator === 'undefined') return false;
-    return navigator.doNotTrack === '1' || (window as { doNotTrack?: string }).doNotTrack === '1';
+    return (
+      navigator.doNotTrack === '1' ||
+      (window as { doNotTrack?: string }).doNotTrack === '1' ||
+      (navigator as { globalPrivacyControl?: boolean }).globalPrivacyControl === true
+    );
   } catch {
     return false;
   }
@@ -203,6 +387,7 @@ async function ensureTracertInitialized(): Promise<TracertClient | null> {
   if (tracertClient) {
     try {
       const surface = detectClientSurface();
+      syncInboundUtmAttribution();
       tracertClient.setConsent('granted');
       tracertClient.setContext('runtime', {
         product: OPENTV_PRODUCT,
@@ -227,8 +412,9 @@ async function ensureTracertInitialized(): Promise<TracertClient | null> {
         bootQueue = [];
         return null;
       }
+      syncInboundUtmAttribution();
       const surface = detectClientSurface();
-      const client = createTrackingClient(targetTracert, surface, () => currentLocale);
+      const client = createTrackingClient(targetTracert, surface, () => currentLocale, syncInboundUtmAttribution);
       tracertClient = client;
       // Override any stale persisted 'denied' consent when OpenTV's authoritative setting is enabled.
       client.setConsent('granted');
@@ -258,21 +444,31 @@ export async function initWebTracking(input: InitWebTrackingInput): Promise<void
   consentEnabled = Boolean(input.telemetryEnabled);
   if (input.locale) currentLocale = input.locale;
   if (input.account !== undefined) latestAccount = input.account;
+  const dntBlocked = isBrowserDntEnabled();
+  if (consentEnabled !== true || dntBlocked) {
+    bootQueue = [];
+    if (dntBlocked || input.clearStoredOnDisable !== false) {
+      clearStoredUtmAttribution();
+    } else {
+      resetInMemoryUtmAttribution({ preservePendingLanding: true });
+    }
+  }
   notifyStatusListeners();
   await resolveRuntimeConfig();
   if (!shouldCollectNow()) {
     bootQueue = [];
     return;
   }
+  syncInboundUtmAttribution();
   await ensureTracertInitialized();
 }
 
 export function syncTrackingConsent(enabled: boolean): void {
   consentEnabled = Boolean(enabled);
-  notifyStatusListeners();
   if (consentEnabled !== true || isBrowserDntEnabled()) {
     bootQueue = [];
     lastIdentifiedUserId = null;
+    clearStoredUtmAttribution();
     if (tracertClient) {
       try {
         tracertClient.setConsent('denied');
@@ -280,8 +476,11 @@ export function syncTrackingConsent(enabled: boolean): void {
         // Ignore consent revoke failures.
       }
     }
+    notifyStatusListeners();
     return;
   }
+  notifyStatusListeners();
+  syncInboundUtmAttribution();
   void ensureTracertInitialized();
 }
 
@@ -306,6 +505,7 @@ export function syncTrackingLocale(locale: string): void {
 export function trackEvent(
   event: string,
   properties?: Record<string, unknown>,
+  options?: { readonly sendInstantly?: boolean },
 ): void {
   if (!loadTracking || consentEnabled === false || isBrowserDntEnabled()) return;
   if (runtimeConfig && (!runtimeConfig.enabled || runtimeConfig.locked)) return;
@@ -319,7 +519,11 @@ export function trackEvent(
 
   if (tracertClient) {
     try {
-      tracertClient.capture(event, cleaned);
+      tracertClient.capture(
+        event,
+        cleaned,
+        options?.sendInstantly ? { sendInstantly: true } : undefined,
+      );
     } catch {
       // Never throw from analytics.
     }
@@ -349,6 +553,60 @@ export function getTrackingRuntimeStatus(): WebTrackingStatus {
     cachedStatusSnapshot = buildStatusSnapshot();
   }
   return cachedStatusSnapshot;
+}
+
+export function isOutboundAttributionAllowed(): boolean {
+  return getTrackingRuntimeStatus().active;
+}
+
+export function createTrackingEntryId(): string {
+  return generateTrackingUuid();
+}
+
+export function getTrackingAttributionHeaders(): Record<string, string> {
+  if (!shouldCollectNow()) return {};
+  return buildUtmSnapshotHeaders(syncInboundUtmAttribution());
+}
+
+export function getCurrentUtmSnapshot(): UtmAttributionSnapshot {
+  return currentUtmSnapshot;
+}
+
+export function buildAttributedOutboundUrl(
+  input: Omit<OutboundAttributionInput, 'telemetryEnabled' | 'locale'> & { locale?: string },
+): BuiltOutboundLink {
+  return buildOpenDesignOutboundUrl({
+    ...input,
+    locale: input.locale ?? currentLocale,
+    telemetryEnabled: isOutboundAttributionAllowed(),
+  });
+}
+
+export function trackOutboundClick(input: {
+  area: string;
+  element: string;
+  target: OutboundConversionTarget;
+  link: BuiltOutboundLink;
+}): void {
+  // Never emit or queue an entry_id click if the navigated URL was degraded to a clean unattributed URL.
+  if (!input.link.attributed) return;
+  trackEvent(
+    'element_clicked',
+    {
+      area: input.area,
+      element: input.element,
+      target: input.target,
+      source_product: OPENTV_PRODUCT,
+      hook_id: input.link.hookId,
+      entry_id: input.link.entryId,
+      entry_occurred_at: input.link.entryAt,
+      od_entry_source: input.link.entrySource,
+      outbound_utm_source: input.link.utmSource,
+      outbound_utm_medium: input.link.utmMedium,
+      outbound_utm_campaign: input.link.utmCampaign,
+    },
+    { sendInstantly: true },
+  );
 }
 
 export async function flushWebTracking(timeoutMs = 2000): Promise<void> {

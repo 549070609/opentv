@@ -129,7 +129,8 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
             type="button"
             variant="plain"
             className="otv-nav-item"
-            onClick={() => openModal('pricing')}
+            data-testid="sidebar-pricing-btn"
+            onClick={() => openModal('pricing', undefined, 'sidebar_pricing')}
           >
             <Gem size={15} strokeWidth={1.7} style={{ color: 'var(--otv-cyan)' }} aria-hidden="true" />
             <span>{t.app.memberCenter}</span>
@@ -273,7 +274,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                   className="otv-nav-item"
                   onClick={() => {
                     setShowUserMenu(false);
-                    void loginOpenDesign();
+                    void loginOpenDesign({ hookId: 'sidebar_signin' });
                   }}
                 >
                   <LogIn size={14} aria-hidden="true" />
