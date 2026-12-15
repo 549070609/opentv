@@ -13,6 +13,7 @@ import { buildWorkspacePath } from './paths';
 const HomePage = lazy(() => import('../pages/HomePage'));
 const ProjectsPage = lazy(() => import('../pages/ProjectsPage'));
 const AssetsPage = lazy(() => import('../pages/AssetsPage'));
+const McpPage = lazy(() => import('../pages/McpPage'));
 const PluginsPage = lazy(() => import('../pages/PluginsPage'));
 const UsagePage = lazy(() => import('../pages/UsagePage'));
 const CommunityPage = lazy(() => import('../pages/CommunityPage'));
@@ -59,6 +60,7 @@ export const appRoutes: RouteObject[] = [
           { index: true, element: <HomePage /> },
           { path: 'projects', element: <ProjectsPage /> },
           { path: 'assets', element: <AssetsPage /> },
+          { path: 'mcp-hub', element: <McpPage /> },
           { path: 'plugins', element: <PluginsPage /> },
           { path: 'usage', element: <UsagePage /> },
           { path: 'academy', element: <CommunityPage mode="academy" /> },

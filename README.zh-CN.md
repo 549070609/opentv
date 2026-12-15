@@ -32,7 +32,7 @@
 
 OpenTV（`opendesign.tv`）是**开源、本地优先的 Higgsfield & LibTV 替代方案**——把 **GPT 6.3 Astra**、**Codex**、**Claude Code**、**DeepSeek** 或任意 22 个本地编程 Agent 变成一座全栈 AI Film、短剧与漫剧生产工作站。从一句话创意或小说原文出发，以 **1/10 制作成本**跑通**百万播放爆款短视频**与 **10 万美金级 AI 短剧**。
 
-- 🚀 **用你自己的 Agent 执导整部作品（BYOA）。** 通过 **22 个原子 MCP 工具**，直接让 **Codex**、**Claude Code**、**DeepSeek**、**Antigravity** 或 **GPT 6.3 Astra** 驱动剧本拆镜、角色选角、无限画布 DAG 编排、关键帧绘图、视频生成、对白配音、口型同步与 FFmpeg 字幕成片。
+- 🚀 **用你自己的 Agent 执导整部作品（BYOA + Headless MCP）。** 通过 **28 个 Headless MCP 工具**，直接让 **Codex**、**Claude Code**、**DeepSeek**、**Antigravity**、**WorkBuddy** 或 **GPT 6.3 Astra** 驱动环境自检、本地素材导入、剧本拆镜、角色选角、无限画布 DAG 编排、生图生视频、配音口型同步与 FFmpeg 字幕成片（零扫码、本地无并发限制、20 分钟长任务超时）。
 - 🎬 **一键复刻 & 风格化爆款剧集工作流。** 内置**短剧、漫剧、数字人口型广告与 Video Arena 同镜对比模板**（持续扩充至 **100+ 爆款短剧与广告模板**）——保留成熟叙事节奏，几分钟内完成换角色、换画风、换音色与本地化改版。
 - 💰 **成本直降 10 倍 → 打造百万播放爆款与 10 万美金短剧。** 自由混搭 **MiniMax H3**（`$0.015/s`）、**HappyWan**（`$0.045/s`）、**MAGI-2**（`$0.080/s`）与 **Nano Banana 3**（`$0.017/张`），将 60 秒单集制作成本从 `$15–$50+` 直降至 **`~$1.50–$3.50`**，直通 **TikTok、YouTube Shorts、Reels、抖音、小红书、B 站、ReelShort、DramaBox** 及信息流买量投放。
 - 💻 **本地桌面端 + 双模多模态网关。** 每个项目都是透明的本地目录，支持 `.opentv.zip` 便携迁移与原生 **Electron 桌面端**；既可 **100% 免登录 BYOK** 直连 `631+` 实时模型，也可一键连接 **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_zh)** 统一多模态套餐。
@@ -209,7 +209,7 @@ OpenTV 将**可复用的分镜生产 DAG 与角色实体表**和**具体剧本�
 
 | 对比维度 | 闭源 SaaS 视频平台（LibTV / Higgsfield / OpenArt） | OpenTV（`opendesign.tv`） |
 | --- | --- | --- |
-| **Agent 架构** | 仅限平台内置助手 | **BYOA** —— GPT 6.3 Astra / Codex / Claude Code / DeepSeek + 22 MCP 工具 |
+| **Agent 架构** | 仅限平台内置助手 | **BYOA + Headless MCP** —— GPT 6.3 Astra / Codex / Claude Code / DeepSeek / WorkBuddy + 28 MCP 工具 |
 | **模型与成本** | 平台积分体系（单集 `~$15–$50+`） | **BYOK**（631+ 模型）+ **OpenDesign Go** 原价直连（**单集 `~$1.50–$3.50`**） |
 | **画布控制** | 固定云端 Web 流程 | **单节点精调 + Agent DAG**（`@xyflow/react`），50 步撤销、A/B 多版本 |
 | **高级 LLM / VLM 节点** | 普通文本提示词框 | 独立 **`script` / `director` LLM 节点**（*持续拓展 VLM 视频读帧*） |
@@ -320,20 +320,22 @@ OpenTV 将生成式视频纳入可复现、可调试的工程化管线：
 | **全球短视频与短剧平台分发** | 本地 FFmpeg 导出 `9:16` / `16:9` `1080p` 成片 + 内嵌 `mov_text` 与外挂 `.srt` 字幕 + 逐镜成本账单 | **一键多平台发布与出海本地化**，打通 **TikTok、YouTube Shorts、Instagram Reels、抖音、小红书、B 站、ReelShort、DramaBox** —— 自动横竖屏重构、多语种配音/字幕与爆款封面标题生成 |
 | **信息流视频广告与 UGC 矩阵** | 内置 `tpl-digital-human-lipsync` 数字人口播模板（`VEED Lip-Sync $0.013`）+ 单画布多分支 A/B 出片 | **批量广告创意矩阵与投放导出** —— 一键裂变 10× 开头钩子、主播形象与配音版本，直出 **TikTok Ads、Meta Reels、YouTube Ads、AppLovin** 投放素材 |
 | **高级多模态 LLM / VLM 节点** | 独立 `text`、`script`、`director` LLM 节点，自动完成拆镜、角色提取与音色分配 | **GPT 6.3 Astra 与 VLM 视频读帧节点** —— 自动逐帧质检穿帮与角色一致性、智能卡点剪辑、自动对轨字幕与失败镜头自动重拍闭环 |
-| **Skill 市场与影视工业手册** | 22 个原子 MCP 工具 + 3 套内置生产 Skill（`opentv-director`、`opentv-short-drama`、`opentv-comic-drama`）并通过 MCP Resources 暴露 | **OpenTV Skill 市场与 20+ 影视创作手册** —— 涵盖选角导演、微表情表演控制、电影镜头语言、影视调色、动作武指与短视频黄金三秒节奏 |
+| **Skill 市场与影视工业手册** | 28 个 Headless MCP 工具 + 3 套内置生产 Skill（`opentv-director`、`opentv-short-drama`、`opentv-comic-drama`）并通过 MCP Resources 暴露 | **OpenTV Skill 市场与 20+ 影视创作手册** —— 涵盖选角导演、微表情表演控制、电影镜头语言、影视调色、动作武指与短视频黄金三秒节奏 |
 | **3D 预演、Blender 与 Computer Use 桥接** | 2D 关键帧、`Ref2V`、首尾帧过渡、口型同步、镜头续写与 4K 超分 | **Computer Use + 3D 预演资产桥接** —— 由 Agent 驱动 **Blender** 与极轻量化纯 **Rust** 无头 3D 引擎（如 **Sculta**）完成统一 3D 场景与机位走位，再结合 **HappyWan** / **MAGI-2** 渲染，让单集成本再降 10 倍 |
 | **本地算力视频运行时（`$0/s` 推理）** | 双模网关（**OpenDesign Go** + **100% 免登录 BYOK** 631+ 云端模型）+ 原生 Electron 桌面端 | **桌面端一键部署本地 MiniMax H3 与 ComfyUI 运行时**，支持本地 GPU 零 API 费用无限生成 |
 | **实时 Video Arena 与团队文档插件** | 画布同镜 A/B 对比、用量与节省统计、本地文件夹挂载与 `fs.watch` 实时热同步 | **多模型实时 Video Arena**（盲测画质与性价比排行榜）+ **飞书文档、Notion 与网文平台插件**，直接拉取剧本与设定集上画布 |
 
 <a id="technical-guide"></a>
 
-## 🛠️ 接入配置与 22 个视频 MCP 工具
+## 🛠️ Headless 接入配置与 28 个视频 MCP 工具
 
 <a id="agent-setup"></a> <a id="choose-agent"></a>
 
-### 接入你的本地 Agent
+### 接入你的本地 Agent（零扫码 · 独立 `/mcp-hub` 接入页）
 
-点击下方图标跳转对应配置，把本地 OpenTV MCP 服务与导演 Skill 接入你常用的 Agent，或直接运行一键安装脚本（`npm run setup -- --host codex|claude|agy|cursor|opencode`，详见 [`install.md`](install.md)）写入固定受管入口 `~/.opentv/run-mcp.mjs`、复制内置 Skill 并执行 `npm run mcp:check` 握手自检：
+OpenTV 作为 **100% 无头可编程本地视频工作站**，通过受管 Stdio（`~/.opentv/run-mcp.mjs`）或本地 Streamable HTTP（`http://127.0.0.1:41730/mcp`）开放全套能力：**免扫码授权、本地文件一步导入无需机审、使用本机资源无人工并发限制、64 位 SHA-256 画布乐观锁防并发覆盖、默认 1200s（20 分钟）长视频超时**。
+
+点击下方图标查看配置，或直接运行一行安装命令（`npm run setup -- --host codex|claude|agy|cursor|opencode|workbuddy|deepseek`，详见 [`install.md`](install.md)），也可以打开 Studio 左侧独立 **MCP** 页面（`/mcp-hub`）一键写入配置、浏览 28 个工具全景并运行真实协议握手自检（`npm run mcp:check`）：
 
 <p>
   <a href="#codex-setup"><img src="docs/assets/readme/agents/codex-badge.svg" width="144" height="34" alt="Codex CLI" /></a>
@@ -360,10 +362,10 @@ OpenTV 将生成式视频纳入可复现、可调试的工程化管线：
   <a href="#manual-mcp"><img src="docs/assets/readme/agents/trae-badge.svg" width="144" height="34" alt="Trae CLI" /></a>
 </p>
 
-- <a id="codex-setup"></a>**Codex CLI（`~/.codex/config.toml`）** · Studio 运行时添加 `[mcp_servers.opentv]` + `url = "http://127.0.0.1:41730/mcp"` + `tool_timeout_sec = 1200`，或配置 Stdio 运行 `npm run mcp`。
-- <a id="claude-setup"></a>**Claude Code（`.mcp.json`）** · 添加 `{"mcpServers":{"opentv":{"type":"http","url":"http://127.0.0.1:41730/mcp"}}}`，执行 `/mcp` 确认 22 个工具已就绪。
-- <a id="antigravity-setup"></a>**Antigravity（`~/.gemini/config/mcp_config.json`）** · 添加 `{"mcpServers":{"opentv":{"url":"http://127.0.0.1:41730/mcp","timeoutSeconds":1200}}}`。
-- <a id="deepseek-setup"></a>**DeepSeek TUI / Harness 及其他客户端** · 使用下方通用 Stdio 配置，或在 Studio 的 **设置 → MCP**（`GET /api/mcp/config`）一键复制。
+- <a id="codex-setup"></a>**Codex CLI（`~/.codex/config.toml`）** · 执行 `npm run setup -- --host codex`，或添加 `[mcp_servers.opentv]` + `url = "http://127.0.0.1:41730/mcp"` + `tool_timeout_sec = 1200`。
+- <a id="claude-setup"></a>**Claude Code（`.mcp.json`）** · 执行 `npm run setup -- --host claude`，或添加 `{"mcpServers":{"opentv":{"type":"http","url":"http://127.0.0.1:41730/mcp"}}}`，执行 `/mcp` 确认 28 个工具已就绪。
+- <a id="antigravity-setup"></a>**Antigravity（`~/.gemini/config/mcp_config.json`）** · 执行 `npm run setup -- --host agy`，或添加 `{"mcpServers":{"opentv":{"url":"http://127.0.0.1:41730/mcp","timeoutSeconds":1200}}}`。
+- <a id="deepseek-setup"></a>**WorkBuddy、DeepSeek（DSH）、ChatGPT 及其他客户端** · 执行 `npm run setup -- --host workbuddy`（或 `deepseek` / `chatgpt`）生成受管入口，或在 Studio 独立 **MCP** 页面（`/mcp-hub` / `GET /api/mcp/config`）一键复制对应配置。
 
 <a id="manual-mcp"></a>
 
@@ -380,16 +382,17 @@ OpenTV 将生成式视频纳入可复现、可调试的工程化管线：
 }
 ```
 
-### 22 个视频与短剧专用 MCP 工具
+### 28 个 Headless 视频与短剧专用 MCP 工具
 
-OpenTV 同时通过 Streamable HTTP（`/mcp`）与本地 Stdio（`npm run mcp`）暴露完整的画布编排、实体管理与 FFmpeg 合成工具集：
+OpenTV 同时通过 Streamable HTTP（`/mcp`）与受管本地 Stdio（`~/.opentv/run-mcp.mjs`）暴露完整的无头项目、画布编排、本地资源导入、异步任务查询、FFprobe 质检与 FFmpeg 合成工具集：
 
 | 分组 | MCP 工具 | 用途 |
 | --- | --- | --- |
-| **项目与画布管理（7）** | `opentv_list_projects`, `opentv_create_project`, `opentv_open_project`, `opentv_export_project`, `opentv_list_canvases`, `opentv_create_canvas`, `opentv_get_canvas` | 创建、读取本地项目文件夹、管理多画布及导出 `.opentv.zip` 便携归档 |
-| **实体锁与模板（3）** | `opentv_extract_entities`, `opentv_list_templates`, `opentv_instantiate_template` | 提取持久化角色/场景/道具并分配音色，一键实例化爆款短剧与漫剧模板 |
-| **画布图谱编排（6）** | `opentv_add_node`, `opentv_update_node`, `opentv_delete_node`, `opentv_connect_nodes`, `opentv_disconnect_nodes`, `opentv_batch_build_workflow` | 单步或批量搭建/修改 7 类节点 DAG 工作流（文本、剧本、导演、生图、视频、音频、剪辑） |
-| **执行、任务与成片（6）** | `opentv_run_node`, `opentv_run_workflow`, `opentv_cancel_job`, `opentv_list_models`, `opentv_list_assets`, `opentv_stitch_video` | 运行单镜或全流程、取消进行中的任务、检索 631+ 模型与素材并调用 FFmpeg 合成带字幕成片 |
+| **项目与诊断（6）** | `opentv_doctor`, `opentv_list_projects`, `opentv_create_project`, `opentv_open_project`, `opentv_list_canvases`, `opentv_create_canvas` | 一键自检环境/FFmpeg/供应商就绪态，管理本地或挂载目录项目与多画布 Tab |
+| **画布图谱编排（8）** | `opentv_get_canvas`, `opentv_get_node`, `opentv_add_node`, `opentv_update_node`, `opentv_delete_node`, `opentv_connect_nodes`, `opentv_disconnect_nodes`, `opentv_batch_build_workflow` | 全画布或单节点详情（含 `takeHistory`）读取、切 take、原子批建 7 类节点 DAG 与 SHA-256 乐观锁 |
+| **资源管理与质检（4）** | `opentv_list_assets`, `opentv_import_asset`, `opentv_extract_entities`, `opentv_inspect_media` | 本地文件一步导入 `assets/` 并挂节点、自动抽角色/场景/音色、调用 FFprobe 验收媒体可播性与规格 |
+| **执行、任务与模型（6）** | `opentv_run_node`, `opentv_run_workflow`, `opentv_get_job`, `opentv_list_jobs`, `opentv_cancel_job`, `opentv_list_models` | 运行单镜或全流程、查询/取消异步任务、检索 631+ 模型并附带实时 `inputContract` 参数约束 |
+| **成片导出与模板（4）** | `opentv_stitch_video`, `opentv_export_project`, `opentv_list_templates`, `opentv_instantiate_template` | 本地 FFmpeg 归一化拼接混音与 SRT 字幕导出、打包 `.opentv.zip` 及一键实例化短漫剧模板 |
 
 ### 内置生产 Skill 与手册
 
