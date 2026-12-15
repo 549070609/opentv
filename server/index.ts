@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { mcpArgs, REPO_ROOT } from './paths.ts';
 import { Hono } from 'hono';
 import JSZip from 'jszip';
 import type {
@@ -67,8 +68,6 @@ import {
 import { WorkflowExecutor } from './workflows/executor.ts';
 
 const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const REPO_ROOT = path.resolve(__dirname, '..');
 
 const STATIC_MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -1567,7 +1566,7 @@ export async function createServer(
         : checkStdioMcpTransport({
             type: 'stdio',
             command: nodeRuntime.command,
-            args: ['--experimental-strip-types', path.join(REPO_ROOT, 'mcp', 'index.ts')],
+            args: mcpArgs(),
             cwd: REPO_ROOT,
             env: {
               ...(nodeRuntime.env ?? {}),
@@ -1816,10 +1815,19 @@ if (entryArg && path.resolve(entryArg) === path.resolve(__filename)) {
   startServer()
     .then((handle) => {
       console.log(`OpenTV server listening on ${handle.url}`);
+      let closing = false;
       const shutdown = async () => {
+        if (closing) return;
+        closing = true;
         await handle.close();
         process.exit(0);
       };
+      if (process.env.OPENTV_DESKTOP_APP === '1' && process.connected) {
+        process.on('message', message => {
+          if (message === 'opentv:shutdown') void shutdown();
+        });
+        process.once('disconnect', shutdown);
+      }
       process.once('SIGINT', shutdown);
       process.once('SIGTERM', shutdown);
     })
