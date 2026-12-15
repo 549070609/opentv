@@ -17,6 +17,37 @@ const mediaDir = path.join(home, 'OpenTV', 'resources', 'app-server', 'media');
 const media = !process.argv.includes('--missing');
 const override = process.argv.includes('--media');
 
+async function checkAccount(page, origin) {
+  const response = await fetch(origin + '/api/account/status?refresh=true', {
+    signal: AbortSignal.timeout(10000),
+  });
+  const { account } = await response.json();
+  assert.equal(account.signedIn, false);
+  assert.equal(account.connectorInstalled, true);
+  assert.equal(account.connectorVersion, '0.1.14');
+
+  // Exercise the real settings button up to the POST boundary. Never send
+  // the login request to the server or start a live authorization session.
+  await page.goto(origin + '/settings/account');
+  const selector = '[data-testid="opendesign-login"]';
+  await page.waitForSelector(selector, { visible: true });
+  const login = origin + '/api/account/login';
+  await page.setRequestInterception(true);
+  const intercept = request => {
+    if (request.url() !== login) void request.continue();
+  };
+  page.on('request', intercept);
+  const pending = page.waitForRequest(login);
+  await page.click(selector);
+  const request = await pending;
+  assert.equal(request.method(), 'POST');
+  await page.waitForSelector(selector + ':disabled');
+  await request.respond({ contentType: 'application/json', body: JSON.stringify({ account }) });
+  await page.waitForSelector(selector + ':enabled');
+  await page.setRequestInterception(false);
+  page.off('request', intercept);
+}
+
 async function checkExport(origin, project, health) {
   const clip = path.join(home, 'sample.mp4');
   const audio = path.join(home, 'sample.wav');
@@ -125,6 +156,7 @@ async function launch(previous) {
     assert.ok(mcp.http?.ok && mcp.stdio?.ok, JSON.stringify(mcp));
     await page.click('[data-testid="link-folder-btn"]');
     await page.waitForSelector('[data-testid="link-folder-modal"] .otv-modal-body button');
+    await checkAccount(page, origin);
     await page.goto(origin + '/settings/privacy');
     await page.waitForFunction(ready => (ready ? /FFmpeg Ready|FFmpeg 已就绪/ : /FFmpeg missing|缺少 FFmpeg/)
       .test(document.body.innerText), {}, media);

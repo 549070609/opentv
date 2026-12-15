@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { REPO_ROOT } from '../paths.ts';
 import type { AccountStatus, ModelDescriptor, ModelModality } from '../../shared/types.ts';
 import type { ChatMessage, ChatToolDefinition, AtlasTextResponse } from './atlascloud.ts';
 import { mimeTypeFromPath } from './atlascloud.ts';
@@ -83,6 +84,9 @@ export async function resolveVelaBinary(): Promise<string | null> {
   if (process.env.OPENTV_VELA_BIN) candidates.push(process.env.OPENTV_VELA_BIN);
   if (process.env.VELA_BIN) candidates.push(process.env.VELA_BIN);
 
+  if (import.meta.url.endsWith('.mjs')) {
+    candidates.push(path.join(REPO_ROOT, 'connector', process.platform === 'win32' ? 'vela.exe' : 'vela'));
+  }
   candidates.push(path.resolve(process.cwd(), 'node_modules', '.bin', `vela${suffix}`));
 
   for (const dir of (process.env.PATH || '').split(path.delimiter)) {

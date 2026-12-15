@@ -20,8 +20,23 @@ The main process launches the packaged Electron binary in Node mode on
 loopback. The ESM server, MCP entry and their shared dependencies live
 in `resources/app-server` alongside the web build and skills. No system
 Node is needed to run the UI. The manual MCP **stdio** command uses Node. The managed launcher
-can fall back to Electron in Node mode while the installation is available. The optional
-OpenDesign account CLI remains external.
+can fall back to Electron in Node mode while the installation is available.
+
+## OpenDesign Cloud connector
+
+Keep npm optional dependencies enabled. The root lock pins
+`@powerformer/vela-cli` 0.1.14. Native builds for macOS arm64/x64, Windows
+x64 and Linux x64 copy its platform-specific vela executable into
+`resources/app-server/connector`. Missing native dependencies fail the
+build. Account commands use the binary directly, without a Node shim or
+the unrelated OpenCode payload. OPENTV_VELA_BIN and VELA_BIN still take
+precedence. Confirm the proprietary connector's redistribution permission
+before distribution.
+
+The Linux smoke test checks the real local account status and connector
+version with a temporary home and empty PATH. It holds the settings login
+POST at the renderer boundary, checks the busy state and responds locally.
+It does not authorize an account or exercise live OAuth.
 
 ## Media tools
 

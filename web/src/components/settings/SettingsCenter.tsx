@@ -290,6 +290,7 @@ export function SettingsCenter() {
                       type="button"
                       className="otv-sc-btn otv-sc-btn--primary"
                       disabled={accountBusy}
+                      data-testid="opendesign-login"
                       onClick={() => void handleAccountLogin()}
                     >
                       <LogIn size={13} />
