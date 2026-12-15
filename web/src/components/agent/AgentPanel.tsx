@@ -7,8 +7,6 @@ import {
   CheckCircle2,
   ChevronDown,
   Cpu,
-  FileCode2,
-  FileText,
   Loader2,
   Maximize2,
   Minimize2,
@@ -30,6 +28,8 @@ import type { AgentExecutionMode, AgentPluginId, AssetRef, MentionItem } from '@
 import { homeTabToPath } from '@/router/paths';
 import { useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
+import { SelectDropdown } from '../common/SelectDropdown';
+import { PluginLogo } from '../home/PluginLogo';
 import '../canvas/workspace-panels.css';
 
 const AGENT_PLUGIN_OPTIONS: Array<{
@@ -371,6 +371,10 @@ export const AgentPanel: React.FC = () => {
   const handleSend = async (overrideText?: string) => {
     const text = (overrideText ?? input).trim();
     if (!text || !activeProjectId || sending) return;
+    const prevInput = input;
+    const currentMentions = mentions;
+    const currentAttachments = attachments;
+    const currentPlugins = attachedPlugins;
     setSending(true);
     try {
       let sid = activeSession?.id;
@@ -383,9 +387,6 @@ export const AgentPanel: React.FC = () => {
         sid = created.id;
       }
       if (!overrideText) setInput('');
-      const currentMentions = mentions;
-      const currentAttachments = attachments;
-      const currentPlugins = attachedPlugins;
       setMentions([]);
       setAttachments([]);
       setAttachedPlugins([]);
@@ -399,6 +400,11 @@ export const AgentPanel: React.FC = () => {
         ...(currentPlugins.length > 0 ? { plugins: currentPlugins } : {}),
         selectedNodeIds,
       });
+    } catch {
+      if (!overrideText) setInput(prevInput);
+      setMentions(currentMentions);
+      setAttachments(currentAttachments);
+      setAttachedPlugins(currentPlugins);
     } finally {
       setSending(false);
     }
@@ -449,29 +455,27 @@ export const AgentPanel: React.FC = () => {
       >
         <div className="otv-agent-header-row">
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: '1 1 auto' }}>
-            <select
-              className="otv-select"
+            <SelectDropdown
+              variant="ghost"
+              size="md"
               style={{
                 flex: '1 1 auto',
                 minWidth: 0,
                 fontWeight: 600,
-                background: 'transparent',
-                paddingLeft: 4,
+                paddingLeft: 'var(--od-space-6)',
+                paddingRight: 'var(--od-space-6)',
               }}
               value={activeSession?.id ?? ''}
-              onChange={(e) => activeProjectId && setActiveSession(activeProjectId, e.target.value)}
-              aria-label={isZh ? '切换对话' : 'Switch session'}
-            >
-              {sessions.length === 0 ? (
-                <option value="">{isZh ? '新对话' : 'New Chat'}</option>
-              ) : (
-                sessions.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.title}
-                  </option>
-                ))
-              )}
-            </select>
+              onValueChange={(val) => {
+                if (activeProjectId && val) setActiveSession(activeProjectId, val);
+              }}
+              ariaLabel={isZh ? '切换对话' : 'Switch session'}
+              options={
+                sessions.length === 0
+                  ? [{ value: '', label: isZh ? '新对话' : 'New Chat' }]
+                  : sessions.map((s) => ({ value: s.id, label: s.title }))
+              }
+            />
             <span className="otv-badge" style={{ height: 20, padding: '0 7px', fontSize: 10.5 }}>
               {isZh ? '本地' : 'Local'}
             </span>
@@ -531,34 +535,37 @@ export const AgentPanel: React.FC = () => {
 
         {configOpen && (
           <div className="otv-agent-header-row" style={{ paddingTop: 4 }}>
-            <select
-              className="otv-select"
-              style={{ flex: '1 1 0', height: 28, fontSize: 11.5 }}
+            <SelectDropdown
+              size="md"
+              style={{ flex: '1 1 0', fontSize: 'var(--od-text-sm)' }}
               value={selectedAgentId}
-              onChange={(e) => setSelectedAgentId(e.target.value)}
-              aria-label={isZh ? '选择 Agent' : 'Select Agent'}
-            >
-              <option value="opentv-native">{isZh ? 'OpenTV 内置 Agent' : 'OpenTV Native Agent'}</option>
-              {localAgents.map((a) => (
-                <option key={a.id} value={a.id} disabled={!a.installed}>
-                  {a.label} {a.installed ? '' : isZh ? '(未安装)' : '(Not Installed)'}
-                </option>
-              ))}
-            </select>
+              onValueChange={setSelectedAgentId}
+              ariaLabel={isZh ? '选择 Agent' : 'Select Agent'}
+              options={[
+                {
+                  value: 'opentv-native',
+                  label: isZh ? 'OpenTV 内置 Agent' : 'OpenTV Native Agent',
+                },
+                ...localAgents.map((a) => ({
+                  value: a.id,
+                  label: a.installed ? a.label : `${a.label} ${isZh ? '(未安装)' : '(Not Installed)'}`,
+                  disabled: !a.installed,
+                })),
+              ]}
+            />
 
-            <select
-              className="otv-select"
-              style={{ flex: '1 1 0', height: 28, fontSize: 11.5 }}
+            <SelectDropdown
+              size="md"
+              placement="bottom-end"
+              style={{ flex: '1 1 0', fontSize: 'var(--od-text-sm)' }}
               value={selectedModelId}
-              onChange={(e) => setSelectedModelId(e.target.value)}
-              aria-label={isZh ? '选择 Agent 模型' : 'Select Agent Model'}
-            >
-              {textModels.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.displayName}
-                </option>
-              ))}
-            </select>
+              onValueChange={setSelectedModelId}
+              ariaLabel={isZh ? '选择 Agent 模型' : 'Select Agent Model'}
+              options={textModels.map((m) => ({
+                value: m.id,
+                label: m.displayName,
+              }))}
+            />
           </div>
         )}
       </div>
@@ -600,7 +607,10 @@ export const AgentPanel: React.FC = () => {
                     }
                   }}
                 >
-                  <span>{qp.title}</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--od-space-6)', minWidth: 0 }}>
+                    {qp.pluginId && <PluginLogo pluginId={qp.pluginId} size={16} />}
+                    <span>{qp.title}</span>
+                  </span>
                   <ArrowRight size={13} className="otv-subtle" style={{ flexShrink: 0 }} aria-hidden="true" />
                 </Button>
               ))}
@@ -611,16 +621,12 @@ export const AgentPanel: React.FC = () => {
             msg.role === 'user' ? (
               <div key={msg.id} className="otv-msg-user">
                 {msg.plugins && msg.plugins.length > 0 && (
-                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 6 }}>
+                  <div style={{ display: 'flex', gap: 'var(--od-space-4)', flexWrap: 'wrap', marginBottom: 'var(--od-space-6)' }}>
                     {msg.plugins.map((pid) => {
                       const meta = AGENT_PLUGIN_OPTIONS.find((p) => p.id === pid);
                       return (
-                        <span key={pid} className="otv-badge otv-badge-accent" style={{ fontSize: 10.5 }}>
-                          {pid === 'feishu-doc-importer' ? (
-                            <FileText size={10} aria-hidden="true" />
-                          ) : (
-                            <FileCode2 size={10} aria-hidden="true" />
-                          )}
+                        <span key={pid} className="otv-badge otv-badge-accent" style={{ fontSize: 'var(--od-text-xs)' }}>
+                          <PluginLogo pluginId={pid} size={13} />
                           <span>{meta ? (isZh ? meta.labelZh : meta.labelEn) : pid}</span>
                         </span>
                       );
@@ -638,7 +644,7 @@ export const AgentPanel: React.FC = () => {
                         <summary>
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                             {tc.status === 'running' ? (
-                              <Loader2 size={12} />
+                              <Loader2 size={12} className="otv-spin" />
                             ) : tc.status === 'error' ? (
                               <AlertCircle size={12} style={{ color: 'var(--otv-danger)' }} />
                             ) : (
@@ -732,7 +738,7 @@ export const AgentPanel: React.FC = () => {
             style={{ maxHeight: 340 }}
             data-testid="agent-plus-menu"
           >
-            <div className="otv-subtle" style={{ fontSize: 11, fontWeight: 600, padding: '4px 6px' }}>
+            <div className="otv-subtle" style={{ fontSize: 'var(--od-text-xs)', fontWeight: 600, padding: 'var(--od-space-4) var(--od-space-6)' }}>
               {isZh ? '上下文与文件' : 'Context & Files'}
             </div>
             <Button
@@ -744,7 +750,7 @@ export const AgentPanel: React.FC = () => {
                 fileInputRef.current?.click();
               }}
             >
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--od-space-8)' }}>
                 <Upload size={13} className="otv-subtle" aria-hidden="true" />
                 <span>{isZh ? '上传本地文件 / 剧本' : 'Upload Local File / Script'}</span>
               </span>
@@ -759,7 +765,7 @@ export const AgentPanel: React.FC = () => {
                 setSlashOpen(false);
               }}
             >
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--od-space-8)' }}>
                 <AtSign size={13} className="otv-subtle" aria-hidden="true" />
                 <span>{isZh ? '@ 引用模型 / 节点 / 资产' : '@ Mention Model / Node / Asset'}</span>
               </span>
@@ -768,16 +774,15 @@ export const AgentPanel: React.FC = () => {
             <div
               style={{
                 borderTop: '1px solid var(--otv-border-subtle)',
-                margin: '6px 0 4px',
-                paddingTop: 6,
+                margin: 'var(--od-space-6) 0 var(--od-space-4)',
+                paddingTop: 'var(--od-space-6)',
               }}
             >
-              <div className="otv-subtle" style={{ fontSize: 11, fontWeight: 600, padding: '2px 6px 4px' }}>
+              <div className="otv-subtle" style={{ fontSize: 'var(--od-text-xs)', fontWeight: 600, padding: 'var(--od-space-2) var(--od-space-6) var(--od-space-4)' }}>
                 {isZh ? '插件' : 'Plugins'}
               </div>
               {AGENT_PLUGIN_OPTIONS.map((plugin) => {
                 const active = attachedPlugins.includes(plugin.id);
-                const Icon = plugin.id === 'feishu-doc-importer' ? FileText : FileCode2;
                 return (
                   <Button
                     key={plugin.id}
@@ -791,25 +796,11 @@ export const AgentPanel: React.FC = () => {
                         : 'agent-plus-plugin-markdown'
                     }
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                      <span
-                        style={{
-                          width: 22,
-                          height: 22,
-                          borderRadius: 'var(--otv-radius-xs)',
-                          background: 'var(--otv-accent-soft)',
-                          color: 'var(--otv-accent-text)',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          flexShrink: 0,
-                        }}
-                      >
-                        <Icon size={12} aria-hidden="true" />
-                      </span>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-8)', minWidth: 0 }}>
+                      <PluginLogo pluginId={plugin.id} size={24} />
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-2)', minWidth: 0 }}>
                         <span style={{ fontWeight: 600 }}>{isZh ? plugin.labelZh : plugin.labelEn}</span>
-                        <span className="otv-subtle" style={{ fontSize: 10.5 }}>
+                        <span className="otv-subtle" style={{ fontSize: 'var(--od-text-xs)' }}>
                           {isZh ? plugin.subZh : plugin.subEn}
                         </span>
                       </div>
@@ -823,8 +814,8 @@ export const AgentPanel: React.FC = () => {
             <div
               style={{
                 borderTop: '1px solid var(--otv-border-subtle)',
-                marginTop: 6,
-                paddingTop: 4,
+                marginTop: 'var(--od-space-6)',
+                paddingTop: 'var(--od-space-4)',
               }}
             >
               <Button
@@ -837,7 +828,7 @@ export const AgentPanel: React.FC = () => {
                 }}
                 data-testid="agent-plus-manage-plugins"
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--od-space-8)' }}>
                   <Settings2 size={13} className="otv-subtle" aria-hidden="true" />
                   <span>{isZh ? '管理插件' : 'Manage Plugins'}</span>
                 </span>
@@ -870,8 +861,11 @@ export const AgentPanel: React.FC = () => {
                   textareaRef.current?.focus();
                 }}
               >
-                <span style={{ fontWeight: 600 }}>{sc.cmd}</span>
-                <span className="otv-subtle" style={{ fontSize: 11 }}>{sc.label}</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--od-space-6)', fontWeight: 600 }}>
+                  {sc.pluginId && <PluginLogo pluginId={sc.pluginId} size={15} />}
+                  <span>{sc.cmd}</span>
+                </span>
+                <span className="otv-subtle" style={{ fontSize: 'var(--od-text-xs)' }}>{sc.label}</span>
               </Button>
             ))}
           </div>
@@ -882,15 +876,14 @@ export const AgentPanel: React.FC = () => {
           <div className="otv-agent-chips-row">
             {attachedPlugins.map((pid) => {
               const meta = AGENT_PLUGIN_OPTIONS.find((p) => p.id === pid);
-              const Icon = pid === 'feishu-doc-importer' ? FileText : FileCode2;
               return (
                 <span
                   key={pid}
                   className="otv-badge otv-badge-accent"
-                  style={{ gap: 5, padding: '3px 8px', fontSize: 11.5 }}
+                  style={{ gap: 'var(--od-space-5)', padding: 'var(--od-space-2) var(--od-space-8)', fontSize: 'var(--od-text-xs)' }}
                   data-testid={`agent-plugin-chip-${pid}`}
                 >
-                  <Icon size={11} aria-hidden="true" />
+                  <PluginLogo pluginId={pid} size={14} />
                   <span>{meta ? (isZh ? meta.labelZh : meta.labelEn) : pid}</span>
                   <Button
                     type="button"
@@ -968,7 +961,7 @@ export const AgentPanel: React.FC = () => {
           />
 
           <div className="otv-agent-header-row">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 2, minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-2)', flex: '1 1 0', minWidth: 0, overflow: 'hidden' }}>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -979,7 +972,8 @@ export const AgentPanel: React.FC = () => {
               <IconButton
                 type="button"
                 variant="ghost"
-                size="md"
+                size="sm"
+                style={{ width: 25, height: 25, flexShrink: 0 }}
                 title={isZh ? '添加插件 / 文件 / 上下文' : 'Add Plugin / File / Context'}
                 aria-label={isZh ? '添加插件 / 文件 / 上下文' : 'Add Plugin / File / Context'}
                 icon={<Plus size={14} strokeWidth={1.9} aria-hidden="true" />}
@@ -993,7 +987,8 @@ export const AgentPanel: React.FC = () => {
               <IconButton
                 type="button"
                 variant="ghost"
-                size="md"
+                size="sm"
+                style={{ width: 25, height: 25, flexShrink: 0 }}
                 title={isZh ? '@ 提及模型/节点/资源' : '@ Mention'}
                 aria-label={isZh ? '@ 提及模型/节点/资源' : '@ Mention'}
                 icon={<AtSign size={13} strokeWidth={1.7} aria-hidden="true" />}
@@ -1006,7 +1001,8 @@ export const AgentPanel: React.FC = () => {
               <IconButton
                 type="button"
                 variant="ghost"
-                size="md"
+                size="sm"
+                style={{ width: 25, height: 25, flexShrink: 0 }}
                 title={isZh ? '/ 快捷导演技能' : '/ Skill shortcuts'}
                 aria-label={isZh ? '/ 快捷导演技能' : '/ Skill shortcuts'}
                 icon={<Slash size={13} strokeWidth={1.7} aria-hidden="true" />}
@@ -1020,7 +1016,7 @@ export const AgentPanel: React.FC = () => {
                 type="button"
                 variant="ghost"
                 size="sm"
-                style={{ maxWidth: 112 }}
+                style={{ height: 25, padding: '0 var(--od-space-6)', fontSize: 'var(--od-text-xs)', minWidth: 0, maxWidth: 108, overflow: 'hidden' }}
                 onClick={() => setConfigOpen((v) => !v)}
                 title={`${activeAgentLabel} · ${activeModelLabel}`}
               >
@@ -1028,23 +1024,26 @@ export const AgentPanel: React.FC = () => {
               </Button>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-              <select
-                className="otv-select"
-                style={{ height: 28, fontSize: 11.5, background: 'transparent' }}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-4)', flexShrink: 0 }}>
+              <SelectDropdown
+                variant="ghost"
+                size="sm"
+                placement="top-end"
+                style={{ fontSize: 'var(--od-text-sm)' }}
                 value={execMode}
-                onChange={(e) => setExecMode(e.target.value as AgentExecutionMode)}
-                aria-label={isZh ? '执行模式' : 'Execution Mode'}
-              >
-                <option value="auto">{isZh ? '自动' : 'Auto'}</option>
-                <option value="plan">{isZh ? '仅规划' : 'Plan'}</option>
-                <option value="canvas-only">{isZh ? '仅改画布' : 'Canvas Only'}</option>
-              </select>
+                onValueChange={(val) => setExecMode(val as AgentExecutionMode)}
+                ariaLabel={isZh ? '执行模式' : 'Execution Mode'}
+                options={[
+                  { value: 'auto', label: isZh ? '自动' : 'Auto' },
+                  { value: 'plan', label: isZh ? '仅规划' : 'Plan' },
+                  { value: 'canvas-only', label: isZh ? '仅改画布' : 'Canvas Only' },
+                ]}
+              />
 
               <Button
                 type="button"
                 variant="primary"
-                size="md"
+                size="sm"
                 className="otv-btn-primary"
                 loading={sending}
                 disabled={!input.trim() || !activeProjectId}

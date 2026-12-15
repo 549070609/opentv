@@ -70,7 +70,7 @@
 | `export_finished` | 业务事实 | Node 服务端 | FFmpeg 成片拼接（`video_stitch`）或项目归档导出（`project_zip`）到达终态 | [`server/index.ts`](../server/index.ts)（`POST .../stitch`, `GET .../export`） | 成片导出成功率与交付转化 |
 | `plugin_import_finished` | 业务事实 | Node 服务端 | 插件剧本导入（飞书文档 / Markdown）写入画布到达终态（`success` / `failure`） | [`server/index.ts`](../server/index.ts)（`POST /api/plugins/import-to-project`） | 飞书/Markdown 插件渗透率、读取模式分布与导入成功率 |
 | `turn_finished` | 业务事实 | Node 服务端 | Agent 会话单轮对话到达终态（`success` / `failure`） | [`server/index.ts`](../server/index.ts)（`POST .../agent/sessions/:sid/messages`） | Agent 对话成功率与各 Agent/模式占比 |
-| `tool_call_finished` | 业务事实 | Node 服务端 / Stdio MCP | 29 个 MCP 工具任意一次调用返回（`success` / `failure`） | [`server/mcp/tools.ts`](../server/mcp/tools.ts)（`callOpenTvMcpTool`） | MCP 工具调用分布、成功率与外部 Agent 生态渗透 |
+| `tool_call_finished` | 业务事实 | Node 服务端 / Stdio MCP | 33 个 MCP 工具任意一次调用返回（`success` / `failure`） | [`server/mcp/tools.ts`](../server/mcp/tools.ts)（`callOpenTvMcpTool`） | MCP 工具调用分布、成功率与外部 Agent 生态渗透 |
 
 ---
 
@@ -149,7 +149,7 @@
   - `outcome`: `'success' | 'failure'`（必填）
   - `error_category`: `string`（可选，同上）
 - **`tool_call_finished`**
-  - `tool_name`: `string`（必填，29 个 `opentv_*` MCP 工具名）
+  - `tool_name`: `string`（必填，33 个 `opentv_*` MCP 工具名）
   - `transport`: `'http' | 'stdio'`（必填）
   - `duration_ms`: `number`（必填）
   - `outcome`: `'success' | 'failure'`（必填）

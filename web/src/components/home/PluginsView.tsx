@@ -4,9 +4,6 @@ import {
   Bot,
   Check,
   Copy,
-  FileCode2,
-  FileText,
-  FolderSync,
   Plug,
   RefreshCw,
   Settings2,
@@ -26,6 +23,7 @@ import { useAppStore, useI18n } from '../../store/useAppStore';
 import { trackUiClick } from '../../tracking/tracert';
 import { PluginDetailModal } from './PluginDetailModal';
 import { PluginImporterWorkbench, type ImporterTab } from './PluginImporterWorkbench';
+import { PluginLogo } from './PluginLogo';
 
 const BUILT_IN_SKILLS = [
   {
@@ -91,12 +89,6 @@ const FALLBACK_PLUGINS: PluginCatalogItem[] = [
     capabilities: ['markdown-paste', 'file-upload', 'shot-parse', 'entity-extract', 'agent-plugin'],
   },
 ];
-
-function iconForPlugin(id: string) {
-  if (id === 'local-folder-sync') return FolderSync;
-  if (id === 'feishu-doc-importer') return FileText;
-  return FileCode2;
-}
 
 export function PluginsView() {
   const t = useI18n();
@@ -197,7 +189,7 @@ export function PluginsView() {
       null
     : null;
 
-  const toolCount = mcpConfig?.tools?.length ?? 29;
+  const toolCount = mcpConfig?.tools?.length ?? 33;
   const hostCount = mcpConfig?.clients?.length ?? 8;
 
   return (
@@ -268,7 +260,6 @@ export function PluginsView() {
         </h2>
         <div className="otv-grid-3">
           {plugins.map((plugin) => {
-            const Icon = iconForPlugin(plugin.id);
             const isActive = plugin.status === 'active';
             const isFeishu = plugin.id === 'feishu-doc-importer';
             const isMarkdown = plugin.id === 'web-markdown-importer';
@@ -289,16 +280,26 @@ export function PluginsView() {
               <div
                 key={plugin.id}
                 className="otv-card otv-card-pad"
-                style={{ gap: 10, justifyContent: 'space-between' }}
+                style={{ gap: 'var(--od-space-10)', justifyContent: 'space-between' }}
                 data-testid={`plugin-card-${plugin.id}`}
               >
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div className="otv-form-row" style={{ gap: 8 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                      <Icon size={15} className="otv-accent-text" />
-                      <strong style={{ fontSize: 13 }}>{isZh ? plugin.titleZh : plugin.titleEn}</strong>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-10)' }}>
+                  <div className="otv-form-row" style={{ gap: 'var(--od-space-10)', alignItems: 'flex-start' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-10)', minWidth: 0 }}>
+                      <PluginLogo pluginId={plugin.id} size={40} />
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-2)', minWidth: 0 }}>
+                        <strong style={{ fontSize: 'var(--od-text-md)', lineHeight: 1.3 }}>
+                          {isZh ? plugin.titleZh : plugin.titleEn}
+                        </strong>
+                        {plugin.version && (
+                          <span className="otv-subtle" style={{ fontSize: 'var(--od-text-xs)' }}>
+                            v{plugin.version}
+                            {plugin.skillName ? ` · ${plugin.skillName}` : ''}
+                          </span>
+                        )}
+                      </div>
                     </div>
-                    <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                    <div style={{ display: 'flex', gap: 'var(--od-space-4)', alignItems: 'center', flexShrink: 0 }}>
                       {feishuReadyLabel && (
                         <span
                           className={`otv-badge ${
@@ -316,12 +317,12 @@ export function PluginsView() {
                       </span>
                     </div>
                   </div>
-                  <div className="otv-muted" style={{ fontSize: 12, lineHeight: 1.55 }}>
+                  <div className="otv-muted" style={{ fontSize: 'var(--od-text-sm)', lineHeight: 1.55 }}>
                     {isZh ? plugin.descZh : plugin.descEn}
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+                <div style={{ display: 'flex', gap: 'var(--od-space-8)', flexWrap: 'wrap', marginTop: 'var(--od-space-4)' }}>
                   {isFolderSync && (
                     <Button
                       type="button"
@@ -433,8 +434,8 @@ export function PluginsView() {
                 <div className="otv-muted" style={{ fontSize: 12, lineHeight: 1.55 }}>
                   {isZh ? skill.descZh : skill.descEn}
                 </div>
-                <div className="otv-form-row" style={{ marginTop: 2 }}>
-                  <code style={{ fontSize: 11, color: 'var(--otv-text-3)' }}>{uri}</code>
+                <div className="otv-form-row" style={{ marginTop: 'var(--od-space-2)' }}>
+                  <code style={{ fontSize: 'var(--od-text-xs)', color: 'var(--otv-text-3)' }}>{uri}</code>
                   <Button
                     type="button"
                     variant="secondary"

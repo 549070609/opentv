@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { resolveThemeMode } from 'open-design-ui/dark-mode';
 import { useAppStore } from '../store/useAppStore';
 
 function upsertMeta(attrName: 'name' | 'property', key: string, content: string): void {
@@ -73,7 +74,7 @@ export function useDocumentMeta(): void {
         home: 'OpenTV — 开源 AI 短剧、漫剧与无限画布视频工作站 | Open-Source Alternative to Higgsfield & LibTV',
         projects: '全部本地项目 · OpenTV 无限画布视频工作站',
         assets: '生成历史与素材库 · OpenTV 无限画布视频工作站',
-        mcp: '29 工具 Headless MCP 与外部 Agent 接入 · OpenTV',
+        mcp: '33 工具 Headless MCP 与外部 Agent 接入 · OpenTV',
         plugins: '插件扩展与内置创作技能 · OpenTV',
         usage: '积分、消耗与 1/10 成本对比统计 · OpenTV',
         academy: '短剧与漫剧实战学院 · OpenTV',
@@ -84,7 +85,7 @@ export function useDocumentMeta(): void {
         home: 'OpenTV — Open-Source Alternative to Higgsfield & LibTV · Code-to-Everything AI Video Studio',
         projects: 'All Local Projects · OpenTV AI Video Studio',
         assets: 'Assets & Generation History · OpenTV AI Video Studio',
-        mcp: '29-Tool Headless MCP & Local Agent Hub · OpenTV',
+        mcp: '33-Tool Headless MCP & Local Agent Hub · OpenTV',
         plugins: 'Plugins, Importers & Built-In Director Skills · OpenTV',
         usage: 'Usage, Cost & 1/10-Cost Savings Analytics · OpenTV',
         academy: 'Short Drama & Motion Comic Academy · OpenTV',
@@ -110,12 +111,24 @@ export function useDocumentMeta(): void {
     document.title = title;
     document.documentElement.setAttribute('lang', isZh ? 'zh-CN' : 'en');
 
-    const themeColorMeta = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null;
-    if (themeColorMeta) {
-      const nextColor = theme === 'light'
-        ? themeColorMeta.getAttribute('data-light') || '#f7f8fa'
-        : themeColorMeta.getAttribute('data-dark') || '#0d0d10';
-      themeColorMeta.setAttribute('content', nextColor);
+    const syncThemeColor = () => {
+      const resolvedTheme = resolveThemeMode(theme);
+      document.documentElement.setAttribute('data-theme', resolvedTheme);
+      document.documentElement.style.colorScheme = resolvedTheme;
+      const themeColorMeta = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null;
+      if (themeColorMeta) {
+        const nextColor = resolvedTheme === 'light'
+          ? themeColorMeta.getAttribute('data-light') || '#f7f8fa'
+          : themeColorMeta.getAttribute('data-dark') || '#0d0d10';
+        themeColorMeta.setAttribute('content', nextColor);
+      }
+    };
+    syncThemeColor();
+
+    let mq: MediaQueryList | null = null;
+    if (theme === 'system' && typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      mq = window.matchMedia('(prefers-color-scheme: dark)');
+      mq.addEventListener('change', syncThemeColor);
     }
 
     upsertMeta('name', 'description', description);
@@ -142,5 +155,9 @@ export function useDocumentMeta(): void {
         ? 'OpenTV 无限画布 AI 短剧与漫剧工作站：多节点工作流与 1/10 成本模型展示'
         : 'OpenTV infinite-canvas AI short drama and motion comic production studio',
     );
+
+    return () => {
+      mq?.removeEventListener('change', syncThemeColor);
+    };
   }, [locale, theme, route, homeTab, viewMode, activeProjectId, projects]);
 }

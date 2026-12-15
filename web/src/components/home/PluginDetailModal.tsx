@@ -3,8 +3,6 @@ import {
   ArrowRight,
   Check,
   Copy,
-  FileCode2,
-  FileText,
   RefreshCw,
   Settings2,
   Sparkles,
@@ -21,6 +19,7 @@ import type {
   PluginCatalogItem,
 } from '@shared/types';
 import { useAppStore, useI18n } from '../../store/useAppStore';
+import { PluginLogo } from './PluginLogo';
 
 interface PluginTaskExample {
   id: string;
@@ -223,40 +222,26 @@ export function PluginDetailModal({
     >
       <div className="otv-modal" style={{ maxWidth: 640 }}>
         {/* Header matching LibTV Plugin Detail Modal */}
-        <div className="otv-modal-header" style={{ padding: '16px 20px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
-            <div
-              style={{
-                width: 44,
-                height: 44,
-                borderRadius: 'var(--otv-radius-md)',
-                background: 'var(--otv-accent-soft)',
-                color: 'var(--otv-accent-text)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-              }}
-            >
-              {isFeishu ? <FileText size={22} aria-hidden="true" /> : <FileCode2 size={22} aria-hidden="true" />}
-            </div>
+        <div className="otv-modal-header" style={{ padding: 'var(--od-space-16) var(--od-space-20)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-12)', minWidth: 0 }}>
+            <PluginLogo pluginId={plugin.id} size={52} />
             <div style={{ minWidth: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <h2 id="plugin-detail-modal-title" className="otv-modal-title" style={{ fontSize: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-8)', flexWrap: 'wrap' }}>
+                <h2 id="plugin-detail-modal-title" className="otv-modal-title" style={{ fontSize: 'var(--od-text-heading)' }}>
                   {isZh ? plugin.titleZh : plugin.titleEn}
                 </h2>
                 {plugin.version && (
-                  <span className="otv-badge" style={{ fontSize: 10.5 }}>
+                  <span className="otv-badge" style={{ fontSize: 'var(--od-text-xs)' }}>
                     v{plugin.version}
                   </span>
                 )}
                 {plugin.skillName && (
-                  <span className="otv-badge otv-badge-cyan" style={{ fontSize: 10.5 }}>
+                  <span className="otv-badge otv-badge-cyan" style={{ fontSize: 'var(--od-text-xs)' }}>
                     {plugin.skillName}@opentv
                   </span>
                 )}
               </div>
-              <div className="otv-subtle" style={{ fontSize: 12, marginTop: 3 }}>
+              <div className="otv-subtle" style={{ fontSize: 'var(--od-text-sm)', marginTop: 'var(--od-space-2)' }}>
                 {isFeishu
                   ? isZh
                     ? '操作飞书云文档、Wiki、多维表格与电子表格分镜表'
@@ -268,7 +253,7 @@ export function PluginDetailModal({
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-8)', flexShrink: 0 }}>
             <Button
               type="button"
               variant="primary"
@@ -294,25 +279,25 @@ export function PluginDetailModal({
         </div>
 
         {/* Body */}
-        <div className="otv-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 16, padding: 20 }}>
+        <div className="otv-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-16)', padding: 'var(--od-space-20)' }}>
           {/* Highlighted Task Examples Card (LibTV-style accent callout) */}
           <div
             style={{
-              padding: 14,
+              padding: 'var(--od-space-14)',
               borderRadius: 'var(--otv-radius-md)',
               background: 'var(--otv-accent-soft)',
               border: '1px solid var(--otv-border)',
               display: 'flex',
               flexDirection: 'column',
-              gap: 8,
+              gap: 'var(--od-space-8)',
             }}
             data-testid="plugin-detail-examples"
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 600, color: 'var(--otv-accent-text)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-6)', fontSize: 'var(--od-text-sm)', fontWeight: 600, color: 'var(--otv-accent-text)' }}>
               <Table2 size={14} aria-hidden="true" />
               <span>{t.plugins.detailExamplesTitle}</span>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-6)' }}>
               {examples.map((ex) => (
                 <Button
                   key={ex.id}
@@ -325,21 +310,27 @@ export function PluginDetailModal({
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     textAlign: 'left',
-                    padding: '9px 12px',
+                    padding: 'var(--od-space-10) var(--od-space-12)',
                     borderRadius: 'var(--otv-radius-sm)',
                     background: 'var(--otv-surface-1)',
                     border: '1px solid var(--otv-border-subtle)',
                     color: 'var(--otv-text-1)',
-                    fontSize: 12.5,
+                    fontSize: 'var(--od-text-sm)',
                     fontWeight: 500,
-                    gap: 10,
+                    gap: 'var(--od-space-10)',
                     cursor: launching ? 'not-allowed' : 'pointer',
                     opacity: launching ? 0.55 : 1,
                   }}
                   onClick={() => void handleLaunch(isZh ? ex.promptZh : ex.promptEn)}
                   data-testid={`plugin-example-${ex.id}`}
                 >
-                  <span style={{ lineHeight: 1.4 }}>{isZh ? ex.labelZh : ex.labelEn}</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--od-space-8)', minWidth: 0, lineHeight: 1.4 }}>
+                    <PluginLogo pluginId={plugin.id} size={18} />
+                    <span className="otv-accent-text" style={{ fontWeight: 600, flexShrink: 0 }}>
+                      {isFeishu ? (isZh ? '飞书' : 'Feishu') : 'Markdown'}
+                    </span>
+                    <span>{isZh ? ex.labelZh : ex.labelEn}</span>
+                  </span>
                   <ArrowRight size={13} className="otv-subtle" style={{ flexShrink: 0 }} aria-hidden="true" />
                 </Button>
               ))}
@@ -350,22 +341,22 @@ export function PluginDetailModal({
           {isFeishu && (
             <div
               style={{
-                padding: 14,
+                padding: 'var(--od-space-14)',
                 borderRadius: 'var(--otv-radius-md)',
                 background: 'var(--otv-surface-2)',
                 border: '1px solid var(--otv-border-subtle)',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 8,
+                gap: 'var(--od-space-8)',
               }}
               data-testid="plugin-detail-auth-box"
             >
-              <div className="otv-form-row" style={{ gap: 8 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div className="otv-form-row" style={{ gap: 'var(--od-space-8)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-6)' }}>
                   <Terminal size={14} className="otv-accent-text" aria-hidden="true" />
-                  <strong style={{ fontSize: 12.5 }}>{t.plugins.detailAuthTitle}</strong>
+                  <strong style={{ fontSize: 'var(--od-text-sm)' }}>{t.plugins.detailAuthTitle}</strong>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-6)' }}>
                   <span
                     className={`otv-badge ${
                       cliReady
@@ -392,7 +383,7 @@ export function PluginDetailModal({
                 </div>
               </div>
 
-              <div className="otv-muted" style={{ fontSize: 12, lineHeight: 1.55 }}>
+              <div className="otv-muted" style={{ fontSize: 'var(--od-text-sm)', lineHeight: 1.55 }}>
                 {cliStateDescription}
               </div>
 
@@ -402,14 +393,14 @@ export function PluginDetailModal({
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    gap: 8,
-                    padding: '7px 10px',
+                    gap: 'var(--od-space-8)',
+                    padding: 'var(--od-space-6) var(--od-space-10)',
                     borderRadius: 'var(--otv-radius-xs)',
                     background: 'var(--otv-inset)',
                     border: '1px solid var(--otv-border-subtle)',
                   }}
                 >
-                  <code style={{ fontSize: 12, color: 'var(--otv-text-1)', wordBreak: 'break-all' }}>
+                  <code style={{ fontSize: 'var(--od-text-sm)', color: 'var(--otv-text-1)', wordBreak: 'break-all' }}>
                     {recommendedCmd}
                   </code>
                   <Button
@@ -427,29 +418,29 @@ export function PluginDetailModal({
           )}
 
           {/* Description & Capabilities */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div className="otv-muted" style={{ fontSize: 12.5, lineHeight: 1.6 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-10)' }}>
+            <div className="otv-muted" style={{ fontSize: 'var(--od-text-sm)', lineHeight: 1.6 }}>
               {isZh ? plugin.descZh : plugin.descEn}
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div className="otv-subtle" style={{ fontSize: 11.5, fontWeight: 600 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-6)' }}>
+              <div className="otv-subtle" style={{ fontSize: 'var(--od-text-xs)', fontWeight: 600 }}>
                 {t.plugins.detailCapabilitiesTitle}
               </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 'var(--od-space-6)', flexWrap: 'wrap' }}>
                 {featureTags.map((tag) => (
                   <span key={tag} className="otv-badge">
                     {tag}
                   </span>
                 ))}
               </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
+              <div style={{ display: 'flex', gap: 'var(--od-space-6)', flexWrap: 'wrap', marginTop: 'var(--od-space-2)' }}>
                 {toolTags.map((tool) => (
                   <code
                     key={tool}
                     style={{
-                      fontSize: 11,
-                      padding: '2px 7px',
+                      fontSize: 'var(--od-text-xs)',
+                      padding: 'var(--od-space-2) var(--od-space-6)',
                       borderRadius: 'var(--otv-radius-xs)',
                       background: 'var(--otv-inset)',
                       color: 'var(--otv-text-2)',
@@ -465,7 +456,7 @@ export function PluginDetailModal({
 
         {/* Footer */}
         <div className="otv-modal-footer" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 'var(--od-space-8)', flexWrap: 'wrap' }}>
             <Button
               type="button"
               variant="secondary"

@@ -5,8 +5,6 @@ import {
   CheckCircle2,
   CloudDownload,
   Copy,
-  FileCode2,
-  FileText,
   KeyRound,
   RefreshCw,
   Settings2,
@@ -32,6 +30,7 @@ import { api } from '../../api/client';
 import { buildWorkspacePath } from '../../router/paths';
 import { useAppStore, useI18n } from '../../store/useAppStore';
 import { trackUiClick } from '../../tracking/tracert';
+import { PluginLogo } from './PluginLogo';
 
 export type ImporterTab = 'feishu' | 'markdown';
 
@@ -443,16 +442,16 @@ export function PluginImporterWorkbench({
   return (
     <section
       className="otv-card otv-card-pad"
-      style={{ gap: 16 }}
+      style={{ gap: 'var(--od-space-16)' }}
       data-testid="plugin-importer-workbench"
     >
       {/* Header & Source Tabs */}
-      <div className="otv-form-row" style={{ flexWrap: 'wrap', gap: 10 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+      <div className="otv-form-row" style={{ flexWrap: 'wrap', gap: 'var(--od-space-10)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-8)', minWidth: 0 }}>
           <Wand2 size={16} className="otv-accent-text" />
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontWeight: 600, fontSize: 14 }}>{t.plugins.workbenchTitle}</div>
-            <div className="otv-subtle" style={{ fontSize: 12, marginTop: 1 }}>
+            <div style={{ fontWeight: 600, fontSize: 'var(--od-text-body)' }}>{t.plugins.workbenchTitle}</div>
+            <div className="otv-subtle" style={{ fontSize: 'var(--od-text-sm)', marginTop: 'var(--od-space-2)' }}>
               {t.plugins.workbenchSubtitle}
             </div>
           </div>
@@ -468,7 +467,7 @@ export function PluginImporterWorkbench({
             onClick={() => onTabChange('feishu')}
             data-testid="importer-tab-feishu"
           >
-            <FileText size={13} aria-hidden="true" />
+            <PluginLogo pluginId="feishu-doc-importer" size={16} />
             <span>{t.plugins.tabFeishu}</span>
           </Button>
           <Button
@@ -480,7 +479,7 @@ export function PluginImporterWorkbench({
             onClick={() => onTabChange('markdown')}
             data-testid="importer-tab-markdown"
           >
-            <FileCode2 size={13} aria-hidden="true" />
+            <PluginLogo pluginId="web-markdown-importer" size={16} />
             <span>{t.plugins.tabMarkdown}</span>
           </Button>
         </div>
@@ -488,29 +487,29 @@ export function PluginImporterWorkbench({
 
       {/* FEISHU TAB */}
       {activeTab === 'feishu' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="feishu-importer-panel">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-14)' }} data-testid="feishu-importer-panel">
           {/* Dual-Mode Readiness Strip */}
           <div
             style={{
               display: 'grid',
               gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-              gap: 10,
+              gap: 'var(--od-space-10)',
             }}
           >
             <div
               style={{
-                padding: 12,
+                padding: 'var(--od-space-12)',
                 borderRadius: 'var(--otv-radius-sm)',
                 background: 'var(--otv-surface-2)',
                 border: '1px solid var(--otv-border-subtle)',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 6,
+                gap: 'var(--od-space-6)',
               }}
               data-testid="feishu-cli-status-card"
             >
               <div className="otv-form-row">
-                <strong style={{ fontSize: 12.5 }}>{t.plugins.feishuCliLabel}</strong>
+                <strong style={{ fontSize: 'var(--od-text-sm)' }}>{t.plugins.feishuCliLabel}</strong>
                 <span
                   className={`otv-badge ${
                     cliReady
@@ -531,7 +530,7 @@ export function PluginImporterWorkbench({
                           : t.plugins.statusNotInstalled}
                 </span>
               </div>
-              <div className="otv-subtle" style={{ fontSize: 11.5, lineHeight: 1.45 }}>
+              <div className="otv-subtle" style={{ fontSize: 'var(--od-text-xs)', lineHeight: 1.45 }}>
                 {cliReady
                   ? isZh
                     ? `已登录${feishuStatus?.larkCli.userName ? `（${feishuStatus.larkCli.userName}）` : ''}${feishuStatus?.larkCli.version ? ` · v${feishuStatus.larkCli.version}` : ''}，支持零配置直读飞书云文档、Wiki、多维表格与电子表格。`
@@ -558,14 +557,14 @@ export function PluginImporterWorkbench({
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    gap: 6,
-                    marginTop: 2,
-                    padding: '5px 8px',
+                    gap: 'var(--od-space-6)',
+                    marginTop: 'var(--od-space-2)',
+                    padding: 'var(--od-space-5) var(--od-space-8)',
                     borderRadius: 'var(--otv-radius-xs)',
                     background: 'var(--otv-inset)',
                   }}
                 >
-                  <code style={{ fontSize: 11, color: 'var(--otv-text-1)', wordBreak: 'break-all' }}>
+                  <code style={{ fontSize: 'var(--od-text-xs)', color: 'var(--otv-text-1)', wordBreak: 'break-all' }}>
                     {cliRecommendedCmd}
                   </code>
                   <Button
@@ -583,18 +582,18 @@ export function PluginImporterWorkbench({
 
             <div
               style={{
-                padding: 12,
+                padding: 'var(--od-space-12)',
                 borderRadius: 'var(--otv-radius-sm)',
                 background: 'var(--otv-surface-2)',
                 border: '1px solid var(--otv-border-subtle)',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 6,
+                gap: 'var(--od-space-6)',
               }}
               data-testid="feishu-openapi-status-card"
             >
               <div className="otv-form-row">
-                <strong style={{ fontSize: 12.5 }}>{t.plugins.feishuOpenApiLabel}</strong>
+                <strong style={{ fontSize: 'var(--od-text-sm)' }}>{t.plugins.feishuOpenApiLabel}</strong>
                 <span
                   className={`otv-badge ${
                     openApiVerified === false
@@ -613,7 +612,7 @@ export function PluginImporterWorkbench({
                       : t.plugins.statusOptional}
                 </span>
               </div>
-              <div className="otv-subtle" style={{ fontSize: 11.5, lineHeight: 1.45 }}>
+              <div className="otv-subtle" style={{ fontSize: 'var(--od-text-xs)', lineHeight: 1.45 }}>
                 {openApiConfigured
                   ? `App ID: ${feishuStatus?.openApi.appId ?? feishuConfig?.appId ?? '—'} · Secret: ${feishuStatus?.openApi.appSecretPreview ?? feishuConfig?.appSecretPreview ?? '******'} (${(feishuStatus?.openApi.apiBase ?? feishuConfig?.apiBase) === 'lark' ? 'open.larksuite.com' : 'open.feishu.cn'})`
                   : isZh
@@ -621,7 +620,7 @@ export function PluginImporterWorkbench({
                     : 'Optional: configure Feishu App ID & Secret (stored locally with 0600 permissions, never echoed in responses).'}
               </div>
               {feishuStatus?.openApi.error && (
-                <div style={{ fontSize: 11, color: 'var(--otv-danger)', wordBreak: 'break-word' }}>
+                <div style={{ fontSize: 'var(--od-text-xs)', color: 'var(--otv-danger)', wordBreak: 'break-word' }}>
                   {feishuStatus.openApi.error}
                 </div>
               )}
@@ -629,8 +628,8 @@ export function PluginImporterWorkbench({
           </div>
 
           {/* Action toolbar for Check + Toggle OpenAPI Config */}
-          <div className="otv-form-row" style={{ flexWrap: 'wrap', gap: 8 }}>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div className="otv-form-row" style={{ flexWrap: 'wrap', gap: 'var(--od-space-8)' }}>
+            <div style={{ display: 'flex', gap: 'var(--od-space-8)', flexWrap: 'wrap' }}>
               <Button
                 type="button"
                 variant="secondary"
@@ -654,7 +653,7 @@ export function PluginImporterWorkbench({
               </Button>
             </div>
             {feishuStatus && (
-              <span className="otv-subtle" style={{ fontSize: 11.5 }}>
+              <span className="otv-subtle" style={{ fontSize: 'var(--od-text-xs)' }}>
                 {isZh ? '当前推荐通道：' : 'Recommended channel: '}
                 <strong style={{ color: 'var(--otv-text-1)' }}>
                   {feishuStatus.recommendedMode === 'lark-cli'
@@ -673,24 +672,24 @@ export function PluginImporterWorkbench({
           {showConfigPanel && (
             <div
               style={{
-                padding: 14,
+                padding: 'var(--od-space-14)',
                 borderRadius: 'var(--otv-radius-md)',
                 background: 'var(--otv-surface-2)',
                 border: '1px solid var(--otv-border)',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 12,
+                gap: 'var(--od-space-12)',
               }}
               data-testid="feishu-config-panel"
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 13 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-6)', fontWeight: 600, fontSize: 'var(--od-text-md)' }}>
                 <KeyRound size={14} className="otv-accent-text" />
                 <span>{t.plugins.toggleConfig}</span>
               </div>
 
               <div className="otv-grid-2">
                 <div className="otv-form-stack">
-                  <label className="otv-muted" style={{ fontSize: 12 }}>
+                  <label className="otv-muted" style={{ fontSize: 'var(--od-text-sm)' }}>
                     {t.plugins.preferredMode}
                   </label>
                   <select
@@ -706,7 +705,7 @@ export function PluginImporterWorkbench({
                 </div>
 
                 <div className="otv-form-stack">
-                  <label className="otv-muted" style={{ fontSize: 12 }}>
+                  <label className="otv-muted" style={{ fontSize: 'var(--od-text-sm)' }}>
                     {t.plugins.apiRegion}
                   </label>
                   <select
@@ -721,7 +720,7 @@ export function PluginImporterWorkbench({
                 </div>
 
                 <div className="otv-form-stack">
-                  <label className="otv-muted" style={{ fontSize: 12 }}>
+                  <label className="otv-muted" style={{ fontSize: 'var(--od-text-sm)' }}>
                     {t.plugins.appIdLabel}
                   </label>
                   <input
@@ -736,7 +735,7 @@ export function PluginImporterWorkbench({
                 </div>
 
                 <div className="otv-form-stack">
-                  <label className="otv-muted" style={{ fontSize: 12 }}>
+                  <label className="otv-muted" style={{ fontSize: 'var(--od-text-sm)' }}>
                     {t.plugins.appSecretLabel}
                   </label>
                   <input
@@ -755,8 +754,8 @@ export function PluginImporterWorkbench({
                 </div>
               </div>
 
-              <div className="otv-form-row" style={{ flexWrap: 'wrap', gap: 8 }}>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <div className="otv-form-row" style={{ flexWrap: 'wrap', gap: 'var(--od-space-8)' }}>
+                <div style={{ display: 'flex', gap: 'var(--od-space-8)', flexWrap: 'wrap' }}>
                   <Button
                     type="button"
                     variant="primary"
@@ -792,7 +791,7 @@ export function PluginImporterWorkbench({
                   </Button>
                 )}
                 {feishuConfig?.hasAppSecret && feishuConfig.source === 'env' && (
-                  <span className="otv-subtle" style={{ fontSize: 11.5 }}>
+                  <span className="otv-subtle" style={{ fontSize: 'var(--od-text-xs)' }}>
                     {isZh
                       ? '当前凭据来自环境变量（FEISHU_APP_ID / FEISHU_APP_SECRET）'
                       : 'Active credentials loaded from environment variables (FEISHU_APP_ID / FEISHU_APP_SECRET)'}
@@ -804,10 +803,10 @@ export function PluginImporterWorkbench({
 
           {/* Feishu Doc URL Fetch Bar */}
           <div className="otv-form-stack">
-            <label className="otv-muted" style={{ fontSize: 12 }}>
+            <label className="otv-muted" style={{ fontSize: 'var(--od-text-sm)' }}>
               {t.plugins.feishuUrlLabel}
             </label>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 'var(--od-space-8)', flexWrap: 'wrap' }}>
               <input
                 type="text"
                 className="otv-input"
@@ -853,22 +852,22 @@ export function PluginImporterWorkbench({
           {fetchedDoc && (
             <div
               style={{
-                padding: 14,
+                padding: 'var(--od-space-14)',
                 borderRadius: 'var(--otv-radius-md)',
                 background: 'var(--otv-surface-2)',
                 border: '1px solid var(--otv-border)',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 10,
+                gap: 'var(--od-space-10)',
               }}
               data-testid="feishu-doc-preview"
             >
-              <div className="otv-form-row" style={{ flexWrap: 'wrap', gap: 8 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div className="otv-form-row" style={{ flexWrap: 'wrap', gap: 'var(--od-space-8)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-6)' }}>
                   <CheckCircle2 size={14} style={{ color: 'var(--otv-success)' }} />
-                  <strong style={{ fontSize: 13 }}>{t.plugins.previewHeading}</strong>
+                  <strong style={{ fontSize: 'var(--od-text-md)' }}>{t.plugins.previewHeading}</strong>
                 </div>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: 'var(--od-space-6)', flexWrap: 'wrap' }}>
                   <span className="otv-badge otv-badge-accent">{fetchedDoc.mode}</span>
                   {fetchedDoc.docType && fetchedDoc.docType !== 'unknown' && (
                     <span className="otv-badge">{fetchedDoc.docType}</span>
@@ -893,17 +892,17 @@ export function PluginImporterWorkbench({
               {fetchedDoc.tablePreview && (
                 <div
                   style={{
-                    padding: '9px 11px',
+                    padding: 'var(--od-space-10) var(--od-space-12)',
                     borderRadius: 'var(--otv-radius-xs)',
                     background: 'var(--otv-inset)',
                     border: '1px solid var(--otv-border-subtle)',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: 6,
+                    gap: 'var(--od-space-6)',
                   }}
                   data-testid="feishu-table-preview"
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-8)', flexWrap: 'wrap', fontSize: 'var(--od-text-sm)' }}>
                     <Table2 size={13} className="otv-accent-text" aria-hidden="true" />
                     <strong>
                       {fetchedDoc.tablePreview.tableName ||
@@ -920,13 +919,13 @@ export function PluginImporterWorkbench({
                       {fetchedDoc.tablePreview.totalRows ? `/${fetchedDoc.tablePreview.totalRows}` : ''}{' '}
                       {t.plugins.tableRowsUnit}
                     </span>
-                    <span className="otv-subtle" style={{ fontSize: 11.5 }}>
+                    <span className="otv-subtle" style={{ fontSize: 'var(--od-text-xs)' }}>
                       {isZh ? '已按行解析为可编辑分镜 / 表格 Markdown' : 'Parsed row-by-row into editable Markdown'}
                     </span>
                   </div>
-                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', gap: 'var(--od-space-4)', flexWrap: 'wrap' }}>
                     {fetchedDoc.tablePreview.columns.map((col) => (
-                      <span key={col} className="otv-badge" style={{ fontSize: 10.5 }}>
+                      <span key={col} className="otv-badge" style={{ fontSize: 'var(--od-text-xs)' }}>
                         {col}
                       </span>
                     ))}
@@ -937,11 +936,11 @@ export function PluginImporterWorkbench({
               {fetchedDoc.warnings && fetchedDoc.warnings.length > 0 && (
                 <div
                   style={{
-                    padding: '8px 10px',
+                    padding: 'var(--od-space-8) var(--od-space-10)',
                     borderRadius: 'var(--otv-radius-xs)',
                     background: 'var(--otv-warning-soft)',
                     color: 'var(--otv-warning)',
-                    fontSize: 12,
+                    fontSize: 'var(--od-text-sm)',
                   }}
                 >
                   {fetchedDoc.warnings.join(' · ')}
@@ -949,7 +948,7 @@ export function PluginImporterWorkbench({
               )}
 
               <div className="otv-form-stack">
-                <label className="otv-muted" style={{ fontSize: 12 }}>
+                <label className="otv-muted" style={{ fontSize: 'var(--od-text-sm)' }}>
                   {t.plugins.docTitleLabel}
                 </label>
                 <input
@@ -962,7 +961,7 @@ export function PluginImporterWorkbench({
               </div>
 
               <div className="otv-form-stack">
-                <label className="otv-muted" style={{ fontSize: 12 }}>
+                <label className="otv-muted" style={{ fontSize: 'var(--od-text-sm)' }}>
                   {t.plugins.docContentLabel}
                 </label>
                 <textarea
@@ -970,7 +969,7 @@ export function PluginImporterWorkbench({
                   rows={8}
                   value={feishuDraftMarkdown}
                   onChange={(e) => setFeishuDraftMarkdown(e.target.value)}
-                  style={{ fontFamily: 'var(--otv-font-mono)', fontSize: 12 }}
+                  style={{ fontFamily: 'var(--otv-font-mono)', fontSize: 'var(--od-text-sm)' }}
                   data-testid="feishu-preview-markdown"
                 />
               </div>
@@ -981,9 +980,9 @@ export function PluginImporterWorkbench({
 
       {/* MARKDOWN TAB */}
       {activeTab === 'markdown' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="markdown-importer-panel">
-          <div className="otv-form-row" style={{ flexWrap: 'wrap', gap: 8 }}>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-12)' }} data-testid="markdown-importer-panel">
+          <div className="otv-form-row" style={{ flexWrap: 'wrap', gap: 'var(--od-space-8)' }}>
+            <div style={{ display: 'flex', gap: 'var(--od-space-8)', flexWrap: 'wrap' }}>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -1017,7 +1016,7 @@ export function PluginImporterWorkbench({
               </Button>
             </div>
             {mdContent && (
-              <span className="otv-subtle" style={{ fontSize: 11.5 }}>
+              <span className="otv-subtle" style={{ fontSize: 'var(--od-text-xs)' }}>
                 {mdFilename ? `${mdFilename} · ` : ''}
                 {mdContent.length} {t.plugins.charsUnit} · {mdContent.split('\n').length} {t.plugins.linesUnit}
               </span>
@@ -1025,7 +1024,7 @@ export function PluginImporterWorkbench({
           </div>
 
           <div className="otv-form-stack">
-            <label className="otv-muted" style={{ fontSize: 12 }}>
+            <label className="otv-muted" style={{ fontSize: 'var(--od-text-sm)' }}>
               {t.plugins.docTitleLabel}
             </label>
             <input
@@ -1039,7 +1038,7 @@ export function PluginImporterWorkbench({
           </div>
 
           <div className="otv-form-stack">
-            <label className="otv-muted" style={{ fontSize: 12 }}>
+            <label className="otv-muted" style={{ fontSize: 'var(--od-text-sm)' }}>
               {t.plugins.docContentLabel}
             </label>
             <textarea
@@ -1051,7 +1050,7 @@ export function PluginImporterWorkbench({
                 setMdInputMode('paste');
               }}
               placeholder={t.plugins.markdownPlaceholder}
-              style={{ fontFamily: 'var(--otv-font-mono)', fontSize: 12 }}
+              style={{ fontFamily: 'var(--otv-font-mono)', fontSize: 'var(--od-text-sm)' }}
               data-testid="markdown-content-input"
             />
           </div>
@@ -1064,17 +1063,17 @@ export function PluginImporterWorkbench({
           style={{
             display: 'flex',
             alignItems: 'flex-start',
-            gap: 8,
-            padding: '10px 12px',
+            gap: 'var(--od-space-8)',
+            padding: 'var(--od-space-10) var(--od-space-12)',
             borderRadius: 'var(--otv-radius-sm)',
             background: 'var(--otv-danger-soft)',
             color: 'var(--otv-danger)',
-            fontSize: 12,
+            fontSize: 'var(--od-text-sm)',
             wordBreak: 'break-word',
           }}
           data-testid="plugin-importer-error"
         >
-          <AlertCircle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
+          <AlertCircle size={14} style={{ flexShrink: 0, marginTop: 'var(--od-space-2)' }} />
           <span>{activeError}</span>
         </div>
       )}
@@ -1082,17 +1081,17 @@ export function PluginImporterWorkbench({
       {/* Unified Import Destination & Canvas Generation Bar */}
       <div
         style={{
-          padding: 14,
+          padding: 'var(--od-space-14)',
           borderRadius: 'var(--otv-radius-md)',
           background: 'var(--otv-inset)',
           border: '1px solid var(--otv-border-subtle)',
           display: 'flex',
           flexDirection: 'column',
-          gap: 12,
+          gap: 'var(--od-space-12)',
         }}
       >
-        <div className="otv-form-row" style={{ flexWrap: 'wrap', gap: 10 }}>
-          <strong style={{ fontSize: 12.5 }}>{t.plugins.importTargetLabel}</strong>
+        <div className="otv-form-row" style={{ flexWrap: 'wrap', gap: 'var(--od-space-10)' }}>
+          <strong style={{ fontSize: 'var(--od-text-sm)' }}>{t.plugins.importTargetLabel}</strong>
           <div className="otv-seg-tabs" role="group" aria-label={t.plugins.importTargetLabel}>
             <Button
               type="button"
@@ -1119,13 +1118,13 @@ export function PluginImporterWorkbench({
           style={{
             display: 'grid',
             gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-            gap: 10,
+            gap: 'var(--od-space-10)',
           }}
         >
           {importTarget === 'new-project' ? (
             <>
               <div className="otv-form-stack">
-                <label className="otv-muted" style={{ fontSize: 11.5 }}>
+                <label className="otv-muted" style={{ fontSize: 'var(--od-text-xs)' }}>
                   {t.plugins.projectNameLabel}
                 </label>
                 <input
@@ -1139,7 +1138,7 @@ export function PluginImporterWorkbench({
               </div>
 
               <div className="otv-form-stack">
-                <label className="otv-muted" style={{ fontSize: 11.5 }}>
+                <label className="otv-muted" style={{ fontSize: 'var(--od-text-xs)' }}>
                   {t.plugins.projectKindLabel}
                 </label>
                 <select
@@ -1155,7 +1154,7 @@ export function PluginImporterWorkbench({
               </div>
 
               <div className="otv-form-stack">
-                <label className="otv-muted" style={{ fontSize: 11.5 }}>
+                <label className="otv-muted" style={{ fontSize: 'var(--od-text-xs)' }}>
                   {t.plugins.aspectRatioLabel}
                 </label>
                 <select
@@ -1173,7 +1172,7 @@ export function PluginImporterWorkbench({
             </>
           ) : (
             <div className="otv-form-stack">
-              <label className="otv-muted" style={{ fontSize: 11.5 }}>
+              <label className="otv-muted" style={{ fontSize: 'var(--od-text-xs)' }}>
                 {t.plugins.existingProjectLabel}
               </label>
               <select
@@ -1197,7 +1196,7 @@ export function PluginImporterWorkbench({
           )}
 
           <div className="otv-form-stack">
-            <label className="otv-muted" style={{ fontSize: 11.5 }}>
+            <label className="otv-muted" style={{ fontSize: 'var(--od-text-xs)' }}>
               {t.plugins.nodeTypeLabel}
             </label>
             <select
@@ -1212,14 +1211,14 @@ export function PluginImporterWorkbench({
           </div>
         </div>
 
-        <div className="otv-form-row" style={{ flexWrap: 'wrap', gap: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+        <div className="otv-form-row" style={{ flexWrap: 'wrap', gap: 'var(--od-space-12)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-16)', flexWrap: 'wrap' }}>
             <label
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 6,
-                fontSize: 12,
+                gap: 'var(--od-space-6)',
+                fontSize: 'var(--od-text-sm)',
                 color: 'var(--otv-text-2)',
                 cursor: 'pointer',
               }}
@@ -1238,8 +1237,8 @@ export function PluginImporterWorkbench({
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: 6,
-                  fontSize: 12,
+                  gap: 'var(--od-space-6)',
+                  fontSize: 'var(--od-text-sm)',
                   color: 'var(--otv-text-2)',
                   cursor: 'pointer',
                 }}
