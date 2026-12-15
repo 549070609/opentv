@@ -77,6 +77,12 @@ export default defineConfig({
           if (normalized.includes('/node_modules/lucide-react/')) {
             return 'vendor-icons';
           }
+          if (
+            normalized.includes('/node_modules/@powerformer/tracert/') ||
+            normalized.includes('/node_modules/web-vitals/')
+          ) {
+            return 'vendor-tracking';
+          }
           return undefined;
         },
       },

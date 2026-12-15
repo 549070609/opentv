@@ -51,6 +51,11 @@ export function clearOpenDesignCaches(): void {
   cachedModels = null;
 }
 
+export function getCachedAccountUserId(): string | null {
+  if (!cachedStatus?.status.signedIn) return null;
+  return cachedStatus.status.userId ?? null;
+}
+
 function sharedOpenDesignCredentialsDir(): string {
   const home = os.homedir();
   if (process.platform === 'darwin') {

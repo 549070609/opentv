@@ -6,6 +6,7 @@ import type { ProviderService } from '../providers/store.ts';
 import type { WorkflowExecutor } from '../workflows/executor.ts';
 import { DEFAULT_MCP_TOOL_TIMEOUT_SEC, resolveExternalNodeRuntime } from './hosts.ts';
 import { resolveOpenTvHome } from './runtime-state.ts';
+import { extractRequestTrackingContext, type OpenTvTracker } from '../tracking.ts';
 import {
   callOpenTvMcpTool,
   listMcpToolSchemas,
@@ -335,6 +336,7 @@ export async function handleMcpHttp(
     providers: ProviderService;
     templateStore?: TemplateStore;
     agentRuntime?: unknown;
+    tracker?: OpenTvTracker;
   },
 ): Promise<Response> {
   if (req.method === 'OPTIONS') {
@@ -468,6 +470,9 @@ export async function handleMcpHttp(
     providers: serverDeps.providers,
     templateStore: serverDeps.templateStore,
     state: session ? session.state : fallbackState,
+    ...(serverDeps.tracker ? { tracker: serverDeps.tracker } : {}),
+    transport: 'http',
+    trackingContext: extractRequestTrackingContext(req, 'external_mcp'),
   };
 
   const responses: Array<Record<string, unknown>> = [];
