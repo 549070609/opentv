@@ -12,6 +12,14 @@ regexTarget = "secret"
 regexes = ['''^apikey-1234567890abcdef$''']
 
 [[allowlists]]
+description = "Synthetic provider API key test fixtures in tests/local-h3.test.ts"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''(^|/)tests/local-h3\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''^secret-(atlas-key-123|fal-key-456)$''']
+
+[[allowlists]]
 description = "Split denylist entry in scripts/verify-all.ts used to detect previously revoked key leaks"
 condition = "AND"
 targetRules = ["generic-api-key"]
