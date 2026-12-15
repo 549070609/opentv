@@ -227,6 +227,122 @@ const RECIPE_BY_ID: Record<string, Partial<TemplateRemixRecipe>> = {
     defaultStyleId: 'style-urban-glossy',
     defaultVoiceId: 'Fenrir',
   },
+  'case-digital-lipsync': {
+    defaultStoryZh:
+      '镜头正对演播室主播，她微笑开口播报今日 AI 爆款榜单：“三分钟学会用一折成本做竖屏短剧，第三步最关键。”',
+    defaultStoryEn:
+      'Facing the studio camera, the host smiles and delivers today’s AI creator briefing: "Here is how to cut short-drama production cost by 10x in three steps."',
+    storyTwists: [
+      {
+        labelZh: '新品口播带货',
+        labelEn: 'Product launch pitch',
+        storyZh: '主播举起桌面迷你咖啡机，3 秒抛出打工痛点并口播演示一键萃取：“早八提神不用排队，十秒就能喝到现磨意式。”',
+        storyEn: 'Holding up a compact espresso maker, the host opens with a morning rush hook and pitches one-touch brewing in ten seconds.',
+      },
+      {
+        labelZh: '热点快评播报',
+        labelEn: 'Trending news recap',
+        storyZh: '虚拟演播厅冷光背景下，新闻主播语速干脆地拆解本周最火的 AI 短剧案例，结尾抛出互动提问。',
+        storyEn: 'In a sleek studio backdrop, the anchor briskly breaks down this week’s viral AI short drama and ends with an audience question.',
+      },
+      {
+        labelZh: '课程干货开场',
+        labelEn: 'Tutorial opener',
+        storyZh: '讲师直视镜头用轻松语气开场：“别再一帧一帧手动修图了，今天教你用三个节点搞定角色一致的分镜。”',
+        storyEn: 'Looking straight into the lens, the instructor opens casually: "Stop fixing frames by hand—here is a three-node workflow for consistent characters."',
+      },
+    ],
+    defaultCharacterId: 'char-suwan-hacker',
+    defaultStyleId: 'style-urban-glossy',
+    defaultVoiceId: 'Kore',
+  },
+  'case-ab-compare': {
+    defaultStoryZh:
+      '雨夜街头特写，主角缓缓抬头看向镜头，霓虹倒影在瞳孔与湿发间流动，用同一首帧并行对比两个视频模型的运动质感。',
+    defaultStoryEn:
+      'In a rain-lit street close-up, the lead slowly looks up toward the lens as neon reflections drift across wet hair, comparing two video models side by side from one keyframe.',
+    storyTwists: [
+      {
+        labelZh: '高速动作追逐',
+        labelEn: 'High-speed chase',
+        storyZh: '霓虹窄巷里主角转身冲刺，风衣翻飞、水花四溅，测试不同模型在快速运镜下的主体稳定性。',
+        storyEn: 'The protagonist sprints down a neon alley with flying coat tails and splashing rain to test subject stability under fast camera motion.',
+      },
+      {
+        labelZh: '古风衣袂飘动',
+        labelEn: 'Flowing robes test',
+        storyZh: '孤崖狂风中白衣剑客拂袖回眸，测试丝绸衣袂与长发在慢推镜头中的细节连贯度。',
+        storyEn: 'On a windy cliff, a white-robed swordsman turns back to test flowing silk and hair coherence during a slow dolly-in.',
+      },
+      {
+        labelZh: '微表情情绪转折',
+        labelEn: 'Subtle expression shift',
+        storyZh: '暖光室内近景，主角从克制沉默到眼眶泛红露出冷笑，对比两款模型的面部微表情表现力。',
+        storyEn: 'In a warm interior close-up, the lead shifts from quiet restraint to a chilling half-smile to compare facial micro-expressions.',
+      },
+    ],
+    defaultCharacterId: 'char-linye-detective',
+    defaultStyleId: 'style-cinematic-neon',
+    defaultVoiceId: 'Zephyr',
+  },
+  'case-mecha-wasteland': {
+    defaultStoryZh:
+      '赤色沙暴席卷废弃核电铁穹，锈迹斑驳的重型机甲「赤隼-07」开启胸甲推进器，逆风迈向地平线上的巨型哨塔。',
+    defaultStoryEn:
+      'A crimson sandstorm sweeps across a ruined reactor dome as weathered heavy mecha "Red Falcon-07" ignites its chest thrusters and marches toward the colossal watchtower.',
+    storyTwists: [
+      {
+        labelZh: '驾驶员紧急启动',
+        labelEn: 'Emergency cockpit boot',
+        storyZh: '沙暴淹没前哨站前十秒，年轻机师跃入尘封十年的旧世代机甲驾驶舱，核心反应炉骤然亮起蓝光。',
+        storyEn: 'Ten seconds before the storm swallows the outpost, a young pilot boots up a decade-old mecha as its reactor core flares electric blue.',
+      },
+      {
+        labelZh: '双机甲峡谷对峙',
+        labelEn: 'Canyon mecha standoff',
+        storyZh: '赤红落日下的废土峡谷，两台伤痕累累的巨型机甲隔风沙举起能量刃，地动山摇间展开最终决战。',
+        storyEn: 'Under a blood-red wasteland sunset, two battle-scarred mechas raise plasma blades across the canyon for a final duel.',
+      },
+      {
+        labelZh: '冰原巨兽苏醒',
+        labelEn: 'Frozen titan awakens',
+        storyZh: '极地暴风雪中，沉睡在冰川之下的古代守护机甲破冰起身，探照灯刺穿漆黑极夜。',
+        storyEn: 'In an arctic blizzard, an ancient guardian mecha breaks free from the glacier, its floodlights cutting through the polar night.',
+      },
+    ],
+    defaultCharacterId: 'char-shenqing-sword',
+    defaultStyleId: 'style-guofeng-cyber-comic',
+    defaultVoiceId: 'Fenrir',
+  },
+  'case-midnight-call': {
+    defaultStoryZh:
+      '凌晨三点的空荡地铁末班车，女主手机突然亮起自己发来的未读语音：“别在下一站下车，门外站着的不是你。”',
+    defaultStoryEn:
+      'On an empty 3 a.m. last subway train, her phone lights up with an unread voice note from herself: "Do not get off at the next stop—what is waiting outside is not you."',
+    storyTwists: [
+      {
+        labelZh: '电梯停在不存在的楼层',
+        labelEn: 'Missing floor elevator',
+        storyZh: '深夜独乘写字楼电梯，数字跳到不存在的 13B 层并缓缓开门，电话那头传来自己冷静的低语：“千万别走出去。”',
+        storyEn: 'Riding an office elevator alone past midnight, the display stops at floor 13B as her own voice whispers on the phone: "Do not step out."',
+      },
+      {
+        labelZh: '监控里多出的影子',
+        labelEn: 'Extra shadow on CCTV',
+        storyZh: '便利店夜班员工刷手机看回放，发现两分钟前的监控画面里，自己身后一直站着一个撑黑伞的人。',
+        storyEn: 'Reviewing store security footage on a quiet night shift, the clerk realizes someone with a black umbrella was standing right behind her two minutes ago.',
+      },
+      {
+        labelZh: '暴雨老宅座机响起',
+        labelEn: 'Disconnected phone rings',
+        storyZh: '早已拔掉电话线的老宅客厅在雷雨夜突然响起铃声，接起后听筒里传来十年前失踪家人的呼吸声。',
+        storyEn: 'During a thunderstorm, a disconnected landline in an old house starts ringing—and on the line is a relative who vanished ten years ago.',
+      },
+    ],
+    defaultCharacterId: 'char-suwan-hacker',
+    defaultStyleId: 'style-cinematic-neon',
+    defaultVoiceId: 'Aoede',
+  },
 };
 
 export function getTemplateRemixRecipe(item: FeaturedCanvasCase): TemplateRemixRecipe {
@@ -239,8 +355,8 @@ export function getTemplateRemixRecipe(item: FeaturedCanvasCase): TemplateRemixR
     deliverableSummaryZh: `${item.aspectRatio} 成片 · 先出定妆图确认`,
     deliverableSummaryEn: `${item.aspectRatio} video · keyframes first`,
     previewCost: '~$0.03',
-    defaultStoryZh: override.defaultStoryZh ?? item.subtitleZh,
-    defaultStoryEn: override.defaultStoryEn ?? item.subtitleEn,
+    defaultStoryZh: override.defaultStoryZh ?? '',
+    defaultStoryEn: override.defaultStoryEn ?? '',
     storyTwists: override.storyTwists ?? [
       {
         labelZh: '都市逆袭反转',

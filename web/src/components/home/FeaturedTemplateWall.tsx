@@ -78,6 +78,7 @@ export function FeaturedTemplateWall({
     localAgents.find((a) => a.id === defaultAgent && a.installed)?.id ?? 'opentv-native';
   const { selectedModelId } = useAgentTextModels(selectedAgentId);
   const createProject = useAppStore((s) => s.createProject);
+  const deleteProject = useAppStore((s) => s.deleteProject);
   const createProjectFromTemplate = useAppStore((s) => s.createProjectFromTemplate);
   const uploadAsset = useAppStore((s) => s.uploadAsset);
   const createSession = useAppStore((s) => s.createSession);
@@ -205,6 +206,15 @@ export function FeaturedTemplateWall({
   const submitRemix = async (item: FeaturedCanvasCase, submission: TemplateRemixSubmission) => {
     if (busy) return;
     onOpeningChange(item.id);
+    const prevState = useAppStore.getState();
+    const prevActiveProjectId = prevState.activeProjectId;
+    const prevActiveCanvasId = prevState.activeCanvasId;
+    const prevRoute = prevState.route;
+    const prevAgentDock = prevState.agentDock;
+    const prevViewMode = prevState.viewMode;
+    const prevSelectedNodeId = prevState.selectedNodeId;
+    const prevSelectedNodeIds = prevState.selectedNodeIds;
+    let createdProjectId: string | null = null;
     try {
       const baseTitle = zh ? item.titleZh : item.titleEn;
       const shortStory = submission.story.replace(/\s+/g, ' ').slice(0, 14);
@@ -216,6 +226,7 @@ export function FeaturedTemplateWall({
         aspectRatio: item.aspectRatio,
         description: submission.story,
       });
+      createdProjectId = created.id;
 
       let uploadedAsset = undefined;
       if (submission.uploadedFile) {
@@ -232,8 +243,6 @@ export function FeaturedTemplateWall({
         locale,
       });
 
-      setAgentDock('sidebar');
-      setViewMode('storyboard');
       const existingSessions = useAppStore.getState().sessions[created.id] ?? [];
       const session =
         existingSessions[0] ??
@@ -242,6 +251,9 @@ export function FeaturedTemplateWall({
           agentId: selectedAgentId,
           modelId: selectedModelId,
         }));
+
+      setAgentDock('sidebar');
+      setViewMode('storyboard');
       void sendAgentMessage(created.id, session.id, {
         content: remixPrompt,
         agentId: selectedAgentId,
@@ -260,6 +272,33 @@ export function FeaturedTemplateWall({
         'success',
       );
     } catch (err) {
+      if (createdProjectId) {
+        const rollbackId = createdProjectId;
+        const deleted = await deleteProject(rollbackId);
+        if (deleted) {
+          useAppStore.setState((state) => {
+            const nextCanvases = Object.fromEntries(
+              Object.entries(state.canvases).filter(([key]) => !key.startsWith(`${rollbackId}:`)),
+            );
+            const { [rollbackId]: _removedSessions, ...nextSessions } = state.sessions;
+            const { [rollbackId]: _removedActiveSession, ...nextActiveSessionId } = state.activeSessionId;
+            const { [rollbackId]: _removedAssets, ...nextProjectAssets } = state.projectAssets;
+            return {
+              activeProjectId: prevActiveProjectId,
+              activeCanvasId: prevActiveCanvasId,
+              route: prevRoute,
+              agentDock: prevAgentDock,
+              viewMode: prevViewMode,
+              selectedNodeId: prevSelectedNodeId,
+              selectedNodeIds: prevSelectedNodeIds,
+              canvases: nextCanvases,
+              sessions: nextSessions,
+              activeSessionId: nextActiveSessionId,
+              projectAssets: nextProjectAssets,
+            };
+          });
+        }
+      }
       pushToast(err instanceof Error ? err.message : 'Failed to start remix', 'error');
     } finally {
       onOpeningChange(null);

@@ -32,6 +32,7 @@ export function HomeView() {
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [prompt, setPrompt] = useState('');
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
   const defaultAgent = useAppStore((s) => s.userSettings.defaultAgent?.agentId);
   const [agentChoice, setSelectedAgentId] = useState<string>();
   const selectedAgentId = localAgents.find(a => a.id === (agentChoice ?? defaultAgent) && a.installed)?.id ?? 'opentv-native';
@@ -47,11 +48,12 @@ export function HomeView() {
     if (!selectedModelId) return pushToast(noModels, 'warning');
     setCreating(true);
     try {
+      const selectedPreset = HOME_STARTER_PRESETS.find((preset) => preset.id === selectedPresetId);
       const shortTitle = finalPrompt.replace(/\s+/g, ' ').slice(0, 18);
       const created = await createProject({
         name: shortTitle || (locale === 'zh-CN' ? 'AI 创作项目' : 'AI Studio Project'),
-        kind: 'short-drama',
-        aspectRatio: '9:16',
+        kind: selectedPreset?.kind ?? 'short-drama',
+        aspectRatio: selectedPreset?.aspectRatio ?? '9:16',
         description: finalPrompt,
         initialPrompt: finalPrompt,
         launchAgent: true,
@@ -59,6 +61,7 @@ export function HomeView() {
         modelId: selectedModelId,
       });
       setPrompt('');
+      setSelectedPresetId(null);
       const cid = useAppStore.getState().activeCanvasId ?? created.activeCanvasId ?? created.canvases?.[0]?.id;
       void navigate(buildWorkspacePath(created.id, 'canvas', cid));
     } catch (err) {
@@ -92,7 +95,10 @@ export function HomeView() {
           aria-label={t.home.composerPlaceholder}
           placeholder={t.home.composerPlaceholder}
           value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
+          onChange={(e) => {
+            setPrompt(e.target.value);
+            setSelectedPresetId(null);
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
@@ -194,8 +200,11 @@ export function HomeView() {
                 variant="plain"
                 className="otv-remix-chip"
                 data-testid={`starter-preset-${preset.id}`}
-                data-selected={prompt.trim() === presetPrompt ? 'true' : 'false'}
-                onClick={() => setPrompt(presetPrompt)}
+                data-selected={selectedPresetId === preset.id ? 'true' : 'false'}
+                onClick={() => {
+                  setPrompt(presetPrompt);
+                  setSelectedPresetId(preset.id);
+                }}
               >
                 {locale === 'zh-CN' ? preset.labelZh : preset.labelEn}
               </Button>

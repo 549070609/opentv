@@ -16,8 +16,8 @@
 .otv-remix-shell {
   display: flex;
   flex-direction: column;
-  min-height: 470px;
-  max-height: 88vh;
+  min-height: min(470px, calc(88vh - 2px));
+  max-height: calc(88vh - 2px);
 }
 
 .otv-remix-header {
@@ -27,6 +27,7 @@
   gap: var(--od-space-12);
   padding: var(--od-space-14) var(--od-space-20);
   border-bottom: 1px solid var(--otv-border-subtle);
+  flex-shrink: 0;
 }
 
 .otv-remix-header-title {
@@ -55,13 +56,17 @@
 .otv-remix-body {
   display: grid;
   grid-template-columns: 196px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   flex: 1;
   min-height: 0;
+  overflow: hidden;
 }
 
 @media (max-width: 680px) {
   .otv-remix-body {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    overflow-y: auto;
   }
 }
 
@@ -72,12 +77,15 @@
   display: flex;
   flex-direction: column;
   gap: var(--od-space-16);
+  min-height: 0;
+  overflow-y: auto;
 }
 
 @media (max-width: 680px) {
   .otv-remix-rail {
     border-right: none;
     border-bottom: 1px solid var(--otv-border-subtle);
+    overflow-y: visible;
   }
 }
 
@@ -168,7 +176,14 @@
   display: flex;
   flex-direction: column;
   gap: var(--od-space-18);
+  min-height: 0;
   overflow-y: auto;
+}
+
+@media (max-width: 680px) {
+  .otv-remix-stage {
+    overflow-y: visible;
+  }
 }
 
 .otv-remix-stage-head {
@@ -384,6 +399,7 @@
   padding: var(--od-space-12) var(--od-space-20);
   border-top: 1px solid var(--otv-border-subtle);
   background: var(--otv-surface-1);
+  flex-shrink: 0;
 }
 
 .otv-remix-footer-actions {
