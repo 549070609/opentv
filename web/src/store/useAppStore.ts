@@ -287,6 +287,21 @@ function readStoredLocale(): Locale {
  * Shared node validation only ships zh / en copy. Non-Chinese locales get the
  * English message, which `tx()` then maps to ja / ko when a translation exists.
  */
+/**
+ * Localize an English validation message for ja / ko. Workflow validation may
+ * prefix the message with `Node "<label>": `, so translate the two parts apart.
+ */
+function localizeValidationMessage(message: string): string {
+  const locale = getRuntimeLocale();
+  if (locale === 'zh-CN' || locale === 'en-US') return message;
+  const prefixed = /^Node "([\s\S]+?)": ([\s\S]*)$/.exec(message);
+  if (prefixed) {
+    const [, label, rest] = prefixed;
+    return tx(message, 'Node "{0}": {1}', [label, tx(rest, rest)]);
+  }
+  return tx(message, message);
+}
+
 function validationLocale(locale: Locale): 'zh-CN' | 'en-US' {
   return locale === 'zh-CN' ? 'zh-CN' : 'en-US';
 }
@@ -2163,7 +2178,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         entities: activeEntities,
       });
       if (validationIssue) {
-        get().pushToast(tx(validationIssue.message, validationIssue.message), 'warning');
+        get().pushToast(localizeValidationMessage(validationIssue.message), 'warning');
         return;
       }
     }
@@ -2265,7 +2280,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const activeEntities = get().getActiveProject()?.entities;
     const validationIssue = validateCanvasWorkflowInputs(activeCanvas, nodeIds, validationLocale(locale), activeEntities);
     if (validationIssue) {
-      get().pushToast(tx(validationIssue.message, validationIssue.message), 'warning');
+      get().pushToast(localizeValidationMessage(validationIssue.message), 'warning');
       return;
     }
     const activeNodes = activeCanvas?.nodes ?? [];
