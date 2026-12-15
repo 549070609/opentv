@@ -343,6 +343,27 @@ export interface LocalAgentInfo {
   isCustom?: boolean;
   argsTemplate?: string[];
   description?: string;
+  website?: string;
+  loginHint?: string;
+}
+
+export interface UserSettingsConfig {
+  defaultAgent?: {
+    agentId: string;
+    modelId?: string;
+  };
+  defaultModels?: {
+    text?: string;
+    image?: string;
+    video?: string;
+    audio?: string;
+  };
+  followUpBehavior?: 'steer' | 'queue';
+  autoGenerateMultimodal?: boolean;
+  telemetryEnabled?: boolean;
+  defaultAspectRatio?: AspectRatio;
+  defaultResolution?: '720p' | '1080p';
+  customAgentModels?: Record<string, string[]>;
 }
 
 export interface AgentToolCall {

@@ -78,17 +78,17 @@ export function UsageView() {
 
         <div
           className="otv-card otv-card-pad"
-          style={{ gap: 6, background: 'var(--otv-grad-banner)' }}
+          style={{ gap: 6, background: 'var(--otv-accent-soft)', borderColor: 'transparent' }}
         >
-          <div className="otv-muted" style={{ fontSize: 11, display: 'flex', alignItems: 'center', gap: 6 }}>
-            <TrendingDown size={13} style={{ color: 'var(--otv-cyan)' }} />
+          <div className="otv-accent-text" style={{ fontSize: 11, display: 'flex', alignItems: 'center', gap: 6, fontWeight: 500 }}>
+            <TrendingDown size={13} />
             <span>{t.usage.totalSavings}</span>
           </div>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', minWidth: 0 }}>
-            <span style={{ fontSize: 22, fontWeight: 700 }}>
+            <span style={{ fontSize: 22, fontWeight: 700, color: 'var(--otv-text-1)' }}>
               ${summary.totalSavingsUsd.toFixed(4)}
             </span>
-            <span className="otv-badge otv-badge-cyan">
+            <span className="otv-badge otv-badge-success">
               <Sparkles size={11} />
               {summary.savingsPercent.toFixed(1)}%
             </span>

@@ -54,8 +54,17 @@ let mainWindow: BrowserWindow | null = null;
 let currentTheme: 'light' | 'dark' = nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
 let shuttingDown = false;
 
+function resolveDesktopIconPath(): string | undefined {
+  const candidates = [
+    path.resolve(srcDir, '..', 'build', 'icon.png'),
+    path.resolve(appRoot, 'web', 'dist', 'icon-512.png'),
+  ];
+  return candidates.find((p) => existsSync(p));
+}
+
 function buildWindowOptions(preloadPath: string): BrowserWindowConstructorOptions {
-  const backgroundColor = currentTheme === 'light' ? '#f7f8fa' : '#0f1014';
+  const backgroundColor = currentTheme === 'light' ? '#f7f7f8' : '#080808';
+  const iconPath = resolveDesktopIconPath();
   const base: BrowserWindowConstructorOptions = {
     width: 1440,
     height: 920,
@@ -63,6 +72,7 @@ function buildWindowOptions(preloadPath: string): BrowserWindowConstructorOption
     minHeight: 620,
     show: false,
     title: 'OpenTV',
+    ...(iconPath ? { icon: iconPath } : {}),
     backgroundColor,
     webPreferences: {
       preload: preloadPath,
@@ -87,8 +97,8 @@ function buildWindowOptions(preloadPath: string): BrowserWindowConstructorOption
       titleBarStyle: 'hidden',
       titleBarOverlay: {
         color: backgroundColor,
-        symbolColor: currentTheme === 'light' ? '#171a21' : '#eef1f6',
-        height: 44,
+        symbolColor: currentTheme === 'light' ? '#111111' : '#f5f5f5',
+        height: 40,
       },
     };
   }
@@ -138,15 +148,23 @@ function registerIpc(): void {
   ipcMain.handle('opentv:set-theme', (_event, theme: 'light' | 'dark') => {
     currentTheme = theme === 'light' ? 'light' : 'dark';
     nativeTheme.themeSource = currentTheme;
-    if (platform === 'win32' && mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      const bg = currentTheme === 'light' ? '#f7f7f8' : '#080808';
       try {
-        mainWindow.setTitleBarOverlay({
-          color: currentTheme === 'light' ? '#f7f8fa' : '#0f1014',
-          symbolColor: currentTheme === 'light' ? '#171a21' : '#eef1f6',
-          height: 44,
-        });
+        mainWindow.setBackgroundColor(bg);
       } catch {
         // Ignore on unsupported Electron platforms.
+      }
+      if (platform === 'win32') {
+        try {
+          mainWindow.setTitleBarOverlay({
+            color: bg,
+            symbolColor: currentTheme === 'light' ? '#111111' : '#f5f5f5',
+            height: 40,
+          });
+        } catch {
+          // Ignore on unsupported Electron platforms.
+        }
       }
     }
   });
@@ -238,6 +256,7 @@ async function openMainWindow(): Promise<void> {
 
   const win = new BrowserWindow(buildWindowOptions(preloadPath));
   mainWindow = win;
+  void win.webContents.setVisualZoomLevelLimits(1, 1);
 
   win.once('ready-to-show', () => {
     win.show();

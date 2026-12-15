@@ -16,6 +16,7 @@ import type {
   ProviderConfig,
   StoryEntity,
   UsageAnalyticsSummary,
+  UserSettingsConfig,
   WorkflowJob,
   WorkflowTemplate,
 } from '@shared/types';
@@ -40,6 +41,7 @@ export interface McpConfigResponse {
   endpoint: string;
   stdioCommand: string;
   clients: McpClientConfig[];
+  tools?: Array<{ name: string; description?: string }>;
 }
 
 export class ApiError extends Error {
@@ -394,17 +396,19 @@ export const api = {
     });
   },
 
-  async listModels(opts?: { modality?: ModelModality; q?: string }): Promise<ModelDescriptor[]> {
+  async listModels(opts?: { modality?: ModelModality; providerId?: string; q?: string; refresh?: boolean }): Promise<ModelDescriptor[]> {
     const params = new URLSearchParams();
     if (opts?.modality) params.set('modality', opts.modality);
+    if (opts?.providerId) params.set('providerId', opts.providerId);
     if (opts?.q) params.set('q', opts.q);
+    if (opts?.refresh) params.set('refresh', 'true');
     const qs = params.toString();
     const data = await request<unknown>(`/api/models${qs ? `?${qs}` : ''}`);
     return unwrap<ModelDescriptor[]>(data, 'models');
   },
 
-  async getAccountStatus(): Promise<AccountStatus> {
-    const data = await request<unknown>('/api/account/status');
+  async getAccountStatus(refresh?: boolean): Promise<AccountStatus> {
+    const data = await request<unknown>(`/api/account/status${refresh ? '?refresh=true' : ''}`);
     return unwrap<AccountStatus>(data, 'account');
   },
 
@@ -424,17 +428,38 @@ export const api = {
     return unwrap<AccountStatus>(data, 'account');
   },
 
-  async listLocalAgents(): Promise<LocalAgentInfo[]> {
-    const data = await request<unknown>('/api/agents');
+  async listLocalAgents(refresh?: boolean): Promise<LocalAgentInfo[]> {
+    const data = await request<unknown>(`/api/agents${refresh ? '?refresh=true' : ''}`);
     return unwrap<LocalAgentInfo[]>(data, 'agents');
   },
 
-  async saveCustomAgent(agent: LocalAgentInfo): Promise<LocalAgentInfo> {
+  async saveCustomAgent(agent: LocalAgentInfo): Promise<LocalAgentInfo[]> {
     const data = await request<unknown>('/api/agents/custom', {
       method: 'POST',
       body: JSON.stringify(agent),
     });
-    return unwrap<LocalAgentInfo>(data, 'agent');
+    return unwrap<LocalAgentInfo[]>(data, 'agents');
+  },
+
+  async deleteCustomAgent(agentId: string): Promise<void> {
+    await request(`/api/agents/custom/${encodeURIComponent(agentId)}`, { method: 'DELETE' });
+  },
+
+  async getSettings(): Promise<UserSettingsConfig> {
+    const data = await request<unknown>('/api/settings');
+    return unwrap<UserSettingsConfig>(data, 'settings');
+  },
+
+  async updateSettings(patch: Partial<UserSettingsConfig>): Promise<UserSettingsConfig> {
+    const data = await request<unknown>('/api/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+    return unwrap<UserSettingsConfig>(data, 'settings');
+  },
+
+  getDiagnosticsExportUrl(): string {
+    return '/api/diagnostics/export';
   },
 
   async listAgentSessions(projectId: string): Promise<AgentSession[]> {

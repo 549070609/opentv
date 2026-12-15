@@ -18,18 +18,71 @@ import type {
   MaterialPreset,
   MentionItem,
   ModelDescriptor,
+  ModelModality,
   NodeType,
   ProjectMetadata,
   ProviderConfig,
   StoryEntity,
   UsageAnalyticsSummary,
+  UserSettingsConfig,
   WorkflowJob,
   WorkflowTemplate,
 } from '@shared/types';
 import { api, type HealthResponse, type McpConfigResponse } from '../api/client';
 import { getTranslations, type Locale, type TranslationDict } from '../i18n';
+import type { CanvasInputMode, CanvasScrollbarMode } from '../utils/canvasInput';
 
-export type ThemeMode = 'dark' | 'light';
+export type ThemeMode = 'dark' | 'light' | 'system';
+export type SettingsSection =
+  | 'account'
+  | 'usage'
+  | 'providers'
+  | 'defaults'
+  | 'local'
+  | 'mcp'
+  | 'general'
+  | 'appearance'
+  | 'privacy'
+  | 'help'
+  | 'about';
+
+export function normalizeSettingsSection(section?: string): SettingsSection {
+  switch (section) {
+    case 'account':
+      return 'account';
+    case 'usage':
+    case 'subscription':
+      return 'usage';
+    case 'providers':
+    case 'models':
+      return 'providers';
+    case 'defaults':
+    case 'default-models':
+      return 'defaults';
+    case 'local':
+    case 'agents':
+      return 'local';
+    case 'mcp':
+    case 'plugins':
+      return 'mcp';
+    case 'general':
+    case 'canvas':
+    case 'notifications':
+      return 'general';
+    case 'appearance':
+      return 'appearance';
+    case 'privacy':
+    case 'computer':
+      return 'privacy';
+    case 'help':
+    case 'feedback':
+      return 'help';
+    case 'about':
+      return 'about';
+    default:
+      return 'general';
+  }
+}
 export type HomeTab =
   | 'home'
   | 'projects'
@@ -66,11 +119,13 @@ export interface ToastItem {
 const STORAGE_THEME = 'opentv.theme';
 const STORAGE_LOCALE = 'opentv.locale';
 const STORAGE_PRESETS = 'opentv.userPresets';
+const STORAGE_CANVAS_INPUT = 'opentv.canvasInputMode';
+const STORAGE_CANVAS_SCROLLBARS = 'opentv.canvasScrollbarMode';
 
 function readStoredTheme(): ThemeMode {
   try {
     const v = localStorage.getItem(STORAGE_THEME);
-    if (v === 'light' || v === 'dark') return v;
+    if (v === 'light' || v === 'dark' || v === 'system') return v;
   } catch {
     // ignore
   }
@@ -97,8 +152,38 @@ function readStoredPresets(): MaterialPreset[] {
   return [];
 }
 
+function readStoredCanvasInputMode(): CanvasInputMode {
+  try {
+    const v = localStorage.getItem(STORAGE_CANVAS_INPUT);
+    if (v === 'auto' || v === 'trackpad' || v === 'mouse') return v;
+  } catch {
+    // ignore
+  }
+  return 'auto';
+}
+
+function readStoredCanvasScrollbarMode(): CanvasScrollbarMode {
+  try {
+    const v = localStorage.getItem(STORAGE_CANVAS_SCROLLBARS);
+    if (v === 'auto' || v === 'always' || v === 'hidden') return v;
+  } catch {
+    // ignore
+  }
+  return 'auto';
+}
+
+function resolveTheme(theme: ThemeMode): 'dark' | 'light' {
+  if (theme === 'system') {
+    if (typeof window !== 'undefined' && window.matchMedia) {
+      return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    }
+    return 'dark';
+  }
+  return theme;
+}
+
 function applyThemeToDom(theme: ThemeMode) {
-  document.documentElement.setAttribute('data-theme', theme);
+  document.documentElement.setAttribute('data-theme', resolveTheme(theme));
 }
 
 function canvasKey(projectId: string, canvasId: string): string {
@@ -153,14 +238,19 @@ function makeDefaultNodeData(nodeType: NodeType, locale: Locale, aspectRatio: As
 }
 
 let saveCanvasTimer: number | null = null;
+let bootstrapPromise: Promise<void> | null = null;
 
 export interface AppState {
   theme: ThemeMode;
   locale: Locale;
   bootstrapped: boolean;
+  projectsLoaded: boolean;
   health: HealthResponse | null;
-  route: 'home' | 'workspace';
+  route: 'home' | 'workspace' | 'settings';
+  returnRoute: 'home' | 'workspace';
+  settingsSection: SettingsSection;
   homeTab: HomeTab;
+  userSettings: UserSettingsConfig;
 
   projects: ProjectMetadata[];
   openProjectIds: string[];
@@ -194,6 +284,8 @@ export interface AppState {
   viewMode: ViewMode;
   agentDock: AgentDockMode;
   canvasToolMode: CanvasToolMode;
+  canvasInputMode: CanvasInputMode;
+  canvasScrollbarMode: CanvasScrollbarMode;
   syncState: 'synced' | 'syncing' | 'error';
   modal: ModalState;
   toasts: ToastItem[];
@@ -308,13 +400,22 @@ export interface AppState {
   saveProvider: (provider: ProviderConfig) => Promise<void>;
   deleteProvider: (providerId: string) => Promise<void>;
   testProvider: (providerId: string) => Promise<{ ok: boolean; message?: string; modelCount?: number; latencyMs?: number }>;
-  refreshModels: (opts?: { modality?: ModelDescriptor['modality']; q?: string }) => Promise<void>;
-  refreshAccount: () => Promise<void>;
+  refreshModels: (opts?: { modality?: ModelDescriptor['modality']; providerId?: string; q?: string; refresh?: boolean }) => Promise<void>;
+  refreshAccount: (refresh?: boolean) => Promise<void>;
   loginOpenDesign: () => Promise<void>;
   logoutOpenDesign: () => Promise<void>;
-  refreshAgents: () => Promise<void>;
+  refreshAgents: (refresh?: boolean) => Promise<void>;
   addCustomAgent: (agent: LocalAgentInfo) => Promise<void>;
+  deleteCustomAgent: (agentId: string) => Promise<void>;
   refreshMcpConfig: () => Promise<void>;
+  refreshSettings: () => Promise<void>;
+  updateUserSettings: (patch: Partial<UserSettingsConfig>) => Promise<void>;
+  setDefaultModel: (modality: ModelModality, modelId: string) => Promise<void>;
+  setDefaultAgent: (agentId: string, modelId?: string) => Promise<void>;
+  addCustomAgentModel: (agentId: string, modelId: string) => Promise<void>;
+  openSettings: (section?: string) => void;
+  setSettingsSection: (section: SettingsSection) => void;
+  closeSettings: () => void;
 
   loadSessions: (projectId: string) => Promise<void>;
   createSession: (
@@ -341,6 +442,8 @@ export interface AppState {
   setViewMode: (mode: ViewMode) => void;
   setAgentDock: (dock: AgentDockMode) => void;
   setCanvasToolMode: (mode: CanvasToolMode) => void;
+  setCanvasInputMode: (mode: CanvasInputMode) => void;
+  setCanvasScrollbarMode: (mode: CanvasScrollbarMode) => void;
   openModal: (kind: NonNullable<ModalState>['kind'], section?: string) => void;
   closeModal: () => void;
 
@@ -357,9 +460,27 @@ export const useAppStore = create<AppState>((set, get) => ({
   theme: initialTheme,
   locale: readStoredLocale(),
   bootstrapped: false,
+  projectsLoaded: false,
   health: null,
   route: 'home',
+  returnRoute: 'home',
+  settingsSection: 'general',
   homeTab: 'home',
+  userSettings: {
+    defaultAgent: { agentId: 'builtin' },
+    defaultModels: {
+      text: DEFAULT_MODEL_BY_MODALITY.text,
+      image: DEFAULT_MODEL_BY_MODALITY.image,
+      video: DEFAULT_MODEL_BY_MODALITY.video,
+      audio: DEFAULT_MODEL_BY_MODALITY.audio,
+    },
+    followUpBehavior: 'steer',
+    autoGenerateMultimodal: true,
+    telemetryEnabled: false,
+    defaultAspectRatio: '9:16',
+    defaultResolution: '720p',
+    customAgentModels: {},
+  },
 
   projects: [],
   openProjectIds: [],
@@ -393,6 +514,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   viewMode: 'canvas',
   agentDock: 'sidebar',
   canvasToolMode: 'select',
+  canvasInputMode: readStoredCanvasInputMode(),
+  canvasScrollbarMode: readStoredCanvasScrollbarMode(),
   syncState: 'synced',
   modal: null,
   toasts: [],
@@ -402,35 +525,61 @@ export const useAppStore = create<AppState>((set, get) => ({
   announcementDismissed: false,
 
   bootstrap: async () => {
-    const results = await Promise.allSettled([
-      api.getHealth(),
-      api.listProjects(),
-      api.listModels(),
-      api.listProviders(),
-      api.getAccountStatus(),
-      api.listLocalAgents(),
-      api.getMcpConfig(),
-      api.listJobs(),
-      api.listTemplates(),
-    ]);
+    if (bootstrapPromise) return bootstrapPromise;
 
-    const [healthR, projectsR, modelsR, providersR, accountR, agentsR, mcpR, jobsR, templatesR] = results;
+    const run = (async () => {
+      const fastPromise = Promise.allSettled([
+        api.listProjects(),
+        api.getHealth(),
+        api.getAccountStatus(),
+        api.getSettings(),
+        api.listProviders(),
+      ]).then(([projectsR, healthR, accountR, settingsR, providersR]) => {
+        set((state) => {
+          const nextSettings = settingsR.status === 'fulfilled' ? settingsR.value : state.userSettings;
+          return {
+            projectsLoaded: true,
+            projects: projectsR.status === 'fulfilled' ? projectsR.value : state.projects,
+            health: healthR.status === 'fulfilled' ? healthR.value : state.health,
+            accountStatus: accountR.status === 'fulfilled' ? accountR.value : state.accountStatus,
+            providers: providersR.status === 'fulfilled' ? providersR.value : state.providers,
+            userSettings: nextSettings,
+            defaultAspectRatio: nextSettings.defaultAspectRatio ?? state.defaultAspectRatio,
+            defaultResolution: nextSettings.defaultResolution ?? state.defaultResolution,
+          };
+        });
+      });
 
-    set((state) => ({
-      bootstrapped: true,
-      health: healthR.status === 'fulfilled' ? healthR.value : state.health,
-      projects: projectsR.status === 'fulfilled' ? projectsR.value : state.projects,
-      models:
-        modelsR.status === 'fulfilled' && Array.isArray(modelsR.value) && modelsR.value.length > 0
-          ? modelsR.value
-          : state.models,
-      providers: providersR.status === 'fulfilled' ? providersR.value : state.providers,
-      accountStatus: accountR.status === 'fulfilled' ? accountR.value : state.accountStatus,
-      localAgents: agentsR.status === 'fulfilled' ? agentsR.value : state.localAgents,
-      mcpConfig: mcpR.status === 'fulfilled' ? mcpR.value : state.mcpConfig,
-      jobs: jobsR.status === 'fulfilled' ? jobsR.value : state.jobs,
-      templates: templatesR.status === 'fulfilled' ? templatesR.value : state.templates,
-    }));
+      const slowPromises = [
+        api.listModels().then((models) => {
+          if (Array.isArray(models) && models.length > 0) {
+            set({ models });
+          }
+        }).catch(() => undefined),
+        api.listLocalAgents().then((localAgents) => {
+          set({ localAgents });
+        }).catch(() => undefined),
+        api.getMcpConfig().then((mcpConfig) => {
+          set({ mcpConfig });
+        }).catch(() => undefined),
+        api.listJobs().then((jobs) => {
+          set({ jobs });
+        }).catch(() => undefined),
+        api.listTemplates().then((templates) => {
+          set({ templates });
+        }).catch(() => undefined),
+      ];
+
+      await Promise.allSettled([fastPromise, ...slowPromises]);
+      set({ bootstrapped: true, projectsLoaded: true });
+    })().finally(() => {
+      if (bootstrapPromise === run) {
+        bootstrapPromise = null;
+      }
+    });
+
+    bootstrapPromise = run;
+    return run;
   },
 
   setTheme: (theme) => {
@@ -444,8 +593,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   toggleTheme: () => {
-    const next = get().theme === 'dark' ? 'light' : 'dark';
-    get().setTheme(next);
+    const resolved = resolveTheme(get().theme);
+    get().setTheme(resolved === 'dark' ? 'light' : 'dark');
   },
 
   setLocale: (locale) => {
@@ -481,8 +630,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   refreshProjects: async () => {
     try {
       const projects = await api.listProjects();
-      set({ projects });
+      set({ projects, projectsLoaded: true });
     } catch (err) {
+      set({ projectsLoaded: true });
       get().pushToast(err instanceof Error ? err.message : 'Failed to load projects', 'error');
     }
   },
@@ -1526,9 +1676,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  refreshAccount: async () => {
+  refreshAccount: async (refresh) => {
     try {
-      const accountStatus = await api.getAccountStatus();
+      const accountStatus = await api.getAccountStatus(refresh);
       set({ accountStatus });
       await get().refreshModels();
     } catch {
@@ -1554,9 +1704,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  refreshAgents: async () => {
+  refreshAgents: async (refresh) => {
     try {
-      const localAgents = await api.listLocalAgents();
+      const localAgents = await api.listLocalAgents(refresh);
       set({ localAgents });
     } catch {
       // ignore
@@ -1564,12 +1714,17 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   addCustomAgent: async (agent) => {
-    const saved = await api.saveCustomAgent(agent);
-    set((state) => ({
-      localAgents: state.localAgents.some((a) => a.id === saved.id)
-        ? state.localAgents.map((a) => (a.id === saved.id ? saved : a))
-        : [...state.localAgents, saved],
-    }));
+    const agents = await api.saveCustomAgent(agent);
+    if (Array.isArray(agents) && agents.length > 0) {
+      set({ localAgents: agents });
+    } else {
+      await get().refreshAgents(true);
+    }
+  },
+
+  deleteCustomAgent: async (agentId) => {
+    await api.deleteCustomAgent(agentId);
+    await get().refreshAgents(true);
   },
 
   refreshMcpConfig: async () => {
@@ -1579,6 +1734,92 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch {
       // ignore
     }
+  },
+
+  refreshSettings: async () => {
+    try {
+      const userSettings = await api.getSettings();
+      set({
+        userSettings,
+        defaultAspectRatio: userSettings.defaultAspectRatio ?? get().defaultAspectRatio,
+        defaultResolution: userSettings.defaultResolution ?? get().defaultResolution,
+      });
+    } catch {
+      // ignore
+    }
+  },
+
+  updateUserSettings: async (patch) => {
+    try {
+      const userSettings = await api.updateSettings(patch);
+      set({
+        userSettings,
+        defaultAspectRatio: userSettings.defaultAspectRatio ?? get().defaultAspectRatio,
+        defaultResolution: userSettings.defaultResolution ?? get().defaultResolution,
+      });
+    } catch (err) {
+      get().pushToast(err instanceof Error ? err.message : 'Failed to save settings', 'error');
+    }
+  },
+
+  setDefaultModel: async (modality, modelId) => {
+    const prev = get().userSettings.defaultModels ?? {};
+    await get().updateUserSettings({
+      defaultModels: { ...prev, [modality]: modelId },
+    });
+  },
+
+  setDefaultAgent: async (agentId, modelId) => {
+    await get().updateUserSettings({
+      defaultAgent: { agentId, ...(modelId ? { modelId } : {}) },
+    });
+  },
+
+  addCustomAgentModel: async (agentId, modelId) => {
+    const trimmed = modelId.trim();
+    if (!trimmed) return;
+    const prevMap = get().userSettings.customAgentModels ?? {};
+    const prevList = prevMap[agentId] ?? [];
+    if (prevList.includes(trimmed)) return;
+    await get().updateUserSettings({
+      customAgentModels: { ...prevMap, [agentId]: [...prevList, trimmed] },
+    });
+    await get().refreshAgents(true);
+  },
+
+  openSettings: (section) => {
+    const currentRoute = get().route;
+    const nextSection = normalizeSettingsSection(section ?? get().settingsSection);
+    set({
+      route: 'settings',
+      returnRoute: currentRoute === 'settings' ? get().returnRoute : currentRoute,
+      settingsSection: nextSection,
+      modal: null,
+    });
+    if (nextSection === 'usage') {
+      void get().refreshUsageAnalytics();
+    } else if (nextSection === 'mcp') {
+      void get().refreshMcpConfig();
+    } else if (nextSection === 'local') {
+      void get().refreshAgents();
+    }
+  },
+
+  setSettingsSection: (section) => {
+    set({ settingsSection: section });
+    if (section === 'usage') {
+      void get().refreshUsageAnalytics();
+    } else if (section === 'mcp') {
+      void get().refreshMcpConfig();
+    } else if (section === 'local') {
+      void get().refreshAgents();
+    }
+  },
+
+  closeSettings: () => {
+    const target = get().returnRoute;
+    const hasProject = Boolean(get().activeProjectId);
+    set({ route: target === 'workspace' && hasProject ? 'workspace' : 'home' });
   },
 
   loadSessions: async (projectId) => {
@@ -1717,10 +1958,26 @@ export const useAppStore = create<AppState>((set, get) => ({
   setViewMode: (viewMode) => set({ viewMode }),
   setAgentDock: (agentDock) => set({ agentDock }),
   setCanvasToolMode: (canvasToolMode) => set({ canvasToolMode }),
+  setCanvasInputMode: (canvasInputMode) => {
+    try {
+      localStorage.setItem(STORAGE_CANVAS_INPUT, canvasInputMode);
+    } catch {
+      // ignore
+    }
+    set({ canvasInputMode });
+  },
+  setCanvasScrollbarMode: (canvasScrollbarMode) => {
+    try {
+      localStorage.setItem(STORAGE_CANVAS_SCROLLBARS, canvasScrollbarMode);
+    } catch {
+      // ignore
+    }
+    set({ canvasScrollbarMode });
+  },
 
   openModal: (kind, section) => {
     if (kind === 'settings') {
-      set({ modal: { kind: 'settings', section: section ?? 'models' } });
+      get().openSettings(section ?? 'providers');
     } else {
       set({ modal: { kind } as ModalState });
     }

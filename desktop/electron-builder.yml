@@ -24,10 +24,15 @@ extraResources:
     to: app-server/web/dist
   - from: ../package.json
     to: app-server/package.json
+  - from: ../LICENSE
+    to: app-server/LICENSE
+  - from: ../NOTICE
+    to: app-server/NOTICE
 
 asar: true
 
 mac:
+  icon: build/icon.icns
   category: public.app-category.video
   hardenedRuntime: true
   gatekeeperAssess: false
@@ -51,6 +56,7 @@ dmg:
       path: /Applications
 
 win:
+  icon: build/icon.png
   target:
     - target: nsis
       arch:
@@ -68,6 +74,7 @@ nsis:
   shortcutName: OpenTV
 
 linux:
+  icon: build/icon.png
   category: Video
   maintainer: OpenTV <maintainers@opentv.dev>
   target:

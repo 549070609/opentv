@@ -389,4 +389,4 @@ OpenTV 吸收并致敬了开源 AI 创作社区的多项优秀实践（完整架
 
 ## 开源协议
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](LICENSE) · [NOTICE](NOTICE)

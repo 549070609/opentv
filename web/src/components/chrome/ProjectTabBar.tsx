@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
-  Clapperboard,
+  ChevronDown,
   FolderOpen,
+  GitBranch,
   Home,
   Keyboard,
   Languages,
@@ -13,6 +14,12 @@ import {
   X,
 } from 'lucide-react';
 import { useAppStore, useI18n } from '../../store/useAppStore';
+import { useDismissable } from '../../utils/useDismissable';
+
+interface DesktopHint {
+  platform?: 'darwin' | 'win32' | 'linux';
+  insetLeft?: number;
+}
 
 export function ProjectTabBar() {
   const t = useI18n();
@@ -31,38 +38,64 @@ export function ProjectTabBar() {
   const setLocale = useAppStore((s) => s.setLocale);
   const openModal = useAppStore((s) => s.openModal);
 
-  const [showNewMenu, setShowNewMenu] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [showSwitcher, setShowSwitcher] = useState(false);
+  const switcherRef = useRef<HTMLDivElement | null>(null);
+  const closeSwitcher = useCallback(() => setShowSwitcher(false), []);
+  useDismissable(showSwitcher, closeSwitcher, switcherRef);
 
+  const desktop = (window as unknown as { __OPENTV_DESKTOP__?: DesktopHint }).__OPENTV_DESKTOP__;
   const isElectron =
-    typeof navigator !== 'undefined' && navigator.userAgent.toLowerCase().includes('electron');
+    Boolean(desktop) ||
+    (typeof navigator !== 'undefined' && navigator.userAgent.toLowerCase().includes('electron'));
+
+  const headerStyle: React.CSSProperties | undefined = isElectron
+    ? desktop?.platform === 'win32'
+      ? { paddingRight: 138 }
+      : { paddingLeft: desktop?.insetLeft ?? 76 }
+    : undefined;
 
   const handleQuickNew = async () => {
-    setShowNewMenu(false);
-    const num = projects.length + 1;
-    await createProject({
-      name: locale === 'zh-CN' ? `短剧项目 ${num}` : `Drama Project ${num}`,
-      kind: 'short-drama',
-      aspectRatio: '9:16',
-    });
+    if (creating) return;
+    setCreating(true);
+    setShowSwitcher(false);
+    try {
+      const num = projects.length + 1;
+      await createProject({
+        name: locale === 'zh-CN' ? `新建项目 ${num}` : `Project ${num}`,
+        kind: 'short-drama',
+        aspectRatio: '9:16',
+      });
+    } finally {
+      setCreating(false);
+    }
   };
 
   return (
     <header
       className="otv-row1"
-      style={isElectron ? { paddingLeft: 76 } : undefined}
+      style={headerStyle}
       data-testid="project-tab-bar"
     >
       <div className="otv-row1-left">
         <button
           type="button"
-          className={`otv-tab-pill ${route === 'home' ? 'active' : ''}`}
+          className={`otv-icon-btn ${route === 'home' ? 'active' : ''}`}
+          style={{
+            width: 30,
+            height: 28,
+            background: route === 'home' ? 'var(--otv-surface-2)' : 'transparent',
+            color: route === 'home' ? 'var(--otv-text-1)' : 'var(--otv-text-2)',
+          }}
           onClick={goHome}
           title={t.app.home}
+          aria-label={t.app.home}
           data-testid="tab-home-btn"
         >
-          <Home size={14} />
-          <span>{t.app.home}</span>
+          <Home size={14} strokeWidth={1.7} />
         </button>
+
+        <span className="otv-row1-sep" aria-hidden="true" />
 
         <div className="otv-row1-tabs" role="tablist" aria-label="Open projects">
           {openProjectIds.map((pid) => {
@@ -79,7 +112,7 @@ export function ProjectTabBar() {
                 style={{ cursor: 'pointer' }}
                 title={proj.name}
               >
-                <Clapperboard size={13} />
+                <GitBranch size={12} strokeWidth={1.7} />
                 <span className="otv-tab-label">{proj.name}</span>
                 <button
                   type="button"
@@ -90,32 +123,49 @@ export function ProjectTabBar() {
                     closeProjectTab(pid);
                   }}
                 >
-                  <X size={12} />
+                  <X size={11} />
                 </button>
               </div>
             );
           })}
         </div>
 
-        <div style={{ position: 'relative', flexShrink: 0 }}>
+        <button
+          type="button"
+          className="otv-icon-btn"
+          style={{ width: 28, height: 28 }}
+          disabled={creating}
+          onClick={() => void handleQuickNew()}
+          title={t.app.newProject}
+          aria-label={t.app.newProject}
+          data-testid="tab-add-project-btn"
+        >
+          <Plus size={14} strokeWidth={1.8} />
+        </button>
+      </div>
+
+      <div className="otv-row1-right">
+        <div ref={switcherRef} style={{ position: 'relative', flexShrink: 0 }}>
           <button
             type="button"
             className="otv-icon-btn"
             style={{ width: 28, height: 28 }}
-            onClick={() => setShowNewMenu((v) => !v)}
-            title={t.home.newCanvasTitle}
-            data-testid="tab-add-project-btn"
+            onClick={() => setShowSwitcher((v) => !v)}
+            title={t.app.projectSwitcher}
+            aria-label={t.app.projectSwitcher}
+            aria-expanded={showSwitcher}
+            data-testid="tab-switcher-btn"
           >
-            <Plus size={15} />
+            <ChevronDown size={14} strokeWidth={1.7} />
           </button>
 
-          {showNewMenu && (
+          {showSwitcher && (
             <div
               className="otv-popover"
               style={{
                 position: 'absolute',
                 top: 34,
-                left: 0,
+                right: 0,
                 width: 240,
                 display: 'flex',
                 flexDirection: 'column',
@@ -125,16 +175,17 @@ export function ProjectTabBar() {
               <button
                 type="button"
                 className="otv-nav-item"
+                disabled={creating}
                 onClick={() => void handleQuickNew()}
               >
                 <Plus size={14} />
-                <span>{t.home.newCanvasTitle}</span>
+                <span>{t.app.newProject}</span>
               </button>
               <button
                 type="button"
                 className="otv-nav-item"
                 onClick={() => {
-                  setShowNewMenu(false);
+                  setShowSwitcher(false);
                   openModal('link-folder');
                 }}
               >
@@ -147,17 +198,17 @@ export function ProjectTabBar() {
                   <div className="otv-nav-section-label" style={{ paddingTop: 4 }}>
                     {t.home.recentProjects}
                   </div>
-                  {projects.slice(0, 5).map((p) => (
+                  {projects.slice(0, 8).map((p) => (
                     <button
                       key={p.id}
                       type="button"
                       className="otv-nav-item"
                       onClick={() => {
-                        setShowNewMenu(false);
+                        setShowSwitcher(false);
                         void openProject(p.id);
                       }}
                     >
-                      <Clapperboard size={13} />
+                      <GitBranch size={13} />
                       <span className="otv-tab-label">{p.name}</span>
                     </button>
                   ))}
@@ -166,9 +217,6 @@ export function ProjectTabBar() {
             </div>
           )}
         </div>
-      </div>
-
-      <div className="otv-row1-right">
         <button
           type="button"
           className="otv-btn otv-btn-ghost"
@@ -177,7 +225,7 @@ export function ProjectTabBar() {
           title={t.app.language}
           data-testid="locale-toggle-btn"
         >
-          <Languages size={14} />
+          <Languages size={13} strokeWidth={1.7} />
           <span>{locale === 'zh-CN' ? '中文' : 'EN'}</span>
         </button>
 
@@ -189,7 +237,7 @@ export function ProjectTabBar() {
           title={theme === 'dark' ? t.app.lightMode : t.app.darkMode}
           data-testid="theme-toggle-btn"
         >
-          {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+          {theme === 'dark' ? <Sun size={14} strokeWidth={1.7} /> : <Moon size={14} strokeWidth={1.7} />}
         </button>
 
         <button
@@ -199,7 +247,7 @@ export function ProjectTabBar() {
           onClick={() => openModal('shortcuts')}
           title={t.app.shortcuts}
         >
-          <Keyboard size={15} />
+          <Keyboard size={14} strokeWidth={1.7} />
         </button>
 
         <button
@@ -208,7 +256,7 @@ export function ProjectTabBar() {
           style={{ height: 28, padding: '0 8px' }}
           onClick={() => openModal('settings', 'feedback')}
         >
-          <MessageSquare size={14} />
+          <MessageSquare size={13} strokeWidth={1.7} />
           <span>{t.app.feedback}</span>
         </button>
 
@@ -220,7 +268,7 @@ export function ProjectTabBar() {
           title={t.app.settings}
           data-testid="header-settings-btn"
         >
-          <Settings size={15} />
+          <Settings size={14} strokeWidth={1.7} />
         </button>
       </div>
     </header>

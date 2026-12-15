@@ -4,13 +4,17 @@ import {
   ChevronDown,
   Clapperboard,
   Hand,
+  Laptop,
   LayoutGrid,
   Maximize2,
+  Mouse,
   MousePointer2,
   Play,
+  SlidersHorizontal,
   Workflow,
 } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
+import type { CanvasInputMode } from '@/utils/canvasInput';
 
 interface CanvasBottomBarProps {
   zoomPercent: number;
@@ -28,6 +32,8 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
   const locale = useAppStore((s) => s.locale);
   const canvasToolMode = useAppStore((s) => s.canvasToolMode);
   const setCanvasToolMode = useAppStore((s) => s.setCanvasToolMode);
+  const canvasInputMode = useAppStore((s) => s.canvasInputMode);
+  const setCanvasInputMode = useAppStore((s) => s.setCanvasInputMode);
   const viewMode = useAppStore((s) => s.viewMode);
   const setViewMode = useAppStore((s) => s.setViewMode);
   const canvas = useAppStore((s) => s.getActiveCanvas());
@@ -35,12 +41,28 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
 
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
+  const [inputMenuOpen, setInputMenuOpen] = useState(false);
 
   const isZh = locale === 'zh-CN';
   const nodeCount = canvas?.nodes.length ?? 0;
 
+  const inputModes: Array<{ id: CanvasInputMode; label: string; icon: React.ReactNode }> = [
+    { id: 'auto', label: isZh ? '自动识别' : 'Auto', icon: <SlidersHorizontal size={13} /> },
+    { id: 'trackpad', label: isZh ? '触控板 (Mac)' : 'Trackpad (Mac)', icon: <Laptop size={13} /> },
+    { id: 'mouse', label: isZh ? '鼠标 (Win)' : 'Mouse (Win)', icon: <Mouse size={13} /> },
+  ];
+
+  const activeInputIcon =
+    canvasInputMode === 'trackpad' ? (
+      <Laptop size={13} />
+    ) : canvasInputMode === 'mouse' ? (
+      <Mouse size={13} />
+    ) : (
+      <SlidersHorizontal size={13} />
+    );
+
   return (
-    <div className="otv-canvas-bottom-bar">
+    <div className="otv-canvas-bottom-bar nowheel">
       <button
         type="button"
         className={`otv-icon-btn ${canvasToolMode === 'select' ? 'otv-btn-primary' : ''}`}
@@ -53,14 +75,62 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
       <button
         type="button"
         className={`otv-icon-btn ${canvasToolMode === 'pan' ? 'otv-btn-primary' : ''}`}
-        title={isZh ? '抓手平移 (H)' : 'Pan Mode (H)'}
+        title={isZh ? '抓手平移 (H / Space)' : 'Pan Mode (H / Space)'}
         aria-label={isZh ? '抓手平移' : 'Pan Mode'}
         onClick={() => setCanvasToolMode('pan')}
       >
         <Hand size={14} />
       </button>
 
-      <div style={{ width: 1, height: 18, background: 'var(--otv-border-subtle)', margin: '0 2px' }} />
+      {/* Mac Trackpad / Windows Mouse Input Switcher */}
+      <div className="otv-popover-anchor">
+        <button
+          type="button"
+          className="otv-icon-btn"
+          title={
+            isZh
+              ? '画布交互模式（触控板 / 鼠标）'
+              : 'Canvas Input Mode (Trackpad / Mouse)'
+          }
+          aria-label={isZh ? '画布交互模式' : 'Canvas Input Mode'}
+          data-testid="canvas-input-mode-btn"
+          onClick={() => {
+            setInputMenuOpen((v) => !v);
+            setViewMenuOpen(false);
+            setZoomMenuOpen(false);
+          }}
+        >
+          {activeInputIcon}
+        </button>
+
+        {inputMenuOpen && (
+          <div className="otv-popover otv-dock-popover" style={{ minWidth: 190 }}>
+            <div className="otv-subtle" style={{ fontSize: 11, fontWeight: 600, padding: '4px 6px' }}>
+              {isZh ? 'Mac / Win 操作方式' : 'Mac / Win Input Mode'}
+            </div>
+            {inputModes.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`otv-mention-item ${canvasInputMode === item.id ? 'active' : ''}`}
+                data-testid={`canvas-input-mode-option-${item.id}`}
+                onClick={() => {
+                  setCanvasInputMode(item.id);
+                  setInputMenuOpen(false);
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  {item.icon}
+                  <span>{item.label}</span>
+                </span>
+                {canvasInputMode === item.id && <Check size={13} />}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div style={{ width: 1, height: 16, background: 'var(--otv-border-subtle)', margin: '0 2px' }} />
 
       {/* View Switcher Popover (节点画布 <-> 故事板) */}
       <div className="otv-popover-anchor">
@@ -70,6 +140,7 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
           onClick={() => {
             setViewMenuOpen((v) => !v);
             setZoomMenuOpen(false);
+            setInputMenuOpen(false);
           }}
         >
           {viewMode === 'storyboard' ? <Clapperboard size={14} /> : <Workflow size={14} />}
@@ -139,6 +210,7 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
           onClick={() => {
             setZoomMenuOpen((v) => !v);
             setViewMenuOpen(false);
+            setInputMenuOpen(false);
           }}
         >
           <span>{zoomPercent}%</span>
@@ -176,7 +248,7 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
 
       {nodeCount > 0 && (
         <>
-          <div style={{ width: 1, height: 18, background: 'var(--otv-border-subtle)', margin: '0 2px' }} />
+          <div style={{ width: 1, height: 16, background: 'var(--otv-border-subtle)', margin: '0 2px' }} />
           <button
             type="button"
             className="otv-btn otv-btn-primary"

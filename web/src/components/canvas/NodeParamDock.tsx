@@ -269,7 +269,7 @@ export const NodeParamDock: React.FC<NodeParamDockProps> = ({ node, anchorStyle 
   return (
     <div
       ref={dockRef}
-      className="otv-param-dock-wrap"
+      className="otv-param-dock-wrap nowheel"
       style={anchorStyle}
       onClick={(e) => e.stopPropagation()}
     >

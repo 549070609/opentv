@@ -36,6 +36,7 @@ declare module 'electron' {
       send(channel: string, ...args: unknown[]): void;
       reload(): void;
       setWindowOpenHandler(handler: (details: { url: string }) => { action: 'deny' | 'allow' }): void;
+      setVisualZoomLevelLimits(minimumLevel: number, maximumLevel: number): Promise<void>;
       on(event: string, listener: (...args: unknown[]) => void): void;
     };
     loadURL(url: string): Promise<void>;
@@ -53,6 +54,7 @@ declare module 'electron' {
     unmaximize(): void;
     close(): void;
     setFullScreen(flag: boolean): void;
+    setBackgroundColor(backgroundColor: string): void;
     setWindowButtonPosition?(position: { x: number; y: number }): void;
     setTitleBarOverlay(options: { color?: string; symbolColor?: string; height?: number }): void;
     on(event: string, listener: (...args: unknown[]) => void): this;

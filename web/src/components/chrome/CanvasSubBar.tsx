@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   BookmarkPlus,
@@ -6,7 +6,6 @@ import {
   ChevronDown,
   DollarSign,
   Download,
-  Film,
   Gem,
   LogIn,
   LogOut,
@@ -20,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAppStore, useI18n } from '../../store/useAppStore';
+import { useDismissable } from '../../utils/useDismissable';
 
 export function CanvasSubBar() {
   const t = useI18n();
@@ -48,12 +48,20 @@ export function CanvasSubBar() {
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [titleDraft, setTitleDraft] = useState(project?.name ?? '');
-  const [showCanvasMenu, setShowCanvasMenu] = useState(false);
-  const [showJobsMenu, setShowJobsMenu] = useState(false);
-  const [showAvatarMenu, setShowAvatarMenu] = useState(false);
-  const [showSaveTemplate, setShowSaveTemplate] = useState(false);
+  const [openMenu, setOpenMenu] = useState<null | 'canvas' | 'jobs' | 'avatar' | 'save-template'>(null);
   const [templateName, setTemplateName] = useState('');
   const [templateDesc, setTemplateDesc] = useState('');
+
+  const canvasMenuRef = useRef<HTMLDivElement | null>(null);
+  const jobsMenuRef = useRef<HTMLDivElement | null>(null);
+  const avatarMenuRef = useRef<HTMLDivElement | null>(null);
+  const saveTemplateRef = useRef<HTMLDivElement | null>(null);
+  const closeMenu = useCallback(() => setOpenMenu(null), []);
+
+  useDismissable(openMenu === 'canvas', closeMenu, canvasMenuRef);
+  useDismissable(openMenu === 'jobs', closeMenu, jobsMenuRef);
+  useDismissable(openMenu === 'avatar', closeMenu, avatarMenuRef);
+  useDismissable(openMenu === 'save-template', closeMenu, saveTemplateRef);
 
   useEffect(() => {
     setTitleDraft(project?.name ?? '');
@@ -93,11 +101,31 @@ export function CanvasSubBar() {
   return (
     <div className="otv-row2" data-testid="canvas-sub-bar">
       <div className="otv-row2-left">
-        <div className="otv-brand-mark">
-          <span className="otv-brand-icon">
-            <Film size={14} />
-          </span>
-          <span>OpenTV</span>
+        <div
+          className="otv-brand-emblem"
+          title="OpenTV Studio"
+          style={{ padding: 0, border: 'none', background: 'transparent', color: 'var(--otv-text-1)' }}
+        >
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="-16 -16 323 323"
+            width={24}
+            height={24}
+            role="img"
+            aria-label="OpenTV"
+            style={{ display: 'block' }}
+          >
+            <path
+              fillRule="evenodd"
+              clipRule="evenodd"
+              d="M145.5 0C225.857 0 291 65.1426 291 145.5C291 225.857 225.857 291 145.5 291H19.3581C8.64385 291 0.000681982 282.358 0.000616442 271.644C0.000417939 239.193 1.50624e-09 174.523 0 145.5C0 65.1426 65.1426 5.2069e-06 145.5 0ZM145.501 29.1004C81.2147 29.1004 29.1004 81.2147 29.1004 145.501C29.1005 209.786 81.2147 261.9 145.501 261.9C209.786 261.9 261.9 209.786 261.9 145.501C261.9 81.2147 209.786 29.1004 145.501 29.1004Z"
+              fill="currentColor"
+            />
+            <path
+              d="M116.4 92L199.6 139.5Q210 145.5 199.6 151.5L116.4 199Q106 205 106 193V98Q106 86 116.4 92Z"
+              fill="currentColor"
+            />
+          </svg>
         </div>
 
         <input
@@ -111,6 +139,8 @@ export function CanvasSubBar() {
           aria-label="Project title"
           data-testid="project-title-input"
         />
+
+        <span className="otv-row1-sep" aria-hidden="true" />
 
         <div className="otv-canvas-tabs">
           {canvases.map((c) => {
@@ -143,17 +173,17 @@ export function CanvasSubBar() {
           <Plus size={15} />
         </button>
 
-        <div style={{ position: 'relative', flexShrink: 0 }}>
+        <div ref={canvasMenuRef} style={{ position: 'relative', flexShrink: 0 }}>
           <button
             type="button"
             className="otv-icon-btn"
-            onClick={() => setShowCanvasMenu((v) => !v)}
+            onClick={() => setOpenMenu((m) => (m === 'canvas' ? null : 'canvas'))}
             title="Switch canvas"
           >
             <ChevronDown size={14} />
           </button>
 
-          {showCanvasMenu && (
+          {openMenu === 'canvas' && (
             <div
               className="otv-popover"
               style={{
@@ -173,7 +203,7 @@ export function CanvasSubBar() {
                     className={`otv-nav-item ${c.id === activeCanvasId ? 'active' : ''}`}
                     style={{ flex: 1 }}
                     onClick={() => {
-                      setShowCanvasMenu(false);
+                      setOpenMenu(null);
                       void openCanvas(project.id, c.id);
                     }}
                   >
@@ -184,7 +214,7 @@ export function CanvasSubBar() {
                       type="button"
                       className="otv-icon-btn"
                       onClick={() => {
-                        setShowCanvasMenu(false);
+                        setOpenMenu(null);
                         void deleteCanvas(project.id, c.id);
                       }}
                       title={t.app.delete}
@@ -199,7 +229,7 @@ export function CanvasSubBar() {
                 type="button"
                 className="otv-nav-item"
                 onClick={() => {
-                  setShowCanvasMenu(false);
+                  setOpenMenu(null);
                   void createCanvas(project.id);
                 }}
               >
@@ -241,12 +271,12 @@ export function CanvasSubBar() {
           ● {syncState === 'synced' ? t.workspace.synced : t.workspace.syncing}
         </span>
 
-        <div style={{ position: 'relative' }}>
+        <div ref={jobsMenuRef} style={{ position: 'relative' }}>
           <button
             type="button"
             className={`otv-badge ${activeJobs.length > 0 ? 'otv-badge-accent' : ''}`}
             style={{ cursor: 'pointer', height: 28, padding: '0 10px' }}
-            onClick={() => setShowJobsMenu((v) => !v)}
+            onClick={() => setOpenMenu((m) => (m === 'jobs' ? null : 'jobs'))}
           >
             <Activity size={12} />
             <span>
@@ -258,7 +288,7 @@ export function CanvasSubBar() {
             </span>
           </button>
 
-          {showJobsMenu && (
+          {openMenu === 'jobs' && (
             <div
               className="otv-popover"
               style={{
@@ -356,17 +386,17 @@ export function CanvasSubBar() {
           </button>
         )}
 
-        <div style={{ position: 'relative' }}>
+        <div ref={avatarMenuRef} style={{ position: 'relative' }}>
           <button
             type="button"
             className="otv-avatar"
-            onClick={() => setShowAvatarMenu((v) => !v)}
+            onClick={() => setOpenMenu((m) => (m === 'avatar' ? null : 'avatar'))}
             title={accountStatus?.email ?? t.app.byokMode}
           >
             {avatarInitial}
           </button>
 
-          {showAvatarMenu && (
+          {openMenu === 'avatar' && (
             <div
               className="otv-popover"
               style={{
@@ -394,7 +424,7 @@ export function CanvasSubBar() {
                 type="button"
                 className="otv-nav-item"
                 onClick={() => {
-                  setShowAvatarMenu(false);
+                  setOpenMenu(null);
                   openModal('settings', 'models');
                 }}
               >
@@ -406,7 +436,7 @@ export function CanvasSubBar() {
                   type="button"
                   className="otv-nav-item"
                   onClick={() => {
-                    setShowAvatarMenu(false);
+                    setOpenMenu(null);
                     void logoutOpenDesign();
                   }}
                 >
@@ -418,7 +448,7 @@ export function CanvasSubBar() {
                   type="button"
                   className="otv-nav-item"
                   onClick={() => {
-                    setShowAvatarMenu(false);
+                    setOpenMenu(null);
                     void loginOpenDesign();
                   }}
                 >
@@ -430,14 +460,14 @@ export function CanvasSubBar() {
           )}
         </div>
 
-        <div style={{ position: 'relative' }} className="otv-hide-narrow">
+        <div ref={saveTemplateRef} style={{ position: 'relative' }} className="otv-hide-narrow">
           <button
             type="button"
             className="otv-btn"
             onClick={() => {
               setTemplateName(`${project.name} 模板`);
               setTemplateDesc(project.description ?? '');
-              setShowSaveTemplate((v) => !v);
+              setOpenMenu((m) => (m === 'save-template' ? null : 'save-template'));
             }}
             data-testid="save-template-btn"
           >
@@ -445,7 +475,7 @@ export function CanvasSubBar() {
             <span>{t.workspace.saveTemplate}</span>
           </button>
 
-          {showSaveTemplate && (
+          {openMenu === 'save-template' && (
             <div
               className="otv-popover"
               style={{
@@ -475,7 +505,7 @@ export function CanvasSubBar() {
                 <button
                   type="button"
                   className="otv-btn"
-                  onClick={() => setShowSaveTemplate(false)}
+                  onClick={() => setOpenMenu(null)}
                 >
                   {t.app.cancel}
                 </button>
@@ -489,7 +519,7 @@ export function CanvasSubBar() {
                       description: templateDesc.trim() || undefined,
                       category: project.kind === 'comic-drama' ? 'comic-drama' : 'short-drama',
                     });
-                    setShowSaveTemplate(false);
+                    setOpenMenu(null);
                   }}
                 >
                   {t.app.save}

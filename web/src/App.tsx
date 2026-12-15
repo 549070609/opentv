@@ -12,11 +12,13 @@ import { HelpModal } from './components/modals/HelpModal';
 import { LinkFolderModal } from './components/modals/LinkFolderModal';
 import { PricingModal } from './components/modals/PricingModal';
 import { ShortcutsModal } from './components/modals/ShortcutsModal';
-import { SettingsModal } from './components/settings/SettingsModal';
+import { SettingsCenter } from './components/settings/SettingsCenter';
 import { StoryboardView } from './components/storyboard/StoryboardView';
 import { useAppStore } from './store/useAppStore';
+import { useDocumentMeta } from './seo/useDocumentMeta';
 
 export function App() {
+  useDocumentMeta();
   const route = useAppStore((s) => s.route);
   const viewMode = useAppStore((s) => s.viewMode);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
@@ -25,6 +27,9 @@ export function App() {
   const bootstrap = useAppStore((s) => s.bootstrap);
   const handleAppEvent = useAppStore((s) => s.handleAppEvent);
   const dismissToast = useAppStore((s) => s.dismissToast);
+  const openSettings = useAppStore((s) => s.openSettings);
+  const closeSettings = useAppStore((s) => s.closeSettings);
+  const closeModal = useAppStore((s) => s.closeModal);
   const undo = useAppStore((s) => s.undo);
   const redo = useAppStore((s) => s.redo);
 
@@ -38,19 +43,36 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (route !== 'workspace') return;
       const target = e.target as HTMLElement | null;
-      if (
+      const isEditable = Boolean(
         target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable),
+      );
+
+      const isMod = e.metaKey || e.ctrlKey;
+      if (isMod && e.key === ',') {
+        e.preventDefault();
+        openSettings();
         return;
       }
-      const isMod = e.metaKey || e.ctrlKey;
-      if (!isMod) return;
+
+      if (e.key === 'Escape' && !isEditable) {
+        if (modal) {
+          e.preventDefault();
+          closeModal();
+          return;
+        }
+        if (route === 'settings') {
+          e.preventDefault();
+          closeSettings();
+          return;
+        }
+      }
+
+      if (route !== 'workspace' || isEditable || !isMod) return;
       if (e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault();
         undo();
@@ -61,13 +83,15 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [route, undo, redo]);
+  }, [route, modal, openSettings, closeSettings, closeModal, undo, redo]);
 
   return (
     <div className="otv-app">
       <ProjectTabBar />
 
-      {route === 'home' || !activeProjectId ? (
+      {route === 'settings' ? (
+        <SettingsCenter />
+      ) : route === 'home' || !activeProjectId ? (
         <HomeShell />
       ) : (
         <>
@@ -82,7 +106,6 @@ export function App() {
         </>
       )}
 
-      {modal?.kind === 'settings' && <SettingsModal initialSection={modal.section} />}
       {modal?.kind === 'pricing' && <PricingModal />}
       {modal?.kind === 'export' && <ExportModal />}
       {modal?.kind === 'shortcuts' && <ShortcutsModal />}

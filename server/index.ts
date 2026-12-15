@@ -7,6 +7,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { Hono } from 'hono';
+import JSZip from 'jszip';
 import type {
   AspectRatio,
   AssetCategory,
@@ -19,9 +20,11 @@ import type {
   ModelModality,
   ProjectMetadata,
   ProviderConfig,
+  UserSettingsConfig,
   WorkflowTemplate,
 } from '../shared/types.ts';
 import {
+  clearAgentDiscoveryCache,
   deleteCustomAgent,
   discoverLocalAgents,
   saveCustomAgent,
@@ -75,6 +78,8 @@ const STATIC_MIME_TYPES: Record<string, string> = {
   '.woff2': 'font/woff2',
   '.ttf': 'font/ttf',
   '.txt': 'text/plain; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
 };
 
 export interface ServerOptions {
@@ -1242,6 +1247,94 @@ export async function createServer(
     return c.json({ account });
   });
 
+  // ==================== USER SETTINGS & DIAGNOSTICS ====================
+
+  app.get('/api/settings', async (c) => {
+    const settings = await providers.getUserSettings();
+    return c.json({ settings });
+  });
+
+  app.patch('/api/settings', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Partial<UserSettingsConfig>;
+    const settings = await providers.updateUserSettings(body);
+    if (body.customAgentModels) {
+      clearAgentDiscoveryCache();
+    }
+    return c.json({ settings });
+  });
+
+  app.get('/api/diagnostics/export', async (c) => {
+    const [media, settings, providerList, agents, account] = await Promise.all([
+      getMediaToolStatus(),
+      providers.getUserSettings(),
+      providers.listProviders(),
+      discoverLocalAgents({ refresh: false }),
+      providers.getAccountStatus(false),
+    ]);
+    const zip = new JSZip();
+    zip.file(
+      'health.json',
+      JSON.stringify(
+        {
+          ok: true,
+          version: '0.1.0',
+          generatedAt: new Date().toISOString(),
+          platform: process.platform,
+          arch: process.arch,
+          nodeVersion: process.version,
+          ...media,
+        },
+        null,
+        2,
+      ),
+    );
+    zip.file('settings.json', JSON.stringify(settings, null, 2));
+    zip.file(
+      'providers-redacted.json',
+      JSON.stringify(
+        providerList.map((p) => ({
+          id: p.id,
+          kind: p.kind,
+          name: p.name,
+          enabled: p.enabled,
+          baseUrl: p.baseUrl,
+          hasApiKey: p.hasApiKey,
+          defaultTextModel: p.defaultTextModel,
+          defaultImageModel: p.defaultImageModel,
+          defaultVideoModel: p.defaultVideoModel,
+          defaultAudioModel: p.defaultAudioModel,
+        })),
+        null,
+        2,
+      ),
+    );
+    zip.file('agents.json', JSON.stringify(agents, null, 2));
+    zip.file(
+      'account-redacted.json',
+      JSON.stringify(
+        {
+          signedIn: account.signedIn,
+          mode: account.mode,
+          plan: account.plan,
+          connectorInstalled: account.connectorInstalled,
+          connectorVersion: account.connectorVersion,
+        },
+        null,
+        2,
+      ),
+    );
+    zip.file('jobs.json', JSON.stringify(executor.listJobs().slice(0, 50), null, 2));
+
+    const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    return new Response(new Uint8Array(buf), {
+      headers: {
+        'Content-Type': 'application/zip',
+        'Content-Disposition': 'attachment; filename="opentv-diagnostics.zip"',
+        'Cache-Control': 'no-store',
+      },
+    });
+  });
+
   // ==================== LOCAL AGENTS & SESSIONS ====================
 
   app.get('/api/agents', async (c) => {
@@ -1369,14 +1462,30 @@ export async function createServer(
       );
     }
 
+    const publicOrigin = process.env.OPENTV_PUBLIC_ORIGIN?.trim().replace(/\/+$/, '');
+    const hasPublicOrigin = Boolean(publicOrigin && /^https?:\/\//i.test(publicOrigin));
+
     const safeRel = reqPath === '/' ? 'index.html' : reqPath.replace(/^\/+/, '');
-    if (!safeRel.includes('..') && !safeRel.includes('\\')) {
+    if (safeRel !== 'index.html' && !safeRel.includes('..') && !safeRel.includes('\\')) {
       const candidate = path.resolve(webDistDir, safeRel);
       if (candidate.startsWith(webDistDir + path.sep) && existsSync(candidate)) {
         const info = await stat(candidate);
         if (info.isFile()) {
           const ext = path.extname(candidate).toLowerCase();
           const mime = STATIC_MIME_TYPES[ext] ?? 'application/octet-stream';
+          if (hasPublicOrigin && (safeRel === 'robots.txt' || safeRel === 'sitemap.xml')) {
+            const text = (await readFile(candidate, 'utf8')).replaceAll(
+              'https://opendesign.tv',
+              publicOrigin!,
+            );
+            return new Response(text, {
+              status: 200,
+              headers: {
+                'Content-Type': mime,
+                'Cache-Control': 'no-cache',
+              },
+            });
+          }
           const bytes = await readFile(candidate);
           return new Response(new Uint8Array(bytes), {
             status: 200,
@@ -1391,7 +1500,10 @@ export async function createServer(
       }
     }
 
-    const html = await readFile(indexPath, 'utf8');
+    let html = await readFile(indexPath, 'utf8');
+    if (hasPublicOrigin) {
+      html = html.replaceAll('https://opendesign.tv', publicOrigin!);
+    }
     return c.html(html);
   });
 

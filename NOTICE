@@ -1,0 +1,42 @@
+OpenTV
+Copyright 2026 OpenTV Contributors (OpenDesign)
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+================================================================================
+Upstream & Ecosystem Attributions
+================================================================================
+
+OpenTV includes brand badges, local-agent wall artwork, and architectural
+patterns adapted from OpenDesign / OpenGame (Apache-2.0):
+  - https://github.com/nexu-io/open-design
+  - https://github.com/nexu-io/opengame
+
+================================================================================
+Third-Party Dependencies Summary
+================================================================================
+
+OpenTV relies on open-source packages declared in package.json and
+desktop/package.json, all compatible with Apache-2.0 redistribution:
+
+1. Direct Dependencies (Permissive Licenses):
+   - Apache-2.0: typescript, puppeteer-core
+   - MIT: @hono/node-server, @modelcontextprotocol/sdk, @vitejs/plugin-react,
+     @xyflow/react, concurrently, electron, electron-builder, electron-updater,
+     hono, react, react-dom, zod, zustand, vite
+   - ISC: lucide-react
+   - Dual-Licensed (used strictly under MIT): jszip ("MIT OR GPL-3.0-or-later")
+     is elected and used solely under the MIT license option.
+
+2. Transitive Dependencies:
+   - Permissive licenses including MIT, ISC, Apache-2.0, BSD-2-Clause,
+     BSD-3-Clause, 0BSD, CC-BY-4.0, and MIT/Zlib.
+
+3. Optional Proprietary Connector:
+   - @powerformer/vela-cli (UNLICENSED): Optional OpenDesign cloud account
+     sign-in connector CLI provided by OpenDesign. OpenTV operates 100%
+     login-free in local BYOK mode without invoking @powerformer/vela-cli.
+
+4. External System Binaries (Not Bundled):
+   - FFmpeg / FFprobe: Invoked externally from the user's host environment
+     when installed; no FFmpeg binaries are bundled in this repository.

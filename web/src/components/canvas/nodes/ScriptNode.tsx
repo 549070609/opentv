@@ -49,7 +49,7 @@ export const ScriptNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   return (
     <NodeFrame id={id} nodeType="script" data={nodeData} selected={selected} wide>
       {shots.length > 0 ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 210, overflowY: 'auto' }}>
+        <div className="nodrag nowheel" style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 210, overflowY: 'auto' }}>
           {shots.map((shot) => (
             <div key={shot.id} className="otv-shot-mini">
               <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
@@ -82,7 +82,7 @@ export const ScriptNode: React.FC<NodeProps> = ({ id, data, selected }) => {
         </div>
       ) : (
         <textarea
-          className="otv-textarea nodrag"
+          className="otv-textarea nodrag nowheel"
           rows={3}
           value={nodeData.prompt ?? ''}
           onChange={(e) => updateNode(id, { prompt: e.target.value })}

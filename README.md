@@ -389,4 +389,4 @@ Thanks to everyone who contributes code, drama templates, director skills, feedb
 
 ## License
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](LICENSE) · [NOTICE](NOTICE)

@@ -1,7 +1,17 @@
 import { useEffect, useState } from 'react';
-import { FileText, Film, Image as ImageIcon, Music, RefreshCw, Search } from 'lucide-react';
+import {
+  ArrowUpRight,
+  FileText,
+  Film,
+  Image as ImageIcon,
+  Music,
+  RefreshCw,
+  Search,
+} from 'lucide-react';
 import { api } from '../../api/client';
 import { useAppStore, useI18n } from '../../store/useAppStore';
+
+const WAVE_HEIGHTS = [12, 22, 16, 30, 20, 34, 18, 28, 14, 26, 20, 32, 16, 24, 12];
 
 export function AssetsView() {
   const t = useI18n();
@@ -17,6 +27,14 @@ export function AssetsView() {
     void refreshAllAssets();
   }, [refreshAllAssets]);
 
+  const counts = {
+    all: allAssets.length,
+    image: allAssets.filter((a) => a.kind === 'image').length,
+    video: allAssets.filter((a) => a.kind === 'video').length,
+    audio: allAssets.filter((a) => a.kind === 'audio').length,
+    script: allAssets.filter((a) => a.kind === 'script').length,
+  };
+
   const filtered = allAssets.filter((a) => {
     if (kindFilter !== 'all' && a.kind !== kindFilter) return false;
     if (!query.trim()) return true;
@@ -28,12 +46,23 @@ export function AssetsView() {
     );
   });
 
+  const badgeLabel = (kind: string, category?: string) => {
+    if (locale === 'zh-CN') {
+      if (category === 'final') return '成片';
+      if (kind === 'image') return '图片';
+      if (kind === 'video') return '视频';
+      if (kind === 'audio') return '音频';
+      if (kind === 'script') return '脚本';
+    }
+    return category ?? kind;
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }} data-testid="assets-view">
-      <div className="otv-form-row">
+      <div className="otv-page-header">
         <div>
-          <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{t.app.assets}</h1>
-          <div className="otv-muted" style={{ fontSize: 12, marginTop: 2 }}>
+          <h1 className="otv-page-title">{t.app.assets}</h1>
+          <div className="otv-page-subtitle">
             {locale === 'zh-CN'
               ? '跨项目浏览所有本地生成的图片、视频片段、配音与成片 MP4'
               : 'Browse all locally generated images, clips, audio stems, and stitched finals'}
@@ -45,15 +74,15 @@ export function AssetsView() {
         </button>
       </div>
 
-      <div className="otv-form-row" style={{ flexWrap: 'wrap' }}>
-        <div className="otv-composer-pills">
+      <div className="otv-filter-bar">
+        <div className="otv-filter-pills">
           {(
             [
-              { id: 'all', label: t.assets.all },
-              { id: 'image', label: t.assets.images },
-              { id: 'video', label: t.assets.videos },
-              { id: 'audio', label: t.assets.audio },
-              { id: 'script', label: t.assets.scripts },
+              { id: 'all', label: t.assets.all, count: counts.all },
+              { id: 'image', label: t.assets.images, count: counts.image },
+              { id: 'video', label: t.assets.videos, count: counts.video },
+              { id: 'audio', label: t.assets.audio, count: counts.audio },
+              { id: 'script', label: t.assets.scripts, count: counts.script },
             ] as const
           ).map((tab) => (
             <button
@@ -62,7 +91,8 @@ export function AssetsView() {
               className={`otv-pill ${kindFilter === tab.id ? 'active' : ''}`}
               onClick={() => setKindFilter(tab.id)}
             >
-              {tab.label}
+              <span>{tab.label}</span>
+              <span className="otv-pill-count">{tab.count}</span>
             </button>
           ))}
         </div>
@@ -79,7 +109,8 @@ export function AssetsView() {
       </div>
 
       {filtered.length === 0 ? (
-        <div className="otv-card otv-card-pad" style={{ padding: 40, alignItems: 'center' }}>
+        <div className="otv-card otv-card-pad" style={{ padding: 48, alignItems: 'center', gap: 10 }}>
+          <ImageIcon size={24} className="otv-subtle" />
           <p className="otv-muted" style={{ margin: 0 }}>{t.assets.empty}</p>
         </div>
       ) : (
@@ -88,30 +119,46 @@ export function AssetsView() {
             const mediaUrl = asset.url || api.getAssetFileUrl(asset.projectId, asset.relativePath);
             return (
               <div key={`${asset.projectId}:${asset.id}`} className="otv-card">
-                <div className="otv-project-thumb" style={{ height: 150 }}>
+                <div className="otv-media-stage">
                   {asset.kind === 'image' && <img src={mediaUrl} alt={asset.name} />}
                   {asset.kind === 'video' && <video src={mediaUrl} controls preload="metadata" />}
                   {asset.kind === 'audio' && (
-                    <div style={{ padding: 12, width: '100%' }}>
-                      <Music size={22} className="otv-muted" style={{ marginBottom: 8 }} />
-                      <audio src={mediaUrl} controls style={{ width: '100%' }} />
+                    <div className="otv-audio-stage">
+                      <div className="otv-audio-waves" aria-hidden="true">
+                        {WAVE_HEIGHTS.map((h, idx) => (
+                          <span key={idx} style={{ height: h }} />
+                        ))}
+                      </div>
+                      <audio src={mediaUrl} controls />
                     </div>
                   )}
                   {asset.kind !== 'image' && asset.kind !== 'video' && asset.kind !== 'audio' && (
-                    <FileText size={26} className="otv-subtle" />
+                    <div className="otv-script-stage">
+                      <FileText size={20} className="otv-muted" />
+                      <div className="otv-script-lines" aria-hidden="true">
+                        <span style={{ width: '82%' }} />
+                        <span style={{ width: '64%' }} />
+                        <span style={{ width: '74%' }} />
+                      </div>
+                    </div>
                   )}
-                  <span className="otv-badge" style={{ position: 'absolute', top: 8, left: 8 }}>
+
+                  <span className="otv-media-badge">
                     {asset.kind === 'image' && <ImageIcon size={11} />}
                     {asset.kind === 'video' && <Film size={11} />}
                     {asset.kind === 'audio' && <Music size={11} />}
-                    <span>{asset.category ?? asset.kind}</span>
+                    {asset.kind !== 'image' && asset.kind !== 'video' && asset.kind !== 'audio' && (
+                      <FileText size={11} />
+                    )}
+                    <span>{badgeLabel(asset.kind, asset.category)}</span>
                   </span>
                 </div>
-                <div className="otv-project-body">
+
+                <div className="otv-asset-body">
                   <div
                     style={{
                       fontWeight: 600,
-                      fontSize: 12,
+                      fontSize: 12.5,
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
                       whiteSpace: 'nowrap',
@@ -120,17 +167,26 @@ export function AssetsView() {
                   >
                     {asset.name}
                   </div>
-                  <div className="otv-form-row">
-                    <span className="otv-subtle" style={{ fontSize: 11 }}>
+                  <div className="otv-form-row" style={{ gap: 6 }}>
+                    <span
+                      className="otv-subtle"
+                      style={{
+                        fontSize: 11.5,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                      title={asset.projectName ?? asset.projectId}
+                    >
                       {asset.projectName ?? asset.projectId}
                     </span>
                     <button
                       type="button"
-                      className="otv-btn"
-                      style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                      className="otv-link-action"
                       onClick={() => void openProject(asset.projectId)}
                     >
-                      {t.assets.openProject}
+                      <span>{locale === 'zh-CN' ? '打开项目' : 'Open'}</span>
+                      <ArrowUpRight size={12} />
                     </button>
                   </div>
                 </div>

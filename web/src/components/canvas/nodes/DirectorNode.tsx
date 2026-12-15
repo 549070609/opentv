@@ -33,7 +33,7 @@ export const DirectorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   return (
     <NodeFrame id={id} nodeType="director" data={nodeData} selected={selected} wide>
       <textarea
-        className="otv-textarea nodrag"
+        className="otv-textarea nodrag nowheel"
         rows={3}
         value={nodeData.prompt ?? ''}
         onChange={(e) => updateNode(id, { prompt: e.target.value })}

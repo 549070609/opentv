@@ -50,14 +50,7 @@ export function PluginsView() {
     }
   };
 
-  const fallbackClients = mcpConfig?.clients ?? [
-    {
-      id: 'codex',
-      name: 'Codex CLI',
-      format: 'toml' as const,
-      pathHint: '~/.codex/config.toml',
-      configText: `[mcp_servers.opentv]\ncommand = "npm"\nargs = ["run", "mcp", "--silent"]`,
-    },
+  const clients = mcpConfig?.clients ?? [
     {
       id: 'claude-code',
       name: 'Claude Code',
@@ -77,6 +70,13 @@ export function PluginsView() {
       ),
     },
     {
+      id: 'codex',
+      name: 'Codex CLI',
+      format: 'toml' as const,
+      pathHint: '~/.codex/config.toml',
+      configText: `[mcp_servers.opentv]\nurl = "${mcpConfig?.endpoint ?? 'http://127.0.0.1:41730/mcp'}"`,
+    },
+    {
       id: 'antigravity',
       name: 'Antigravity',
       format: 'json' as const,
@@ -94,8 +94,8 @@ export function PluginsView() {
       ),
     },
     {
-      id: 'opencode',
-      name: 'OpenCode / Cursor',
+      id: 'cursor',
+      name: 'Cursor',
       format: 'json' as const,
       pathHint: '.cursor/mcp.json',
       configText: JSON.stringify(
@@ -112,16 +112,20 @@ export function PluginsView() {
     },
   ];
 
+  const [activeClientId, setActiveClientId] = useState<string>(clients[0]?.id ?? 'claude-code');
+  const activeClient = clients.find((c) => c.id === activeClientId) ?? clients[0];
+
+  const endpointUrl = mcpConfig?.endpoint ?? 'http://127.0.0.1:41730/mcp';
+  const stdioCmd = mcpConfig?.stdioCommand ?? 'npm run mcp --silent';
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }} data-testid="plugins-view">
-      <div className="otv-form-row" style={{ flexWrap: 'wrap' }}>
+      <div className="otv-page-header">
         <div>
-          <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{t.plugins.title}</h1>
-          <div className="otv-muted" style={{ fontSize: 12, marginTop: 4, maxWidth: 720 }}>
-            {t.plugins.subtitle}
-          </div>
+          <h1 className="otv-page-title">{t.plugins.title}</h1>
+          <div className="otv-page-subtitle">{t.plugins.subtitle}</div>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
           <button
             type="button"
             className="otv-btn"
@@ -133,82 +137,97 @@ export function PluginsView() {
             <RefreshCw size={14} />
             <span>{t.app.refresh}</span>
           </button>
-          <button type="button" className="otv-btn otv-btn-primary" onClick={() => openModal('settings', 'agents')}>
+          <button
+            type="button"
+            className="otv-btn otv-btn-primary"
+            onClick={() => openModal('settings', 'agents')}
+          >
             <Bot size={14} />
             <span>{t.settings.creativeAgent}</span>
           </button>
         </div>
       </div>
 
-      {/* Endpoint Summary */}
+      {/* Compact Endpoint & Stdio Bar */}
       <div className="otv-grid-2">
-        <div className="otv-card otv-card-pad" style={{ gap: 8 }}>
-          <div className="otv-form-row">
-            <span style={{ fontWeight: 600 }}>{t.plugins.mcpEndpoint}</span>
+        <div className="otv-card otv-card-pad" style={{ gap: 10 }}>
+          <div style={{ fontWeight: 600, fontSize: 13 }}>{t.plugins.mcpEndpoint}</div>
+          <div className="otv-kv-copy">
+            <code title={endpointUrl}>{endpointUrl}</code>
             <button
               type="button"
               className="otv-btn"
-              onClick={() =>
-                void copyText('endpoint', mcpConfig?.endpoint ?? 'http://127.0.0.1:41730/mcp')
-              }
+              onClick={() => void copyText('endpoint', endpointUrl)}
             >
               {copiedId === 'endpoint' ? <Check size={13} /> : <Copy size={13} />}
               <span>{copiedId === 'endpoint' ? t.app.copied : t.app.copy}</span>
             </button>
           </div>
-          <pre className="otv-code-block">{mcpConfig?.endpoint ?? 'http://127.0.0.1:41730/mcp'}</pre>
         </div>
 
-        <div className="otv-card otv-card-pad" style={{ gap: 8 }}>
-          <div className="otv-form-row">
-            <span style={{ fontWeight: 600 }}>{t.plugins.stdioCommand}</span>
+        <div className="otv-card otv-card-pad" style={{ gap: 10 }}>
+          <div style={{ fontWeight: 600, fontSize: 13 }}>{t.plugins.stdioCommand}</div>
+          <div className="otv-kv-copy">
+            <code title={stdioCmd}>{stdioCmd}</code>
             <button
               type="button"
               className="otv-btn"
-              onClick={() =>
-                void copyText('stdio', mcpConfig?.stdioCommand ?? 'npm run mcp --silent')
-              }
+              onClick={() => void copyText('stdio', stdioCmd)}
             >
               {copiedId === 'stdio' ? <Check size={13} /> : <Copy size={13} />}
               <span>{copiedId === 'stdio' ? t.app.copied : t.app.copy}</span>
             </button>
           </div>
-          <pre className="otv-code-block">{mcpConfig?.stdioCommand ?? 'npm run mcp --silent'}</pre>
         </div>
       </div>
 
-      {/* One-Click Client Setup Cards */}
-      <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>
-          {locale === 'zh-CN' ? '一键接入外部编码 Agent (MCP)' : 'One-Click Coding Agent MCP Configs'}
-        </h2>
-        <div className="otv-grid-2">
-          {fallbackClients.map((client) => (
-            <div key={client.id} className="otv-card otv-card-pad" style={{ gap: 10 }}>
-              <div className="otv-form-row">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Plug size={15} className="otv-accent-text" />
-                  <div>
-                    <div style={{ fontWeight: 600 }}>{client.name}</div>
-                    {client.pathHint && (
-                      <div className="otv-subtle" style={{ fontSize: 11 }}>{client.pathHint}</div>
-                    )}
-                  </div>
+      {/* Unified Tabbed MCP Client Setup Card */}
+      {activeClient && (
+        <section className="otv-card otv-card-pad" style={{ gap: 14 }}>
+          <div className="otv-form-row" style={{ flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+              <Plug size={15} className="otv-accent-text" />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 600, fontSize: 14 }}>
+                  {locale === 'zh-CN' ? '一键接入外部编码 Agent (MCP)' : 'Connect External Coding Agents (MCP)'}
                 </div>
-                <button
-                  type="button"
-                  className="otv-btn"
-                  onClick={() => void copyText(client.id, client.configText)}
-                >
-                  {copiedId === client.id ? <Check size={13} /> : <Copy size={13} />}
-                  <span>{copiedId === client.id ? t.app.copied : t.plugins.copyConfig}</span>
-                </button>
+                {activeClient.pathHint && (
+                  <div className="otv-subtle" style={{ fontSize: 11.5, marginTop: 1 }}>
+                    {locale === 'zh-CN' ? '配置文件：' : 'Config file: '}
+                    <span style={{ fontFamily: 'var(--otv-font-mono)' }}>{activeClient.pathHint}</span>
+                  </div>
+                )}
               </div>
-              <pre className="otv-code-block">{client.configText}</pre>
             </div>
-          ))}
-        </div>
-      </section>
+
+            <button
+              type="button"
+              className="otv-btn"
+              onClick={() => void copyText(activeClient.id, activeClient.configText)}
+            >
+              {copiedId === activeClient.id ? <Check size={13} /> : <Copy size={13} />}
+              <span>{copiedId === activeClient.id ? t.app.copied : t.plugins.copyConfig}</span>
+            </button>
+          </div>
+
+          <div className="otv-seg-tabs" role="tablist" aria-label="MCP Clients">
+            {clients.map((client) => (
+              <button
+                key={client.id}
+                type="button"
+                role="tab"
+                aria-selected={client.id === activeClient.id}
+                className={`otv-seg-tab ${client.id === activeClient.id ? 'active' : ''}`}
+                onClick={() => setActiveClientId(client.id)}
+              >
+                {client.name}
+              </button>
+            ))}
+          </div>
+
+          <pre className="otv-code-block">{activeClient.configText}</pre>
+        </section>
+      )}
 
       {/* Local Agent CLI Status */}
       <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -217,19 +236,30 @@ export function PluginsView() {
           {localAgents.map((agent) => (
             <div key={agent.id} className="otv-card otv-card-pad" style={{ gap: 8 }}>
               <div className="otv-form-row">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                   <Terminal size={15} className="otv-muted" />
-                  <strong>{agent.label}</strong>
+                  <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {agent.label}
+                  </strong>
                 </div>
                 <span className={`otv-badge ${agent.installed ? 'otv-badge-success' : ''}`}>
                   {agent.installed ? t.plugins.installed : t.plugins.notInstalled}
                 </span>
               </div>
-              <div className="otv-subtle" style={{ fontSize: 11, fontFamily: 'var(--otv-font-mono)' }}>
+              <div
+                className="otv-subtle"
+                style={{
+                  fontSize: 11,
+                  fontFamily: 'var(--otv-font-mono)',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
                 {agent.bin} {agent.version ? `· ${agent.version}` : ''}
               </div>
               {agent.description && (
-                <div className="otv-muted" style={{ fontSize: 12 }}>{agent.description}</div>
+                <div className="otv-muted" style={{ fontSize: 12, lineHeight: 1.5 }}>{agent.description}</div>
               )}
             </div>
           ))}
@@ -243,13 +273,13 @@ export function PluginsView() {
           {BUILT_IN_SKILLS.map((sk) => (
             <div key={sk.id} className="otv-card otv-card-pad" style={{ gap: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Sparkles size={15} style={{ color: 'var(--otv-cyan)' }} />
-                <strong>{locale === 'zh-CN' ? sk.titleZh : sk.titleEn}</strong>
+                <Sparkles size={15} style={{ color: 'var(--otv-cyan)', flexShrink: 0 }} />
+                <strong style={{ fontSize: 13 }}>{locale === 'zh-CN' ? sk.titleZh : sk.titleEn}</strong>
               </div>
               <div className="otv-subtle" style={{ fontSize: 11, fontFamily: 'var(--otv-font-mono)' }}>
                 skills/{sk.name}/SKILL.md
               </div>
-              <div className="otv-muted" style={{ fontSize: 12 }}>
+              <div className="otv-muted" style={{ fontSize: 12, lineHeight: 1.5 }}>
                 {locale === 'zh-CN' ? sk.descZh : sk.descEn}
               </div>
             </div>

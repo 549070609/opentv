@@ -27,11 +27,11 @@ export const LeftToolRail: React.FC = () => {
   const isZh = locale === 'zh-CN';
 
   const topItems: Array<{ id: Exclude<DrawerKind, null>; label: string; icon: React.ReactNode }> = [
-    { id: 'nodes', label: isZh ? '节点列表' : 'Nodes', icon: <ListTree size={17} /> },
-    { id: 'materials', label: isZh ? '素材广场' : 'Materials', icon: <Palette size={17} /> },
-    { id: 'assets', label: isZh ? '资产库' : 'Assets', icon: <FolderOpen size={17} /> },
-    { id: 'add', label: isZh ? '添加节点' : 'Add', icon: <PlusSquare size={17} /> },
-    { id: 'tools', label: isZh ? '全部功能' : 'Tools', icon: <LayoutGrid size={17} /> },
+    { id: 'nodes', label: isZh ? '节点列表' : 'Nodes', icon: <ListTree size={16} strokeWidth={1.6} /> },
+    { id: 'materials', label: isZh ? '素材广场' : 'Materials', icon: <Palette size={16} strokeWidth={1.6} /> },
+    { id: 'assets', label: isZh ? '资产库' : 'Assets', icon: <FolderOpen size={16} strokeWidth={1.6} /> },
+    { id: 'add', label: isZh ? '添加节点' : 'Add', icon: <PlusSquare size={16} strokeWidth={1.6} /> },
+    { id: 'tools', label: isZh ? '全部功能' : 'Tools', icon: <LayoutGrid size={16} strokeWidth={1.6} /> },
   ];
 
   return (
@@ -60,7 +60,7 @@ export const LeftToolRail: React.FC = () => {
             aria-label={isZh ? '设置' : 'Settings'}
             onClick={() => openModal('settings', 'general')}
           >
-            <Settings size={17} />
+            <Settings size={16} strokeWidth={1.6} />
           </button>
           <button
             type="button"
@@ -69,7 +69,7 @@ export const LeftToolRail: React.FC = () => {
             aria-label={isZh ? '快捷键' : 'Shortcuts'}
             onClick={() => openModal('shortcuts')}
           >
-            <Keyboard size={17} />
+            <Keyboard size={16} strokeWidth={1.6} />
           </button>
           <button
             type="button"
@@ -78,7 +78,7 @@ export const LeftToolRail: React.FC = () => {
             aria-label={isZh ? '帮助' : 'Help'}
             onClick={() => openModal('help')}
           >
-            <HelpCircle size={17} />
+            <HelpCircle size={16} strokeWidth={1.6} />
           </button>
         </div>
       </nav>
