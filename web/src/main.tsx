@@ -8,6 +8,9 @@ import { App } from './App';
 import { getRuntimeLocale, htmlLang, loadLocaleWithTimeout, normalizeLocale, setRuntimeLocale } from './i18n/runtime';
 import { useAppStore } from './store/useAppStore';
 import { syncTrackingLocale } from './tracking/tracert';
+import { installVitePreloadErrorHandler } from './utils/lazyWithRetry';
+
+installVitePreloadErrorHandler();
 
 // Load the stored/detected locale's translation pack before the first render so
 // the app never flashes another language. If it fails or stalls (e.g. offline), start in

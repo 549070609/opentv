@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Handle, Position, useUpdateNodeInternals } from '@xyflow/react';
 import { AlertCircle, ArrowUpRight, KeyRound, Loader2, LogIn, RefreshCw } from 'lucide-react';
 import { Button } from 'open-design-ui/button';
@@ -15,8 +15,8 @@ import { AttributedOutboundLink } from '../../common/AttributedOutboundLink';
 import { getNodeTypeIcon } from '../../drawers/NodeListDrawer';
 import { useCanvasInteraction } from '../CanvasInteractionContext';
 import { NodeActions } from './NodeActions';
-import { tx } from '@/i18n/runtime';
 
+import { tx } from '@/i18n/runtime';
 interface NodeFrameProps {
   id: string;
   nodeType: NodeType;
@@ -52,7 +52,14 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   const { activeConnect, onPortQuickAdd } = useCanvasInteraction();
   const updateNodeInternals = useUpdateNodeInternals();
   const handleDownRef = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
+  const cleanupDragListenersRef = useRef<(() => void) | null>(null);
   const isZh = locale === 'zh-CN';
+
+  useEffect(() => {
+    return () => {
+      cleanupDragListenersRef.current?.();
+    };
+  }, []);
 
   const isRunning = data.status === 'running' || data.status === 'queued';
   const isError = data.status === 'error';
@@ -100,6 +107,8 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   };
 
   const handlePortMouseDown = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    cleanupDragListenersRef.current?.();
     const startX = e.clientX;
     const startY = e.clientY;
     handleDownRef.current = { x: startX, y: startY, dragged: false };
@@ -108,12 +117,18 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
         handleDownRef.current.dragged = true;
       }
     };
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('mousemove', onMove, true);
-      window.removeEventListener('mouseup', onUp, true);
+      window.removeEventListener('mouseup', cleanup, true);
+      window.removeEventListener('blur', cleanup);
+      if (cleanupDragListenersRef.current === cleanup) {
+        cleanupDragListenersRef.current = null;
+      }
     };
+    cleanupDragListenersRef.current = cleanup;
     window.addEventListener('mousemove', onMove, true);
-    window.addEventListener('mouseup', onUp, true);
+    window.addEventListener('mouseup', cleanup, true);
+    window.addEventListener('blur', cleanup);
   };
 
   const handlePortClick = (
@@ -210,7 +225,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
               compatClass,
             )}
             title={
-              tx('{0}（点击快速添加上游，或拖线连接）', '{0} (Click to add upstream or drag to connect)', [portLabel])
+              tx('{0}（点击添加上游节点，或拖线连接）', '{0} (Click to add upstream or drag to connect)', [portLabel])
             }
             onMouseDown={handlePortMouseDown}
             onClick={(e) => handlePortClick(e, 'upstream', port)}
@@ -329,7 +344,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
               compatClass,
             )}
             title={
-              tx('{0}（点击快速引用创建下游，或拖线连接）', '{0} (Click to spawn downstream or drag to connect)', [portLabel])
+              tx('{0}（点击添加下游节点，或拖线连接）', '{0} (Click to spawn downstream or drag to connect)', [portLabel])
             }
             onMouseDown={handlePortMouseDown}
             onClick={(e) => handlePortClick(e, 'downstream', port)}

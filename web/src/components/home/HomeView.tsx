@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { isHostChromeMode } from '../../utils/hostChrome';
 import {
   ArrowUp,
@@ -19,8 +19,8 @@ import { needsProviderSetupForAgent } from '../../utils/providerReadiness';
 import { useProjectActions } from '../chrome/ProjectSwitcher';
 import { SelectDropdown } from '../common/SelectDropdown';
 import { FeaturedTemplateWall } from './FeaturedTemplateWall';
-import { tx } from '@/i18n/runtime';
 
+import { tx } from '@/i18n/runtime';
 export function HomeView() {
   const t = useI18n();
   const navigate = useNavigate();
@@ -41,7 +41,26 @@ export function HomeView() {
   const selectedAgentId = localAgents.find(a => a.id === (agentChoice ?? defaultAgent) && a.installed)?.id ?? 'opentv-native';
   const [modelChoices, setModelChoices] = useState<Record<string, string>>({});
   const setSelectedModelId = (id: string) => setModelChoices(prev => ({ ...prev, [selectedAgentId]: id }));
-  const { textModels, selectedModelId } = useAgentTextModels(selectedAgentId, modelChoices[selectedAgentId]);
+  const { textModels, selectedModelId: defaultId } = useAgentTextModels(selectedAgentId);
+  const selectedModelId = textModels.find(m => m.id === modelChoices[selectedAgentId] && isModelAvailable(m))?.id ?? defaultId;
+  const modelOptions = useMemo(() => {
+    const providerNames = new Map(providers.map(p => [p.id, p.name]));
+    const agentName = localAgents.find(a => a.id === selectedAgentId)?.label;
+    return textModels.map(m => {
+      const available = isModelAvailable(m);
+      // The Cloud catalog supplies a provider label in place of a price.
+      const price = m.priceLabel === 'OpenDesign Cloud' ? undefined : m.priceLabel;
+      const label = price ? `${m.displayName} (${price})` : m.displayName;
+      return {
+        value: m.id,
+        shortLabel: m.displayName,
+        provider: m.providerId ? providerNames.get(m.providerId) ?? m.providerId : agentName,
+        disabled: !available,
+        label: available ? label : `${label}${tx(' · 不可用', ' · Unavailable')}`,
+      };
+    });
+  }, [textModels, providers, localAgents, selectedAgentId, locale]);
+  const accountKey = accountStatus?.signedIn ? accountStatus.userId || 'cloud' : 'local';
   const noModels = tx('暂无可用模型，请在设置中检查模型配置。', 'No models available. Check model settings.');
   const zipInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -173,23 +192,14 @@ export function HomeView() {
               size="sm"
               variant="ghost"
               icon={<Box size={15} aria-hidden="true" />}
-              searchableModel
+              searchableModel={{ defaultId, historyKey: `opentv.home.models.v1:${accountKey}:${selectedAgentId}` }}
               value={selectedModelId}
               onValueChange={setSelectedModelId}
               ariaLabel={t.home.model}
               placeholder={noModels}
               disabled={!textModels.some(isModelAvailable)}
               testId="home-model"
-              options={textModels.map((m) => {
-                const available = isModelAvailable(m);
-                const baseLabel = m.priceLabel ? `${m.displayName} (${m.priceLabel})` : m.displayName;
-                return {
-                  value: m.id,
-                  shortLabel: m.displayName,
-                  disabled: !available,
-                  label: available ? baseLabel : `${baseLabel}${tx(' · 不可用', ' · Unavailable')}`,
-                };
-              })}
+              options={modelOptions}
             />
           </div>
           <IconButton type="button" variant="primary" size="sm" className="rounded-full"
