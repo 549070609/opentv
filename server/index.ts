@@ -31,7 +31,14 @@ import {
 } from './agents/discovery.ts';
 import { AgentRuntime } from './agents/runtime.ts';
 import { emitEvent, eventBus } from './events.ts';
+import { checkHttpMcpEndpoint, checkStdioMcpTransport } from './mcp/doctor.ts';
+import { McpSetupError, resolveExternalNodeRuntime, setupMcpHost } from './mcp/hosts.ts';
 import { getClientConfigs, handleMcpHttp } from './mcp/http.ts';
+import {
+  clearRuntimeStateIfOwned,
+  resolveRuntimeStatePath,
+  writeRuntimeState,
+} from './mcp/runtime-state.ts';
 import {
   buildSrtFromCues,
   buildSrtFromShots,
@@ -44,6 +51,7 @@ import { exportProjectZip, importProjectZip } from './projects/archive.ts';
 import { extractProjectEntities } from './projects/entities.ts';
 import {
   buildAssetUrl,
+  CanvasRevisionConflictError,
   inferAssetKindFromFilename,
   mimeTypeFromFilename,
   ProjectStore,
@@ -91,6 +99,8 @@ export interface ServerOptions {
   configPath?: string;
   webDistDir?: string;
   enableWatcher?: boolean;
+  writeRuntimeState?: boolean;
+  runtimeStatePath?: string;
 }
 
 export interface OpenTvServerHandle {
@@ -116,6 +126,35 @@ function resolveRequestOrigin(req: Request, fallbackUrl: string): string {
     return `${proto}://${host}`;
   }
   return fallbackUrl;
+}
+
+function validateLoopbackMcpEndpoint(rawUrl: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new McpSetupError('MCP_ENDPOINT_INVALID', `Invalid MCP endpoint URL: ${rawUrl}`, 400);
+  }
+  const allowedHosts = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+  if (
+    parsed.protocol !== 'http:' ||
+    !allowedHosts.has(parsed.hostname.toLowerCase()) ||
+    parsed.pathname !== '/mcp' ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    throw new McpSetupError(
+      'MCP_ENDPOINT_INVALID',
+      'Only loopback http://127.0.0.1:<port>/mcp or http://localhost:<port>/mcp endpoints are allowed.',
+      400,
+    );
+  }
+  return parsed.toString();
+}
+
+function isJsonRequest(req: Request): boolean {
+  const ct = req.headers.get('content-type') || '';
+  return ct.toLowerCase().includes('application/json');
 }
 
 function dimensionsForAspectRatio(aspectRatio: AspectRatio | undefined): {
@@ -145,7 +184,7 @@ export async function createServer(
 
   const host = options.host ?? '127.0.0.1';
   const configuredPort =
-    options.port ?? Number(process.env.PORT || 41730);
+    options.port ?? Number(process.env.OPENTV_PORT || process.env.PORT || 41730);
   const webDistDir = path.resolve(
     options.webDistDir ?? path.join(REPO_ROOT, 'web', 'dist'),
   );
@@ -172,10 +211,14 @@ export async function createServer(
   );
 
   let currentBaseUrl = `http://${host}:${configuredPort || 41730}`;
+  const shouldWriteRuntimeState =
+    options.writeRuntimeState ?? process.env.OPENTV_WRITE_RUNTIME_STATE === '1';
+  const runtimeStatePath = options.runtimeStatePath ?? resolveRuntimeStatePath();
   const agentRuntime = new AgentRuntime({
     projectStore: store,
     providers,
     executor,
+    templateStore,
     mcpUrl: `${currentBaseUrl}/mcp`,
   });
 
@@ -183,6 +226,26 @@ export async function createServer(
 
   // Global error handler
   app.onError((err, c) => {
+    if (err instanceof CanvasRevisionConflictError) {
+      return c.json(
+        {
+          error: err.message,
+          code: err.code,
+          expectedRevision: err.expectedRevision,
+          currentRevision: err.currentRevision,
+        },
+        409,
+      );
+    }
+    if (err instanceof McpSetupError) {
+      return c.json(
+        {
+          error: err.message,
+          code: err.code,
+        },
+        err.statusCode as 400 | 409,
+      );
+    }
     const message = err instanceof Error ? err.message : String(err);
     const status = message.includes('not found') || message.includes('Not found')
       ? 404
@@ -539,16 +602,28 @@ export async function createServer(
     const canvasId = c.req.param('cid');
     const body = (await c.req.json()) as Partial<
       Pick<CanvasDocument, 'name' | 'nodes' | 'edges' | 'viewport' | 'consistencyLock'>
-    >;
-    const canvas = await store.updateCanvas(projectId, canvasId, {
-      ...(body.name !== undefined ? { name: body.name } : {}),
-      ...(body.nodes !== undefined ? { nodes: body.nodes } : {}),
-      ...(body.edges !== undefined ? { edges: body.edges } : {}),
-      ...(body.viewport !== undefined ? { viewport: body.viewport } : {}),
-      ...(body.consistencyLock !== undefined
-        ? { consistencyLock: body.consistencyLock }
-        : {}),
-    });
+    > & { expectedRevision?: string };
+    const headerRevision = c.req
+      .header('if-match')
+      ?.trim()
+      .replace(/^W\//i, '')
+      .replace(/^"|"$/g, '')
+      .trim();
+    const expectedRevision = body.expectedRevision?.trim() || headerRevision || undefined;
+    const canvas = await store.updateCanvas(
+      projectId,
+      canvasId,
+      {
+        ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(body.nodes !== undefined ? { nodes: body.nodes } : {}),
+        ...(body.edges !== undefined ? { edges: body.edges } : {}),
+        ...(body.viewport !== undefined ? { viewport: body.viewport } : {}),
+        ...(body.consistencyLock !== undefined
+          ? { consistencyLock: body.consistencyLock }
+          : {}),
+      },
+      expectedRevision ? { expectedRevision } : undefined,
+    );
     emitEvent({
       type: 'canvas:updated',
       projectId,
@@ -1467,11 +1542,95 @@ export async function createServer(
     return c.json(getClientConfigs(origin, REPO_ROOT));
   });
 
+  app.post('/api/mcp/check', async (c) => {
+    if (!isJsonRequest(c.req.raw)) {
+      return c.json({ error: 'Content-Type must be application/json' }, 415);
+    }
+    const origin = resolveRequestOrigin(c.req.raw, currentBaseUrl);
+    const body = (await c.req.json().catch(() => ({}))) as {
+      mode?: 'both' | 'http' | 'stdio';
+      endpoint?: string;
+    };
+    const mode = body.mode ?? 'both';
+    if (mode !== 'both' && mode !== 'http' && mode !== 'stdio') {
+      return c.json({ error: 'Invalid mode; expected both, http, or stdio' }, 400);
+    }
+    const defaultEndpoint = `${origin.replace(/\/+$/, '')}/mcp`;
+    const endpoint = body.endpoint?.trim()
+      ? validateLoopbackMcpEndpoint(body.endpoint.trim())
+      : defaultEndpoint;
+    const nodeRuntime = resolveExternalNodeRuntime();
+    const [httpCheck, stdioCheck] = await Promise.all([
+      mode === 'stdio' ? Promise.resolve(null) : checkHttpMcpEndpoint(endpoint),
+      mode === 'http'
+        ? Promise.resolve(null)
+        : checkStdioMcpTransport({
+            type: 'stdio',
+            command: nodeRuntime.command,
+            args: ['--experimental-strip-types', path.join(REPO_ROOT, 'mcp', 'index.ts')],
+            cwd: REPO_ROOT,
+            env: {
+              ...(nodeRuntime.env ?? {}),
+              OPENTV_PROJECTS_DIR: store.projectsRoot,
+              ...(options.configPath ? { OPENTV_CONFIG_PATH: options.configPath } : {}),
+            },
+          }),
+    ]);
+    const ok = (httpCheck ? httpCheck.ok : true) && (stdioCheck ? stdioCheck.ok : true);
+    return c.json({
+      ok,
+      endpoint,
+      http: httpCheck,
+      stdio: stdioCheck,
+      checkedAt: new Date().toISOString(),
+    });
+  });
+
+  app.post('/api/mcp/setup', async (c) => {
+    if (!isJsonRequest(c.req.raw)) {
+      return c.json({ error: 'Content-Type must be application/json' }, 415);
+    }
+    const origin = resolveRequestOrigin(c.req.raw, currentBaseUrl);
+    const body = (await c.req.json().catch(() => ({}))) as {
+      host?: string;
+      transport?: 'stdio' | 'http';
+      installSkills?: boolean;
+      dryRun?: boolean;
+      force?: boolean;
+      verify?: boolean;
+    };
+    if (!body.host || typeof body.host !== 'string') {
+      return c.json({ error: 'host is required (e.g. codex, claude, agy, cursor, opencode)' }, 400);
+    }
+    if (body.transport !== undefined && body.transport !== 'stdio' && body.transport !== 'http') {
+      return c.json({ error: 'Invalid transport; expected "stdio" or "http"' }, 400);
+    }
+    const result = await setupMcpHost({
+      host: body.host,
+      transport: body.transport ?? 'stdio',
+      endpoint: `${origin.replace(/\/+$/, '')}/mcp`,
+      repoRoot: REPO_ROOT,
+      projectsDir: store.projectsRoot,
+      installSkills: body.installSkills ?? true,
+      dryRun: body.dryRun ?? false,
+      force: body.force ?? false,
+    });
+    let verification = null;
+    if (body.verify !== false && !result.dryRun) {
+      verification =
+        result.transport === 'http'
+          ? await checkHttpMcpEndpoint(result.endpoint)
+          : await checkStdioMcpTransport(result.transportConfig as any);
+    }
+    return c.json({ setup: result, verification });
+  });
+
   app.all('/mcp', async (c) => {
     return handleMcpHttp(c.req.raw, {
       store,
       executor,
       providers,
+      templateStore,
       agentRuntime,
     });
   });
@@ -1582,17 +1741,37 @@ export async function createServer(
           actualPort = addr.port;
         }
         currentBaseUrl = `http://${targetHost}:${actualPort}`;
+        agentRuntime.setMcpUrl(`${currentBaseUrl}/mcp`);
         resolve();
       };
       server.once('error', onError);
       server.once('listening', onListening);
       server.listen(targetPort, targetHost);
     });
+    if (shouldWriteRuntimeState) {
+      await writeRuntimeState(
+        {
+          pid: process.pid,
+          port: actualPort,
+          host: targetHost,
+          origin: currentBaseUrl,
+          mcpUrl: `${currentBaseUrl}/mcp`,
+          projectsDir: store.projectsRoot,
+          version: '0.1.0',
+          startedAt: new Date().toISOString(),
+          managedBy: process.env.OPENTV_DESKTOP_APP === '1' ? 'desktop-sidecar' : 'server',
+        },
+        runtimeStatePath,
+      ).catch(() => undefined);
+    }
     return { port: actualPort, url: currentBaseUrl };
   };
 
   const close = async (): Promise<void> => {
     watcher.closeAll();
+    if (shouldWriteRuntimeState) {
+      await clearRuntimeStateIfOwned(process.pid, runtimeStatePath).catch(() => undefined);
+    }
     if (server.listening) {
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
@@ -1624,7 +1803,10 @@ export async function createServer(
 export async function startServer(
   options: ServerOptions = {},
 ): Promise<OpenTvServerHandle> {
-  const handle = await createServer(options);
+  const handle = await createServer({
+    ...options,
+    writeRuntimeState: options.writeRuntimeState ?? true,
+  });
   await handle.listen(options.port, options.host);
   return handle;
 }

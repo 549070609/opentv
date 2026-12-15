@@ -55,6 +55,13 @@ cd desktop && npm install && npm run dev
 
 ### 2. 接入任意 22 个本地编程 Agent（BYOA）
 
+查看 [`install.md`](install.md)，或一行命令写入宿主机配置（生成固定受管入口 `~/.opentv/run-mcp.mjs`、复制内置 Skill 并完成真实协议握手自检）：
+
+```sh
+npm run setup -- --host codex   # 可选：claude | agy | cursor | opencode | <agent>
+npm run mcp:check
+```
+
 在 OpenTV Studio 运行时（`http://127.0.0.1:41730`），把 **Codex CLI**、**Claude Code**、**Antigravity**、**DeepSeek**、**Cursor**、**Gemini CLI** 或任意 MCP 客户端连到 `http://127.0.0.1:41730/mcp`（或使用 Stdio 命令 `npm run mcp`），直接发送指令即可出片：
 
 ```text
@@ -326,7 +333,7 @@ OpenTV 将生成式视频纳入可复现、可调试的工程化管线：
 
 ### 接入你的本地 Agent
 
-点击下方图标跳转对应配置，把本地 OpenTV MCP 服务与导演 Skill 接入你常用的 Agent：
+点击下方图标跳转对应配置，把本地 OpenTV MCP 服务与导演 Skill 接入你常用的 Agent，或直接运行一键安装脚本（`npm run setup -- --host codex|claude|agy|cursor|opencode`，详见 [`install.md`](install.md)）写入固定受管入口 `~/.opentv/run-mcp.mjs`、复制内置 Skill 并执行 `npm run mcp:check` 握手自检：
 
 <p>
   <a href="#codex-setup"><img src="docs/assets/readme/agents/codex-badge.svg" width="144" height="34" alt="Codex CLI" /></a>
@@ -353,9 +360,9 @@ OpenTV 将生成式视频纳入可复现、可调试的工程化管线：
   <a href="#manual-mcp"><img src="docs/assets/readme/agents/trae-badge.svg" width="144" height="34" alt="Trae CLI" /></a>
 </p>
 
-- <a id="codex-setup"></a>**Codex CLI（`~/.codex/config.toml`）** · Studio 运行时添加 `[mcp_servers.opentv]` + `url = "http://127.0.0.1:41730/mcp"`，或配置 Stdio 运行 `npm run mcp`。
+- <a id="codex-setup"></a>**Codex CLI（`~/.codex/config.toml`）** · Studio 运行时添加 `[mcp_servers.opentv]` + `url = "http://127.0.0.1:41730/mcp"` + `tool_timeout_sec = 1200`，或配置 Stdio 运行 `npm run mcp`。
 - <a id="claude-setup"></a>**Claude Code（`.mcp.json`）** · 添加 `{"mcpServers":{"opentv":{"type":"http","url":"http://127.0.0.1:41730/mcp"}}}`，执行 `/mcp` 确认 22 个工具已就绪。
-- <a id="antigravity-setup"></a>**Antigravity（`~/.gemini/antigravity/mcp_config.json`）** · 添加 `{"mcpServers":{"opentv":{"serverUrl":"http://127.0.0.1:41730/mcp"}}}`。
+- <a id="antigravity-setup"></a>**Antigravity（`~/.gemini/config/mcp_config.json`）** · 添加 `{"mcpServers":{"opentv":{"url":"http://127.0.0.1:41730/mcp","timeoutSeconds":1200}}}`。
 - <a id="deepseek-setup"></a>**DeepSeek TUI / Harness 及其他客户端** · 使用下方通用 Stdio 配置，或在 Studio 的 **设置 → MCP**（`GET /api/mcp/config`）一键复制。
 
 <a id="manual-mcp"></a>

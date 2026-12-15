@@ -55,6 +55,13 @@ cd desktop && npm install && npm run dev
 
 ### 2. Connect Any of 22 Local Coding Agents (BYOA)
 
+Follow [`install.md`](install.md) or run the one-command host installer to create a fixed managed launcher (`~/.opentv/run-mcp.mjs`), install built-in Skills, and run a real MCP handshake check:
+
+```sh
+npm run setup -- --host codex   # or: claude | agy | cursor | opencode | <agent>
+npm run mcp:check
+```
+
 While OpenTV Studio is running (`http://127.0.0.1:41730`), connect **Codex CLI**, **Claude Code**, **Antigravity**, **DeepSeek**, **Cursor**, **Gemini CLI**, or any MCP client to `http://127.0.0.1:41730/mcp` (or run `npm run mcp` over Stdio), then paste:
 
 ```text
@@ -326,7 +333,7 @@ Turn ideas into **1M-view viral shorts** and **$100K serialized dramas** — whe
 
 ### Connect Your Local Agent
 
-Choose your agent to connect the local OpenTV MCP server and production Skills:
+Choose your agent to connect the local OpenTV MCP server and production Skills, or run one-command setup (`npm run setup -- --host codex|claude|agy|cursor|opencode`, see [`install.md`](install.md)) to write a fixed managed launcher (`~/.opentv/run-mcp.mjs`), install built-in Skills, and verify the MCP handshake (`npm run mcp:check`):
 
 <p>
   <a href="#codex-setup"><img src="docs/assets/readme/agents/codex-badge.svg" width="144" height="34" alt="Codex CLI" /></a>
@@ -353,9 +360,9 @@ Choose your agent to connect the local OpenTV MCP server and production Skills:
   <a href="#manual-mcp"><img src="docs/assets/readme/agents/trae-badge.svg" width="144" height="34" alt="Trae CLI" /></a>
 </p>
 
-- <a id="codex-setup"></a>**Codex CLI (`~/.codex/config.toml`)** · Add `[mcp_servers.opentv]` with `url = "http://127.0.0.1:41730/mcp"` while Studio is running, or point to `npm run mcp`.
+- <a id="codex-setup"></a>**Codex CLI (`~/.codex/config.toml`)** · Add `[mcp_servers.opentv]` with `url = "http://127.0.0.1:41730/mcp"` and `tool_timeout_sec = 1200` while Studio is running, or point to `npm run mcp`.
 - <a id="claude-setup"></a>**Claude Code (`.mcp.json`)** · Add `{"mcpServers":{"opentv":{"type":"http","url":"http://127.0.0.1:41730/mcp"}}}` and run `/mcp` to confirm all 22 tools are active.
-- <a id="antigravity-setup"></a>**Antigravity (`~/.gemini/antigravity/mcp_config.json`)** · Add `{"mcpServers":{"opentv":{"serverUrl":"http://127.0.0.1:41730/mcp"}}}`.
+- <a id="antigravity-setup"></a>**Antigravity (`~/.gemini/config/mcp_config.json`)** · Add `{"mcpServers":{"opentv":{"url":"http://127.0.0.1:41730/mcp","timeoutSeconds":1200}}}`.
 - <a id="deepseek-setup"></a>**DeepSeek TUI / Harness &amp; Other Clients** · Paste the Stdio configuration below, or copy ready-made snippets from **Settings → MCP** (`GET /api/mcp/config`) inside Studio.
 
 <a id="manual-mcp"></a>
