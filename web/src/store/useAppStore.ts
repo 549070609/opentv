@@ -646,7 +646,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ route: 'home', homeTab });
     if (homeTab === 'assets') {
       void get().refreshAllAssets();
-    } else if (homeTab === 'plugins') {
+    } else if (homeTab === 'mcp' || homeTab === 'plugins') {
       void get().refreshAgents();
       void get().refreshMcpConfig();
     } else if (homeTab === 'usage') {

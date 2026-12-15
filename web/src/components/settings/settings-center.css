@@ -692,6 +692,7 @@
 
 .otv-sc-seg {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   padding: 3px;
   border-radius: 9px;

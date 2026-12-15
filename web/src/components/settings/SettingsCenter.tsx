@@ -533,6 +533,7 @@ export function SettingsCenter() {
     if (section === 'mcp') {
       const clients = mcpConfig?.clients ?? [];
       const selectedClient = clients.find((c) => c.id === activeMcpClient) ?? clients[0];
+      const mcpToolCount = mcpConfig?.tools?.length ?? 28;
 
       return (
         <div className="otv-sc-page">
@@ -543,8 +544,8 @@ export function SettingsCenter() {
               </h1>
               <p className="otv-sc-page-desc">
                 {isZh
-                  ? '将 OpenTV 的 22 个画布、节点与多模态生成工具暴露给外部 Claude Code、Codex、Cursor 或 Antigravity。'
-                  : 'Connect Claude Code, Codex, Cursor, or Antigravity to OpenTV’s 22 canvas and multimodal MCP tools.'}
+                  ? `将 OpenTV 的 ${mcpToolCount} 个 Headless 项目、画布、资源与导出工具暴露给外部 Codex、Claude Code、Antigravity、Cursor、WorkBuddy 或 DeepSeek。`
+                  : `Connect Codex, Claude Code, Antigravity, Cursor, WorkBuddy, or DeepSeek to OpenTV’s ${mcpToolCount} Headless MCP tools.`}
               </p>
             </div>
 
@@ -569,13 +570,13 @@ export function SettingsCenter() {
                 <div className="otv-sc-row-info">
                   <div className="otv-sc-row-label">Stdio Command</div>
                   <div className="otv-sc-row-desc" style={{ fontFamily: 'var(--otv-font-mono)' }}>
-                    {mcpConfig?.stdioCommand ?? 'npm run mcp:stdio'}
+                    {mcpConfig?.stdioCommand ?? 'npm run mcp'}
                   </div>
                 </div>
                 <button
                   type="button"
                   className="otv-sc-btn"
-                  onClick={() => copyText(mcpConfig?.stdioCommand ?? 'npm run mcp:stdio', 'stdio')}
+                  onClick={() => copyText(mcpConfig?.stdioCommand ?? 'npm run mcp', 'stdio')}
                 >
                   {copiedId === 'stdio' ? <Check size={13} /> : <Copy size={13} />}
                   <span>{isZh ? '复制' : 'Copy'}</span>

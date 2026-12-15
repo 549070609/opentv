@@ -1,9 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
+  copyFile,
+  lstat,
   mkdir,
   readdir,
   readFile,
+  realpath,
   rename,
   rm,
   stat,
@@ -1245,6 +1248,75 @@ export class ProjectStore {
     return item;
   }
 
+  async importAssetFile(
+    projectId: string,
+    sourceAbsPath: string,
+    opts: Omit<SaveAssetBufferOptions, 'buffer'>,
+  ): Promise<AssetItem> {
+    const project = await this.getProject(projectId);
+    const info = await stat(sourceAbsPath);
+    if (!info.isFile()) {
+      throw new Error(`Source path is not a regular file: ${sourceAbsPath}`);
+    }
+    const cleanName = sanitizeFilename(opts.filename);
+    const kind = opts.kind ?? inferAssetKindFromFilename(cleanName);
+    const subdir = defaultSubdirForAsset(kind, opts.category);
+    const ext = path.extname(cleanName);
+    const stem = path.basename(cleanName, ext);
+    const uniqueName = `${stem}-${randomUUID().slice(0, 6)}${ext}`;
+    const relativePath = `assets/${subdir}/${uniqueName}`;
+    const absPath = path.join(project.rootDir, relativePath);
+
+    await mkdir(path.dirname(absPath), { recursive: true });
+    this.notifyWrite(project.id);
+    await copyFile(sourceAbsPath, absPath);
+
+    const item: AssetItem = {
+      id: `asset-${randomUUID().slice(0, 8)}`,
+      projectId: project.id,
+      projectName: project.name,
+      relativePath,
+      url: buildAssetUrl(project.id, relativePath),
+      kind,
+      category:
+        opts.category ??
+        (subdir === 'characters'
+          ? 'character'
+          : kind === 'image'
+            ? 'image'
+            : kind === 'video'
+              ? 'video'
+              : kind === 'audio'
+                ? 'audio'
+                : kind === 'script'
+                  ? 'script'
+                  : 'other'),
+      role: opts.role,
+      mimeType: opts.mimeType ?? mimeTypeFromFilename(cleanName),
+      name: cleanName,
+      width: opts.width,
+      height: opts.height,
+      durationSec: opts.durationSec,
+      sizeBytes: info.size,
+      canvasId: opts.canvasId,
+      nodeId: opts.nodeId,
+      model: opts.model,
+      prompt: opts.prompt,
+      source: opts.source ?? 'uploaded',
+      createdAt: new Date().toISOString(),
+    };
+
+    const index = await this.readAssetIndex(project.rootDir);
+    index[relativePath] = item;
+    await this.writeAssetIndex(project.rootDir, index);
+
+    if (kind === 'image' && !project.coverAssetPath) {
+      await this.updateProject(project.id, { coverAssetPath: relativePath });
+    }
+
+    return item;
+  }
+
   async registerExistingAsset(
     projectId: string,
     relativePath: string,
@@ -1253,6 +1325,9 @@ export class ProjectStore {
     const project = await this.getProject(projectId);
     const absPath = await this.resolveAssetAbsolutePath(projectId, relativePath);
     const info = await stat(absPath);
+    if (!info.isFile()) {
+      throw new Error(`Asset path must point to a regular file: ${relativePath}`);
+    }
     const normalizedRel = path.relative(project.rootDir, absPath).split(path.sep).join('/');
     const kind = meta.kind ?? inferAssetKindFromFilename(normalizedRel);
 
@@ -1320,6 +1395,36 @@ export class ProjectStore {
     const resolved = path.resolve(project.rootDir, cleanRel);
     if (resolved !== assetsRoot && !resolved.startsWith(assetsRoot + path.sep)) {
       throw new Error('Asset path must reside within project assets directory');
+    }
+
+    if (existsSync(assetsRoot)) {
+      const realAssetsRoot = await realpath(assetsRoot);
+      if (existsSync(resolved)) {
+        const lInfo = await lstat(resolved);
+        if (lInfo.isSymbolicLink()) {
+          throw new Error('Symbolic links are not permitted in project assets');
+        }
+        const realTarget = await realpath(resolved);
+        if (realTarget !== realAssetsRoot && !realTarget.startsWith(realAssetsRoot + path.sep)) {
+          throw new Error('Asset path escapes project assets directory via symlink');
+        }
+      } else {
+        let ancestor = path.dirname(resolved);
+        while (ancestor.startsWith(assetsRoot) && !existsSync(ancestor)) {
+          const parent = path.dirname(ancestor);
+          if (parent === ancestor) break;
+          ancestor = parent;
+        }
+        if (existsSync(ancestor)) {
+          const realAncestor = await realpath(ancestor);
+          if (
+            realAncestor !== realAssetsRoot &&
+            !realAncestor.startsWith(realAssetsRoot + path.sep)
+          ) {
+            throw new Error('Asset parent escapes project assets directory via symlink');
+          }
+        }
+      }
     }
     return resolved;
   }

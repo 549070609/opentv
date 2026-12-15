@@ -2,6 +2,7 @@ export type HomeTab =
   | 'home'
   | 'projects'
   | 'assets'
+  | 'mcp'
   | 'plugins'
   | 'usage'
   | 'academy'
@@ -14,6 +15,7 @@ export const HOME_TAB_PATHS: Record<HomeTab, string> = {
   home: '/',
   projects: '/projects',
   assets: '/assets',
+  mcp: '/mcp-hub',
   plugins: '/plugins',
   usage: '/usage',
   academy: '/academy',
