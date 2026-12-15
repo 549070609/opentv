@@ -31,6 +31,14 @@
     color-mix(in srgb, var(--od-neutral-n11) 86%, transparent) 100%
   );
 
+  /* Fixed Stage3D viewport overlays keep their contrast over the rendered scene. */
+  --otv-stage-hud-bg: rgba(11, 12, 18, 0.78);
+  --otv-stage-hud-border: rgba(255, 255, 255, 0.12);
+  --otv-stage-hud-text: #f4f4f6;
+  --otv-stage-caption: 10.5px;
+  --otv-stage-inset: 7px;
+  --otv-stage-hud-inset: 3px;
+
   /* Text hierarchy */
   --otv-text-1: var(--od-strong);
   --otv-text-2: var(--od-muted);

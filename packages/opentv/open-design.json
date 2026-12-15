@@ -1,5 +1,4 @@
 {
-  "$schema": "./node_modules/@opendesignai/contracts/schema/product-manifest.v1.json",
   "specVersion": "1",
   "name": "opentv",
   "title": "OpenTV",
@@ -8,7 +7,6 @@
     "kind": "product",
     "capabilities": ["session@1", "billing@1", "i18n@1", "storage@1", "events@1"],
     "optionalCapabilities": ["models@1", "tracking@1", "chrome@1", "projects@1"],
-    "tracking": { "product": "opentv" },
     "app": {
       "mount": { "expose": "./App", "version": "1" },
       "nav": [{ "path": "/", "label": "OpenTV" }]

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Window } from 'happy-dom';
@@ -7,7 +9,7 @@ import manifest from '@opendesignai/opentv/open-design.json' with { type: 'json'
 
 test('the built product mounts twice below the supplied basename and releases its resources', async (t) => {
   const basePath = '/studios/test-tv';
-  const window = new Window({ url: `http://localhost${basePath}/projects` });
+  const window = new Window({ url: `http://localhost${basePath}/projects?hostChrome=1` });
   t.after(() => window.happyDOM.close());
   for (const key of [
     'window', 'document', 'location', 'history', 'HTMLElement', 'Element', 'Node',
@@ -67,9 +69,53 @@ test('the built product mounts twice below the supplied basename and releases it
   const context = createFakeHost({ product: manifest.name, basePath }).context();
   const el = window.document.createElement('div');
   await assert.rejects(mount(el, { ...context, basePath: '' }), /base path/);
+  window.document.documentElement.dataset.theme = 'light';
   const handle = await mount(el, context);
-  await handle.unmount();
-  await handle.unmount();
+  assert.equal(el.firstElementChild.dataset.theme, 'light');
+  window.document.body.append(el);
+  window.document.documentElement.dataset.theme = 'dark';
+  await delay(30);
+  assert.equal(el.firstElementChild.dataset.theme, 'dark');
+  await Promise.all([handle.unmount(), handle.unmount()]);
   assert.equal(el.childNodes.length, 0);
+
+  // A rejected lazy chunk must leave shell navigation and reload under host control.
+  const log = console.error;
+  t.mock.method(console, 'error', (...args) => {
+    if (!args.some((arg) => String(arg).includes('Loading chunk AssetsPage failed'))) log(...args);
+  });
+  const hooks = registerHooks({
+    load(url, context, next) {
+      if (/\/AssetsPage-[^/]+\.js$/.test(url)) throw new Error('Loading chunk AssetsPage failed');
+      return next(url, context);
+    },
+  });
+  t.after(() => hooks.deregister());
+  window.history.replaceState(null, '', basePath + '/assets');
+  const errorMount = await mount(el, { ...context, locale: 'en-US' });
+  try {
+    const boundary = await waitFor(() => el.querySelector('[data-testid="route-error-boundary"]'));
+    assert.match(boundary.textContent, /Failed to load page module/);
+    const buttons = Array.from(boundary.querySelectorAll('button'));
+    assert.ok(buttons.every((button) => !button.textContent.includes('Reload Page')));
+    buttons.find((button) => button.textContent.includes('Back to Home')).click();
+    await waitFor(() => window.location.pathname.replace(/\/$/, '') === basePath);
+  } finally {
+    await errorMount.unmount();
+  }
   assert.equal(streams.size, 0);
+});
+
+async function waitFor(read) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const value = read();
+    if (value) return value;
+    await delay(25);
+  }
+  assert.fail('Timed out waiting for the mounted product');
+}
+
+test('Stage3D styling ships in the emitted product CSS', async () => {
+  const css = await readFile(new URL('./dist/opentv.css', import.meta.url), 'utf8');
+  assert.match(css, /\.otv-stage3d-wrap/);
 });

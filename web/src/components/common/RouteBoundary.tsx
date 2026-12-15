@@ -2,6 +2,8 @@ import React, { Component, Suspense, type ErrorInfo, type ReactNode } from 'reac
 import { AlertTriangle, Home, Loader2, RefreshCw, X } from 'lucide-react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { PortalContainer } from '../../productRoot';
+import { navigateApp } from '../../router/navigation';
 import { useAppStore } from '../../store/useAppStore';
 
 export type BoundaryVariant = 'page' | 'panel' | 'modal';
@@ -70,6 +72,9 @@ function isChunkLoadError(error: Error): boolean {
 }
 
 export class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, RouteErrorBoundaryState> {
+  static contextType = PortalContainer;
+  declare context: React.ContextType<typeof PortalContainer>;
+
   state: RouteErrorBoundaryState = { error: null };
 
   static getDerivedStateFromError(error: Error): RouteErrorBoundaryState {
@@ -91,7 +96,7 @@ export class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, Route
   };
 
   private handleReload = () => {
-    window.location.reload();
+    if (!this.context) window.location.reload();
   };
 
   private handleClose = () => {
@@ -103,6 +108,8 @@ export class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, Route
     this.setState({ error: null });
     if (this.props.onGoHome) {
       this.props.onGoHome();
+    } else if (this.context) {
+      navigateApp('/');
     } else {
       window.location.assign('/');
     }
@@ -155,21 +162,17 @@ export class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, Route
             : error.message || (isZh ? '发生了未预期的界面错误。' : 'An unexpected rendering error occurred.')}
         </p>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          {chunkError ? (
-            <Button type="button" variant="primary" size="lg" onClick={this.handleReload}>
+          {!chunkError && (
+            <Button type="button" variant="primary" size="lg" onClick={this.handleRetry}>
               <RefreshCw size={13} aria-hidden="true" />
+              <span>{isZh ? '重试' : 'Retry'}</span>
+            </Button>
+          )}
+          {!this.context && (
+            <Button type="button" variant={chunkError ? 'primary' : 'secondary'} size="lg" onClick={this.handleReload}>
+              {chunkError && <RefreshCw size={13} aria-hidden="true" />}
               <span>{isZh ? '刷新页面' : 'Reload Page'}</span>
             </Button>
-          ) : (
-            <>
-              <Button type="button" variant="primary" size="lg" onClick={this.handleRetry}>
-                <RefreshCw size={13} aria-hidden="true" />
-                <span>{isZh ? '重试' : 'Retry'}</span>
-              </Button>
-              <Button type="button" variant="secondary" size="lg" onClick={this.handleReload}>
-                <span>{isZh ? '刷新页面' : 'Reload Page'}</span>
-              </Button>
-            </>
           )}
           {onClose ? (
             <Button type="button" variant="ghost" size="lg" onClick={this.handleClose}>

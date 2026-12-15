@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import manifest from '../packages/opentv/open-design.json' with { type: 'json' };
+import { createCanvasSaves } from '../web/src/store/canvasSaves.ts';
 import { localPreferences } from '../web/src/store/preferences.ts';
 
 test('standalone migrates each legacy preference once using the product schema', () => {
@@ -34,4 +35,26 @@ test('standalone can still read the original value if migration cannot write', (
     removeItem() { assert.fail('must not discard a preference before writing it'); },
   });
   assert.equal(preferences.get('theme'), 'light');
+});
+
+test('unmount flushes only the latest edit and waits for its bounded save', async () => {
+  const saves = createCanvasSaves();
+  const pending = Promise.withResolvers<void>();
+  let calls = 0;
+  await saves.schedule(async () => assert.fail('superseded save'), false);
+  await saves.schedule(async (signal) => {
+    assert.ok(signal instanceof AbortSignal);
+    calls++;
+    await pending.promise;
+  }, false);
+  let disposed = false;
+  const done = saves.flush().then(() => { disposed = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls, 1);
+  assert.equal(disposed, false);
+  pending.resolve();
+  await done;
+  await saves.flush();
+  assert.equal(calls, 1);
+  assert.equal(disposed, true);
 });

@@ -1,3 +1,4 @@
+import { createCanvasSaves } from './canvasSaves';
 import { createElement, type ReactNode, useMemo } from 'react';
 import type { Preferences } from './preferences';
 import { createStore, useStore, type StoreApi } from 'zustand';
@@ -276,6 +277,7 @@ function makeDefaultNodeData(nodeType: NodeType, aspectRatio: AspectRatio, state
 }
 
 export interface AppState {
+  uiEvents: EventTarget;
   theme: ThemeMode;
   locale: Locale;
   bootstrapped: boolean;
@@ -534,7 +536,8 @@ useAppStore.getState = () => currentStore().getState();
 
 export function initializeStore(preferences: Preferences, host?: ProductHost) {
   const lifetime = new AbortController();
-  const store = createAppStore(preferences, lifetime.signal, host);
+  const saves = createCanvasSaves();
+  const store = createAppStore(preferences, lifetime.signal, saves, host);
   activeStore = store;
   applyThemeToDom(store.getState().theme, host?.root);
   return {
@@ -546,13 +549,17 @@ export function initializeStore(preferences: Preferences, host?: ProductHost) {
     dispose() {
       lifetime.abort();
       if (activeStore === store) activeStore = undefined;
+      return saves.flush();
     },
   };
 }
 
-function createAppStore(preferences: Preferences, signal: AbortSignal, host?: ProductHost) {
-  let saveCanvasTimer: number | null = null;
-  let flushSave: (() => Promise<void>) | undefined;
+function createAppStore(
+  preferences: Preferences,
+  signal: AbortSignal,
+  saves: ReturnType<typeof createCanvasSaves>,
+  host?: ProductHost,
+) {
   let bootstrapPromise: Promise<void> | null = null;
   let workspaceNavSeq = 0;
   let modelRequest = 0;
@@ -564,13 +571,11 @@ function createAppStore(preferences: Preferences, signal: AbortSignal, host?: Pr
     loginAttempt++;
     window.clearTimeout(loginTimer);
     for (const timer of toastTimers) window.clearTimeout(timer);
-    if (saveCanvasTimer !== null) {
-      window.clearTimeout(saveCanvasTimer);
-      void flushSave?.();
-    }
   }, { once: true });
 
   return createStore<AppState>((set, get) => ({
+  // Standalone also accepts existing browser integration events on window.
+  uiEvents: host ? new EventTarget() : window,
   theme: readStoredTheme(preferences),
   locale: host ? productLocale(host.locale) : readStoredLocale(preferences),
   bootstrapped: false,
@@ -1500,33 +1505,18 @@ function createAppStore(preferences: Preferences, signal: AbortSignal, host?: Pr
 
   saveActiveCanvas: async (immediate = false) => {
     const { activeProjectId: targetProjectId, activeCanvasId: targetCanvasId } = get();
-    if (!targetProjectId || !targetCanvasId) return;
-    if (saveCanvasTimer !== null) {
-      window.clearTimeout(saveCanvasTimer);
-      saveCanvasTimer = null;
-    }
+    if (!targetProjectId || !targetCanvasId || signal.aborted) return;
     set({ syncState: 'syncing' });
-    if (signal.aborted) return;
-    const persistNow = async () => {
+    await saves.schedule(async (saveSignal) => {
       const doc = get().canvases[canvasKey(targetProjectId, targetCanvasId)];
       if (!doc) return;
       try {
-        await api.saveCanvas(targetProjectId, doc);
+        await api.saveCanvas(targetProjectId, doc, saveSignal);
         set({ syncState: 'synced' });
       } catch {
         set({ syncState: 'error' });
       }
-    };
-    if (immediate) {
-      await persistNow();
-      return;
-    }
-    flushSave = persistNow;
-    saveCanvasTimer = window.setTimeout(() => {
-      flushSave = persistNow;
-    saveCanvasTimer = null;
-      void persistNow();
-    }, 250);
+    }, immediate);
   },
 
   runNode: async (nodeId, overrides) => {

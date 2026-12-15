@@ -354,16 +354,17 @@ const CanvasInner: React.FC = () => {
       setSpacePanning(false);
     };
 
-    window.addEventListener('opentv:focus-node', onFocusNode);
-    window.addEventListener('opentv:add-node-center', onAddCenter);
-    window.addEventListener('opentv:auto-layout', onAutoLayoutEv);
+    const { uiEvents } = useAppStore.getState();
+    uiEvents.addEventListener('opentv:focus-node', onFocusNode);
+    uiEvents.addEventListener('opentv:add-node-center', onAddCenter);
+    uiEvents.addEventListener('opentv:auto-layout', onAutoLayoutEv);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onWindowBlur);
     return () => {
-      window.removeEventListener('opentv:focus-node', onFocusNode);
-      window.removeEventListener('opentv:add-node-center', onAddCenter);
-      window.removeEventListener('opentv:auto-layout', onAutoLayoutEv);
+      uiEvents.removeEventListener('opentv:focus-node', onFocusNode);
+      uiEvents.removeEventListener('opentv:add-node-center', onAddCenter);
+      uiEvents.removeEventListener('opentv:auto-layout', onAutoLayoutEv);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);

@@ -16,15 +16,14 @@ export const mount: ProductMount = async (el, ctx) => {
   if (typeof ctx.basePath !== 'string' || !isBasePath(ctx.basePath)) throw new Error('Invalid OpenTV base path');
   if (mounted) throw new Error('OpenTV is already mounted');
   mounted = true;
-  const cleanup: Array<() => void> = [];
-  let disposed = false;
-  function unmount() {
-    if (disposed) return;
-    disposed = true;
+  const cleanup: Array<() => void | Promise<void>> = [];
+  let disposal: Promise<void> | undefined;
+  const unmount = () => disposal ??= dispose();
+  async function dispose() {
     const errors: unknown[] = [];
     for (const release of cleanup.splice(0).reverse()) {
       try {
-        release();
+        await release();
       } catch (error) {
         errors.push(error);
       }
@@ -53,14 +52,16 @@ export const mount: ProductMount = async (el, ctx) => {
     cleanup.push(store.dispose);
     cleanup.push(sdk.i18n.on('localeChanged', ({ locale }) => store.setLocale(locale)));
     const reflectTheme = () => {
-      const theme = el.closest('[data-theme]')?.getAttribute('data-theme');
+      const theme = (el.closest('[data-theme]') ?? doc.documentElement).getAttribute('data-theme');
       if (theme) store.setTheme(theme === 'light' || theme === 'paper' ? 'light' : 'dark');
     };
     reflectTheme();
     const observer = new MutationObserver(reflectTheme);
     cleanup.push(() => observer.disconnect());
-    for (let ancestor: Element | null = el; ancestor; ancestor = ancestor.parentElement) {
-      observer.observe(ancestor, { attributes: true, attributeFilter: ['data-theme'] });
+    const options = { attributes: true, attributeFilter: ['data-theme'] };
+    observer.observe(doc.documentElement, options);
+    for (let ancestor: Element | null = el; ancestor && ancestor !== doc.documentElement; ancestor = ancestor.parentElement) {
+      observer.observe(ancestor, options);
     }
 
     const router = createAppRouter(ctx.basePath);
@@ -77,7 +78,7 @@ export const mount: ProductMount = async (el, ctx) => {
     return { unmount };
   } catch (error) {
     try {
-      unmount();
+      await unmount();
     } catch (cleanupError) {
       throw new AggregateError([error, cleanupError], 'OpenTV mount and cleanup failed');
     }
