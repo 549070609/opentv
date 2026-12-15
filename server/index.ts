@@ -65,6 +65,13 @@ import {
   loadLocalEnvOnce,
   ProviderService,
 } from './providers/store.ts';
+import { getCachedAccountUserId } from './providers/opendesign.ts';
+import {
+  extractRequestTrackingContext,
+  OpenTvTracker,
+  type OpenTvTrackerOptions,
+} from './tracking.ts';
+import { injectTrackingRuntimeConfigIntoHtml } from '../shared/tracking-config.ts';
 import { WorkflowExecutor } from './workflows/executor.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -100,6 +107,7 @@ export interface ServerOptions {
   enableWatcher?: boolean;
   writeRuntimeState?: boolean;
   runtimeStatePath?: string;
+  tracking?: OpenTvTrackerOptions;
 }
 
 export interface OpenTvServerHandle {
@@ -114,6 +122,7 @@ export interface OpenTvServerHandle {
   executor: WorkflowExecutor;
   agentRuntime: AgentRuntime;
   watcher: ProjectWatcher;
+  tracker: OpenTvTracker;
   listen: (port?: number, host?: string) => Promise<{ port: number; url: string }>;
   close: () => Promise<void>;
 }
@@ -204,6 +213,13 @@ export async function createServer(
     ? new ProviderService(options.configPath)
     : getProviderService();
 
+  const tracker = new OpenTvTracker({
+    configFilePath: providers.configPath,
+    configDir: path.dirname(providers.configPath),
+    getUserId: getCachedAccountUserId,
+    ...options.tracking,
+  });
+
   const executor = new WorkflowExecutor(
     store,
     createWorkflowProviderAdapter(providers),
@@ -263,6 +279,12 @@ export async function createServer(
       version: '0.1.0',
       projectsDir: store.projectsRoot,
       ...media,
+    });
+  });
+
+  app.get('/api/tracking/config', (c) => {
+    return c.json(tracker.getBrowserRuntimeConfig(), 200, {
+      'Cache-Control': 'no-store',
     });
   });
 
@@ -399,6 +421,13 @@ export async function createServer(
       payload: { project: result.project },
     });
 
+    tracker.trackWorkCreated({
+      source: body.rootDir?.trim() ? 'link_folder' : 'blank',
+      kind: result.project.kind,
+      aspectRatio: result.project.aspectRatio,
+      ctx: extractRequestTrackingContext(c.req.raw),
+    });
+
     return c.json(result, 201);
   });
 
@@ -424,6 +453,12 @@ export async function createServer(
       type: 'project:updated',
       projectId: result.project.id,
       payload: { project: result.project },
+    });
+    tracker.trackWorkCreated({
+      source: 'link_folder',
+      kind: result.project.kind,
+      aspectRatio: result.project.aspectRatio,
+      ctx: extractRequestTrackingContext(c.req.raw),
     });
     return c.json(result, 201);
   });
@@ -457,6 +492,12 @@ export async function createServer(
       type: 'project:updated',
       projectId: result.project.id,
       payload: { project: result.project },
+    });
+    tracker.trackWorkCreated({
+      source: 'import_zip',
+      kind: result.project.kind,
+      aspectRatio: result.project.aspectRatio,
+      ctx: extractRequestTrackingContext(c.req.raw),
     });
     return c.json(result, 201);
   });
@@ -534,15 +575,34 @@ export async function createServer(
 
   app.get('/api/projects/:id/export', async (c) => {
     const projectId = c.req.param('id');
-    const { buffer, filename } = await exportProjectZip(store, projectId);
-    return new Response(new Uint8Array(buffer), {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/zip',
-        'Content-Disposition': `attachment; filename="${encodeURIComponent(filename)}"`,
-        'Content-Length': String(buffer.length),
-      },
-    });
+    const startedAt = Date.now();
+    const ctx = extractRequestTrackingContext(c.req.raw);
+    try {
+      const { buffer, filename } = await exportProjectZip(store, projectId);
+      tracker.trackExportFinished({
+        exportKind: 'project_zip',
+        durationMs: Date.now() - startedAt,
+        outcome: 'success',
+        ctx,
+      });
+      return new Response(new Uint8Array(buffer), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/zip',
+          'Content-Disposition': `attachment; filename="${encodeURIComponent(filename)}"`,
+          'Content-Length': String(buffer.length),
+        },
+      });
+    } catch (error) {
+      tracker.trackExportFinished({
+        exportKind: 'project_zip',
+        durationMs: Date.now() - startedAt,
+        outcome: 'failure',
+        error,
+        ctx,
+      });
+      throw error;
+    }
   });
 
   // ==================== CANVASES ====================
@@ -876,15 +936,42 @@ export async function createServer(
       string,
       unknown
     >;
+    const startedAt = Date.now();
+    const ctx = extractRequestTrackingContext(c.req.raw);
 
-    const result = await executor.runNode(projectId, canvasId, nodeId, {
-      overrides: Object.keys(overrides).length > 0 ? overrides : undefined,
-    });
-    return c.json({
-      job: result.job,
-      node: result.node,
-      canvas: result.canvas,
-    });
+    try {
+      const result = await executor.runNode(projectId, canvasId, nodeId, {
+        overrides: Object.keys(overrides).length > 0 ? overrides : undefined,
+      });
+      const outcome =
+        result.job.status === 'cancelled'
+          ? 'cancelled'
+          : result.job.status === 'error'
+            ? 'failure'
+            : 'success';
+      tracker.trackGenerationFinished({
+        nodeType: result.node.type,
+        model: result.node.data.model,
+        durationMs: Date.now() - startedAt,
+        estimatedCostUsd: result.node.data.lastCostUsd ?? result.job.totalCostUsd,
+        outcome,
+        ...(outcome !== 'success' && result.job.error ? { error: result.job.error } : {}),
+        ctx,
+      });
+      return c.json({
+        job: result.job,
+        node: result.node,
+        canvas: result.canvas,
+      });
+    } catch (error) {
+      tracker.trackGenerationFinished({
+        durationMs: Date.now() - startedAt,
+        outcome: 'failure',
+        error,
+        ctx,
+      });
+      throw error;
+    }
   });
 
   app.post('/api/projects/:id/canvases/:cid/nodes/:nid/takes/:index', async (c) => {
@@ -912,12 +999,38 @@ export async function createServer(
       concurrency?: number;
       stopOnError?: boolean;
     };
-    const result = await executor.runWorkflow(projectId, canvasId, {
-      nodeIds: body.nodeIds,
-      concurrency: body.concurrency,
-      stopOnError: body.stopOnError,
-    });
-    return c.json({ job: result.job, canvas: result.canvas });
+    const startedAt = Date.now();
+    const ctx = extractRequestTrackingContext(c.req.raw);
+    try {
+      const result = await executor.runWorkflow(projectId, canvasId, {
+        nodeIds: body.nodeIds,
+        concurrency: body.concurrency,
+        stopOnError: body.stopOnError,
+      });
+      const outcome =
+        result.job.status === 'cancelled'
+          ? 'cancelled'
+          : result.job.status === 'error'
+            ? 'failure'
+            : 'success';
+      tracker.trackWorkflowRunFinished({
+        totalNodes: body.nodeIds?.length ?? result.canvas.nodes.length,
+        durationMs: Date.now() - startedAt,
+        outcome,
+        ...(outcome !== 'success' && result.job.error ? { error: result.job.error } : {}),
+        ctx,
+      });
+      return c.json({ job: result.job, canvas: result.canvas });
+    } catch (error) {
+      tracker.trackWorkflowRunFinished({
+        totalNodes: body.nodeIds?.length ?? 0,
+        durationMs: Date.now() - startedAt,
+        outcome: 'failure',
+        error,
+        ctx,
+      });
+      throw error;
+    }
   });
 
   app.post('/api/projects/:id/canvases/:cid/stitch', async (c) => {
@@ -1060,16 +1173,33 @@ export async function createServer(
       },
     });
 
-    const stitched = await ffmpegMedia.stitchClips({
-      clips: absClips,
-      audioTracks: absAudios,
-      outputPath: absOutputPath,
-      width: dims.width,
-      height: dims.height,
-      fps: 24,
-      subtitlesSrt: resolvedSrt,
-      subtitles: body.subtitles,
-    });
+    const stitchStartedMs = Date.now();
+    const stitchCtx = extractRequestTrackingContext(c.req.raw);
+
+    let stitched;
+    try {
+      stitched = await ffmpegMedia.stitchClips({
+        clips: absClips,
+        audioTracks: absAudios,
+        outputPath: absOutputPath,
+        width: dims.width,
+        height: dims.height,
+        fps: 24,
+        subtitlesSrt: resolvedSrt,
+        subtitles: body.subtitles,
+      });
+    } catch (error) {
+      tracker.trackExportFinished({
+        exportKind: 'video_stitch',
+        durationMs: Date.now() - stitchStartedMs,
+        outcome: 'failure',
+        clipCount: absClips.length,
+        hasSubtitles: Boolean(resolvedSrt || body.subtitles?.length),
+        error,
+        ctx: stitchCtx,
+      });
+      throw error;
+    }
 
     if (stitched.srtPath) {
       const srtRel = path
@@ -1168,6 +1298,15 @@ export async function createServer(
       payload: { job: completedJob },
     });
 
+    tracker.trackExportFinished({
+      exportKind: 'video_stitch',
+      durationMs: Date.now() - stitchStartedMs,
+      outcome: 'success',
+      clipCount: absClips.length,
+      hasSubtitles: Boolean(resolvedSrt || body.subtitles?.length),
+      ctx: stitchCtx,
+    });
+
     return c.json({ job: completedJob, asset, canvas });
   });
 
@@ -1237,6 +1376,13 @@ export async function createServer(
       type: 'project:updated',
       projectId: result.project.id,
       payload: { project: result.project },
+    });
+    tracker.trackWorkCreated({
+      source: 'template',
+      kind: result.project.kind,
+      templateId: body.templateId,
+      aspectRatio: result.project.aspectRatio,
+      ctx: extractRequestTrackingContext(c.req.raw),
     });
     return c.json(result, 201);
   });
@@ -1360,6 +1506,9 @@ export async function createServer(
   app.patch('/api/settings', async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as Partial<UserSettingsConfig>;
     const settings = await providers.updateUserSettings(body);
+    if (body.telemetryEnabled !== undefined) {
+      tracker.setTelemetryEnabled(Boolean(settings.telemetryEnabled));
+    }
     if (body.customAgentModels) {
       clearAgentDiscoveryCache();
     }
@@ -1523,17 +1672,38 @@ export async function createServer(
       canvasId?: string;
     };
     const origin = resolveRequestOrigin(c.req.raw, currentBaseUrl);
-    const session = await agentRuntime.sendMessage(projectId, sessionId, {
-      content: body.content,
-      agentId: body.agentId,
-      modelId: body.modelId,
-      mode: body.mode,
-      mentions: body.mentions,
-      attachments: body.attachments,
-      canvasId: body.canvasId,
-      mcpUrl: `${origin}/mcp`,
-    });
-    return c.json({ session });
+    const startedAt = Date.now();
+    const ctx = extractRequestTrackingContext(c.req.raw);
+    try {
+      const session = await agentRuntime.sendMessage(projectId, sessionId, {
+        content: body.content,
+        agentId: body.agentId,
+        modelId: body.modelId,
+        mode: body.mode,
+        mentions: body.mentions,
+        attachments: body.attachments,
+        canvasId: body.canvasId,
+        mcpUrl: `${origin}/mcp`,
+      });
+      tracker.trackTurnFinished({
+        agentId: body.agentId,
+        mode: body.mode,
+        durationMs: Date.now() - startedAt,
+        outcome: 'success',
+        ctx,
+      });
+      return c.json({ session });
+    } catch (error) {
+      tracker.trackTurnFinished({
+        agentId: body.agentId,
+        mode: body.mode,
+        durationMs: Date.now() - startedAt,
+        outcome: 'failure',
+        error,
+        ctx,
+      });
+      throw error;
+    }
   });
 
   app.get('/api/mcp/config', (c) => {
@@ -1631,6 +1801,7 @@ export async function createServer(
       providers,
       templateStore,
       agentRuntime,
+      tracker,
     });
   });
 
@@ -1709,6 +1880,7 @@ export async function createServer(
     if (hasPublicOrigin) {
       html = html.replaceAll('https://opendesign.tv', publicOrigin!);
     }
+    html = injectTrackingRuntimeConfigIntoHtml(html, tracker.getBrowserRuntimeConfig());
     return new Response(html, {
       status: 200,
       headers: {
@@ -1771,6 +1943,7 @@ export async function createServer(
     if (shouldWriteRuntimeState) {
       await clearRuntimeStateIfOwned(process.pid, runtimeStatePath).catch(() => undefined);
     }
+    await tracker.shutdown(3000);
     if (server.listening) {
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
@@ -1794,6 +1967,7 @@ export async function createServer(
     executor,
     agentRuntime,
     watcher,
+    tracker,
     listen,
     close,
   };

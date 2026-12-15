@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -25,6 +25,10 @@ import {
 import type { AspectRatio, ModelModality } from '@shared/types';
 import { api } from '../../api/client';
 import { useAppStore, type SettingsSection, type ThemeMode } from '../../store/useAppStore';
+import {
+  getTrackingRuntimeStatus,
+  subscribeTrackingStatus,
+} from '../../tracking/tracert';
 import type { CanvasInputMode, CanvasScrollbarMode } from '../../utils/canvasInput';
 import { UsageView } from '../home/UsageView';
 import { LocalAgentsSection } from './LocalAgentsSection';
@@ -154,6 +158,11 @@ export function SettingsCenter() {
   const [accountBusy, setAccountBusy] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [activeMcpClient, setActiveMcpClient] = useState<string>('claude');
+  const trackingStatus = useSyncExternalStore(
+    subscribeTrackingStatus,
+    getTrackingRuntimeStatus,
+    getTrackingRuntimeStatus,
+  );
 
   const filteredGroups = useMemo(() => {
     const q = navSearch.trim().toLowerCase();
@@ -940,6 +949,8 @@ export function SettingsCenter() {
     }
 
     if (section === 'privacy') {
+      const telemetryLocked = trackingStatus.locked || trackingStatus.dntBlocked;
+      const telemetryChecked = !telemetryLocked && Boolean(userSettings.telemetryEnabled);
       return (
         <div className="otv-sc-page">
           <div className="otv-sc-page-inner">
@@ -957,19 +968,30 @@ export function SettingsCenter() {
                 <div className="otv-sc-row-info">
                   <div className="otv-sc-row-label">{isZh ? '帮助改进 OpenTV' : 'Help us improve'}</div>
                   <div className="otv-sc-row-desc">
-                    {isZh
-                      ? '分享匿名功能使用统计以帮助改进体验。你的项目、提示词、密钥和素材绝不会被发送。'
-                      : 'Share anonymous feature usage to help improve OpenTV. Your projects, prompts, keys, and media are never sent.'}
+                    {trackingStatus.locked
+                      ? isZh
+                        ? '已通过环境变量（OPENTV_TELEMETRY=0 或 DO_NOT_TRACK=1）强制关闭匿名统计。'
+                        : 'Anonymous usage telemetry is disabled by environment policy (OPENTV_TELEMETRY=0 or DO_NOT_TRACK=1).'
+                      : trackingStatus.dntBlocked
+                        ? isZh
+                          ? '检测到浏览器已开启 Do Not Track，匿名统计已自动暂停。'
+                          : 'Browser Do Not Track is enabled, so anonymous telemetry is paused.'
+                        : isZh
+                          ? '分享匿名功能使用统计以帮助改进体验。你的项目、提示词、密钥和素材绝不会被发送。'
+                          : 'Share anonymous feature usage to help improve OpenTV. Your projects, prompts, keys, and media are never sent.'}
                   </div>
                 </div>
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={Boolean(userSettings.telemetryEnabled)}
+                  aria-checked={telemetryChecked}
+                  disabled={telemetryLocked}
+                  data-testid="telemetry-toggle"
                   className="otv-sc-switch"
-                  onClick={() =>
-                    void updateUserSettings({ telemetryEnabled: !userSettings.telemetryEnabled })
-                  }
+                  onClick={() => {
+                    if (telemetryLocked) return;
+                    void updateUserSettings({ telemetryEnabled: !userSettings.telemetryEnabled });
+                  }}
                 >
                   <span className="otv-sc-switch-thumb" />
                 </button>

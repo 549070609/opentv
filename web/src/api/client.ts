@@ -20,6 +20,7 @@ import type {
   WorkflowJob,
   WorkflowTemplate,
 } from '@shared/types';
+import { detectClientSurface, isBrowserDntEnabled } from '../tracking/tracert';
 
 export interface HealthResponse {
   ok: boolean;
@@ -102,10 +103,14 @@ export class ApiError extends Error {
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const surface = detectClientSurface();
+  const dnt = isBrowserDntEnabled();
   const res = await fetch(url, {
     ...init,
     headers: {
       ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(surface === 'desktop' ? { 'X-OpenTV-Surface': 'desktop' } : {}),
+      ...(dnt ? { 'X-OpenTV-DNT': '1' } : {}),
       ...(init?.headers ?? {}),
     },
   });

@@ -36,6 +36,7 @@ import {
   ProviderService,
 } from '../providers/store.ts';
 import { WorkflowExecutor } from '../workflows/executor.ts';
+import type { OpenTvTracker, RequestTrackingContext } from '../tracking.ts';
 
 export interface McpSessionState {
   currentProjectId?: string;
@@ -48,12 +49,17 @@ export interface McpDeps {
   executor: WorkflowExecutor;
   templateStore?: TemplateStore;
   state?: McpSessionState;
+  tracker?: OpenTvTracker;
+  transport?: 'http' | 'stdio';
+  trackingContext?: RequestTrackingContext;
 }
 
 export function createDefaultMcpDeps(options: {
   projectsRoot?: string;
   configPath?: string;
   templatesPath?: string;
+  tracker?: OpenTvTracker;
+  transport?: 'http' | 'stdio';
 } = {}): McpDeps {
   const projectStore = new ProjectStore(options.projectsRoot);
   const providers = options.configPath
@@ -70,6 +76,8 @@ export function createDefaultMcpDeps(options: {
     executor,
     templateStore,
     state: {},
+    ...(options.tracker ? { tracker: options.tracker } : {}),
+    ...(options.transport ? { transport: options.transport } : {}),
   };
 }
 
@@ -1302,8 +1310,18 @@ export async function callOpenTvMcpTool(
   rawArgs: unknown,
   deps: McpDeps,
 ): Promise<McpToolResultPayload> {
+  const startedAt = Date.now();
+  const transport = deps.transport ?? 'stdio';
   const tool = OPENTV_MCP_TOOL_MAP.get(name);
   if (!tool) {
+    deps.tracker?.trackToolCallFinished({
+      toolName: name,
+      transport,
+      durationMs: Date.now() - startedAt,
+      outcome: 'failure',
+      error: 'Unknown MCP tool',
+      ctx: deps.trackingContext,
+    });
     return {
       isError: true,
       content: [{ type: 'text', text: `Unknown MCP tool: ${name}` }],
@@ -1315,12 +1333,27 @@ export async function callOpenTvMcpTool(
       rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {},
     );
     const result = await tool.handler(parsed, deps);
+    deps.tracker?.trackToolCallFinished({
+      toolName: name,
+      transport,
+      durationMs: Date.now() - startedAt,
+      outcome: 'success',
+      ctx: deps.trackingContext,
+    });
     return {
       content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
       structuredContent: result,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    deps.tracker?.trackToolCallFinished({
+      toolName: name,
+      transport,
+      durationMs: Date.now() - startedAt,
+      outcome: 'failure',
+      error,
+      ctx: deps.trackingContext,
+    });
     if (error instanceof CanvasRevisionConflictError) {
       const payload = {
         error: message,
