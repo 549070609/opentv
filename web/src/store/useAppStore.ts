@@ -81,7 +81,7 @@ import {
   needsProviderSetupForWorkflow,
 } from '../utils/providerReadiness';
 import type { ProviderSetupPendingAction } from '../components/modals/ProviderSetupModal';
-import { getRuntimeLocale, isLocale, loadLocale, normalizeLocale, setRuntimeLocale, tx } from '@/i18n/runtime';
+import { getRuntimeLocale, htmlLang, isLocale, loadLocale, normalizeLocale, setRuntimeLocale, tx } from '@/i18n/runtime';
 
 export type { ThemeMode };
 export type { HomeTab, ViewMode };
@@ -264,6 +264,16 @@ function readStoredTheme(): ThemeMode {
 
 function readStoredLocale(): Locale {
   try {
+    // An explicit `?lang=` (SEO alternate links, shared URLs) wins on first load
+    // so the first paint is already in that language.
+    const fromUrl = typeof window === 'undefined'
+      ? null
+      : normalizeLocale(new URLSearchParams(window.location.search).get('lang'));
+    if (fromUrl) return fromUrl;
+  } catch {
+    // ignore
+  }
+  try {
     const v = localStorage.getItem(STORAGE_LOCALE);
     if (isLocale(v)) return v;
   } catch {
@@ -325,7 +335,7 @@ function invalidateTemplateRequests(): void {
 let localeRequestSeq = 0;
 const initialLocale = readStoredLocale();
 setRuntimeLocale(initialLocale);
-if (typeof document !== 'undefined') document.documentElement.lang = initialLocale;
+if (typeof document !== 'undefined') document.documentElement.lang = htmlLang(initialLocale);
 
 function readStoredPresets(): MaterialPreset[] {
   try {
@@ -437,6 +447,8 @@ let workspaceNavSeq = 0;
 export interface AppState {
   theme: ThemeMode;
   locale: Locale;
+  /** Locale whose translation pack is loading; the language pickers show it. */
+  pendingLocale: Locale | null;
   bootstrapped: boolean;
   projectsLoaded: boolean;
   health: HealthResponse | null;
@@ -795,6 +807,7 @@ applyThemeToDom(initialTheme);
 export const useAppStore = create<AppState>((set, get) => ({
   theme: initialTheme,
   locale: initialLocale,
+  pendingLocale: null,
   bootstrapped: false,
   projectsLoaded: false,
   health: null,
@@ -967,24 +980,32 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setLocale: (locale) => {
-    try {
-      localStorage.setItem(STORAGE_LOCALE, locale);
-    } catch {
-      // ignore
-    }
     // Load the translation pack before applying, so a switch never renders a
-    // half-translated frame. Only the latest request wins when clicks overlap.
+    // half-translated frame. Only the latest request wins when picks overlap.
     const seq = ++localeRequestSeq;
-    void loadLocale(locale)
-      .catch(() => {
-        // pack failed to load: copy falls back to English for this locale
-      })
-      .then(() => {
+    if (locale === get().locale) {
+      // Picking the active language again cancels an in-flight switch.
+      try {
+        localStorage.setItem(STORAGE_LOCALE, locale);
+      } catch {
+        // ignore
+      }
+      set({ pendingLocale: null });
+      return;
+    }
+    set({ pendingLocale: locale });
+    loadLocale(locale).then(
+      () => {
         if (seq !== localeRequestSeq) return;
+        try {
+          localStorage.setItem(STORAGE_LOCALE, locale);
+        } catch {
+          // ignore
+        }
         const previousContentLocale = templateContentLocale(get().locale);
-        document.documentElement.lang = locale;
+        document.documentElement.lang = htmlLang(locale);
         setRuntimeLocale(locale);
-        set({ locale });
+        set({ locale, pendingLocale: null });
         syncTrackingLocale(locale);
         // Template names come localized from the server (zh / en only). Reload
         // the catalog when its content language changes.
@@ -993,7 +1014,13 @@ export const useAppStore = create<AppState>((set, get) => ({
             // keep the current catalog if the backend is unavailable
           });
         }
-      });
+      },
+      () => {
+        // Pack failed to load (e.g. offline): stay on the current language so
+        // the UI never claims a language it cannot show. Picking it again retries.
+        if (seq === localeRequestSeq) set({ pendingLocale: null });
+      },
+    );
   },
 
   setDefaultAspectRatio: (defaultAspectRatio) => set({ defaultAspectRatio }),

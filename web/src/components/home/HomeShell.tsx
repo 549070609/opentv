@@ -83,6 +83,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
   const hostChrome = hostChromeProp ?? isHostChromeMode();
   const t = useI18n();
   const locale = useAppStore((s) => s.locale);
+  const pendingLocale = useAppStore((s) => s.pendingLocale);
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -270,7 +271,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                   size="sm"
                   placement="bottom-end"
                   style={{ minWidth: 132 }}
-                  value={locale}
+                  value={pendingLocale ?? locale}
                   ariaLabel={t.app.language}
                   testId="locale-select"
                   onValueChange={(val) => {

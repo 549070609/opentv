@@ -105,6 +105,11 @@ export function getLocalePack(locale: Locale): LocalePack | undefined {
   return packs[locale];
 }
 
+/** Value for `<html lang>`: bare `en` for English (existing SEO contract), full tags otherwise. */
+export function htmlLang(locale: Locale): string {
+  return locale === 'en-US' ? 'en' : locale;
+}
+
 let current: Locale = 'zh-CN';
 
 export function setRuntimeLocale(locale: Locale): void {

@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { resolveThemeMode } from 'open-design-ui/dark-mode';
 import { useAppStore } from '../store/useAppStore';
-import { getRuntimeLocale, normalizeLocale, tx } from '@/i18n/runtime';
+import { getRuntimeLocale, htmlLang, normalizeLocale, tx } from '@/i18n/runtime';
 
 function upsertMeta(attrName: 'name' | 'property', key: string, content: string): void {
   if (typeof document === 'undefined') return;
@@ -28,7 +28,7 @@ export function useDocumentMeta(): void {
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   const projects = useAppStore((s) => s.projects);
 
-  // Sync optional `?lang=zh|en|ja|ko` query param once on mount for SEO alternate links.
+  // Sync optional `?lang=` query param (any supported locale) once on mount for SEO alternate links.
   useEffect(() => {
     try {
       const langParam = normalizeLocale(new URLSearchParams(window.location.search).get('lang'));
@@ -92,7 +92,7 @@ export function useDocumentMeta(): void {
     const ogImageUrl = `${origin}/${getRuntimeLocale() === 'zh-CN' ? 'og-image.png' : 'og-image-en.png'}`;
 
     document.title = title;
-    document.documentElement.setAttribute('lang', getRuntimeLocale());
+    document.documentElement.setAttribute('lang', htmlLang(getRuntimeLocale()));
 
     const syncThemeColor = () => {
       const resolvedTheme = resolveThemeMode(theme);

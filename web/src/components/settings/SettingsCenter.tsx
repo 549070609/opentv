@@ -143,6 +143,7 @@ const NAV_GROUPS: NavGroupDef[] = [
 
 export function SettingsCenter() {
   const locale = useAppStore((s) => s.locale);
+  const pendingLocale = useAppStore((s) => s.pendingLocale);
   const isZh = locale === 'zh-CN';
   const theme = useAppStore((s) => s.theme);
   const section = useAppStore((s) => s.settingsSection);
@@ -804,7 +805,7 @@ export function SettingsCenter() {
                   size="sm"
                   placement="bottom-end"
                   style={{ minWidth: 170 }}
-                  value={locale}
+                  value={pendingLocale ?? locale}
                   ariaLabel={tx('界面语言', 'Language')}
                   onValueChange={(val) => {
                     if (isLocale(val)) setLocale(val);
