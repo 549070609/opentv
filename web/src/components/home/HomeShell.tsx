@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import {
   Award,
   BookOpen,
@@ -33,7 +33,12 @@ import { useAppStore, useI18n, type HomeTab } from '../../store/useAppStore';
 import { isHostChromeMode } from '../../utils/hostChrome';
 import { LazyBoundary } from '../common/RouteBoundary';
 import { isLocale, SUPPORTED_LOCALES, tx } from '@/i18n/runtime';
-import { SelectDropdown } from '../common/SelectDropdown';
+
+// The dropdown pulls in the shared menu stack (~44 kB); load it only when the
+// account menu opens so the eager entry chunk stays within its size budget.
+const SelectDropdown = lazy(() =>
+  import('../common/SelectDropdown').then((m) => ({ default: m.SelectDropdown })),
+);
 
 function SidebarUsage({ signedIn }: { signedIn: boolean }) {
   const t = useI18n();
@@ -267,18 +272,20 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                   <Languages size={14} aria-hidden="true" />
                   <span>{t.app.language}</span>
                 </span>
-                <SelectDropdown
-                  size="sm"
-                  placement="bottom-end"
-                  style={{ minWidth: 132 }}
-                  value={pendingLocale ?? locale}
-                  ariaLabel={t.app.language}
-                  testId="locale-select"
-                  onValueChange={(val) => {
-                    if (isLocale(val)) setLocale(val);
-                  }}
-                  options={SUPPORTED_LOCALES.map(({ value, label }) => ({ value, label }))}
-                />
+                <Suspense fallback={<span>{SUPPORTED_LOCALES.find((l) => l.value === (pendingLocale ?? locale))?.label}</span>}>
+                  <SelectDropdown
+                    size="sm"
+                    placement="bottom-end"
+                    style={{ minWidth: 132 }}
+                    value={pendingLocale ?? locale}
+                    ariaLabel={t.app.language}
+                    testId="locale-select"
+                    onValueChange={(val) => {
+                      if (isLocale(val)) setLocale(val);
+                    }}
+                    options={SUPPORTED_LOCALES.map(({ value, label }) => ({ value, label }))}
+                  />
+                </Suspense>
               </div>
 
               <Divider hairline="subtle" />
