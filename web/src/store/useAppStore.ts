@@ -635,6 +635,7 @@ async function flushBeforeMutation(projectId: string, canvasId: string, saveCurr
 
 let modelRequest = 0;
 let accountRequest = 0;
+let pendingAccountChange: Promise<AccountStatus> | undefined;
 let loginAttempt = 0;
 let stopLoginPoll: ReturnType<typeof pollBrowserLogin> | undefined;
 let bootstrapPromise: Promise<void> | null = null;
@@ -997,13 +998,47 @@ export interface AppState {
   dismissToast: (id: string) => void;
   markCheckoutOutbound: () => void;
   clearSessionExpired: () => void;
-  handleReturnFromCheckout: () => Promise<void>;
+  syncAccountOnReturn: (fromOtherTab?: boolean) => Promise<void>;
 
   handleAppEvent: (event: AppEvent) => void;
 }
 
 const initialTheme = readStoredTheme();
 applyThemeToDom(initialTheme);
+
+export const ACCOUNT_CHANGE_KEY = 'opentv.accountChanged';
+
+function notifyAccountChange() {
+  try { localStorage.setItem(ACCOUNT_CHANGE_KEY, String(Date.now())); } catch { return; }
+}
+
+function changingAccount(request: Promise<AccountStatus>) {
+  const change = request.finally(() => {
+    if (pendingAccountChange === change) pendingAccountChange = undefined;
+  });
+  pendingAccountChange = change;
+  return change;
+}
+
+function accountAccessChanged(prev: AccountStatus | null, next: AccountStatus) {
+  return prev?.accountScope !== next.accountScope || prev?.signedIn !== next.signedIn || prev?.userId !== next.userId ||
+    prev?.email !== next.email || prev?.workspaceId !== next.workspaceId ||
+    prev?.workspaceRole !== next.workspaceRole || prev?.plan !== next.plan ||
+    prev?.billing?.planStatus !== next.billing?.planStatus;
+}
+
+function accountUpdate(state: AppState, accountStatus: AccountStatus) {
+  const changed = accountAccessChanged(state.accountStatus, accountStatus);
+  return {
+    accountStatus,
+    sessionExpired: accountStatus.signedIn || changed ? false : state.sessionExpired,
+    ...(changed ? {
+      models: state.models.filter((model) => model.providerKind !== 'opendesign-account'),
+      modelWarnings: state.modelWarnings.filter((warning) => warning.providerId !== 'opendesign-account'),
+      modelsLoaded: false,
+    } : {}),
+  };
+}
 
 let cloudBalanceRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 function cancelCloudBalanceRefresh(): void {
@@ -2507,7 +2542,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       false,
     );
     try {
-      const res = await api.runNode(activeProjectId, activeCanvasId, nodeId, overrides);
+      const res = await api.runNode(activeProjectId, activeCanvasId, nodeId, overrides, accountStatus?.accountScope);
       if (res.canvas) {
         applyRemoteCanvas(activeProjectId, activeCanvasId, res.canvas);
       }
@@ -2525,7 +2560,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       const msg = missing
         ? missingAccountModelMessage(missing, locale === 'zh-CN')
         : err instanceof Error ? err.message : 'Node execution failed';
-      const isValidationError = detail?.code === 'node_validation_error';
+      if (detail?.code === 'account_changed') void get().refreshAccount(true);
+      const isValidationError = detail?.code === 'node_validation_error' || detail?.code === 'account_changed';
       if (isValidationError) {
         get().updateNode(
           nodeId,
@@ -2576,7 +2612,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     if (!await flushBeforeMutation(activeProjectId, activeCanvasId, true)) return;
     try {
-      const res = await api.runWorkflow(activeProjectId, activeCanvasId, nodeIds);
+      const res = await api.runWorkflow(activeProjectId, activeCanvasId, nodeIds, accountStatus?.accountScope);
       if (res.canvas) {
         applyRemoteCanvas(activeProjectId, activeCanvasId, res.canvas);
       }
@@ -2588,6 +2624,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       void get().refreshProjectAssets(activeProjectId);
       void get().refreshProjects();
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409) void get().refreshAccount(true);
       get().pushToast(err instanceof Error ? err.message : 'Workflow failed', 'error', linkBilling(err));
     }
   },
@@ -2953,19 +2990,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   refreshAccount: async (refresh, opts) => {
+    if (pendingAccountChange) await pendingAccountChange.catch(() => null);
     const reqId = ++accountRequest;
     try {
       const accountStatus = await api.getAccountStatus(refresh);
       if (reqId !== accountRequest) return get().accountStatus;
-      set((state) => ({
-        accountStatus,
-        sessionExpired: accountStatus.signedIn ? false : state.sessionExpired,
-      }));
+      const changed = accountAccessChanged(get().accountStatus, accountStatus);
+      set((state) => accountUpdate(state, accountStatus));
       syncTrackingIdentity(accountStatus);
-      if (!opts?.skipModels) {
+      if (changed || !opts?.skipModels) {
         await get().refreshModels({ refresh });
       }
-      return accountStatus;
+      return reqId === accountRequest ? accountStatus : get().accountStatus;
     } catch {
       return null;
     }
@@ -2975,9 +3011,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     cancelCloudBalanceRefresh();
     const reqId = ++accountRequest;
     try {
-      const accountStatus = await api.selectAccountWorkspace(workspaceId);
+      const accountStatus = await changingAccount(api.selectAccountWorkspace(workspaceId));
+      notifyAccountChange();
       if (reqId !== accountRequest) return get().accountStatus;
-      set({ accountStatus });
+      set((state) => accountUpdate(state, accountStatus));
       syncTrackingIdentity(accountStatus);
       await get().refreshModels({ refresh: true });
       return accountStatus;
@@ -2991,36 +3028,23 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   markCheckoutOutbound: () => set({ pendingCheckoutRefresh: true }),
   clearSessionExpired: () => set({ sessionExpired: false }),
-  handleReturnFromCheckout: async () => {
-    if (!get().pendingCheckoutRefresh) return;
-    set({ pendingCheckoutRefresh: false });
-    // An active browser login already refreshes on the same focus event.
-    if (stopLoginPoll?.isActive()) return;
-    const attempt = loginAttempt;
-    const reqId = ++accountRequest;
-    const prev = get().accountStatus;
-    try {
-      const next = await api.getAccountStatus(true);
-      if (attempt !== loginAttempt || reqId !== accountRequest) return;
-      set((state) => ({
-        accountStatus: next,
-        sessionExpired: next.signedIn ? false : state.sessionExpired,
-      }));
-      syncTrackingIdentity(next);
-      await get().refreshModels({ refresh: true });
-      const changed =
-        Boolean(next.signedIn) !== Boolean(prev?.signedIn) ||
-        (next.plan ?? '') !== (prev?.plan ?? '');
-      if (changed && next.signedIn) {
-        get().pushToast(
-          get().locale === 'zh-CN'
-            ? '已同步最新 OpenDesign 套餐权益，可继续生成'
-            : 'Synced your updated OpenDesign plan. Ready to continue.',
-          'success',
-        );
-      }
-    } catch {
-      // ignore transient refresh failure
+  syncAccountOnReturn: async (fromOtherTab) => {
+    if (fromOtherTab) {
+      ++accountRequest;
+      stopLoginPoll?.();
+    }
+    if (pendingAccountChange) await pendingAccountChange.catch(() => null);
+    if (stopLoginPoll?.isActive() && !get().accountStatus?.signedIn) return;
+    const { accountStatus: prev, pendingCheckoutRefresh: checkout } = get();
+    if (checkout) set({ pendingCheckoutRefresh: false });
+    const next = await get().refreshAccount(true, { skipModels: !checkout });
+    if (checkout && next?.signedIn && (!prev?.signedIn || prev.plan !== next.plan)) {
+      get().pushToast(
+        get().locale === 'zh-CN'
+          ? '已同步最新 OpenDesign 套餐权益，可继续生成'
+          : 'Synced your updated OpenDesign plan. Ready to continue.',
+        'success',
+      );
     }
   },
 
@@ -3038,13 +3062,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ pendingCheckoutRefresh: false });
     const attempt = ++loginAttempt;
     const reqId = ++accountRequest;
-    const accountStatus = await api.startAccountLogin({
+    const accountStatus = await changingAccount(api.startAccountLogin({
       hookId,
       entryId,
       entryOccurredAt,
-    });
+    }));
+    if (accountStatus.signedIn) notifyAccountChange();
     if (attempt !== loginAttempt || reqId !== accountRequest) return;
-    set({ accountStatus, sessionExpired: false });
+    set((state) => accountUpdate(state, accountStatus));
     syncTrackingIdentity(accountStatus);
     if (accountStatus.signedIn) {
       await get().refreshModels({ refresh: true });
@@ -3059,8 +3084,9 @@ export const useAppStore = create<AppState>((set, get) => ({
           isSignedIn: () => Boolean(get().accountStatus?.signedIn),
           fetchStatus: () => api.getAccountStatus(true),
           onSignedIn: async (status) => {
-            set({ accountStatus: status, sessionExpired: false });
+            set((state) => accountUpdate(state, status));
             syncTrackingIdentity(status);
+            notifyAccountChange();
             await get().refreshModels({ refresh: true });
           },
         }),
@@ -3076,12 +3102,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ pendingCheckoutRefresh: false, sessionExpired: false });
     trackUiClick('account', 'signout_click');
     try {
-      const accountStatus = await api.logoutAccount();
+      const accountStatus = await changingAccount(api.logoutAccount());
+      notifyAccountChange();
       if (reqId !== accountRequest) return;
-      set((state) => ({
-        accountStatus,
-        modelWarnings: state.modelWarnings.filter((w) => w.providerId !== 'opendesign-account'),
-      }));
+      set((state) => accountUpdate(state, accountStatus));
       syncTrackingIdentity(accountStatus);
       await get().refreshModels();
     } catch (err) {

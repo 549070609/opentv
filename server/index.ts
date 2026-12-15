@@ -1115,6 +1115,23 @@ export async function createServer(
 
   // ==================== WORKFLOWS, STITCHING & JOBS ====================
 
+  api.on('POST', ['/projects/:id/canvases/:cid/nodes/:nid/run', '/projects/:id/canvases/:cid/run'], async (c, next) => {
+    const expected = c.req.header('X-OpenTV-Account-Scope');
+    if (expected) {
+      const accountChanged = () =>
+        c.json({ code: 'account_changed', error: 'OpenDesign account changed. Check the account before running again.' }, 409);
+      try {
+        if (expected !== ((await providers.getAccountStatus()).accountScope ?? 'local')) {
+          return accountChanged();
+        }
+      } catch (err) {
+        if (err instanceof MissingProviderCredentialsError) return accountChanged();
+        throw err;
+      }
+    }
+    await next();
+  });
+
   api.post('/projects/:id/canvases/:cid/nodes/:nid/run', async (c) => {
     const projectId = c.req.param('id');
     const canvasId = c.req.param('cid');
@@ -1752,6 +1769,7 @@ export async function createServer(
   });
 
   api.get('/account/status', async (c) => {
+    c.header('Cache-Control', 'no-store');
     const refresh = c.req.query('refresh') === 'true';
     const account = await providers.getAccountStatus(refresh);
     return c.json({ account });
@@ -1759,7 +1777,7 @@ export async function createServer(
 
   api.get('/account/balance', async (c) => {
     c.header('Cache-Control', 'no-store');
-    return c.json({ availableUsd: await providers.getAccountBalanceUsd() });
+    return c.json({ availableUsd: await providers.getAccountBalanceUsd(c.req.header('X-OpenTV-Account-Scope')) });
   });
 
   api.post('/account/login', async (c) => {
