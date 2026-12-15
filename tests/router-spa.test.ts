@@ -279,7 +279,7 @@ describe('OpenTV History Router & SPA Fallback Tests', () => {
       enableWatcher: false,
       writeRuntimeState: false,
     });
-    const browser = await puppeteer.launch({ executablePath: CHROME_PATH, headless: true, args: ['--no-sandbox'] });
+    const browser = await puppeteer.launch({ executablePath: CHROME_PATH, headless: true, args: ['--no-sandbox', '--accept-lang=zh-CN,zh'] });
     try {
       for (const id of ['empty', 'missing', 'original']) {
         await handle.store.createProject({ id, name: id });
@@ -373,7 +373,7 @@ describe('OpenTV History Router & SPA Fallback Tests', () => {
     const browser = await puppeteer.launch({
       executablePath: CHROME_PATH,
       headless: true,
-      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu'],
+      args: ['--no-sandbox', '--accept-lang=zh-CN,zh', '--disable-setuid-sandbox', '--disable-gpu'],
     });
 
     const pageErrors: string[] = [];
@@ -626,7 +626,7 @@ describe('OpenTV History Router & SPA Fallback Tests', () => {
     const browser = await puppeteer.launch({
       executablePath: chromeBinary,
       headless: true,
-      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu'],
+      args: ['--no-sandbox', '--accept-lang=zh-CN,zh', '--disable-setuid-sandbox', '--disable-gpu'],
     });
 
     try {
