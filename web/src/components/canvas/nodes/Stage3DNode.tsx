@@ -1,3 +1,4 @@
+import { getTranslations } from '@/i18n';
 import { animateSpinner } from '@/utils/animateSpinner';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { NodeProps } from '@xyflow/react';
@@ -715,6 +716,7 @@ export const Stage3DNode: React.FC<NodeProps> = ({ id, data, selected }) => {
     if (recordingMove || playingMove || syncingCams || buildingVideo) return;
 
     const savedLivePose = cameraControlRef.current.getPose();
+    const messages = getTranslations(locale).workspace;
     setRecordingMove(true);
     busyCameraRef.current = true;
     try {
@@ -799,21 +801,13 @@ export const Stage3DNode: React.FC<NodeProps> = ({ id, data, selected }) => {
         },
       });
       await refreshProjectAssets(project.id);
-      pushToast(
-        isZh
-          ? '已录制 3D 运镜白模并自动连线「AI 白模视频重绘 (HappyWan V2V)」，可再连风格参考图或直接点击生成'
-          : 'Recorded 3D blocking move and auto-wired AI V2V Restyle (HappyWan) node — click Generate to restyle',
-        'success',
-      );
+      if (asset.transcodeFailed) {
+        pushToast(messages.cameraTranscodeFailed, 'warning');
+      } else {
+        pushToast(messages.cameraRecorded, 'success');
+      }
     } catch (err) {
-      pushToast(
-        err instanceof Error
-          ? err.message
-          : isZh
-            ? '录制 3D 运镜白模失败'
-            : 'Failed to record 3D camera move',
-        'error',
-      );
+      pushToast(err instanceof Error ? err.message : messages.cameraRecordingFailed, 'error');
     } finally {
       cameraControlRef.current?.setPose(savedLivePose, false);
       busyCameraRef.current = false;
