@@ -24,6 +24,7 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useNavigate } from 'react-router';
 import {
+  isSkillTextFilePath,
   SKILL_CATEGORY_CATALOG,
   type SkillCategory,
   type SkillDetail,
@@ -111,6 +112,19 @@ function sourceBadgeMeta(
   }
 }
 
+function boundaryCoverChipClass(boundary: SkillExecutionBoundary): string {
+  switch (boundary) {
+    case 'plan-only':
+      return 'otv-skill-cover-chip-success';
+    case 'canvas-confirm':
+      return 'otv-skill-cover-chip-cyan';
+    case 'full-pipeline-confirm':
+      return 'otv-skill-cover-chip-gold';
+    default:
+      return '';
+  }
+}
+
 export function SkillsView() {
   const t = useI18n();
   const navigate = useNavigate();
@@ -148,6 +162,7 @@ export function SkillsView() {
   const [activeFileContent, setActiveFileContent] = useState('');
   const [fileViewMode, setFileViewMode] = useState<'preview' | 'raw'>('preview');
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [failedCovers, setFailedCovers] = useState<Record<string, boolean>>({});
   const detailReqSeqRef = useRef(0);
   const fileReqSeqRef = useRef(0);
 
@@ -639,162 +654,207 @@ export function SkillsView() {
             const bMeta = boundaryMeta(skill.executionBoundary, isZh);
             const isInstalled = skill.installedHosts.includes(installHost);
             const catMeta = categories.find((c) => c.id === skill.category);
+            const docFileCount = skill.files.filter((f) => isSkillTextFilePath(f.path)).length;
+            const showCover = Boolean(skill.coverUrl && !failedCovers[skill.id]);
 
             return (
               <article
                 key={skill.id}
-                className="otv-card otv-card-pad otv-card-interactive"
+                className="otv-card otv-card-interactive"
                 style={{
-                  gap: 10,
                   justifyContent: 'space-between',
                   opacity: skill.enabled ? 1 : 0.68,
                 }}
                 onClick={() => void openSkillDetail(skill)}
                 data-testid={`skill-card-${skill.id}`}
               >
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {/* Top Badges Row */}
-                  <div className="otv-form-row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      <span className="otv-badge otv-badge-accent">{mediaLabel(skill.mediaType, isZh)}</span>
-                      <span className={`otv-badge ${bMeta.badgeClass}`}>{bMeta.label}</span>
-                      {skill.origin === 'custom' && (
-                        <span className="otv-badge">{isZh ? '自定义' : 'Custom'}</span>
-                      )}
+                {/* 16:9 Visual Cover */}
+                <div className="otv-skill-cover" data-testid={`skill-cover-${skill.id}`}>
+                  {showCover ? (
+                    <img
+                      src={skill.coverUrl}
+                      alt={isZh ? skill.titleZh : skill.titleEn}
+                      className="otv-skill-cover-img"
+                      loading="lazy"
+                      decoding="async"
+                      onError={() =>
+                        setFailedCovers((prev) => (prev[skill.id] ? prev : { ...prev, [skill.id]: true }))
+                      }
+                    />
+                  ) : (
+                    <div className="otv-skill-cover-fallback">
+                      <Sparkles size={22} />
+                      <span style={{ fontSize: 11.5, fontWeight: 500 }}>
+                        {catMeta ? (isZh ? catMeta.labelZh : catMeta.labelEn) : skill.category}
+                      </span>
                     </div>
-                    <code style={{ fontSize: 11, color: 'var(--otv-text-3)' }}>{skill.slashCommand}</code>
+                  )}
+                  <div className="otv-skill-cover-scrim" />
+                  <div className="otv-skill-cover-top">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                      <span className="otv-skill-cover-chip otv-skill-cover-chip-accent">
+                        {mediaLabel(skill.mediaType, isZh)}
+                      </span>
+                      <span className={`otv-skill-cover-chip ${boundaryCoverChipClass(skill.executionBoundary)}`}>
+                        {bMeta.label}
+                      </span>
+                    </div>
+                    {skill.origin === 'custom' && (
+                      <span className="otv-skill-cover-chip">{isZh ? '自定义' : 'Custom'}</span>
+                    )}
                   </div>
-
-                  {/* Title & Summary */}
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: 14, color: 'var(--otv-text-1)' }}>
-                      {isZh ? skill.titleZh : skill.titleEn}
-                    </div>
-                    <div
-                      className="otv-muted"
-                      style={{
-                        fontSize: 12,
-                        lineHeight: 1.55,
-                        marginTop: 4,
-                        display: '-webkit-box',
-                        WebkitLineClamp: 2,
-                        WebkitBoxOrient: 'vertical',
-                        overflow: 'hidden',
-                      }}
-                    >
-                      {isZh ? skill.summaryZh : skill.summaryEn}
-                    </div>
-                  </div>
-
-                  {/* Contract Mini-Summary */}
-                  <div
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 4,
-                      padding: '8px 10px',
-                      borderRadius: 'var(--otv-radius-sm)',
-                      background: 'var(--otv-inset)',
-                      fontSize: 11.5,
-                    }}
-                  >
-                    <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
-                      <span className="otv-subtle" style={{ flexShrink: 0, fontWeight: 600 }}>
-                        {isZh ? '输入' : 'In'}:
-                      </span>
-                      <span
-                        className="otv-muted"
-                        style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                      >
-                        {(isZh ? skill.requiredInputsZh : skill.requiredInputsEn)[0]}
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
-                      <span className="otv-subtle" style={{ flexShrink: 0, fontWeight: 600 }}>
-                        {isZh ? '交付' : 'Out'}:
-                      </span>
-                      <span
-                        className="otv-muted"
-                        style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                      >
-                        {(isZh ? skill.expectedDeliverablesZh : skill.expectedDeliverablesEn)[0]}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Meta Row */}
-                  <div
-                    className="otv-subtle"
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                      fontSize: 11,
-                      flexWrap: 'wrap',
-                    }}
-                  >
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                      <Wrench size={11} />
-                      <span>
-                        {skill.mcpTools.length} MCP · {skill.files.length}{' '}
-                        {isZh ? '文件' : skill.files.length === 1 ? 'file' : 'files'}
-                      </span>
-                    </span>
-                    <span>
+                  <div className="otv-skill-cover-bottom">
+                    <span className="otv-skill-cover-chip">
                       {catMeta ? (isZh ? catMeta.labelZh : catMeta.labelEn) : skill.category}
-                      {skill.estimatedCostHint ? ` · ${skill.estimatedCostHint.split(' ')[0]}` : ''}
                     </span>
+                    <code className="otv-skill-cover-chip" style={{ fontFamily: 'var(--otv-font-mono)' }}>
+                      {skill.slashCommand}
+                    </code>
                   </div>
                 </div>
 
-                {/* Footer Actions */}
+                {/* Card Content Body */}
                 <div
-                  className="otv-form-row"
-                  style={{ paddingTop: 6, borderTop: '1px solid var(--otv-border-subtle)', gap: 6, flexWrap: 'wrap' }}
-                  onClick={(e) => e.stopPropagation()}
+                  className="otv-card-pad"
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    flex: '1 1 auto',
+                  }}
                 >
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    icon={<FileCode2 size={12} aria-hidden="true" />}
-                    onClick={() => void openSkillDetail(skill)}
-                    data-testid={`skill-detail-btn-${skill.id}`}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {/* Title & Summary */}
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 14, color: 'var(--otv-text-1)' }}>
+                        {isZh ? skill.titleZh : skill.titleEn}
+                      </div>
+                      <div
+                        className="otv-muted"
+                        style={{
+                          fontSize: 12,
+                          lineHeight: 1.55,
+                          marginTop: 4,
+                          display: '-webkit-box',
+                          WebkitLineClamp: 2,
+                          WebkitBoxOrient: 'vertical',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        {isZh ? skill.summaryZh : skill.summaryEn}
+                      </div>
+                    </div>
+
+                    {/* Contract Mini-Summary */}
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 4,
+                        padding: '8px 10px',
+                        borderRadius: 'var(--otv-radius-sm)',
+                        background: 'var(--otv-inset)',
+                        fontSize: 11.5,
+                      }}
+                    >
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
+                        <span className="otv-subtle" style={{ flexShrink: 0, fontWeight: 600 }}>
+                          {isZh ? '输入' : 'In'}:
+                        </span>
+                        <span
+                          className="otv-muted"
+                          style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                        >
+                          {(isZh ? skill.requiredInputsZh : skill.requiredInputsEn)[0]}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
+                        <span className="otv-subtle" style={{ flexShrink: 0, fontWeight: 600 }}>
+                          {isZh ? '交付' : 'Out'}:
+                        </span>
+                        <span
+                          className="otv-muted"
+                          style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                        >
+                          {(isZh ? skill.expectedDeliverablesZh : skill.expectedDeliverablesEn)[0]}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Meta Row */}
+                    <div
+                      className="otv-subtle"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        fontSize: 11,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <Wrench size={11} />
+                        <span>
+                          {skill.mcpTools.length} MCP · {docFileCount}{' '}
+                          {isZh ? '文档' : docFileCount === 1 ? 'doc' : 'docs'}
+                        </span>
+                      </span>
+                      <span>
+                        {skill.estimatedCostHint ? skill.estimatedCostHint.split(' ')[0] : ''}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Footer Actions */}
+                  <div
+                    className="otv-form-row"
+                    style={{ paddingTop: 8, borderTop: '1px solid var(--otv-border-subtle)', gap: 6, flexWrap: 'wrap' }}
+                    onClick={(e) => e.stopPropagation()}
                   >
-                    <span>{t.skills.previewSource}</span>
-                  </Button>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <Button
                       type="button"
-                      variant={isInstalled ? 'ghost' : 'secondary'}
+                      variant="secondary"
                       size="sm"
-                      loading={installingId === skill.id}
-                      icon={
-                        installingId === skill.id ? undefined : isInstalled ? (
-                          <CheckCircle2 size={12} aria-hidden="true" />
-                        ) : (
-                          <Download size={12} aria-hidden="true" />
-                        )
-                      }
-                      onClick={() => void handleInstallOne(skill)}
-                      data-testid={`skill-install-btn-${skill.id}`}
+                      icon={<FileCode2 size={12} aria-hidden="true" />}
+                      onClick={() => void openSkillDetail(skill)}
+                      data-testid={`skill-detail-btn-${skill.id}`}
                     >
-                      <span>{isInstalled ? t.skills.installedBadge : t.skills.installOne}</span>
+                      <span>{t.skills.previewSource}</span>
                     </Button>
 
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="sm"
-                      disabled={!skill.enabled}
-                      onClick={() => handleUseInStudio(skill)}
-                      data-testid={`skill-use-btn-${skill.id}`}
-                    >
-                      <span>{t.skills.useInAgent}</span>
-                      <ArrowRight size={12} aria-hidden="true" />
-                    </Button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <Button
+                        type="button"
+                        variant={isInstalled ? 'ghost' : 'secondary'}
+                        size="sm"
+                        loading={installingId === skill.id}
+                        icon={
+                          installingId === skill.id ? undefined : isInstalled ? (
+                            <CheckCircle2 size={12} aria-hidden="true" />
+                          ) : (
+                            <Download size={12} aria-hidden="true" />
+                          )
+                        }
+                        onClick={() => void handleInstallOne(skill)}
+                        data-testid={`skill-install-btn-${skill.id}`}
+                      >
+                        <span>{isInstalled ? t.skills.installedBadge : t.skills.installOne}</span>
+                      </Button>
+
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        disabled={!skill.enabled}
+                        onClick={() => handleUseInStudio(skill)}
+                        data-testid={`skill-use-btn-${skill.id}`}
+                      >
+                        <span>{t.skills.useInAgent}</span>
+                        <ArrowRight size={12} aria-hidden="true" />
+                      </Button>
+                    </div>
                   </div>
                 </div>
               </article>
@@ -854,6 +914,32 @@ export function SkillsView() {
 
                   <div className="otv-modal-body" style={{ overflowY: 'auto' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                    {/* Hero Cover Artwork */}
+                    {detailSkill.coverUrl && !failedCovers[detailSkill.id] && (
+                      <div className="otv-skill-detail-hero" data-testid="skill-detail-cover">
+                        <img
+                          src={detailSkill.coverUrl}
+                          alt={isZh ? detailSkill.titleZh : detailSkill.titleEn}
+                          onError={() =>
+                            setFailedCovers((prev) =>
+                              prev[detailSkill.id] ? prev : { ...prev, [detailSkill.id]: true },
+                            )
+                          }
+                        />
+                        <div className="otv-skill-cover-scrim" />
+                        <div className="otv-skill-cover-bottom">
+                          <span className="otv-skill-cover-chip otv-skill-cover-chip-accent">
+                            {mediaLabel(detailSkill.mediaType, isZh)}
+                          </span>
+                          {detailSkill.aspectRatios.length > 0 && (
+                            <span className="otv-skill-cover-chip">
+                              {detailSkill.aspectRatios.join(' · ')}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
                     {/* Execution Boundary & Cost Callout */}
                     <div
                       className="otv-card otv-card-pad"
@@ -1004,7 +1090,9 @@ export function SkillsView() {
                     <div className="otv-card otv-card-pad" style={{ gap: 10 }}>
                       <div className="otv-form-row" style={{ flexWrap: 'wrap', gap: 8 }}>
                         <div className="otv-seg-tabs" role="tablist">
-                          {detailSkill.files.map((fileMeta) => (
+                          {detailSkill.files
+                            .filter((fileMeta) => isSkillTextFilePath(fileMeta.path))
+                            .map((fileMeta) => (
                             <Button
                               key={fileMeta.path}
                               type="button"

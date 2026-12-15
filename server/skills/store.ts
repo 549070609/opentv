@@ -8,10 +8,12 @@ import {
   ALLOWED_SKILL_TEXT_EXTENSIONS,
   buildSkillResourceUri,
   DEFAULT_HOSTED_SKILLS_CATALOG_URL,
+  detectSkillCoverImage,
   isSafeSkillRelativePath,
   isSkillCategory,
   isSkillExecutionBoundary,
   isSkillMediaType,
+  isSkillRasterImagePath,
   parseSkillFrontmatter,
   SHA256_HEX_PATTERN,
   SKILL_CATEGORY_CATALOG,
@@ -690,12 +692,27 @@ export class SkillStore {
     origin: SkillOrigin,
     disabledIds: Set<string>,
   ): SkillRecord {
+    const coverPath =
+      entry.coverImage &&
+      isSafeSkillRelativePath(entry.coverImage) &&
+      isSkillRasterImagePath(entry.coverImage) &&
+      entry.files.some((f) => f.path === entry.coverImage)
+        ? entry.coverImage
+        : detectSkillCoverImage(entry.files);
+    const coverFile = coverPath ? entry.files.find((f) => f.path === coverPath) : undefined;
+    const coverUrl =
+      coverPath && coverFile
+        ? `/api/skills/${encodeURIComponent(entry.id)}/asset?path=${encodeURIComponent(coverPath)}&v=${coverFile.sha256.slice(0, 12)}`
+        : undefined;
+
     return {
       ...entry,
+      ...(coverPath ? { coverImage: coverPath } : {}),
       origin,
       enabled: !disabledIds.has(entry.id),
       installedHosts: this.detectInstalledHosts(entry.id),
       resourceUri: buildSkillResourceUri(entry.resourceSlug),
+      ...(coverUrl ? { coverUrl } : {}),
     };
   }
 
@@ -918,6 +935,24 @@ export class SkillStore {
     }
     await writeBufferAtomic(cacheObjectPath, fetchedBytes);
     return { skill, file: fileEntry, bytes: fetchedBytes };
+  }
+
+  async readSkillImageAsset(
+    idOrSlug: string,
+    relPath: string,
+  ): Promise<{ skill: SkillRecord; file: SkillFileManifestEntry; bytes: Buffer; contentType: string }> {
+    if (!isSafeSkillRelativePath(relPath) || !isSkillRasterImagePath(relPath)) {
+      throw new SkillStoreError(
+        'SKILL_ASSET_UNSUPPORTED',
+        `Unsupported skill image asset path "${relPath}". Only raster images (.webp, .png, .jpg, .jpeg) are served.`,
+        400,
+      );
+    }
+    const result = await this.readSkillFileBytes(idOrSlug, relPath);
+    return {
+      ...result,
+      contentType: result.file.mediaType || inferMediaType(result.file.path),
+    };
   }
 
   async getSkillDetail(idOrSlug: string, filePath = 'SKILL.md'): Promise<SkillDetail> {
@@ -1200,6 +1235,7 @@ export class SkillStore {
         await writeBufferAtomic(outPath, item.bytes);
       }
 
+      const detectedCover = detectSkillCoverImage(collected.map((c) => c.entry));
       const entry: SkillCatalogEntry = {
         id: slug,
         resourceSlug: slug,
@@ -1209,6 +1245,7 @@ export class SkillStore {
         mediaType,
         executionBoundary,
         triggersGenerationCost: executionBoundary !== 'plan-only',
+        ...(detectedCover ? { coverImage: detectedCover } : {}),
         titleZh: title,
         titleEn: title,
         summaryZh: summary.slice(0, 180),

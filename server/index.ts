@@ -1879,6 +1879,36 @@ export async function createServer(
     });
   });
 
+  app.get('/api/skills/:id/asset', async (c) => {
+    const id = c.req.param('id');
+    const relPath = c.req.query('path') || '';
+    if (!relPath) {
+      return c.json({ error: 'Query param "path" is required' }, 400);
+    }
+    const { file, bytes, contentType } = await skillStore.readSkillImageAsset(id, relPath);
+    const etag = `"${file.sha256}"`;
+    if (c.req.header('if-none-match') === etag) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          ETag: etag,
+          'Cache-Control': 'public, max-age=86400',
+        },
+      });
+    }
+    return new Response(new Uint8Array(bytes), {
+      status: 200,
+      headers: {
+        'Content-Type': contentType,
+        'Content-Length': String(bytes.byteLength),
+        ETag: etag,
+        'Cache-Control': 'public, max-age=86400',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+      },
+    });
+  });
+
   app.patch('/api/skills/:id', async (c) => {
     const guard = checkLoopbackMutationGuard(c.req.raw, true);
     if (!guard.ok) return c.json({ error: guard.error }, guard.status);

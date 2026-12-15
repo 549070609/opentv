@@ -18,11 +18,12 @@ Every skill in `skills/catalog.json` declares:
   - `plan-only`: Text/table/prompt deliverable only (`$0`). Never mutates canvas or invokes paid generation.
   - `canvas-confirm`: Extracts entities, imports local assets, builds/wires/audits canvas nodes at `$0`, then pauses for explicit user confirmation before invoking `opentv_run_node` or `opentv_run_workflow`.
   - `full-pipeline-confirm`: Plans and wires the full production DAG + USD budget estimate, pauses for confirmation, then runs generation and FFmpeg stitching (`opentv_stitch_video`).
+- **Visual Cover (`coverImage` & `coverUrl`)**: Optional 16:9 raster cover image (`assets/cover.webp` / `cover.png` / `cover.jpg`), recorded inside `files[]` with SHA-256 and `objects/<sha256>` so both local repository and hosted R2 modes serve verified covers via `GET /api/skills/:id/asset?path=...` (SVG blocked from inline serving to prevent XSS).
 - **Integrity (`files[]`)**: Every file inside `skills/<id>/` is recorded with relative `path`, `bytes`, `sha256`, `mediaType`, and content-addressed `objectKey` (`objects/<sha256>`).
 
 ## 3. Contributor Workflow
 
-1. Create `skills/<skill-id>/SKILL.md` (with YAML frontmatter `name` matching `<skill-id>` and `description`) and optional `references/*.md` files.
+1. Create `skills/<skill-id>/SKILL.md` (with YAML frontmatter `name` matching `<skill-id>` and `description`), a 16:9 cover image at `skills/<skill-id>/assets/cover.webp` (recommended `960×540` WebP), and optional `references/*.md` files.
 2. Add the metadata entry in [`skills/catalog.json`](../skills/catalog.json), binding only real MCP tool names from `server/mcp/tools.ts` and curated model IDs from `shared/model-presets.ts`.
 3. Synchronize hashes and validate:
    ```bash
@@ -58,6 +59,6 @@ npm run skills:publish:r2 -- --channel main
 
 ## 5. Runtime Integration Points
 
-- **REST API**: `GET /api/skills`, `POST /api/skills/sync`, `GET /api/skills/:id`, `GET /api/skills/:id/files?path=...`, `PATCH /api/skills/:id`, `POST /api/skills/:id/install`, `POST /api/skills/install`, `POST /api/skills/import`, `DELETE /api/skills/:id`.
+- **REST API**: `GET /api/skills`, `POST /api/skills/sync`, `GET /api/skills/:id`, `GET /api/skills/:id/files?path=...`, `GET /api/skills/:id/asset?path=...`, `PATCH /api/skills/:id`, `POST /api/skills/:id/install`, `POST /api/skills/install`, `POST /api/skills/import`, `DELETE /api/skills/:id`.
 - **Dynamic MCP Resources**: Every enabled official, hosted, or locally imported custom skill is automatically exposed at `opentv://skills/<resourceSlug>` over both Streamable HTTP `/mcp` and Stdio `mcp/index.ts`.
 - **Studio Slash Mounting**: Typing `/` in either the Home Composer or Canvas `AgentPanel` filters enabled skills, mounts one or more removable skill chips, and injects their `SKILL.md` playbooks into Native and CLI Agent runs.

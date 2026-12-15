@@ -111,6 +111,7 @@ export function PluginsView() {
           summaryEn: s.descEn,
           slashCommand: `/${s.id.replace('opentv-', '')}`,
           resourceUri: `opentv://skills/${s.id.replace('opentv-', '')}`,
+          coverUrl: undefined as string | undefined,
         }));
 
   return (
@@ -248,30 +249,51 @@ export function PluginsView() {
           {featuredSkills.map((skill) => {
             const uri = skill.resourceUri;
             return (
-              <div key={skill.id} className="otv-card otv-card-pad" style={{ gap: 8 }}>
-                <div className="otv-form-row">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                    <Sparkles size={15} className="otv-accent-text" style={{ flexShrink: 0 }} />
-                    <strong style={{ fontSize: 13 }}>{isZh ? skill.titleZh : skill.titleEn}</strong>
+              <div key={skill.id} className="otv-card" style={{ justifyContent: 'space-between' }}>
+                {skill.coverUrl && (
+                  <div className="otv-skill-cover">
+                    <img
+                      src={skill.coverUrl}
+                      alt={isZh ? skill.titleZh : skill.titleEn}
+                      className="otv-skill-cover-img"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <div className="otv-skill-cover-scrim" />
+                    <div className="otv-skill-cover-bottom">
+                      <code className="otv-skill-cover-chip" style={{ fontFamily: 'var(--otv-font-mono)' }}>
+                        {skill.slashCommand}
+                      </code>
+                    </div>
                   </div>
-                  <code className="otv-badge otv-badge-accent">{skill.slashCommand}</code>
-                </div>
-                <div className="otv-muted" style={{ fontSize: 12, lineHeight: 1.55 }}>
-                  {isZh ? skill.summaryZh : skill.summaryEn}
-                </div>
-                <div className="otv-form-row" style={{ marginTop: 2 }}>
-                  <code style={{ fontSize: 11, color: 'var(--otv-text-3)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {uri}
-                  </code>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    icon={copiedId === uri ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-                    onClick={() => void copyText(uri, uri)}
-                  >
-                    <span>{copiedId === uri ? t.app.copied : t.app.copy}</span>
-                  </Button>
+                )}
+                <div className="otv-card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div className="otv-form-row">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                      <Sparkles size={15} className="otv-accent-text" style={{ flexShrink: 0 }} />
+                      <strong style={{ fontSize: 13 }}>{isZh ? skill.titleZh : skill.titleEn}</strong>
+                    </div>
+                    {!skill.coverUrl && (
+                      <code className="otv-badge otv-badge-accent">{skill.slashCommand}</code>
+                    )}
+                  </div>
+                  <div className="otv-muted" style={{ fontSize: 12, lineHeight: 1.55 }}>
+                    {isZh ? skill.summaryZh : skill.summaryEn}
+                  </div>
+                  <div className="otv-form-row" style={{ marginTop: 2 }}>
+                    <code style={{ fontSize: 11, color: 'var(--otv-text-3)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {uri}
+                    </code>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      icon={copiedId === uri ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                      onClick={() => void copyText(uri, uri)}
+                    >
+                      <span>{copiedId === uri ? t.app.copied : t.app.copy}</span>
+                    </Button>
+                  </div>
                 </div>
               </div>
             );

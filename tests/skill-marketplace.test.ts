@@ -59,6 +59,13 @@ describe('OpenTV Skill Marketplace MVP Tests', () => {
       assert.ok(presentCategories.has(cat), `Expected at least one skill in category "${cat}"`);
     }
 
+    // Every official skill ships with a 16:9 WebP cover tracked in files[]
+    for (const skill of result.manifest.skills) {
+      assert.equal(skill.coverImage, 'assets/cover.webp', `Skill "${skill.id}" should declare assets/cover.webp`);
+      const coverEntry = skill.files.find((f) => f.path === 'assets/cover.webp');
+      assert.ok(coverEntry && coverEntry.mediaType === 'image/webp', `Skill "${skill.id}" missing image/webp cover entry`);
+    }
+
     // Legacy slugs preserved for backward compatibility
     const slugs = new Set(result.manifest.skills.map((s) => s.resourceSlug));
     assert.ok(slugs.has('director'));
@@ -413,6 +420,37 @@ describe('OpenTV Skill Marketplace MVP Tests', () => {
       );
       assert.equal(traversalRes.status, 400);
 
+      // 2a. Skill 16:9 cover image asset endpoint (ETag/304 + strict raster-only guard)
+      const firstWithCover = listData.skills.find((s) => s.id === 'cinematic-shot-designer') as
+        | { coverImage?: string; coverUrl?: string }
+        | undefined;
+      assert.equal(firstWithCover?.coverImage, 'assets/cover.webp');
+      assert.ok(firstWithCover?.coverUrl?.startsWith('/api/skills/cinematic-shot-designer/asset?'));
+      const coverRes = await fetch(`${url}${firstWithCover!.coverUrl}`);
+      assert.equal(coverRes.status, 200);
+      assert.equal(coverRes.headers.get('content-type'), 'image/webp');
+      assert.equal(coverRes.headers.get('x-content-type-options'), 'nosniff');
+      const etag = coverRes.headers.get('etag');
+      assert.ok(etag && etag.startsWith('"'));
+      const coverBytes = Buffer.from(await coverRes.arrayBuffer());
+      assert.equal(coverBytes.subarray(0, 4).toString('ascii'), 'RIFF');
+      assert.equal(coverBytes.subarray(8, 12).toString('ascii'), 'WEBP');
+
+      const notModifiedRes = await fetch(`${url}${firstWithCover!.coverUrl}`, {
+        headers: { 'If-None-Match': etag! },
+      });
+      assert.equal(notModifiedRes.status, 304);
+
+      const nonImageAssetRes = await fetch(
+        `${url}/api/skills/cinematic-shot-designer/asset?path=${encodeURIComponent('SKILL.md')}`,
+      );
+      assert.equal(nonImageAssetRes.status, 400);
+
+      const svgAssetRes = await fetch(
+        `${url}/api/skills/cinematic-shot-designer/asset?path=${encodeURIComponent('assets/xss.svg')}`,
+      );
+      assert.equal(svgAssetRes.status, 400);
+
       // 2b. CSRF / Content-Type & cross-origin Origin rejection on mutating endpoints
       const textPlainCsrf = await fetch(`${url}/api/skills/sync`, {
         method: 'POST',
@@ -487,6 +525,10 @@ describe('OpenTV Skill Marketplace MVP Tests', () => {
         '# Shadow Ratios\nUse 8:1 key-to-fill Venetian blind patterns.\n',
         'utf8',
       );
+      await writeFile(
+        path.join(customSrc, 'cover.webp'),
+        await readFile(path.join(DEFAULT_SKILLS_DIR, 'cinematic-shot-designer', 'assets', 'cover.webp')),
+      );
 
       const importRes = await fetch(`${url}/api/skills/import`, {
         method: 'POST',
@@ -494,10 +536,17 @@ describe('OpenTV Skill Marketplace MVP Tests', () => {
         body: JSON.stringify({ sourceDir: customSrc, category: 'film-directing' }),
       });
       assert.equal(importRes.status, 201);
-      const imported = (await importRes.json()) as { skill: { id: string; resourceUri: string; files: unknown[] } };
+      const imported = (await importRes.json()) as {
+        skill: { id: string; resourceUri: string; coverImage?: string; coverUrl?: string; files: unknown[] };
+      };
       assert.equal(imported.skill.id, 'custom-noir-lighting');
       assert.equal(imported.skill.resourceUri, 'opentv://skills/custom-noir-lighting');
-      assert.equal(imported.skill.files.length, 2);
+      assert.equal(imported.skill.coverImage, 'cover.webp');
+      assert.ok(imported.skill.coverUrl?.startsWith('/api/skills/custom-noir-lighting/asset?'));
+      assert.equal(imported.skill.files.length, 3);
+      const customCoverRes = await fetch(`${url}${imported.skill.coverUrl}`);
+      assert.equal(customCoverRes.status, 200);
+      assert.equal(customCoverRes.headers.get('content-type'), 'image/webp');
 
       // Custom skill import rejects invalid executionBoundary and official slashCommand collisions
       const badBoundaryRes = await fetch(`${url}/api/skills/import`, {
@@ -694,11 +743,18 @@ describe('OpenTV Skill Marketplace MVP Tests', () => {
         if (res.status() >= 500) http500s.push(`${res.status()} ${res.url()}`);
       });
 
-      // 1. Open /skills directly and verify cards render
+      // 1. Open /skills directly and verify cards & 16:9 covers render cleanly
       await page.goto(`${url}/skills`, { waitUntil: 'domcontentloaded', timeout: 20_000 });
       await page.waitForSelector('[data-testid="skills-grid"]', { timeout: 10_000 });
       const cardCount = await page.$$eval('[data-testid^="skill-card-"]', (els) => els.length);
       assert.ok(cardCount >= 15, `Expected >= 15 skill cards, rendered ${cardCount}`);
+      await page.waitForFunction(
+        () => {
+          const imgs = Array.from(document.querySelectorAll('[data-testid^="skill-cover-"] img'));
+          return imgs.length >= 15 && imgs.every((img) => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0);
+        },
+        { timeout: 10_000 },
+      );
 
       // 2. Filter by category & search
       await page.click('[data-testid="skills-cat-film-directing"]');
@@ -708,9 +764,12 @@ describe('OpenTV Skill Marketplace MVP Tests', () => {
       await page.type('[data-testid="skills-search-input"]', 'shot-designer');
       await page.waitForSelector('[data-testid="skill-card-cinematic-shot-designer"]', { timeout: 5_000 });
 
-      // 3. Open Detail Modal & switch to references/camera-grammar.md
+      // 3. Open Detail Modal, verify hero cover renders, binary cover is excluded from source tabs, and switch to references/camera-grammar.md
       await page.click('[data-testid="skill-detail-btn-cinematic-shot-designer"]');
       await page.waitForSelector('[data-testid="skill-detail-modal"]', { timeout: 10_000 });
+      await page.waitForSelector('[data-testid="skill-detail-cover"] img', { timeout: 5_000 });
+      const coverTabCount = await page.$$eval('[data-testid="skill-file-tab-assets/cover.webp"]', (els) => els.length);
+      assert.equal(coverTabCount, 0, 'Binary cover image should not appear in text source file tabs');
       await page.waitForSelector('[data-testid="skill-file-tab-references/camera-grammar.md"]', { timeout: 5_000 });
       await page.click('[data-testid="skill-file-tab-references/camera-grammar.md"]');
       await page.waitForFunction(

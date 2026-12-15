@@ -129,6 +129,7 @@ export interface SkillCatalogEntry {
   tags: string[];
   author: SkillAuthor;
   featured?: boolean;
+  coverImage?: string;
   entryFile: string;
   files: SkillFileManifestEntry[];
 }
@@ -151,6 +152,7 @@ export interface SkillRecord extends SkillCatalogEntry {
   enabled: boolean;
   installedHosts: string[];
   resourceUri: string;
+  coverUrl?: string;
 }
 
 export interface SkillDetail extends SkillRecord {
@@ -188,14 +190,55 @@ export const ALLOWED_SKILL_TEXT_EXTENSIONS = new Set([
   '.yml',
 ]);
 
-export const ALLOWED_SKILL_FILE_EXTENSIONS = new Set([
-  ...ALLOWED_SKILL_TEXT_EXTENSIONS,
+export const ALLOWED_SKILL_RASTER_IMAGE_EXTENSIONS = new Set([
+  '.webp',
   '.png',
   '.jpg',
   '.jpeg',
-  '.webp',
+]);
+
+export const ALLOWED_SKILL_FILE_EXTENSIONS = new Set([
+  ...ALLOWED_SKILL_TEXT_EXTENSIONS,
+  ...ALLOWED_SKILL_RASTER_IMAGE_EXTENSIONS,
   '.svg',
 ]);
+
+export const SKILL_COVER_CANDIDATE_PATHS = [
+  'assets/cover.webp',
+  'assets/cover.png',
+  'assets/cover.jpg',
+  'assets/cover.jpeg',
+  'cover.webp',
+  'cover.png',
+  'cover.jpg',
+  'cover.jpeg',
+] as const;
+
+export function isSkillTextFilePath(relPath: string): boolean {
+  const lower = relPath.toLowerCase();
+  const dotIdx = lower.lastIndexOf('.');
+  if (dotIdx <= 0) return false;
+  return ALLOWED_SKILL_TEXT_EXTENSIONS.has(lower.slice(dotIdx));
+}
+
+export function isSkillRasterImagePath(relPath: string): boolean {
+  const lower = relPath.toLowerCase();
+  const dotIdx = lower.lastIndexOf('.');
+  if (dotIdx <= 0) return false;
+  return ALLOWED_SKILL_RASTER_IMAGE_EXTENSIONS.has(lower.slice(dotIdx));
+}
+
+export function detectSkillCoverImage(
+  files: ReadonlyArray<Pick<SkillFileManifestEntry, 'path'>>,
+): string | undefined {
+  const fileSet = new Set(files.map((f) => f.path));
+  for (const candidate of SKILL_COVER_CANDIDATE_PATHS) {
+    if (fileSet.has(candidate)) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
 
 export function isSkillCategory(value: unknown): value is SkillCategory {
   return typeof value === 'string' && (SKILL_CATEGORIES as readonly string[]).includes(value);
@@ -456,6 +499,13 @@ export function validateSkillCatalogManifest(raw: unknown): {
       }
       if (!hasEntry) {
         errors.push(`${prefix}.files must include entryFile "SKILL.md"`);
+      }
+      if (e.coverImage !== undefined) {
+        if (!isNonEmptyString(e.coverImage) || !isSafeSkillRelativePath(e.coverImage) || !isSkillRasterImagePath(e.coverImage)) {
+          errors.push(`${prefix}.coverImage "${String(e.coverImage)}" must be a safe raster image path (.webp/.png/.jpg/.jpeg)`);
+        } else if (!seenPaths.has(e.coverImage)) {
+          errors.push(`${prefix}.coverImage "${e.coverImage}" must be listed in ${prefix}.files`);
+        }
       }
     }
   }

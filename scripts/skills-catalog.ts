@@ -8,7 +8,9 @@ import {
   ALLOWED_SKILL_FILE_EXTENSIONS,
   DEFAULT_HOSTED_SKILLS_ORIGIN,
   DEFAULT_HOSTED_SKILLS_PREFIX,
+  detectSkillCoverImage,
   isSafeSkillRelativePath,
+  isSkillRasterImagePath,
   parseSkillFrontmatter,
   SKILL_CATALOG_NAMESPACE,
   SKILL_CATALOG_SCHEMA_VERSION,
@@ -92,7 +94,9 @@ export function computeCatalogVersion(entries: readonly SkillCatalogEntry[]): st
   const hash = createHash('sha256');
   const sorted = [...entries].sort((a, b) => a.id.localeCompare(b.id));
   for (const skill of sorted) {
-    hash.update(`skill:${skill.id}:${skill.version}:${skill.executionBoundary}:${skill.category}\n`);
+    hash.update(
+      `skill:${skill.id}:${skill.version}:${skill.executionBoundary}:${skill.category}:${skill.coverImage ?? ''}\n`,
+    );
     const files = [...skill.files].sort((a, b) => a.path.localeCompare(b.path));
     for (const file of files) {
       hash.update(`file:${file.path}:${file.bytes}:${file.sha256}\n`);
@@ -179,8 +183,17 @@ export async function syncSkillCatalog(skillsDir = DEFAULT_SKILLS_DIR): Promise<
       throw new Error(`Listed skill directory does not exist: ${skillDir}`);
     }
     const files = await collectSkillFiles(skillDir);
+    const explicitCover =
+      skill.coverImage &&
+      isSkillRasterImagePath(skill.coverImage) &&
+      files.some((f) => f.path === skill.coverImage)
+        ? skill.coverImage
+        : undefined;
+    const coverImage = explicitCover ?? detectSkillCoverImage(files);
+    const { coverImage: _prevCover, ...restSkill } = skill;
     nextSkills.push({
-      ...skill,
+      ...restSkill,
+      ...(coverImage ? { coverImage } : {}),
       entryFile: 'SKILL.md',
       files,
     });

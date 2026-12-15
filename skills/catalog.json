@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "namespace": "opentv-skills",
-  "catalogVersion": "30804a48c9761e81",
+  "catalogVersion": "07a167450e85fb70",
   "generatedAt": "2026-12-15T14:15:00.000Z",
   "hostedBaseUrl": "https://releases.open-design.ai/open-tv/skills",
   "categories": [
@@ -142,8 +142,16 @@
           "sha256": "224cae1da854e96419d9c9830709e342a8884e1cfb40d20fd3681150882af219",
           "mediaType": "text/markdown; charset=utf-8",
           "objectKey": "objects/224cae1da854e96419d9c9830709e342a8884e1cfb40d20fd3681150882af219"
+        },
+        {
+          "path": "assets/cover.webp",
+          "bytes": 41026,
+          "sha256": "8eff8c1104d38434929a1a345964a924c2d33c861f8f210fb2b65786583b49c3",
+          "mediaType": "image/webp",
+          "objectKey": "objects/8eff8c1104d38434929a1a345964a924c2d33c861f8f210fb2b65786583b49c3"
         }
-      ]
+      ],
+      "coverImage": "assets/cover.webp"
     },
     {
       "id": "opentv-short-drama",
@@ -224,8 +232,16 @@
           "sha256": "134de9139f96d754c665ba843ee539e9ba8260b2dfc56142fd45df9c89b2e0fa",
           "mediaType": "text/markdown; charset=utf-8",
           "objectKey": "objects/134de9139f96d754c665ba843ee539e9ba8260b2dfc56142fd45df9c89b2e0fa"
+        },
+        {
+          "path": "assets/cover.webp",
+          "bytes": 57372,
+          "sha256": "e09f50f818edd0fe6090bc3bb3f3caa9da79ff4fcc96a2c0de65df9822f302c4",
+          "mediaType": "image/webp",
+          "objectKey": "objects/e09f50f818edd0fe6090bc3bb3f3caa9da79ff4fcc96a2c0de65df9822f302c4"
         }
-      ]
+      ],
+      "coverImage": "assets/cover.webp"
     },
     {
       "id": "opentv-comic-drama",
@@ -309,8 +325,16 @@
           "sha256": "62aabbf455d6721161287c2e0d956ab1a3eccc08ff2ba0c310e9fc800946a14d",
           "mediaType": "text/markdown; charset=utf-8",
           "objectKey": "objects/62aabbf455d6721161287c2e0d956ab1a3eccc08ff2ba0c310e9fc800946a14d"
+        },
+        {
+          "path": "assets/cover.webp",
+          "bytes": 92810,
+          "sha256": "b3bf4274f200e505987cb0324d24b7d59ff03a4da68750cab1e9bf4ebbc3c0a2",
+          "mediaType": "image/webp",
+          "objectKey": "objects/b3bf4274f200e505987cb0324d24b7d59ff03a4da68750cab1e9bf4ebbc3c0a2"
         }
-      ]
+      ],
+      "coverImage": "assets/cover.webp"
     },
     {
       "id": "cinematic-shot-designer",
@@ -388,13 +412,21 @@
           "objectKey": "objects/da90d02aaa103c31a184bdb0ec2d121773819d4ec28be657af985e784051af3f"
         },
         {
+          "path": "assets/cover.webp",
+          "bytes": 59956,
+          "sha256": "2f6f3f7fd40027b0f507c43761c5e306e66cd513090453bef748c22620e8a520",
+          "mediaType": "image/webp",
+          "objectKey": "objects/2f6f3f7fd40027b0f507c43761c5e306e66cd513090453bef748c22620e8a520"
+        },
+        {
           "path": "references/camera-grammar.md",
           "bytes": 1583,
           "sha256": "136bbb6ea8aac55e65dac686a8be601522c897f6302b5d0183c5666a3c6082fa",
           "mediaType": "text/markdown; charset=utf-8",
           "objectKey": "objects/136bbb6ea8aac55e65dac686a8be601522c897f6302b5d0183c5666a3c6082fa"
         }
-      ]
+      ],
+      "coverImage": "assets/cover.webp"
     },
     {
       "id": "storyboard-script-breakdown",
@@ -473,13 +505,21 @@
           "objectKey": "objects/d6b4ac78065a4a237d79765eef554a152c78c0cb52bc638e58387c785d9e7eae"
         },
         {
+          "path": "assets/cover.webp",
+          "bytes": 69312,
+          "sha256": "08640b0460f6b59f006436f38becde37a979a86c62c09cbf2347ce7e19a06c4c",
+          "mediaType": "image/webp",
+          "objectKey": "objects/08640b0460f6b59f006436f38becde37a979a86c62c09cbf2347ce7e19a06c4c"
+        },
+        {
           "path": "references/storyboard-rubric.md",
           "bytes": 992,
           "sha256": "c6de49d77570ace669a9092811b1e7b5ca1052bc092857590846c0a2dd1420ba",
           "mediaType": "text/markdown; charset=utf-8",
           "objectKey": "objects/c6de49d77570ace669a9092811b1e7b5ca1052bc092857590846c0a2dd1420ba"
         }
-      ]
+      ],
+      "coverImage": "assets/cover.webp"
     },
     {
       "id": "character-casting-turnaround",
@@ -557,8 +597,16 @@
           "sha256": "3a6587e1268dbabaac2a497bcdcc0645efc6afb2d6e54efe35b119fa3e0eb767",
           "mediaType": "text/markdown; charset=utf-8",
           "objectKey": "objects/3a6587e1268dbabaac2a497bcdcc0645efc6afb2d6e54efe35b119fa3e0eb767"
+        },
+        {
+          "path": "assets/cover.webp",
+          "bytes": 22662,
+          "sha256": "03e4d742d9ee5ac722ec416488713342f0f1a55b03a2b3c137ca88afb323d4b4",
+          "mediaType": "image/webp",
+          "objectKey": "objects/03e4d742d9ee5ac722ec416488713342f0f1a55b03a2b3c137ca88afb323d4b4"
         }
-      ]
+      ],
+      "coverImage": "assets/cover.webp"
     },
     {
       "id": "action-choreography-director",
@@ -636,8 +684,16 @@
           "sha256": "6a0792e3b36dc2ea0539e07fc16b013a8c03a275a79b4466d37f6506486a75a9",
           "mediaType": "text/markdown; charset=utf-8",
           "objectKey": "objects/6a0792e3b36dc2ea0539e07fc16b013a8c03a275a79b4466d37f6506486a75a9"
+        },
+        {
+          "path": "assets/cover.webp",
+          "bytes": 86586,
+          "sha256": "4a68db519eb6aa68864feec7a6e6c63776c3074f085a87e5620451d82db70a33",
+          "mediaType": "image/webp",
+          "objectKey": "objects/4a68db519eb6aa68864feec7a6e6c63776c3074f085a87e5620451d82db70a33"
         }
-      ]
+      ],
+      "coverImage": "assets/cover.webp"
     },
     {
       "id": "canvas-asset-wiring-auditor",
@@ -719,13 +775,21 @@
           "objectKey": "objects/c9670a764918d5a253ab3b1030f0d2d6c9bed825176b7899220626df91b3a9b7"
         },
         {
+          "path": "assets/cover.webp",
+          "bytes": 56044,
+          "sha256": "a63e84114ad9eac87b590bc70e111f03ef94d90f42fea9f2be30cada453cc51c",
+          "mediaType": "image/webp",
+          "objectKey": "objects/a63e84114ad9eac87b590bc70e111f03ef94d90f42fea9f2be30cada453cc51c"
+        },
+        {
           "path": "references/canvas-audit-checklist.md",
           "bytes": 1961,
           "sha256": "6a30fc08801eedadf05e42ce48c25b5ad6e693d4de8501286de00b80d9ddb419",
           "mediaType": "text/markdown; charset=utf-8",
           "objectKey": "objects/6a30fc08801eedadf05e42ce48c25b5ad6e693d4de8501286de00b80d9ddb419"
         }
-      ]
+      ],
+      "coverImage": "assets/cover.webp"
     },
     {
       "id": "prompt-diagnose-aspect-reframe",
@@ -797,8 +861,16 @@
           "sha256": "64716467b287d4e1813c0a8cd720fe3a16d90a048169a240cfa28d3030d9c3ef",
           "mediaType": "text/markdown; charset=utf-8",
           "objectKey": "objects/64716467b287d4e1813c0a8cd720fe3a16d90a048169a240cfa28d3030d9c3ef"
+        },
+        {
+          "path": "assets/cover.webp",
+          "bytes": 23782,
+          "sha256": "3bd5f3b4d0937d40656e5c2594ad0b33a2c2ec1ec6dbf405ca3c84d81527ae29",
+          "mediaType": "image/webp",
+          "objectKey": "objects/3bd5f3b4d0937d40656e5c2594ad0b33a2c2ec1ec6dbf405ca3c84d81527ae29"
         }
-      ]
+      ],
+      "coverImage": "assets/cover.webp"
     },
     {
       "id": "short-drama-hook-rewriter",
@@ -866,8 +938,16 @@
           "sha256": "71068df57eac6e6a0b2bb20d427a90eb574ec3f8905b8652b0a36350a054bc32",
           "mediaType": "text/markdown; charset=utf-8",
           "objectKey": "objects/71068df57eac6e6a0b2bb20d427a90eb574ec3f8905b8652b0a36350a054bc32"
+        },
+        {
+          "path": "assets/cover.webp",
+          "bytes": 53474,
+          "sha256": "cb07ef61e8d2c45855fdde16d21ea7c05c64692dbc5721d913738cfe124e3921",
+          "mediaType": "image/webp",
+          "objectKey": "objects/cb07ef61e8d2c45855fdde16d21ea7c05c64692dbc5721d913738cfe124e3921"
         }
-      ]
+      ],
+      "coverImage": "assets/cover.webp"
     },
     {
       "id": "anime-keyframe-motion-director",
@@ -945,8 +1025,16 @@
           "sha256": "b90591fd1bc3cd790b407c10e6d954b236f9255a39fd016251dadeb2366c72ad",
           "mediaType": "text/markdown; charset=utf-8",
           "objectKey": "objects/b90591fd1bc3cd790b407c10e6d954b236f9255a39fd016251dadeb2366c72ad"
+        },
+        {
+          "path": "assets/cover.webp",
+          "bytes": 59256,
+          "sha256": "c6e178a3614f5a98292d11d3961a28f8ff67ff489e833132ace8bdd724a195bb",
+          "mediaType": "image/webp",
+          "objectKey": "objects/c6e178a3614f5a98292d11d3961a28f8ff67ff489e833132ace8bdd724a195bb"
         }
-      ]
+      ],
+      "coverImage": "assets/cover.webp"
     },
     {
       "id": "commerce-ugc-15s-ad",
@@ -1027,8 +1115,16 @@
           "sha256": "11975eecee6b96c5e2f57f6a7b568e4b716d7554e129fd764cdad1d57f08682e",
           "mediaType": "text/markdown; charset=utf-8",
           "objectKey": "objects/11975eecee6b96c5e2f57f6a7b568e4b716d7554e129fd764cdad1d57f08682e"
+        },
+        {
+          "path": "assets/cover.webp",
+          "bytes": 36990,
+          "sha256": "04499789270a63577c83fb311280d99827952b9b83e1dda722d99bb59a498005",
+          "mediaType": "image/webp",
+          "objectKey": "objects/04499789270a63577c83fb311280d99827952b9b83e1dda722d99bb59a498005"
         }
-      ]
+      ],
+      "coverImage": "assets/cover.webp"
     },
     {
       "id": "product-hero-commercial",
@@ -1106,8 +1202,16 @@
           "sha256": "0c27c4bd7e31fded4915659f747b992fe7e3330c20c28d02d9a1ed759e7a15a2",
           "mediaType": "text/markdown; charset=utf-8",
           "objectKey": "objects/0c27c4bd7e31fded4915659f747b992fe7e3330c20c28d02d9a1ed759e7a15a2"
+        },
+        {
+          "path": "assets/cover.webp",
+          "bytes": 25400,
+          "sha256": "c497d88a88d8beca6df1b7125a608be1cc70d37cb89775ddf61ae6fe635235ab",
+          "mediaType": "image/webp",
+          "objectKey": "objects/c497d88a88d8beca6df1b7125a608be1cc70d37cb89775ddf61ae6fe635235ab"
         }
-      ]
+      ],
+      "coverImage": "assets/cover.webp"
     },
     {
       "id": "game-pv-trailer-builder",
@@ -1190,8 +1294,16 @@
           "sha256": "51189eec6bafc35b5049bc81d20c7167776f43d4c3199c4de1e04cc8deeeca34",
           "mediaType": "text/markdown; charset=utf-8",
           "objectKey": "objects/51189eec6bafc35b5049bc81d20c7167776f43d4c3199c4de1e04cc8deeeca34"
+        },
+        {
+          "path": "assets/cover.webp",
+          "bytes": 67692,
+          "sha256": "d1f99c72371c17307632249cb4d6e6f4034254855c80fce320c2cc844c3783f1",
+          "mediaType": "image/webp",
+          "objectKey": "objects/d1f99c72371c17307632249cb4d6e6f4034254855c80fce320c2cc844c3783f1"
         }
-      ]
+      ],
+      "coverImage": "assets/cover.webp"
     },
     {
       "id": "music-mv-beat-storyboard",
@@ -1271,8 +1383,16 @@
           "sha256": "c2ae2c917d9bc18fc9580f8a438098e77da139ae2fafc9de6b5fb583b21830a4",
           "mediaType": "text/markdown; charset=utf-8",
           "objectKey": "objects/c2ae2c917d9bc18fc9580f8a438098e77da139ae2fafc9de6b5fb583b21830a4"
+        },
+        {
+          "path": "assets/cover.webp",
+          "bytes": 31686,
+          "sha256": "390691a72294edd1f0f0e9f5a3909abd3d142635f3e2108fb10403aaff6ae753",
+          "mediaType": "image/webp",
+          "objectKey": "objects/390691a72294edd1f0f0e9f5a3909abd3d142635f3e2108fb10403aaff6ae753"
         }
-      ]
+      ],
+      "coverImage": "assets/cover.webp"
     }
   ]
 }
