@@ -187,6 +187,8 @@ export function SettingsCenter() {
 
   const filteredGroups = useMemo(() => {
     const q = navSearch.trim().toLowerCase();
+    // Locale-aware casing for the localized label (e.g. Turkish dotted/dotless i).
+    const qLocal = navSearch.trim().toLocaleLowerCase(locale);
     if (!q) return NAV_GROUPS;
     return NAV_GROUPS.map((g) => ({
       ...g,
@@ -194,7 +196,7 @@ export function SettingsCenter() {
         (item) =>
           item.labelEn.toLowerCase().includes(q) ||
           item.labelZh.toLowerCase().includes(q) ||
-          tx(item.labelZh, item.labelEn).toLowerCase().includes(q) ||
+          tx(item.labelZh, item.labelEn).toLocaleLowerCase(locale).includes(qLocal) ||
           item.keywords.toLowerCase().includes(q),
       ),
     })).filter((g) => g.items.length > 0);

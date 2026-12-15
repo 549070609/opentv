@@ -9,10 +9,14 @@ import { getRuntimeLocale, htmlLang, loadLocale, setRuntimeLocale } from './i18n
 import { useAppStore } from './store/useAppStore';
 
 // Load the stored/detected locale's translation pack before the first render so
-// the app never flashes another language. If it fails (e.g. offline), start in
+// the app never flashes another language. If it fails or stalls (e.g. offline), start in
 // English rather than claim a language whose copy is missing.
 const initialLocale = getRuntimeLocale();
-void loadLocale(initialLocale)
+const PACK_TIMEOUT_MS = 4000;
+void Promise.race([
+  loadLocale(initialLocale),
+  new Promise<never>((_, reject) => setTimeout(() => reject(new Error('locale pack timeout')), PACK_TIMEOUT_MS)),
+])
   .catch(() => {
     setRuntimeLocale('en-US');
     document.documentElement.lang = htmlLang('en-US');

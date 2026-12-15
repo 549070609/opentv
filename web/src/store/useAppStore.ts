@@ -336,6 +336,7 @@ let localeRequestSeq = 0;
 const initialLocale = readStoredLocale();
 setRuntimeLocale(initialLocale);
 if (typeof document !== 'undefined') document.documentElement.lang = htmlLang(initialLocale);
+syncTrackingLocale(initialLocale);
 
 function readStoredPresets(): MaterialPreset[] {
   try {
