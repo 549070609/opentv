@@ -23,6 +23,7 @@ import {
   inferModeFromModelId,
   isModelAvailable,
   matchOpenDesignModel,
+  modelMatchesMediaMode,
   openDesignModelSupportsRequest,
   pickPreferredOpenDesignModel,
   reconcileNodeParamsForModel,
@@ -370,6 +371,15 @@ export class ModelUnavailableError extends Error {
     super(message);
     this.name = 'ModelUnavailableError';
     this.modelId = modelId;
+  }
+}
+
+function assertLipsyncAudioSupport(model: ModelDescriptor, provider: ProviderConfig) {
+  if (provider.kind !== 'atlascloud') {
+    throw new ModelUnavailableError(model.id, '当前视频通道无法提交唇形同步配音，请切换到支持音频输入的 AtlasCloud 模型。');
+  }
+  if (!modelMatchesMediaMode(model, 'video', 'lipsync')) {
+    throw new ModelUnavailableError(model.id, '当前模型不支持唇形同步，请选择支持唇形同步的模型。');
   }
 }
 
@@ -2360,7 +2370,9 @@ export class ProviderService {
       hasVideoInput: Boolean(req.video),
       hasAudioInput: Boolean(req.audio),
     });
-    const referenceOnly = normalizeVideoMode(req.mode, model.id) === 'reference-to-video';
+    const videoMode = normalizeVideoMode(req.mode, model.id);
+    if (req.audio && videoMode === 'lipsync') assertLipsyncAudioSupport(model, provider);
+    const referenceOnly = videoMode === 'reference-to-video';
     const engine = provider.kind === 'local-video' ? detectLocalVideoEngine(provider) : undefined;
     const singleInput = provider.kind === 'fal' || provider.kind === 'wavespeed' || engine === 'sglang';
     if (referenceOnly && (singleInput || engine === 'comfyui' || engine === 'freevideo') && (req.referenceImages?.length ?? 0) > 1) {
@@ -2701,6 +2713,11 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
           audioTrackKind: data.audioTrackKind,
         };
         const rawModel = data.model?.trim() || '';
+        if (type === 'video' && context.mode === 'lipsync' && context.hasAudioInput) {
+          const binding = await service.resolveModel(rawModel || undefined, type, data.providerId, signal, context);
+          assertLipsyncAudioSupport(binding.model, binding.provider);
+          continue;
+        }
         const upscaler = atlasUpscalerForNode(type, data);
         if (upscaler) {
           const { provider } = await service.resolveModel(rawModel, modality, data.providerId, signal, context);

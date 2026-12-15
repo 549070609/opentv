@@ -41,6 +41,7 @@ import {
 } from '@shared/model-presets';
 import {
   connectedImageAssets,
+  lipsyncInputConflict,
   normalizeAudioMode,
   normalizeImageMode,
   normalizeVideoMode,
@@ -532,7 +533,11 @@ export const NodeParamDock: React.FC<NodeParamDockProps> = ({
       isZh,
     ],
   );
-  const isRunBlocked = !nodeModelCheck.ready || Boolean(invalidUpscale);
+  const conflict = lipsyncInputConflict(canvas, node, locale);
+  const conflictAction = conflict?.code === 'video_lipsync_model_conflict'
+    ? (isZh ? '请选择模型' : 'Choose model')
+    : (isZh ? '请选择输入' : 'Choose inputs');
+  const isRunBlocked = !nodeModelCheck.ready || Boolean(conflict) || Boolean(invalidUpscale);
   const showCatalogErrorNotice = shouldShowCatalogErrorNotice({
     node,
     availability: nodeModelCheck,
@@ -1684,6 +1689,11 @@ export const NodeParamDock: React.FC<NodeParamDockProps> = ({
           />
         )}
 
+        {conflict && (
+          <div role="alert" className="otv-dock-status-banner" data-testid="dock-lipsync-conflict">
+            {conflict.message}
+          </div>
+        )}
         {invalidUpscale && (
           <div role="alert" className="otv-muted">{upscaleWarning}</div>
         )}
@@ -2375,7 +2385,7 @@ export const NodeParamDock: React.FC<NodeParamDockProps> = ({
               isRunning && 'is-running',
               isRunBlocked && 'is-disabled',
             )}
-            title={invalidUpscale ? upscaleWarning : !nodeModelCheck.ready ? nodeModelCheck.reason : undefined}
+            title={conflict?.message ?? (invalidUpscale ? upscaleWarning : !nodeModelCheck.ready ? nodeModelCheck.reason : undefined)}
           >
             <Button
               type="button"
@@ -2396,7 +2406,9 @@ export const NodeParamDock: React.FC<NodeParamDockProps> = ({
               onClick={handleRun}
             >
               <span>
-                {isRunBlocked
+                {conflict
+                  ? conflictAction
+                  : isRunBlocked
                   ? !nodeModelCheck.ready && nodeModelCheck.requiresSignIn
                     ? isZh
                       ? '请先登录'

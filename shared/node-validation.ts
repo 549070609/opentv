@@ -1,5 +1,5 @@
-import { getNodeOutputPorts } from './canvas-ports.ts';
-import { getFrameReferenceConflictModel } from './model-capabilities.ts';
+import { canvasPortMode, getNodeOutputPorts } from './canvas-ports.ts';
+import { getFrameReferenceConflictModel, modelMatchesMediaMode } from './model-capabilities.ts';
 import { isSeedanceModel } from './compatible-provider.ts';
 import { atlasUpscalerForNode, findCuratedModel, resolveModelAlias, validUpscaleSpec } from './model-presets.ts';
 import type {
@@ -53,6 +53,8 @@ export type NodeValidationReasonCode =
   | 'video_lipsync_missing_video_and_audio'
   | 'video_lipsync_missing_video'
   | 'video_lipsync_missing_audio'
+  | 'video_lipsync_input_conflict'
+  | 'video_lipsync_model_conflict'
   | 'audio_tts_missing_text'
   | 'audio_sfx_missing_prompt'
   | 'audio_bgm_missing_prompt'
@@ -64,6 +66,17 @@ export interface NodeValidationIssue {
   nodeId: string;
   nodeType: NodeType;
   mode?: string;
+}
+
+export class NodeValidationError extends Error {
+  readonly statusCode = 400;
+  readonly code?: NodeValidationReasonCode;
+
+  constructor(message: string, code?: NodeValidationReasonCode) {
+    super(message);
+    this.name = 'NodeValidationError';
+    this.code = code;
+  }
 }
 
 export interface ResolvedNodeValidationInput {
@@ -162,6 +175,14 @@ const VALIDATION_MESSAGES: Record<
   video_lipsync_missing_audio: {
     zh: 'Lip-Sync 模式缺少音频，请连接上游音频/配音节点或上传音频。',
     en: 'Lip-Sync is missing an audio track.',
+  },
+  video_lipsync_input_conflict: {
+    zh: '唇形同步有多路输入。请断开多余连线或移除多余素材，只保留一个视频和一条配音。',
+    en: 'Lip-Sync has multiple inputs. Disconnect extra sources or remove extra assets to keep one video and one audio track.',
+  },
+  video_lipsync_model_conflict: {
+    zh: '当前模型与唇形同步模式不匹配。请选择支持唇形同步的模型，避免丢失配音。',
+    en: 'The selected model conflicts with Lip-Sync mode. Choose a Lip-Sync model to keep the audio track.',
   },
   audio_tts_missing_text: {
     zh: '配音模式缺少有效台词，请输入台词/提示词或连接上游文本节点。',
@@ -624,6 +645,9 @@ export function validateResolvedNodeInputs(
         return null;
       }
       if (videoMode === 'lipsync') {
+        if (input.directVideoCount > 1 || input.directAudioCount > 1) {
+          return makeIssue('video_lipsync_input_conflict', videoMode);
+        }
         if (input.directVideoCount < 1 && input.directAudioCount < 1) {
           return makeIssue('video_lipsync_missing_video_and_audio', videoMode);
         }
@@ -770,6 +794,45 @@ export function resolveCanvasVideoMode(canvas: CanvasDocument | undefined, node:
   return normalizeVideoMode(mode, model, hasImage || expectsFrame);
 }
 
+export function lipsyncConflictIssue(node: CanvasNode, locale: NodeValidationLocale = 'zh-CN'): NodeValidationIssue {
+  const code = 'video_lipsync_input_conflict';
+  return { code, message: validationMessage(code, locale), nodeId: node.id, nodeType: node.type, mode: 'lipsync' };
+}
+
+export function lipsyncInputConflict(
+  canvas: CanvasDocument | undefined,
+  node: CanvasNode,
+  locale: NodeValidationLocale = 'zh-CN',
+  plannedUpstreamNodeIds?: ReadonlySet<string>,
+): NodeValidationIssue | null {
+  if (node.type !== 'video' || canvasPortMode(node) !== 'lipsync') return null;
+  const counts = { video: 0, audio: 0 };
+  for (const asset of node.data.inputAssets ?? []) {
+    if (asset.kind === 'video' || asset.kind === 'audio') counts[asset.kind]++;
+  }
+  const sources = new Set(canvas?.edges.filter(edge => edge.target === node.id).map(edge => edge.source));
+  for (const source of canvas?.nodes ?? []) {
+    if (!sources.has(source.id)) continue;
+    const kind = source.type === 'editor' ? 'video' : source.type;
+    if (kind !== 'video' && kind !== 'audio') continue;
+    if (plannedUpstreamNodeIds?.has(source.id)) {
+      counts[kind]++;
+      continue;
+    }
+    const { outputAssets, inputAssets } = source.data;
+    const assets = outputAssets?.length ? outputAssets : inputAssets ?? [];
+    counts[kind] += Math.max(1, assets.filter(asset => asset.kind === kind).length);
+  }
+  if (counts.video > 1 || counts.audio > 1) return lipsyncConflictIssue(node, locale);
+  const model = node.data.model && findCuratedModel(node.data.model);
+  if (normalizeVideoMode(node.data.mode, node.data.model) !== 'lipsync' ||
+    (model && !modelMatchesMediaMode(model, 'video', 'lipsync'))) {
+    const code = 'video_lipsync_model_conflict';
+    return { code, message: validationMessage(code, locale), nodeId: node.id, nodeType: node.type, mode: 'lipsync' };
+  }
+  return null;
+}
+
 export function validateCanvasNodeInputs(
   canvas: CanvasDocument | undefined,
   node: CanvasNode,
@@ -782,6 +845,8 @@ export function validateCanvasNodeInputs(
   } = {},
 ): NodeValidationIssue | null {
   const effectiveNode = applyNodeOverrides(node, options.overrides);
+  const conflict = lipsyncInputConflict(canvas, effectiveNode, options.locale, options.plannedUpstreamNodeIds);
+  if (conflict) return conflict;
 
   const incomingEntries = getOrderedIncomingEntries(canvas, effectiveNode.id);
   const planned = options.plannedUpstreamNodeIds;
