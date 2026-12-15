@@ -496,11 +496,13 @@ OpenTV 的诞生离不开开源 AI 创作工具、影视管线与编程 Agent �
 
 ## 贡献者
 
-感谢每一位贡献代码、短剧模板、导演 Skill、反馈与建议的社区伙伴。
+感谢每一位贡献代码、短剧模板、导演 Skill、反馈与建议的社区伙伴，完整名单见 [GitHub 贡献者列表](https://github.com/nexu-io/opentv/graphs/contributors)。
 
+<!-- 仓库转为 Public 公开后可取消注释恢复 contrib.rocks 头像墙：
 <a href="https://github.com/nexu-io/opentv/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=nexu-io/opentv&amp;max=500&amp;columns=20&amp;anon=1" alt="OpenTV 贡献者" />
 </a>
+-->
 
 ## Star 趋势
 
