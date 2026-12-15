@@ -1,0 +1,711 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  AtSign,
+  Bot,
+  CheckCircle2,
+  ChevronDown,
+  Loader2,
+  Maximize2,
+  Minimize2,
+  PanelRightClose,
+  Plus,
+  Send,
+  Slash,
+  Sparkles,
+  Upload,
+  X,
+  AlertCircle,
+} from 'lucide-react';
+import type { AgentExecutionMode, AssetRef, MentionItem } from '@shared/types';
+import { useAppStore } from '@/store/useAppStore';
+import '../canvas/workspace-panels.css';
+
+const QUICK_AGENT_PROMPTS_ZH = [
+  {
+    title: '读本地剧本生成分镜',
+    prompt: '请读取当前项目文件夹与画布上下文，帮我拆解成 3 个电影感 9:16 分镜节点并连接成完整工作流。',
+  },
+  {
+    title: '漫剧角色与分镜生成',
+    prompt: '为《赛博长安》国风赛博漫剧创建角色设定节点、3个关键帧（Nano Banana 3）与动态视频节点，并串连到剪辑器。',
+  },
+  {
+    title: '用 H3/HappyWan 低成本生视频',
+    prompt: '使用 @h3-developer ($0.015/s) 和 @happywan ($0.045/s) 1/10 成本视频模型构建两条高效生视频节点并运行测试。',
+  },
+  {
+    title: '自动组装短剧并合成成片',
+    prompt: '将画布上所有已生成的视频片段与配音音轨连接到 FFmpeg 剪辑器，并直接调用 opentv_stitch_video 合成最终 MP4 成片。',
+  },
+];
+
+const QUICK_AGENT_PROMPTS_EN = [
+  {
+    title: 'Read local script & build shots',
+    prompt: 'Inspect the local project folder and build a 3-shot 9:16 storyboard DAG workflow on the canvas.',
+  },
+  {
+    title: 'Motion comic character & panels',
+    prompt: 'Create a Cyber ChangAn motion comic workflow with character sheet, Nano Banana 3 keyframes, and video clips.',
+  },
+  {
+    title: '1/10-cost H3 / HappyWan video',
+    prompt: 'Add video nodes using minimax/h3-developer ($0.015/s) and alibaba/happywan ($0.045/s) for ultra-low-cost clips.',
+  },
+  {
+    title: 'Auto-assemble & stitch MP4',
+    prompt: 'Connect all generated video & audio nodes into an Editor node and run opentv_stitch_video to export final MP4.',
+  },
+];
+
+const SLASH_COMMANDS = [
+  { cmd: '/director', label: 'AI 导演拆解分镜', insert: '请作为 AI 导演帮我拆解故事分镜并自动生成节点工作流：' },
+  { cmd: '/short-drama', label: '9:16 短剧全流程', insert: '请帮我搭建一套 9:16 竖屏短剧工作流（剧本 -> 关键帧 -> H3 $0.015/s -> TTS -> FFmpeg 合成）：' },
+  { cmd: '/comic-drama', label: '国风赛博漫剧全流程', insert: '请帮我搭建国风赛博漫剧工作流（角色设定 -> 漫剧分格 -> 视频动效 -> 旁白 -> 成片）：' },
+  { cmd: '/stitch', label: 'FFmpeg 合成成片', insert: '请汇总当前画布的所有视频片段和音频，调用 opentv_stitch_video 导出最终 MP4 成片。' },
+];
+
+export const AgentPanel: React.FC = () => {
+  const locale = useAppStore((s) => s.locale);
+  const activeProjectId = useAppStore((s) => s.activeProjectId);
+  const agentDock = useAppStore((s) => s.agentDock);
+  const setAgentDock = useAppStore((s) => s.setAgentDock);
+  const sessionsMap = useAppStore((s) => s.sessions);
+  const activeSessionMap = useAppStore((s) => s.activeSessionId);
+  const localAgents = useAppStore((s) => s.localAgents);
+  const models = useAppStore((s) => s.models);
+  const canvas = useAppStore((s) => s.getActiveCanvas());
+  const selectedNodeIds = useAppStore((s) => s.selectedNodeIds);
+  const selectNode = useAppStore((s) => s.selectNode);
+  const projectAssets = useAppStore((s) => s.projectAssets);
+  const createSession = useAppStore((s) => s.createSession);
+  const setActiveSession = useAppStore((s) => s.setActiveSession);
+  const sendAgentMessage = useAppStore((s) => s.sendAgentMessage);
+  const uploadAsset = useAppStore((s) => s.uploadAsset);
+  const pushToast = useAppStore((s) => s.pushToast);
+
+  const [input, setInput] = useState('');
+  const [selectedAgentId, setSelectedAgentId] = useState('opentv-native');
+  const [selectedModelId, setSelectedModelId] = useState('openai/gpt-6.3-astra-codex');
+  const [execMode, setExecMode] = useState<AgentExecutionMode>('auto');
+  const [mentions, setMentions] = useState<MentionItem[]>([]);
+  const [attachments, setAttachments] = useState<AssetRef[]>([]);
+  const [mentionOpen, setMentionOpen] = useState(false);
+  const [mentionQuery, setMentionQuery] = useState('');
+  const [slashOpen, setSlashOpen] = useState(false);
+  const [sending, setSending] = useState(false);
+
+  // Floating drag coordinates
+  const [floatPos, setFloatPos] = useState({ x: 0, y: 72 });
+  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
+  const streamEndRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
+
+  const isZh = locale === 'zh-CN';
+
+  useEffect(() => {
+    setFloatPos({ x: Math.max(24, window.innerWidth - 424), y: 72 });
+  }, []);
+
+  const sessions = activeProjectId ? sessionsMap[activeProjectId] ?? [] : [];
+  const activeSessionId = activeProjectId ? activeSessionMap[activeProjectId] : undefined;
+  const activeSession = sessions.find((s) => s.id === activeSessionId) ?? sessions[0];
+
+  useEffect(() => {
+    if (activeSession) {
+      if (activeSession.agentId) setSelectedAgentId(activeSession.agentId);
+      if (activeSession.modelId) setSelectedModelId(activeSession.modelId);
+      if (activeSession.mode) setExecMode(activeSession.mode);
+    }
+  }, [activeSession?.id]);
+
+  useEffect(() => {
+    streamEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [activeSession?.messages.length]);
+
+  useEffect(() => {
+    if (!mentionOpen && !slashOpen) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMentionOpen(false);
+        setSlashOpen(false);
+      }
+    };
+    const onOutsideClick = (e: MouseEvent) => {
+      if (composerRef.current && !composerRef.current.contains(e.target as Node)) {
+        setMentionOpen(false);
+        setSlashOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    window.addEventListener('mousedown', onOutsideClick);
+    return () => {
+      window.removeEventListener('keydown', onEsc);
+      window.removeEventListener('mousedown', onOutsideClick);
+    };
+  }, [mentionOpen, slashOpen]);
+
+  // Dragging logic for floating mode
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      if (!dragRef.current) return;
+      const dx = e.clientX - dragRef.current.startX;
+      const dy = e.clientY - dragRef.current.startY;
+      setFloatPos({
+        x: Math.min(Math.max(12, dragRef.current.origX + dx), Math.max(12, window.innerWidth - 412)),
+        y: Math.min(Math.max(12, dragRef.current.origY + dy), Math.max(12, window.innerHeight - 160)),
+      });
+    };
+    const onUp = () => {
+      dragRef.current = null;
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, []);
+
+  const textModels = useMemo(() => models.filter((m) => m.modality === 'text'), [models]);
+  const canvasNodes = canvas?.nodes ?? [];
+  const selectedNodes = useMemo(
+    () => canvasNodes.filter((n) => selectedNodeIds.includes(n.id)),
+    [canvasNodes, selectedNodeIds],
+  );
+  const assets = activeProjectId ? projectAssets[activeProjectId] ?? [] : [];
+
+  // Mention autocomplete items: Models (including H3-Highspeed / HappyWan / MAGI-2 / Seedance / Kling) + Nodes + Assets
+  const mentionCandidates: MentionItem[] = useMemo(() => {
+    const items: MentionItem[] = [];
+    for (const m of models) {
+      if (m.modality === 'video' || m.modality === 'image' || m.modality === 'audio' || m.featured) {
+        items.push({
+          kind: 'model',
+          id: m.id,
+          label: m.displayName,
+          sublabel: m.priceLabel ?? m.id,
+          value: m.id,
+          modality: m.modality,
+        });
+      }
+    }
+    for (const n of canvasNodes) {
+      items.push({
+        kind: 'node',
+        id: n.id,
+        label: n.data.label,
+        sublabel: n.type,
+        value: n.id,
+        nodeType: n.type,
+      });
+    }
+    for (const a of assets) {
+      items.push({
+        kind: 'asset',
+        id: a.id,
+        label: a.name,
+        sublabel: a.relativePath,
+        value: a.relativePath,
+        relativePath: a.relativePath,
+      });
+    }
+    const q = mentionQuery.trim().toLowerCase();
+    if (!q) return items.slice(0, 18);
+    return items
+      .filter(
+        (it) =>
+          it.label.toLowerCase().includes(q) ||
+          it.id.toLowerCase().includes(q) ||
+          (it.sublabel ?? '').toLowerCase().includes(q),
+      )
+      .slice(0, 18);
+  }, [models, canvasNodes, assets, mentionQuery]);
+
+  if (agentDock === 'closed') {
+    return (
+      <button
+        type="button"
+        className="otv-btn otv-btn-primary otv-agent-reopen-pill"
+        onClick={() => setAgentDock('sidebar')}
+      >
+        <Sparkles size={14} />
+        <span>OpenTV Agent</span>
+      </button>
+    );
+  }
+
+  const handleInputChange = (val: string) => {
+    setInput(val);
+    const atMatch = val.match(/@([^\s@]{0,24})$/);
+    if (atMatch) {
+      setMentionQuery(atMatch[1]);
+      setMentionOpen(true);
+      setSlashOpen(false);
+      return;
+    }
+    setMentionOpen(false);
+    if (val.startsWith('/') && !val.includes(' ')) {
+      setSlashOpen(true);
+    } else {
+      setSlashOpen(false);
+    }
+  };
+
+  const pickMention = (item: MentionItem) => {
+    const cleaned = input.replace(/@([^\s@]{0,24})$/, '');
+    const spacer = cleaned && !cleaned.endsWith(' ') ? ' ' : '';
+    setInput(`${cleaned}${spacer}@${item.label} `);
+    setMentions((prev) => (prev.some((m) => m.id === item.id && m.kind === item.kind) ? prev : [...prev, item]));
+    setMentionOpen(false);
+    setMentionQuery('');
+    textareaRef.current?.focus();
+  };
+
+  const handleUploadAttachment = async (files: FileList | null) => {
+    if (!files || files.length === 0 || !activeProjectId) return;
+    try {
+      for (const file of Array.from(files)) {
+        const uploaded = await uploadAsset(activeProjectId, file);
+        setAttachments((prev) => [...prev, uploaded]);
+      }
+      pushToast(isZh ? '已附加本地文件到对话' : 'Attached file to Agent context', 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Upload failed', 'error');
+    }
+  };
+
+  const handleSend = async (overrideText?: string) => {
+    const text = (overrideText ?? input).trim();
+    if (!text || !activeProjectId || sending) return;
+    setSending(true);
+    try {
+      let sid = activeSession?.id;
+      if (!sid) {
+        const created = await createSession(activeProjectId, {
+          agentId: selectedAgentId,
+          modelId: selectedModelId,
+          mode: execMode,
+        });
+        sid = created.id;
+      }
+      if (!overrideText) setInput('');
+      const currentMentions = mentions;
+      const currentAttachments = attachments;
+      setMentions([]);
+      setAttachments([]);
+      await sendAgentMessage(activeProjectId, sid, {
+        content: text,
+        agentId: selectedAgentId,
+        modelId: selectedModelId,
+        mode: execMode,
+        mentions: currentMentions,
+        attachments: currentAttachments,
+        selectedNodeIds,
+      });
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleNewSession = async () => {
+    if (!activeProjectId) return;
+    await createSession(activeProjectId, {
+      title: isZh ? `新对话 ${sessions.length + 1}` : `Session ${sessions.length + 1}`,
+      agentId: selectedAgentId,
+      modelId: selectedModelId,
+      mode: execMode,
+    });
+  };
+
+  const quickPrompts = isZh ? QUICK_AGENT_PROMPTS_ZH : QUICK_AGENT_PROMPTS_EN;
+  const messages = activeSession?.messages ?? [];
+
+  const panelClass = agentDock === 'floating' ? 'otv-agent-floating' : 'otv-agent-sidebar';
+  const panelStyle: React.CSSProperties | undefined =
+    agentDock === 'floating' ? { left: `${floatPos.x}px`, top: `${floatPos.y}px` } : undefined;
+
+  return (
+    <aside className={panelClass} style={panelStyle} aria-label="OpenTV Agent">
+      {/* Header (draggable in floating mode) */}
+      <div
+        className="otv-agent-header"
+        style={agentDock === 'floating' ? { cursor: 'grab' } : undefined}
+        onMouseDown={(e) => {
+          if (agentDock !== 'floating') return;
+          const target = e.target as HTMLElement;
+          if (target.closest('button, select, input')) return;
+          dragRef.current = {
+            startX: e.clientX,
+            startY: e.clientY,
+            origX: floatPos.x,
+            origY: floatPos.y,
+          };
+        }}
+      >
+        <div className="otv-agent-header-row">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: '1 1 auto' }}>
+            <select
+              className="otv-select"
+              style={{ flex: '1 1 auto', minWidth: 0, fontWeight: 600 }}
+              value={activeSession?.id ?? ''}
+              onChange={(e) => activeProjectId && setActiveSession(activeProjectId, e.target.value)}
+              aria-label={isZh ? '切换对话' : 'Switch session'}
+            >
+              {sessions.length === 0 ? (
+                <option value="">{isZh ? '新对话 [本地]' : 'New Chat [Local]'}</option>
+              ) : (
+                sessions.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.title} [{isZh ? '本地' : 'Local'}]
+                  </option>
+                ))
+              )}
+            </select>
+
+            <button
+              type="button"
+              className="otv-icon-btn"
+              title={isZh ? '新建对话' : 'New Session'}
+              onClick={() => void handleNewSession()}
+            >
+              <Plus size={15} />
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="otv-icon-btn"
+              title={agentDock === 'floating' ? (isZh ? '停靠右侧栏' : 'Dock Sidebar') : isZh ? '浮动窗口' : 'Float Window'}
+              onClick={() => setAgentDock(agentDock === 'floating' ? 'sidebar' : 'floating')}
+            >
+              {agentDock === 'floating' ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            </button>
+            <button
+              type="button"
+              className="otv-icon-btn"
+              title={isZh ? '收起 Agent 面板' : 'Close Agent Panel'}
+              onClick={() => setAgentDock('closed')}
+            >
+              {agentDock === 'floating' ? <X size={15} /> : <PanelRightClose size={15} />}
+            </button>
+          </div>
+        </div>
+
+        {/* Agent & Model Selectors (32px height parity) */}
+        <div className="otv-agent-header-row">
+          <select
+            className="otv-select"
+            style={{ flex: '1 1 0' }}
+            value={selectedAgentId}
+            onChange={(e) => setSelectedAgentId(e.target.value)}
+            aria-label={isZh ? '选择 Agent' : 'Select Agent'}
+          >
+            <option value="opentv-native">{isZh ? 'OpenTV 内置 Agent' : 'OpenTV Native Agent'}</option>
+            {localAgents.map((a) => (
+              <option key={a.id} value={a.id} disabled={!a.installed}>
+                {a.label} {a.installed ? '' : isZh ? '(未安装)' : '(Not Installed)'}
+              </option>
+            ))}
+          </select>
+
+          <select
+            className="otv-select"
+            style={{ flex: '1 1 0' }}
+            value={selectedModelId}
+            onChange={(e) => setSelectedModelId(e.target.value)}
+            aria-label={isZh ? '选择 Agent 模型' : 'Select Agent Model'}
+          >
+            {textModels.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.displayName}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Message Stream or Empty State */}
+      <div className="otv-agent-stream">
+        {messages.length === 0 ? (
+          <div className="otv-agent-empty">
+            <div className="otv-agent-hero-icon">
+              <Bot size={24} />
+            </div>
+            <div style={{ fontSize: 14, fontWeight: 600, maxWidth: 260 }}>
+              {isZh ? '让创作 Agent 直接操控画布与本地项目' : 'Let Creative Agents Orchestrate Your Canvas & Folder'}
+            </div>
+            <div className="otv-subtle" style={{ fontSize: 12, maxWidth: 280 }}>
+              {isZh
+                ? '输入需求或 @模型 / @节点 / @资产，内置或本地 CLI Agent 将自动搭建并运行分镜工作流。'
+                : 'Describe a short drama or @mention models, nodes, and local files.'}
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 7, width: '100%', marginTop: 4 }}>
+              {quickPrompts.map((qp) => (
+                <button
+                  key={qp.title}
+                  type="button"
+                  className="otv-agent-prompt-card"
+                  onClick={() => void handleSend(qp.prompt)}
+                >
+                  <span>{qp.title}</span>
+                  <ArrowRight size={13} className="otv-subtle" style={{ flexShrink: 0 }} />
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          messages.map((msg) =>
+            msg.role === 'user' ? (
+              <div key={msg.id} className="otv-msg-user">
+                {msg.content}
+              </div>
+            ) : (
+              <div key={msg.id} className="otv-msg-assistant">
+                {msg.toolCalls && msg.toolCalls.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    {msg.toolCalls.map((tc) => (
+                      <details key={tc.id} className="otv-tool-chip">
+                        <summary>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            {tc.status === 'running' ? (
+                              <Loader2 size={12} />
+                            ) : tc.status === 'error' ? (
+                              <AlertCircle size={12} style={{ color: 'var(--otv-danger)' }} />
+                            ) : (
+                              <CheckCircle2 size={12} style={{ color: 'var(--otv-success)' }} />
+                            )}
+                            <code>{tc.name}</code>
+                          </span>
+                          <ChevronDown size={12} className="otv-subtle" />
+                        </summary>
+                        <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <pre className="otv-code-block" style={{ padding: '6px 8px', fontSize: 10.5 }}>
+                            {JSON.stringify(tc.arguments, null, 2)}
+                          </pre>
+                          {(tc.resultSummary || tc.error) && (
+                            <div className="otv-muted" style={{ fontSize: 11 }}>
+                              {tc.error ?? tc.resultSummary}
+                            </div>
+                          )}
+                        </div>
+                      </details>
+                    ))}
+                  </div>
+                )}
+
+                <div>
+                  {msg.content || (msg.streaming ? (isZh ? '思考与编排工作流中...' : 'Orchestrating workflow...') : '')}
+                </div>
+              </div>
+            ),
+          )
+        )}
+        <div ref={streamEndRef} />
+      </div>
+
+      {/* Composer */}
+      <div ref={composerRef} className="otv-agent-composer">
+        {/* @ Mention Autocomplete Popover */}
+        {mentionOpen && (
+          <div className="otv-popover otv-mention-popover">
+            <div className="otv-subtle" style={{ fontSize: 11, fontWeight: 600, padding: '4px 6px' }}>
+              {isZh ? '提及 @模型 / @节点 / @资源' : 'Mention @Model / @Node / @Asset'}
+            </div>
+            {mentionCandidates.length === 0 ? (
+              <div className="otv-subtle" style={{ fontSize: 11.5, padding: '8px' }}>
+                {isZh ? '无匹配结果' : 'No matches'}
+              </div>
+            ) : (
+              mentionCandidates.map((item) => (
+                <button
+                  key={`${item.kind}:${item.id}`}
+                  type="button"
+                  className="otv-mention-item"
+                  onClick={() => pickMention(item)}
+                >
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+                    <span style={{ fontWeight: 600 }}>{item.label}</span>
+                    {item.sublabel && (
+                      <span className="otv-subtle" style={{ fontSize: 10.5 }}>
+                        {item.sublabel}
+                      </span>
+                    )}
+                  </div>
+                  <span
+                    className={`otv-badge ${
+                      item.kind === 'model' ? 'otv-badge-gold' : item.kind === 'node' ? 'otv-badge-accent' : 'otv-badge-cyan'
+                    }`}
+                  >
+                    {item.kind === 'model'
+                      ? isZh
+                        ? '模型'
+                        : 'Model'
+                      : item.kind === 'node'
+                        ? isZh
+                          ? '节点'
+                          : 'Node'
+                        : isZh
+                          ? '资源'
+                          : 'Asset'}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* / Skill Shortcut Menu */}
+        {slashOpen && (
+          <div className="otv-popover otv-mention-popover">
+            <div className="otv-subtle" style={{ fontSize: 11, fontWeight: 600, padding: '4px 6px' }}>
+              {isZh ? '内置创作技能快捷指令' : 'Built-in Skill Shortcuts'}
+            </div>
+            {SLASH_COMMANDS.map((sc) => (
+              <button
+                key={sc.cmd}
+                type="button"
+                className="otv-mention-item"
+                onClick={() => {
+                  setInput(sc.insert);
+                  setSlashOpen(false);
+                  textareaRef.current?.focus();
+                }}
+              >
+                <span style={{ fontWeight: 600 }}>{sc.cmd}</span>
+                <span className="otv-subtle" style={{ fontSize: 11 }}>{sc.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Attached Selected Node Chips & Uploaded Files */}
+        {(selectedNodes.length > 0 || attachments.length > 0 || mentions.length > 0) && (
+          <div className="otv-agent-chips-row">
+            {selectedNodes.map((n) => (
+              <span key={n.id} className="otv-badge otv-badge-accent">
+                <span>{n.data.label}</span>
+                <button
+                  type="button"
+                  style={{ display: 'inline-flex', padding: 0, color: 'inherit' }}
+                  aria-label="Detach node"
+                  onClick={() => selectNode(null)}
+                >
+                  <X size={11} />
+                </button>
+              </span>
+            ))}
+            {attachments.map((att, idx) => (
+              <span key={`${att.relativePath}-${idx}`} className="otv-badge otv-badge-cyan">
+                <span>{att.name}</span>
+                <button
+                  type="button"
+                  style={{ display: 'inline-flex', padding: 0, color: 'inherit' }}
+                  onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                >
+                  <X size={11} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        <textarea
+          ref={textareaRef}
+          className="otv-textarea"
+          rows={2}
+          value={input}
+          onChange={(e) => handleInputChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && (mentionOpen || slashOpen)) {
+              e.preventDefault();
+              setMentionOpen(false);
+              setSlashOpen(false);
+              return;
+            }
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              void handleSend();
+            }
+          }}
+          placeholder={
+            isZh
+              ? '输入创作指令，@ 引用模型/节点/资源，/ 调用导演技能...'
+              : 'Ask Agent to build/run workflow, @mention models/nodes, /skills...'
+          }
+          style={{ fontSize: 12.5, padding: '8px 10px', minHeight: 54 }}
+        />
+
+        <div className="otv-agent-header-row">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              style={{ display: 'none' }}
+              onChange={(e) => void handleUploadAttachment(e.target.files)}
+            />
+            <button
+              type="button"
+              className="otv-icon-btn"
+              title={isZh ? '上传本地文件/剧本' : 'Upload file'}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload size={14} />
+            </button>
+            <button
+              type="button"
+              className="otv-icon-btn"
+              title={isZh ? '@ 提及模型/节点/资源' : '@ Mention'}
+              onClick={() => {
+                setMentionOpen((v) => !v);
+                setSlashOpen(false);
+              }}
+            >
+              <AtSign size={14} />
+            </button>
+            <button
+              type="button"
+              className="otv-icon-btn"
+              title={isZh ? '/ 快捷导演技能' : '/ Skill shortcuts'}
+              onClick={() => {
+                setSlashOpen((v) => !v);
+                setMentionOpen(false);
+              }}
+            >
+              <Slash size={14} />
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <select
+              className="otv-select"
+              value={execMode}
+              onChange={(e) => setExecMode(e.target.value as AgentExecutionMode)}
+              aria-label={isZh ? '执行模式' : 'Execution Mode'}
+            >
+              <option value="auto">{isZh ? '自动' : 'Auto'}</option>
+              <option value="plan">{isZh ? '仅规划' : 'Plan'}</option>
+              <option value="canvas-only">{isZh ? '仅改画布' : 'Canvas Only'}</option>
+            </select>
+
+            <button
+              type="button"
+              className="otv-btn otv-btn-primary"
+              disabled={!input.trim() || sending || !activeProjectId}
+              onClick={() => void handleSend()}
+            >
+              {sending ? <Loader2 size={14} /> : <Send size={13} />}
+              <span>{isZh ? '发送' : 'Send'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  );
+};

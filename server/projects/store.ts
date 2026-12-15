@@ -1,0 +1,1198 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { OFFICIAL_MATERIAL_PRESETS } from '../../shared/material-presets.ts';
+import type {
+  AspectRatio,
+  AssetCategory,
+  AssetItem,
+  AssetKind,
+  AssetRole,
+  CanvasDocument,
+  CanvasEdge,
+  CanvasNode,
+  CanvasNodeData,
+  CanvasRef,
+  CanvasViewport,
+  MaterialCategory,
+  MaterialPreset,
+  NodeType,
+  ProjectMetadata,
+} from '../../shared/types.ts';
+
+const ASSET_SUBDIRS = [
+  'characters',
+  'images',
+  'videos',
+  'audio',
+  'scripts',
+] as const;
+
+const MIME_MAP: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.avif': 'image/avif',
+  '.svg': 'image/svg+xml',
+  '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.webm': 'video/webm',
+  '.m4v': 'video/x-m4v',
+  '.mkv': 'video/x-matroska',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.ogg': 'audio/ogg',
+  '.opus': 'audio/opus',
+  '.flac': 'audio/flac',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+  '.srt': 'application/x-subrip; charset=utf-8',
+  '.vtt': 'text/vtt; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+};
+
+export function mimeTypeFromFilename(filename: string): string {
+  const ext = path.extname(filename).toLowerCase();
+  return MIME_MAP[ext] ?? 'application/octet-stream';
+}
+
+export function inferAssetKindFromFilename(filename: string): AssetKind {
+  const ext = path.extname(filename).toLowerCase();
+  if (['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif', '.svg'].includes(ext)) {
+    return 'image';
+  }
+  if (['.mp4', '.mov', '.webm', '.m4v', '.mkv'].includes(ext)) {
+    return 'video';
+  }
+  if (['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.opus', '.flac'].includes(ext)) {
+    return 'audio';
+  }
+  if (['.txt', '.md', '.srt', '.vtt', '.json'].includes(ext)) {
+    return 'script';
+  }
+  return 'other';
+}
+
+export function defaultSubdirForAsset(
+  kind: AssetKind,
+  category?: AssetCategory,
+): (typeof ASSET_SUBDIRS)[number] {
+  if (category === 'character') return 'characters';
+  if (kind === 'image') return 'images';
+  if (kind === 'video') return 'videos';
+  if (kind === 'audio') return 'audio';
+  if (kind === 'script') return 'scripts';
+  return 'images';
+}
+
+export function buildAssetUrl(projectId: string, relativePath: string): string {
+  const cleanRel = relativePath.replace(/^\/+/, '');
+  return `/api/projects/${encodeURIComponent(projectId)}/assets/file?path=${encodeURIComponent(cleanRel)}`;
+}
+
+export async function writeJsonAtomic(filePath: string, data: unknown): Promise<void> {
+  await mkdir(path.dirname(filePath), { recursive: true });
+  const tmpPath = `${filePath}.tmp-${randomUUID()}`;
+  try {
+    await writeFile(tmpPath, JSON.stringify(data, null, 2), 'utf8');
+    await rename(tmpPath, filePath);
+  } finally {
+    await rm(tmpPath, { force: true }).catch(() => undefined);
+  }
+}
+
+export async function readJsonFile<T>(filePath: string): Promise<T> {
+  const raw = await readFile(filePath, 'utf8');
+  return JSON.parse(raw) as T;
+}
+
+export function sanitizeId(raw: string): string {
+  const cleaned = raw.trim().replace(/[^a-zA-Z0-9_-]/g, '-');
+  if (!cleaned || cleaned.includes('..')) {
+    throw new Error(`Invalid identifier: ${raw}`);
+  }
+  return cleaned;
+}
+
+export function sanitizeFilename(raw: string): string {
+  const base = path.basename(raw.trim()).replace(/[\x00-\x1f/\\:]/g, '-');
+  return base || `asset-${Date.now()}`;
+}
+
+function defaultNodeLabel(nodeType: NodeType): string {
+  switch (nodeType) {
+    case 'text':
+      return '文本节点';
+    case 'script':
+      return '剧本节点';
+    case 'image':
+      return '图片节点';
+    case 'video':
+      return '视频节点';
+    case 'director':
+      return '导演台';
+    case 'editor':
+      return '剪辑器';
+    case 'audio':
+      return '音频节点';
+  }
+}
+
+interface LinkedProjectRecord {
+  id: string;
+  rootDir: string;
+}
+
+export interface CreateProjectInput {
+  id?: string;
+  name: string;
+  description?: string;
+  kind?: ProjectMetadata['kind'];
+  aspectRatio?: AspectRatio;
+  tags?: string[];
+  initialCanvasName?: string;
+  initialNodes?: CanvasNode[];
+  initialEdges?: CanvasEdge[];
+}
+
+export interface SaveAssetBufferOptions {
+  buffer: Buffer;
+  filename: string;
+  kind?: AssetKind;
+  category?: AssetCategory;
+  role?: AssetRole;
+  mimeType?: string;
+  canvasId?: string;
+  nodeId?: string;
+  model?: string;
+  prompt?: string;
+  source?: 'generated' | 'uploaded' | 'local';
+  width?: number;
+  height?: number;
+  durationSec?: number;
+}
+
+export interface AddNodeInput {
+  id?: string;
+  type: NodeType;
+  position?: { x: number; y: number };
+  width?: number;
+  height?: number;
+  data?: Partial<CanvasNodeData>;
+}
+
+export class ProjectStore {
+  readonly projectsRoot: string;
+  onWrite?: (projectId: string) => void;
+
+  constructor(projectsRoot?: string) {
+    this.projectsRoot = path.resolve(
+      projectsRoot ??
+        process.env.OPENTV_PROJECTS_DIR ??
+        path.join(os.homedir(), 'OpenTVProjects'),
+    );
+  }
+
+  private notifyWrite(projectId: string): void {
+    this.onWrite?.(projectId);
+  }
+
+  private get linkedRegistryPath(): string {
+    return path.join(this.projectsRoot, '.linked-projects.json');
+  }
+
+  private get userMaterialsPath(): string {
+    return path.join(this.projectsRoot, '.user-materials.json');
+  }
+
+  async ensureRoot(): Promise<void> {
+    await mkdir(this.projectsRoot, { recursive: true });
+  }
+
+  async ensureProjectLayout(projectRoot: string): Promise<void> {
+    await mkdir(projectRoot, { recursive: true });
+    await mkdir(path.join(projectRoot, 'canvases'), { recursive: true });
+    await mkdir(path.join(projectRoot, 'sessions'), { recursive: true });
+    for (const subdir of ASSET_SUBDIRS) {
+      await mkdir(path.join(projectRoot, 'assets', subdir), { recursive: true });
+    }
+  }
+
+  private async readLinkedRecords(): Promise<LinkedProjectRecord[]> {
+    if (!existsSync(this.linkedRegistryPath)) {
+      return [];
+    }
+    try {
+      const records = await readJsonFile<LinkedProjectRecord[]>(this.linkedRegistryPath);
+      return Array.isArray(records) ? records : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private async writeLinkedRecords(records: LinkedProjectRecord[]): Promise<void> {
+    await this.ensureRoot();
+    await writeJsonAtomic(this.linkedRegistryPath, records);
+  }
+
+  async resolveProjectRoot(projectId: string): Promise<string> {
+    const id = sanitizeId(projectId);
+    const managedPath = path.join(this.projectsRoot, id);
+    if (existsSync(path.join(managedPath, 'project.json'))) {
+      return managedPath;
+    }
+    const linked = await this.readLinkedRecords();
+    const record = linked.find((item) => item.id === id);
+    if (record && existsSync(path.join(record.rootDir, 'project.json'))) {
+      return record.rootDir;
+    }
+    throw new Error(`Project not found: ${projectId}`);
+  }
+
+  async listProjects(): Promise<ProjectMetadata[]> {
+    await this.ensureRoot();
+    const entries = await readdir(this.projectsRoot, { withFileTypes: true });
+    const projects: ProjectMetadata[] = [];
+    const seenIds = new Set<string>();
+
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) {
+        continue;
+      }
+      const metaPath = path.join(this.projectsRoot, entry.name, 'project.json');
+      if (!existsSync(metaPath)) {
+        continue;
+      }
+      try {
+        const meta = await readJsonFile<ProjectMetadata>(metaPath);
+        meta.rootDir = path.join(this.projectsRoot, entry.name);
+        projects.push(meta);
+        seenIds.add(meta.id);
+      } catch {
+        // Ignore corrupted folder entries
+      }
+    }
+
+    const linked = await this.readLinkedRecords();
+    for (const record of linked) {
+      if (seenIds.has(record.id)) continue;
+      const metaPath = path.join(record.rootDir, 'project.json');
+      if (!existsSync(metaPath)) continue;
+      try {
+        const meta = await readJsonFile<ProjectMetadata>(metaPath);
+        meta.rootDir = record.rootDir;
+        meta.linkedExternal = true;
+        projects.push(meta);
+        seenIds.add(meta.id);
+      } catch {
+        // Ignore missing or invalid linked project
+      }
+    }
+
+    projects.sort(
+      (a, b) =>
+        new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+    );
+    return projects;
+  }
+
+  async getProject(projectId: string): Promise<ProjectMetadata> {
+    const rootDir = await this.resolveProjectRoot(projectId);
+    const meta = await readJsonFile<ProjectMetadata>(
+      path.join(rootDir, 'project.json'),
+    );
+    meta.rootDir = rootDir;
+    return meta;
+  }
+
+  async createProject(
+    input: CreateProjectInput,
+  ): Promise<{ project: ProjectMetadata; canvas: CanvasDocument }> {
+    await this.ensureRoot();
+    const id = input.id ? sanitizeId(input.id) : `proj-${randomUUID().slice(0, 8)}`;
+    const rootDir = path.join(this.projectsRoot, id);
+    if (existsSync(path.join(rootDir, 'project.json'))) {
+      throw new Error(`Project already exists: ${id}`);
+    }
+
+    await this.ensureProjectLayout(rootDir);
+
+    const now = new Date().toISOString();
+    const canvasId = 'canvas-1';
+    const canvasName = input.initialCanvasName?.trim() || '画布 1';
+    const canvasFile = `canvases/${canvasId}.canvas.json`;
+
+    const canvas: CanvasDocument = {
+      id: canvasId,
+      projectId: id,
+      name: canvasName,
+      nodes: input.initialNodes ?? [],
+      edges: input.initialEdges ?? [],
+      viewport: { x: 0, y: 0, zoom: 1 },
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const project: ProjectMetadata = {
+      id,
+      name: input.name.trim() || '未命名创作项目',
+      description: input.description,
+      kind: input.kind ?? 'short-drama',
+      rootDir,
+      linkedExternal: false,
+      aspectRatio: input.aspectRatio ?? '9:16',
+      activeCanvasId: canvasId,
+      canvases: [
+        {
+          id: canvasId,
+          name: canvasName,
+          file: canvasFile,
+          order: 0,
+          nodeCount: canvas.nodes.length,
+          updatedAt: now,
+        },
+      ],
+      totalCostUsd: 0,
+      tags: input.tags ?? [],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    this.notifyWrite(id);
+    await writeJsonAtomic(path.join(rootDir, canvasFile), canvas);
+    await writeJsonAtomic(path.join(rootDir, 'project.json'), project);
+    return { project, canvas };
+  }
+
+  async updateProject(
+    projectId: string,
+    patch: Partial<
+      Pick<
+        ProjectMetadata,
+        | 'name'
+        | 'description'
+        | 'kind'
+        | 'aspectRatio'
+        | 'activeCanvasId'
+        | 'coverAssetPath'
+        | 'totalCostUsd'
+        | 'entities'
+        | 'tags'
+      >
+    >,
+  ): Promise<ProjectMetadata> {
+    const project = await this.getProject(projectId);
+    const updated: ProjectMetadata = {
+      ...project,
+      ...patch,
+      id: project.id,
+      rootDir: project.rootDir,
+      updatedAt: new Date().toISOString(),
+    };
+    this.notifyWrite(project.id);
+    await writeJsonAtomic(path.join(project.rootDir, 'project.json'), updated);
+    return updated;
+  }
+
+  async addProjectCost(projectId: string, deltaUsd: number): Promise<ProjectMetadata> {
+    if (!Number.isFinite(deltaUsd) || deltaUsd <= 0) {
+      return this.getProject(projectId);
+    }
+    const project = await this.getProject(projectId);
+    const nextCost = Number(((project.totalCostUsd ?? 0) + deltaUsd).toFixed(5));
+    return this.updateProject(projectId, { totalCostUsd: nextCost });
+  }
+
+  async deleteProject(
+    projectId: string,
+    opts: { deleteFiles?: boolean } = {},
+  ): Promise<void> {
+    const project = await this.getProject(projectId);
+    const linked = await this.readLinkedRecords();
+    const isLinked = linked.some((item) => item.id === project.id);
+    if (isLinked) {
+      await this.writeLinkedRecords(linked.filter((item) => item.id !== project.id));
+    }
+    if (!project.linkedExternal || opts.deleteFiles) {
+      await rm(project.rootDir, { recursive: true, force: true });
+    }
+  }
+
+  async linkFolder(
+    absPath: string,
+    opts: {
+      name?: string;
+      kind?: ProjectMetadata['kind'];
+      aspectRatio?: AspectRatio;
+    } = {},
+  ): Promise<{ project: ProjectMetadata; canvas: CanvasDocument }> {
+    const resolvedDir = path.resolve(absPath);
+    if (!path.isAbsolute(absPath)) {
+      throw new Error('linkFolder requires an absolute directory path');
+    }
+    await mkdir(resolvedDir, { recursive: true });
+    const dirStat = await stat(resolvedDir);
+    if (!dirStat.isDirectory()) {
+      throw new Error(`Path is not a directory: ${resolvedDir}`);
+    }
+
+    await this.ensureProjectLayout(resolvedDir);
+    const metaPath = path.join(resolvedDir, 'project.json');
+    const now = new Date().toISOString();
+
+    let project: ProjectMetadata;
+    let canvas: CanvasDocument;
+
+    if (existsSync(metaPath)) {
+      project = await readJsonFile<ProjectMetadata>(metaPath);
+      project.rootDir = resolvedDir;
+      project.linkedExternal = true;
+      project.updatedAt = now;
+      if (!project.canvases || project.canvases.length === 0) {
+        const canvasId = 'canvas-1';
+        const canvasFile = `canvases/${canvasId}.canvas.json`;
+        canvas = {
+          id: canvasId,
+          projectId: project.id,
+          name: '画布 1',
+          nodes: [],
+          edges: [],
+          viewport: { x: 0, y: 0, zoom: 1 },
+          createdAt: now,
+          updatedAt: now,
+        };
+        project.activeCanvasId = canvasId;
+        project.canvases = [
+          {
+            id: canvasId,
+            name: canvas.name,
+            file: canvasFile,
+            order: 0,
+            nodeCount: 0,
+            updatedAt: now,
+          },
+        ];
+        await writeJsonAtomic(path.join(resolvedDir, canvasFile), canvas);
+      } else {
+        const targetId = project.activeCanvasId || project.canvases[0].id;
+        const ref =
+          project.canvases.find((c) => c.id === targetId) ?? project.canvases[0];
+        const canvasPath = path.join(resolvedDir, ref.file);
+        if (existsSync(canvasPath)) {
+          canvas = await readJsonFile<CanvasDocument>(canvasPath);
+        } else {
+          canvas = {
+            id: ref.id,
+            projectId: project.id,
+            name: ref.name,
+            nodes: [],
+            edges: [],
+            viewport: { x: 0, y: 0, zoom: 1 },
+            createdAt: now,
+            updatedAt: now,
+          };
+          await writeJsonAtomic(canvasPath, canvas);
+        }
+      }
+      await writeJsonAtomic(metaPath, project);
+    } else {
+      const id = `linked-${randomUUID().slice(0, 8)}`;
+      const canvasId = 'canvas-1';
+      const canvasFile = `canvases/${canvasId}.canvas.json`;
+      const folderName = opts.name?.trim() || path.basename(resolvedDir) || id;
+
+      canvas = {
+        id: canvasId,
+        projectId: id,
+        name: '画布 1',
+        nodes: [],
+        edges: [],
+        viewport: { x: 0, y: 0, zoom: 1 },
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      project = {
+        id,
+        name: folderName,
+        kind: opts.kind ?? 'short-drama',
+        rootDir: resolvedDir,
+        linkedExternal: true,
+        aspectRatio: opts.aspectRatio ?? '9:16',
+        activeCanvasId: canvasId,
+        canvases: [
+          {
+            id: canvasId,
+            name: '画布 1',
+            file: canvasFile,
+            order: 0,
+            nodeCount: 0,
+            updatedAt: now,
+          },
+        ],
+        totalCostUsd: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await writeJsonAtomic(path.join(resolvedDir, canvasFile), canvas);
+      await writeJsonAtomic(metaPath, project);
+    }
+
+    const linked = await this.readLinkedRecords();
+    const filtered = linked.filter(
+      (item) => item.id !== project.id && item.rootDir !== resolvedDir,
+    );
+    filtered.push({ id: project.id, rootDir: resolvedDir });
+    await this.writeLinkedRecords(filtered);
+
+    return { project, canvas };
+  }
+
+  // ==================== MULTI-CANVAS CRUD ====================
+
+  async listCanvases(projectId: string): Promise<CanvasRef[]> {
+    const project = await this.getProject(projectId);
+    return [...project.canvases].sort((a, b) => a.order - b.order);
+  }
+
+  async getCanvas(projectId: string, canvasId?: string): Promise<CanvasDocument> {
+    const project = await this.getProject(projectId);
+    const targetId = canvasId ?? project.activeCanvasId ?? project.canvases[0]?.id;
+    const ref = project.canvases.find((c) => c.id === targetId);
+    if (!ref) {
+      throw new Error(`Canvas not found: ${targetId ?? 'none'}`);
+    }
+    const absPath = path.join(project.rootDir, ref.file);
+    const doc = await readJsonFile<CanvasDocument>(absPath);
+    doc.projectId = project.id;
+    return doc;
+  }
+
+  async createCanvas(
+    projectId: string,
+    input: {
+      id?: string;
+      name?: string;
+      nodes?: CanvasNode[];
+      edges?: CanvasEdge[];
+      viewport?: CanvasViewport;
+      activate?: boolean;
+    } = {},
+  ): Promise<CanvasDocument> {
+    const project = await this.getProject(projectId);
+    const nextOrder =
+      project.canvases.reduce((max, c) => Math.max(max, c.order), -1) + 1;
+    const id = input.id
+      ? sanitizeId(input.id)
+      : `canvas-${nextOrder + 1}-${randomUUID().slice(0, 4)}`;
+    const name = input.name?.trim() || `画布 ${nextOrder + 1}`;
+    const file = `canvases/${id}.canvas.json`;
+    const now = new Date().toISOString();
+
+    const doc: CanvasDocument = {
+      id,
+      projectId: project.id,
+      name,
+      nodes: input.nodes ?? [],
+      edges: input.edges ?? [],
+      viewport: input.viewport ?? { x: 0, y: 0, zoom: 1 },
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const nextCanvases: CanvasRef[] = [
+      ...project.canvases,
+      {
+        id,
+        name,
+        file,
+        order: nextOrder,
+        nodeCount: doc.nodes.length,
+        updatedAt: now,
+      },
+    ];
+
+    this.notifyWrite(project.id);
+    await writeJsonAtomic(path.join(project.rootDir, file), doc);
+    await writeJsonAtomic(path.join(project.rootDir, 'project.json'), {
+      ...project,
+      activeCanvasId: input.activate === false ? project.activeCanvasId : id,
+      canvases: nextCanvases,
+      updatedAt: now,
+    });
+    return doc;
+  }
+
+  async updateCanvas(
+    projectId: string,
+    canvasId: string,
+    patch: Partial<
+      Pick<CanvasDocument, 'name' | 'nodes' | 'edges' | 'viewport' | 'consistencyLock'>
+    >,
+  ): Promise<CanvasDocument> {
+    const project = await this.getProject(projectId);
+    const ref = project.canvases.find((c) => c.id === canvasId);
+    if (!ref) {
+      throw new Error(`Canvas not found: ${canvasId}`);
+    }
+    const absPath = path.join(project.rootDir, ref.file);
+    const existing = await readJsonFile<CanvasDocument>(absPath);
+    const now = new Date().toISOString();
+
+    const updated: CanvasDocument = {
+      ...existing,
+      ...patch,
+      id: existing.id,
+      projectId: project.id,
+      updatedAt: now,
+    };
+
+    const nextCanvases = project.canvases.map((item) =>
+      item.id === canvasId
+        ? {
+            ...item,
+            name: updated.name,
+            nodeCount: updated.nodes.length,
+            updatedAt: now,
+          }
+        : item,
+    );
+
+    this.notifyWrite(project.id);
+    await writeJsonAtomic(absPath, updated);
+    await writeJsonAtomic(path.join(project.rootDir, 'project.json'), {
+      ...project,
+      canvases: nextCanvases,
+      updatedAt: now,
+    });
+
+    return updated;
+  }
+
+  async deleteCanvas(
+    projectId: string,
+    canvasId: string,
+  ): Promise<{ activeCanvasId: string }> {
+    const project = await this.getProject(projectId);
+    if (project.canvases.length <= 1) {
+      throw new Error('Cannot delete the only remaining canvas in a project');
+    }
+    const ref = project.canvases.find((c) => c.id === canvasId);
+    if (!ref) {
+      throw new Error(`Canvas not found: ${canvasId}`);
+    }
+
+    const remaining = project.canvases
+      .filter((c) => c.id !== canvasId)
+      .map((c, idx) => ({ ...c, order: idx }));
+
+    const nextActiveId =
+      project.activeCanvasId === canvasId ? remaining[0].id : project.activeCanvasId;
+
+    this.notifyWrite(project.id);
+    await rm(path.join(project.rootDir, ref.file), { force: true });
+    await writeJsonAtomic(path.join(project.rootDir, 'project.json'), {
+      ...project,
+      activeCanvasId: nextActiveId,
+      canvases: remaining,
+      updatedAt: new Date().toISOString(),
+    });
+
+    return { activeCanvasId: nextActiveId };
+  }
+
+  async duplicateCanvas(
+    projectId: string,
+    canvasId: string,
+    newName?: string,
+  ): Promise<CanvasDocument> {
+    const source = await this.getCanvas(projectId, canvasId);
+    return this.createCanvas(projectId, {
+      name: newName?.trim() || `${source.name} 副本`,
+      nodes: structuredClone(source.nodes),
+      edges: structuredClone(source.edges),
+      viewport: source.viewport ? { ...source.viewport } : undefined,
+      activate: true,
+    });
+  }
+
+  // ==================== CANVAS NODE & EDGE HELPERS ====================
+
+  async addNode(
+    projectId: string,
+    canvasId: string | undefined,
+    input: AddNodeInput,
+  ): Promise<{ canvas: CanvasDocument; node: CanvasNode }> {
+    const canvas = await this.getCanvas(projectId, canvasId);
+    const id = input.id ? sanitizeId(input.id) : `node-${randomUUID().slice(0, 8)}`;
+    const position = input.position ?? {
+      x: 120 + (canvas.nodes.length % 4) * 320,
+      y: 100 + Math.floor(canvas.nodes.length / 4) * 260,
+    };
+
+    const node: CanvasNode = {
+      id,
+      type: input.type,
+      position,
+      ...(input.width ? { width: input.width } : {}),
+      ...(input.height ? { height: input.height } : {}),
+      data: {
+        label: input.data?.label ?? defaultNodeLabel(input.type),
+        nodeType: input.type,
+        status: 'idle',
+        ...input.data,
+      },
+    };
+
+    const updated = await this.updateCanvas(projectId, canvas.id, {
+      nodes: [...canvas.nodes, node],
+    });
+    return { canvas: updated, node };
+  }
+
+  async updateNode(
+    projectId: string,
+    canvasId: string | undefined,
+    nodeId: string,
+    patch: {
+      position?: { x: number; y: number };
+      width?: number;
+      height?: number;
+      data?: Partial<CanvasNodeData>;
+    },
+  ): Promise<{ canvas: CanvasDocument; node: CanvasNode }> {
+    const canvas = await this.getCanvas(projectId, canvasId);
+    const existing = canvas.nodes.find((n) => n.id === nodeId);
+    if (!existing) {
+      throw new Error(`Node not found: ${nodeId}`);
+    }
+
+    const updatedNode: CanvasNode = {
+      ...existing,
+      ...(patch.position ? { position: patch.position } : {}),
+      ...(patch.width !== undefined ? { width: patch.width } : {}),
+      ...(patch.height !== undefined ? { height: patch.height } : {}),
+      data: {
+        ...existing.data,
+        ...(patch.data ?? {}),
+      },
+    };
+
+    const updated = await this.updateCanvas(projectId, canvas.id, {
+      nodes: canvas.nodes.map((n) => (n.id === nodeId ? updatedNode : n)),
+    });
+    return { canvas: updated, node: updatedNode };
+  }
+
+  async deleteNode(
+    projectId: string,
+    canvasId: string | undefined,
+    nodeId: string,
+  ): Promise<CanvasDocument> {
+    const canvas = await this.getCanvas(projectId, canvasId);
+    return this.updateCanvas(projectId, canvas.id, {
+      nodes: canvas.nodes.filter((n) => n.id !== nodeId),
+      edges: canvas.edges.filter((e) => e.source !== nodeId && e.target !== nodeId),
+    });
+  }
+
+  async connectNodes(
+    projectId: string,
+    canvasId: string | undefined,
+    input: {
+      id?: string;
+      source: string;
+      target: string;
+      sourceHandle?: string | null;
+      targetHandle?: string | null;
+      label?: string;
+    },
+  ): Promise<{ canvas: CanvasDocument; edge: CanvasEdge }> {
+    const canvas = await this.getCanvas(projectId, canvasId);
+    if (!canvas.nodes.some((n) => n.id === input.source)) {
+      throw new Error(`Source node not found: ${input.source}`);
+    }
+    if (!canvas.nodes.some((n) => n.id === input.target)) {
+      throw new Error(`Target node not found: ${input.target}`);
+    }
+    if (input.source === input.target) {
+      throw new Error('Cannot connect a node to itself');
+    }
+
+    const existing = canvas.edges.find(
+      (e) =>
+        e.source === input.source &&
+        e.target === input.target &&
+        (e.sourceHandle ?? null) === (input.sourceHandle ?? null) &&
+        (e.targetHandle ?? null) === (input.targetHandle ?? null),
+    );
+    if (existing) {
+      return { canvas, edge: existing };
+    }
+
+    const edge: CanvasEdge = {
+      id: input.id ?? `edge-${input.source}-${input.target}-${randomUUID().slice(0, 4)}`,
+      source: input.source,
+      target: input.target,
+      ...(input.sourceHandle !== undefined ? { sourceHandle: input.sourceHandle } : {}),
+      ...(input.targetHandle !== undefined ? { targetHandle: input.targetHandle } : {}),
+      ...(input.label ? { label: input.label } : {}),
+    };
+
+    const updated = await this.updateCanvas(projectId, canvas.id, {
+      edges: [...canvas.edges, edge],
+    });
+    return { canvas: updated, edge };
+  }
+
+  async disconnectNodes(
+    projectId: string,
+    canvasId: string | undefined,
+    opts: { edgeId?: string; source?: string; target?: string },
+  ): Promise<CanvasDocument> {
+    const canvas = await this.getCanvas(projectId, canvasId);
+    const nextEdges = canvas.edges.filter((e) => {
+      if (opts.edgeId && e.id === opts.edgeId) return false;
+      if (opts.source && opts.target && e.source === opts.source && e.target === opts.target) {
+        return false;
+      }
+      return true;
+    });
+    return this.updateCanvas(projectId, canvas.id, { edges: nextEdges });
+  }
+
+  // ==================== ASSET MANAGEMENT ====================
+
+  private async readAssetIndex(projectRoot: string): Promise<Record<string, AssetItem>> {
+    const indexPath = path.join(projectRoot, 'assets-index.json');
+    if (!existsSync(indexPath)) {
+      return {};
+    }
+    try {
+      const parsed = await readJsonFile<Record<string, AssetItem>>(indexPath);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private async writeAssetIndex(
+    projectRoot: string,
+    index: Record<string, AssetItem>,
+  ): Promise<void> {
+    await writeJsonAtomic(path.join(projectRoot, 'assets-index.json'), index);
+  }
+
+  private async walkAssetFiles(
+    dir: string,
+    projectRoot: string,
+    out: Array<{ relativePath: string; sizeBytes: number; mtimeIso: string }>,
+  ): Promise<void> {
+    if (!existsSync(dir)) return;
+    const entries = await readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await this.walkAssetFiles(full, projectRoot, out);
+      } else if (entry.isFile()) {
+        const info = await stat(full);
+        const relativePath = path.relative(projectRoot, full).split(path.sep).join('/');
+        out.push({
+          relativePath,
+          sizeBytes: info.size,
+          mtimeIso: info.mtime.toISOString(),
+        });
+      }
+    }
+  }
+
+  async listProjectAssets(
+    projectId: string,
+    filter: { kind?: AssetKind; category?: AssetCategory } = {},
+  ): Promise<AssetItem[]> {
+    const project = await this.getProject(projectId);
+    const assetsDir = path.join(project.rootDir, 'assets');
+    const diskFiles: Array<{ relativePath: string; sizeBytes: number; mtimeIso: string }> = [];
+    await this.walkAssetFiles(assetsDir, project.rootDir, diskFiles);
+    const index = await this.readAssetIndex(project.rootDir);
+
+    const items: AssetItem[] = [];
+    for (const file of diskFiles) {
+      const indexed = index[file.relativePath];
+      const kind = indexed?.kind ?? inferAssetKindFromFilename(file.relativePath);
+      const subdir = file.relativePath.split('/')[1];
+      const inferredCategory: AssetCategory =
+        indexed?.category ??
+        (subdir === 'characters'
+          ? 'character'
+          : subdir === 'videos' && path.basename(file.relativePath).startsWith('final-')
+            ? 'final'
+            : kind === 'image'
+              ? 'image'
+              : kind === 'video'
+                ? 'video'
+                : kind === 'audio'
+                  ? 'audio'
+                  : kind === 'script'
+                    ? 'script'
+                    : 'other');
+
+      if (filter.kind && kind !== filter.kind) continue;
+      if (filter.category && inferredCategory !== filter.category) continue;
+
+      items.push({
+        id: indexed?.id ?? `asset-${Buffer.from(file.relativePath).toString('base64url').slice(0, 12)}`,
+        projectId: project.id,
+        projectName: project.name,
+        relativePath: file.relativePath,
+        url: buildAssetUrl(project.id, file.relativePath),
+        kind,
+        category: inferredCategory,
+        role: indexed?.role,
+        mimeType: indexed?.mimeType ?? mimeTypeFromFilename(file.relativePath),
+        name: indexed?.name ?? path.basename(file.relativePath),
+        width: indexed?.width,
+        height: indexed?.height,
+        durationSec: indexed?.durationSec,
+        sizeBytes: file.sizeBytes,
+        canvasId: indexed?.canvasId,
+        nodeId: indexed?.nodeId,
+        model: indexed?.model,
+        prompt: indexed?.prompt,
+        source: indexed?.source ?? 'local',
+        createdAt: indexed?.createdAt ?? file.mtimeIso,
+      });
+    }
+
+    items.sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
+    return items;
+  }
+
+  async listAssets(
+    projectId?: string,
+    filter: { kind?: AssetKind; category?: AssetCategory } = {},
+  ): Promise<AssetItem[]> {
+    if (projectId) {
+      return this.listProjectAssets(projectId, filter);
+    }
+    const projects = await this.listProjects();
+    const all: AssetItem[] = [];
+    for (const p of projects) {
+      const assets = await this.listProjectAssets(p.id, filter);
+      all.push(...assets);
+    }
+    all.sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
+    return all;
+  }
+
+  async saveAssetBuffer(
+    projectId: string,
+    opts: SaveAssetBufferOptions,
+  ): Promise<AssetItem> {
+    const project = await this.getProject(projectId);
+    const cleanName = sanitizeFilename(opts.filename);
+    const kind = opts.kind ?? inferAssetKindFromFilename(cleanName);
+    const subdir = defaultSubdirForAsset(kind, opts.category);
+    const ext = path.extname(cleanName);
+    const stem = path.basename(cleanName, ext);
+    const uniqueName = `${stem}-${randomUUID().slice(0, 6)}${ext}`;
+    const relativePath = `assets/${subdir}/${uniqueName}`;
+    const absPath = path.join(project.rootDir, relativePath);
+
+    await mkdir(path.dirname(absPath), { recursive: true });
+    this.notifyWrite(project.id);
+    await writeFile(absPath, opts.buffer);
+
+    const item: AssetItem = {
+      id: `asset-${randomUUID().slice(0, 8)}`,
+      projectId: project.id,
+      projectName: project.name,
+      relativePath,
+      url: buildAssetUrl(project.id, relativePath),
+      kind,
+      category:
+        opts.category ??
+        (subdir === 'characters'
+          ? 'character'
+          : kind === 'image'
+            ? 'image'
+            : kind === 'video'
+              ? 'video'
+              : kind === 'audio'
+                ? 'audio'
+                : kind === 'script'
+                  ? 'script'
+                  : 'other'),
+      role: opts.role,
+      mimeType: opts.mimeType ?? mimeTypeFromFilename(cleanName),
+      name: cleanName,
+      width: opts.width,
+      height: opts.height,
+      durationSec: opts.durationSec,
+      sizeBytes: opts.buffer.length,
+      canvasId: opts.canvasId,
+      nodeId: opts.nodeId,
+      model: opts.model,
+      prompt: opts.prompt,
+      source: opts.source ?? 'uploaded',
+      createdAt: new Date().toISOString(),
+    };
+
+    const index = await this.readAssetIndex(project.rootDir);
+    index[relativePath] = item;
+    await this.writeAssetIndex(project.rootDir, index);
+
+    if (kind === 'image' && !project.coverAssetPath) {
+      await this.updateProject(project.id, { coverAssetPath: relativePath });
+    }
+
+    return item;
+  }
+
+  async registerExistingAsset(
+    projectId: string,
+    relativePath: string,
+    meta: Partial<AssetItem> = {},
+  ): Promise<AssetItem> {
+    const project = await this.getProject(projectId);
+    const absPath = await this.resolveAssetAbsolutePath(projectId, relativePath);
+    const info = await stat(absPath);
+    const normalizedRel = path.relative(project.rootDir, absPath).split(path.sep).join('/');
+    const kind = meta.kind ?? inferAssetKindFromFilename(normalizedRel);
+
+    const item: AssetItem = {
+      id: meta.id ?? `asset-${randomUUID().slice(0, 8)}`,
+      projectId: project.id,
+      projectName: project.name,
+      relativePath: normalizedRel,
+      url: buildAssetUrl(project.id, normalizedRel),
+      kind,
+      category: meta.category ?? (kind === 'video' ? 'video' : kind === 'image' ? 'image' : kind),
+      role: meta.role,
+      mimeType: meta.mimeType ?? mimeTypeFromFilename(normalizedRel),
+      name: meta.name ?? path.basename(normalizedRel),
+      width: meta.width,
+      height: meta.height,
+      durationSec: meta.durationSec,
+      sizeBytes: info.size,
+      canvasId: meta.canvasId,
+      nodeId: meta.nodeId,
+      model: meta.model,
+      prompt: meta.prompt,
+      source: meta.source ?? 'generated',
+      createdAt: meta.createdAt ?? new Date().toISOString(),
+    };
+
+    const index = await this.readAssetIndex(project.rootDir);
+    index[normalizedRel] = item;
+    await this.writeAssetIndex(project.rootDir, index);
+    return item;
+  }
+
+  async deleteAsset(projectId: string, relativePath: string): Promise<void> {
+    const project = await this.getProject(projectId);
+    const absPath = await this.resolveAssetAbsolutePath(projectId, relativePath);
+    const normalizedRel = path.relative(project.rootDir, absPath).split(path.sep).join('/');
+    this.notifyWrite(project.id);
+    await rm(absPath, { force: true });
+    const index = await this.readAssetIndex(project.rootDir);
+    delete index[normalizedRel];
+    await this.writeAssetIndex(project.rootDir, index);
+  }
+
+  async resolveAssetAbsolutePath(
+    projectId: string,
+    relativePath: string,
+  ): Promise<string> {
+    const project = await this.getProject(projectId);
+    if (
+      !relativePath ||
+      typeof relativePath !== 'string' ||
+      relativePath.includes('\0') ||
+      relativePath.includes('\\') ||
+      path.isAbsolute(relativePath)
+    ) {
+      throw new Error('Unsafe asset path');
+    }
+    const cleanRel = relativePath.replace(/^\/+/, '');
+    const segments = cleanRel.split('/');
+    if (segments.some((seg) => !seg || seg === '..' || seg === '.')) {
+      throw new Error('Unsafe asset path traversal');
+    }
+
+    const assetsRoot = path.resolve(project.rootDir, 'assets');
+    const resolved = path.resolve(project.rootDir, cleanRel);
+    if (resolved !== assetsRoot && !resolved.startsWith(assetsRoot + path.sep)) {
+      throw new Error('Asset path must reside within project assets directory');
+    }
+    return resolved;
+  }
+
+  // ==================== MATERIALS (USER + OFFICIAL) ====================
+
+  async listMaterials(category?: MaterialCategory): Promise<MaterialPreset[]> {
+    let userPresets: MaterialPreset[] = [];
+    if (existsSync(this.userMaterialsPath)) {
+      try {
+        const parsed = await readJsonFile<MaterialPreset[]>(this.userMaterialsPath);
+        if (Array.isArray(parsed)) userPresets = parsed;
+      } catch {
+        userPresets = [];
+      }
+    }
+    const combined = [...userPresets, ...OFFICIAL_MATERIAL_PRESETS];
+    return category ? combined.filter((m) => m.category === category) : combined;
+  }
+
+  async createUserMaterial(
+    input: Omit<MaterialPreset, 'id' | 'source'>,
+  ): Promise<MaterialPreset> {
+    await this.ensureRoot();
+    let existing: MaterialPreset[] = [];
+    if (existsSync(this.userMaterialsPath)) {
+      try {
+        existing = await readJsonFile<MaterialPreset[]>(this.userMaterialsPath);
+      } catch {
+        existing = [];
+      }
+    }
+    const preset: MaterialPreset = {
+      ...input,
+      id: `user-${randomUUID().slice(0, 8)}`,
+      source: 'user',
+    };
+    await writeJsonAtomic(this.userMaterialsPath, [preset, ...existing]);
+    return preset;
+  }
+
+  async deleteUserMaterial(id: string): Promise<void> {
+    if (!existsSync(this.userMaterialsPath)) return;
+    const existing = await readJsonFile<MaterialPreset[]>(this.userMaterialsPath);
+    await writeJsonAtomic(
+      this.userMaterialsPath,
+      existing.filter((m) => m.id !== id),
+    );
+  }
+}

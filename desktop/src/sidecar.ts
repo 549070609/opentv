@@ -1,0 +1,276 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+
+const HEALTH_POLL_INTERVALS_MS = [40, 80, 120, 180, 250] as const;
+
+export function resolveSidecarRuntimeBinary(options: {
+  platform?: NodeJS.Platform;
+  execPath?: string;
+  env?: NodeJS.ProcessEnv;
+  exists?: (candidate: string) => boolean;
+} = {}): string {
+  const env = options.env ?? process.env;
+  const override = env.OPENTV_NODE_BINARY?.trim();
+  if (override) return override;
+
+  const platform = options.platform ?? process.platform;
+  const execPath = options.execPath ?? process.execPath;
+  const exists = options.exists ?? existsSync;
+
+  // On macOS, running the main .app binary with ELECTRON_RUN_AS_NODE=1 spawns
+  // a second Dock icon; prefer the Helper.app binary if present.
+  if (platform === 'darwin') {
+    const normalized = path.resolve(execPath);
+    const macOsDir = path.dirname(normalized);
+    if (path.basename(macOsDir) === 'MacOS') {
+      const appName = path.basename(normalized);
+      const frameworksDir = path.resolve(macOsDir, '..', 'Frameworks');
+      const helperNames = appName === 'Electron'
+        ? ['Electron Helper']
+        : [`${appName} Helper`, 'Electron Helper'];
+      for (const helper of helperNames) {
+        const candidate = path.join(frameworksDir, `${helper}.app`, 'Contents', 'MacOS', helper);
+        if (exists(candidate)) {
+          return candidate;
+        }
+      }
+    }
+  }
+
+  return execPath;
+}
+
+export function augmentDesktopPath(
+  basePath = process.env.PATH || '',
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const home = os.homedir();
+  const delimiter = platform === 'win32' ? ';' : path.delimiter;
+  const candidates = platform === 'win32'
+    ? [
+        path.join(env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'Microsoft', 'WinGet', 'Links'),
+        path.join(home, 'scoop', 'shims'),
+        path.join(env.ProgramData || 'C:\\ProgramData', 'chocolatey', 'bin'),
+        path.join(env.ProgramFiles || 'C:\\Program Files', 'ffmpeg', 'bin'),
+      ]
+    : [
+        '/opt/homebrew/bin',
+        '/opt/homebrew/sbin',
+        '/usr/local/bin',
+        path.join(home, '.local', 'bin'),
+        path.join(home, '.volta', 'bin'),
+        path.join(home, '.asdf', 'shims'),
+      ];
+
+  if (platform !== 'win32') {
+    const nvmDir = path.join(home, '.nvm', 'versions', 'node');
+    if (existsSync(nvmDir)) {
+      try {
+        const versions = readdirSync(nvmDir).sort().reverse();
+        if (versions[0]) {
+          candidates.push(path.join(nvmDir, versions[0], 'bin'));
+        }
+      } catch {
+        // Ignore unreadable nvm directory.
+      }
+    }
+  }
+
+  const existing = basePath.split(delimiter).filter(Boolean);
+  const seen = new Set(existing.map(dir => (platform === 'win32' ? dir.toLowerCase() : dir)));
+  const merged = [...existing];
+  for (const dir of candidates) {
+    const key = platform === 'win32' ? dir.toLowerCase() : dir;
+    if (existsSync(dir) && !seen.has(key)) {
+      seen.add(key);
+      if (platform === 'win32') merged.push(dir);
+      else merged.unshift(dir);
+    }
+  }
+  return merged.join(delimiter);
+}
+
+export async function findFreePort(host = '127.0.0.1'): Promise<number> {
+  return await new Promise<number>((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on('error', reject);
+    server.listen(0, host, () => {
+      const address = server.address();
+      if (!address || typeof address === 'string') {
+        server.close(() => reject(new Error('Could not bind an ephemeral localhost port')));
+        return;
+      }
+      const { port } = address;
+      server.close(err => (err ? reject(err) : resolve(port)));
+    });
+  });
+}
+
+export async function waitForServerHealth(
+  origin: string,
+  options: { timeoutMs?: number; isAlive?: () => boolean } = {},
+): Promise<void> {
+  const timeoutMs = options.timeoutMs ?? 45_000;
+  const deadline = Date.now() + timeoutMs;
+  let attempt = 0;
+
+  while (Date.now() < deadline) {
+    if (options.isAlive && !options.isAlive()) {
+      throw new Error('OpenTV backend process exited before becoming healthy.');
+    }
+    try {
+      const response = await fetch(`${origin}/api/health`, {
+        signal: AbortSignal.timeout(2_500),
+      });
+      if (response.ok) return;
+    } catch {
+      // Retry until timeout.
+    }
+    const waitMs = HEALTH_POLL_INTERVALS_MS[Math.min(attempt, HEALTH_POLL_INTERVALS_MS.length - 1)]!;
+    attempt += 1;
+    await new Promise(resolve => setTimeout(resolve, waitMs));
+  }
+
+  throw new Error(`OpenTV backend did not become ready within ${Math.round(timeoutMs / 1000)}s.`);
+}
+
+export class DesktopSidecarManager {
+  readonly appRoot: string;
+  readonly projectsDir: string;
+  private child: ChildProcess | null = null;
+  private stopping = false;
+  private exitedUnexpectedly = false;
+  private _origin = '';
+  private _appUrl = '';
+
+  constructor(options: { appRoot: string; projectsDir: string }) {
+    this.appRoot = options.appRoot;
+    this.projectsDir = options.projectsDir;
+  }
+
+  get origin(): string {
+    return this._origin;
+  }
+
+  get appUrl(): string {
+    return this._appUrl;
+  }
+
+  isRunning(): boolean {
+    return Boolean(this.child && this.child.exitCode === null && !this.exitedUnexpectedly);
+  }
+
+  async start(): Promise<{ appUrl: string; apiOrigin: string; managed: boolean }> {
+    const devUrl = process.env.OPENTV_DESKTOP_DEV_URL?.trim();
+    const devApi = process.env.OPENTV_DESKTOP_API_URL?.trim();
+    if (devUrl && devApi) {
+      this._appUrl = devUrl;
+      this._origin = devApi;
+      await waitForServerHealth(devApi);
+      return { appUrl: devUrl, apiOrigin: devApi, managed: false };
+    }
+
+    if (this.child && this.child.exitCode === null) {
+      await this.stop();
+    }
+
+    const serverEntry = path.join(this.appRoot, 'server', 'index.ts');
+    if (!existsSync(serverEntry)) {
+      throw new Error(`OpenTV server entry not found at ${serverEntry}`);
+    }
+
+    const port = await findFreePort('127.0.0.1');
+    const origin = `http://127.0.0.1:${port}`;
+    this._origin = origin;
+    this._appUrl = origin;
+    this.stopping = false;
+    this.exitedUnexpectedly = false;
+
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: augmentDesktopPath(process.env.PATH || ''),
+      ELECTRON_RUN_AS_NODE: '1',
+      PORT: String(port),
+      HOST: '127.0.0.1',
+      OPENTV_PROJECTS_DIR: this.projectsDir,
+      OPENTV_DESKTOP_APP: '1',
+      OPENTV_PARENT_PID: String(process.pid),
+    };
+
+    const nodeBin = resolveSidecarRuntimeBinary({ env });
+    const child = spawn(nodeBin, ['--experimental-strip-types', serverEntry], {
+      cwd: this.appRoot,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    this.child = child;
+
+    child.stdout?.on('data', chunk => {
+      process.stderr.write(`[opentv-sidecar] ${chunk.toString('utf8')}`);
+    });
+    child.stderr?.on('data', chunk => {
+      process.stderr.write(`[opentv-sidecar:err] ${chunk.toString('utf8')}`);
+    });
+
+    child.on('exit', () => {
+      if (!this.stopping) {
+        this.exitedUnexpectedly = true;
+      }
+      if (this.child === child) {
+        this.child = null;
+      }
+    });
+
+    try {
+      await waitForServerHealth(origin, {
+        timeoutMs: 45_000,
+        isAlive: () => child.exitCode === null,
+      });
+    } catch (error) {
+      await this.stop();
+      throw error;
+    }
+
+    return { appUrl: origin, apiOrigin: origin, managed: true };
+  }
+
+  async stop(timeoutMs = 3_500): Promise<void> {
+    const child = this.child;
+    if (!child || child.exitCode !== null) {
+      this.child = null;
+      return;
+    }
+    this.stopping = true;
+    await new Promise<void>(resolve => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(killTimer);
+        if (this.child === child) this.child = null;
+        resolve();
+      };
+      child.once('exit', done);
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        done();
+        return;
+      }
+      const killTimer = setTimeout(() => {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // Process already exited.
+        }
+        setTimeout(done, 400);
+      }, timeoutMs);
+    });
+  }
+}

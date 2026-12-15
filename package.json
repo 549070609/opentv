@@ -1,0 +1,59 @@
+{
+  "name": "opentv",
+  "version": "0.1.0",
+  "description": "Open-source, local-first, Agent-native infinite-canvas AI video, short drama, and motion comic studio",
+  "license": "Apache-2.0",
+  "keywords": [
+    "ai-video",
+    "short-drama",
+    "motion-comic",
+    "infinite-canvas",
+    "mcp",
+    "agent",
+    "storyboard",
+    "ffmpeg"
+  ],
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "dev": "concurrently -n server,web -c cyan,magenta \"node --experimental-strip-types server/index.ts\" \"vite --config web/vite.config.ts\"",
+    "dev:server": "node --experimental-strip-types server/index.ts",
+    "dev:web": "vite --config web/vite.config.ts",
+    "start": "node --experimental-strip-types server/index.ts",
+    "mcp": "node --experimental-strip-types mcp/index.ts",
+    "build": "vite build --config web/vite.config.ts",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p web/tsconfig.json --noEmit",
+    "typecheck:server": "tsc -p tsconfig.server.json --noEmit",
+    "typecheck:web": "tsc -p web/tsconfig.json --noEmit",
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "test:e2e": "node --experimental-strip-types scripts/browser-e2e.mjs",
+    "test:scenarios": "node --experimental-strip-types --test tests/reference-scenarios.test.ts",
+    "verify:release": "node --experimental-strip-types scripts/verify-all.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.12",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@powerformer/vela-cli": "0.1.14",
+    "@xyflow/react": "^12.10.2",
+    "hono": "^5.0.3",
+    "jszip": "^3.10.2",
+    "lucide-react": "^1.91.0",
+    "react": "^19.2.9",
+    "react-dom": "^19.2.9",
+    "zod": "^3.25.76",
+    "zustand": "^5.0.11"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.1",
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^4.7.0",
+    "concurrently": "^10.1.0",
+    "puppeteer-core": "^26.1.0",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.5"
+  }
+}

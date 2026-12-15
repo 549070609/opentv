@@ -1,0 +1,786 @@
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { access, readFile, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
+import type { AccountStatus, ModelDescriptor, ModelModality } from '../../shared/types.ts';
+import type { ChatMessage, ChatToolDefinition, AtlasTextResponse } from './atlascloud.ts';
+import { mimeTypeFromPath } from './atlascloud.ts';
+
+const execFileAsync = promisify(execFile);
+
+export const OPENDESIGN_API_URL = 'https://amr-api.open-design.ai';
+export const OPENDESIGN_MODELS_PATH = '/api/v1/media/models?include_audio=true';
+
+const ACCOUNT_CACHE_TTL_MS = 30_000;
+const MODELS_CACHE_TTL_MS = 15 * 60_000;
+
+interface VelaProfile {
+  apiUrl?: string;
+  controlKey?: string;
+  controlKeyId?: string;
+  runtimeKey?: string;
+  pendingLogin?: unknown;
+  user?: {
+    id?: string;
+    email?: string;
+    name?: string;
+  };
+}
+
+interface VelaConfigFile {
+  profiles?: Record<string, VelaProfile>;
+}
+
+interface PendingLoginState {
+  child: ChildProcess;
+  authUrl?: string;
+  userCode?: string;
+  startedAt: number;
+  error?: string;
+}
+
+let cachedStatus: { fetchedAt: number; status: AccountStatus; token?: string; runtimeKey?: string; apiUrl: string } | null = null;
+let cachedModels: { fetchedAt: number; models: ModelDescriptor[] } | null = null;
+let pendingLogin: PendingLoginState | null = null;
+
+export function clearOpenDesignCaches(): void {
+  cachedStatus = null;
+  cachedModels = null;
+}
+
+function sharedOpenDesignCredentialsDir(): string {
+  const home = os.homedir();
+  if (process.platform === 'darwin') {
+    return path.join(home, 'Library', 'Application Support', 'OpenDesign', 'account', 'credentials');
+  }
+  if (process.platform === 'win32') {
+    return path.join(process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'OpenDesign', 'account', 'credentials');
+  }
+  const xdg = process.env.XDG_DATA_HOME && path.isAbsolute(process.env.XDG_DATA_HOME)
+    ? process.env.XDG_DATA_HOME
+    : path.join(home, '.local', 'share');
+  return path.join(xdg, 'OpenDesign', 'account', 'credentials');
+}
+
+async function isExecutable(candidate: string): Promise<boolean> {
+  try {
+    const info = await stat(candidate);
+    if (!info.isFile()) return false;
+    await access(candidate, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function resolveVelaBinary(): Promise<string | null> {
+  const suffix = process.platform === 'win32' ? '.cmd' : '';
+  const candidates: string[] = [];
+
+  if (process.env.OPENTV_VELA_BIN) candidates.push(process.env.OPENTV_VELA_BIN);
+  if (process.env.VELA_BIN) candidates.push(process.env.VELA_BIN);
+
+  candidates.push(path.resolve(process.cwd(), 'node_modules', '.bin', `vela${suffix}`));
+
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    if (!dir) continue;
+    candidates.push(path.join(dir, `vela${suffix}`));
+    if (process.platform === 'win32') candidates.push(path.join(dir, 'vela.exe'));
+  }
+
+  for (const candidate of candidates) {
+    if (await isExecutable(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+async function readVelaConfigAt(dir: string): Promise<VelaProfile | null> {
+  try {
+    const raw = await readFile(path.join(dir, 'config.json'), 'utf8');
+    const parsed = JSON.parse(raw) as VelaConfigFile;
+    const prod = parsed?.profiles?.prod;
+    if (!prod || typeof prod !== 'object') return null;
+    return prod;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveActiveCredentials(): Promise<{
+  amrHome?: string;
+  profile: VelaProfile | null;
+}> {
+  const defaultAmrDir = process.env.AMR_HOME || path.join(os.homedir(), '.amr');
+  const defaultProfile = await readVelaConfigAt(defaultAmrDir);
+  if (defaultProfile?.controlKey && !defaultProfile.pendingLogin) {
+    return { amrHome: process.env.AMR_HOME ? defaultAmrDir : undefined, profile: defaultProfile };
+  }
+
+  const sharedDir = sharedOpenDesignCredentialsDir();
+  const sharedProfile = await readVelaConfigAt(sharedDir);
+  if (sharedProfile?.controlKey && !sharedProfile.pendingLogin) {
+    return { amrHome: sharedDir, profile: sharedProfile };
+  }
+
+  return { amrHome: process.env.AMR_HOME ? defaultAmrDir : undefined, profile: defaultProfile ?? sharedProfile };
+}
+
+function parseWhoamiOutput(stdout: string): { email?: string; userId?: string } {
+  const lines = stdout
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  let email: string | undefined;
+  let userId: string | undefined;
+  for (const line of lines) {
+    const idMatch = /^ID:\s*(.+)$/i.exec(line);
+    if (idMatch) {
+      userId = idMatch[1].trim();
+      continue;
+    }
+    if (!email && line.includes('@')) {
+      email = line;
+    }
+  }
+  return { email, userId };
+}
+
+async function runVelaWhoami(
+  bin: string,
+  amrHome?: string,
+): Promise<{ ok: boolean; email?: string; userId?: string; error?: string }> {
+  try {
+    const env = amrHome ? { ...process.env, AMR_HOME: amrHome } : process.env;
+    const { stdout } = await execFileAsync(bin, ['whoami'], {
+      env,
+      timeout: 5_000,
+      windowsHide: true,
+    });
+    const parsed = parseWhoamiOutput(stdout);
+    return { ok: Boolean(parsed.email || parsed.userId), ...parsed };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+async function readVelaVersion(bin: string): Promise<string | undefined> {
+  try {
+    const { stdout } = await execFileAsync(bin, ['--version'], {
+      timeout: 3_000,
+      windowsHide: true,
+    });
+    return stdout.trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function getOpenDesignBearer(): Promise<{
+  token: string;
+  runtimeKey?: string;
+  apiUrl: string;
+  email?: string;
+  userId?: string;
+} | null> {
+  const status = await getAccountStatus(false);
+  if (!status.signedIn || !cachedStatus?.token) return null;
+  return {
+    token: cachedStatus.token,
+    runtimeKey: cachedStatus.runtimeKey,
+    apiUrl: cachedStatus.apiUrl,
+    email: status.email,
+    userId: status.userId,
+  };
+}
+
+export async function getAccountStatus(forceRefresh = false): Promise<AccountStatus> {
+  if (!forceRefresh && cachedStatus && Date.now() - cachedStatus.fetchedAt < ACCOUNT_CACHE_TTL_MS && !pendingLogin) {
+    return cachedStatus.status;
+  }
+
+  const bin = await resolveVelaBinary();
+  const checkedAt = new Date().toISOString();
+
+  if (!bin) {
+    const { profile } = await resolveActiveCredentials();
+    const signedIn = Boolean(profile?.controlKey && !profile.pendingLogin);
+    const status: AccountStatus = {
+      mode: signedIn ? 'hybrid' : 'byok',
+      signedIn,
+      email: profile?.user?.email,
+      userId: profile?.user?.id,
+      displayName: profile?.user?.name,
+      connectorInstalled: false,
+      ...(pendingLogin?.authUrl ? { authUrl: pendingLogin.authUrl } : {}),
+      checkedAt,
+    };
+    cachedStatus = {
+      fetchedAt: Date.now(),
+      status,
+      token: signedIn ? profile?.controlKey : undefined,
+      runtimeKey: signedIn ? profile?.runtimeKey : undefined,
+      apiUrl: (profile?.apiUrl || OPENDESIGN_API_URL).replace(/\/$/, ''),
+    };
+    return status;
+  }
+
+  const [{ amrHome, profile }, connectorVersion] = await Promise.all([
+    resolveActiveCredentials(),
+    readVelaVersion(bin),
+  ]);
+
+  const whoami = await runVelaWhoami(bin, amrHome);
+  const signedIn = Boolean(whoami.ok || (profile?.controlKey && !profile.pendingLogin));
+  const email = whoami.email || profile?.user?.email;
+  const userId = whoami.userId || profile?.user?.id;
+  const displayName = profile?.user?.name;
+  const apiUrl = (profile?.apiUrl || OPENDESIGN_API_URL).replace(/\/$/, '');
+
+  const status: AccountStatus = {
+    mode: signedIn ? 'hybrid' : 'byok',
+    signedIn,
+    ...(email ? { email } : {}),
+    ...(userId ? { userId } : {}),
+    ...(displayName ? { displayName } : {}),
+    connectorInstalled: true,
+    ...(connectorVersion ? { connectorVersion } : {}),
+    ...(pendingLogin?.authUrl ? { authUrl: pendingLogin.authUrl } : {}),
+    ...(pendingLogin?.error ? { error: pendingLogin.error } : {}),
+    checkedAt,
+  };
+
+  cachedStatus = {
+    fetchedAt: Date.now(),
+    status,
+    token: signedIn ? profile?.controlKey : undefined,
+    runtimeKey: signedIn ? profile?.runtimeKey : undefined,
+    apiUrl,
+  };
+  return status;
+}
+
+export async function startLogin(): Promise<AccountStatus> {
+  const current = await getAccountStatus(true);
+  if (current.signedIn) return current;
+
+  const bin = await resolveVelaBinary();
+  if (!bin) {
+    return {
+      ...current,
+      error: 'OpenDesign connector (@powerformer/vela-cli) was not found.',
+    };
+  }
+
+  if (pendingLogin) {
+    return {
+      ...current,
+      ...(pendingLogin.authUrl ? { authUrl: pendingLogin.authUrl } : {}),
+      ...(pendingLogin.error ? { error: pendingLogin.error } : {}),
+    };
+  }
+
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    OPEN_DESIGN_AMR_PROFILE: 'prod',
+    VELA_PROFILE: 'prod',
+  };
+  const child = spawn(bin, ['login'], {
+    env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+
+  const state: PendingLoginState = { child, startedAt: Date.now() };
+  pendingLogin = state;
+
+  let output = '';
+  let resolvedInitialUrl: (() => void) | null = null;
+
+  const handleChunk = (chunk: Buffer) => {
+    output = (output + chunk.toString('utf8')).slice(-16_384);
+    const urlMatch = /(?:Open this URL to continue:\s*\r?\n\s*|https:\/\/\S*open-design\.ai\S*)(https:\/\/\S+)/i.exec(output) ??
+      /(https:\/\/[^\s"'<>]*open-design\.ai[^\s"'<>]*)/i.exec(output);
+    if (urlMatch?.[1]) {
+      state.authUrl = urlMatch[1];
+      resolvedInitialUrl?.();
+      resolvedInitialUrl = null;
+    }
+    const codeMatch = /Code:\s*([A-Z0-9-]{3,40})/i.exec(output);
+    if (codeMatch?.[1]) {
+      state.userCode = codeMatch[1];
+    }
+  };
+
+  child.stdout?.on('data', handleChunk);
+  child.stderr?.on('data', handleChunk);
+  child.stdin?.end();
+
+  child.once('close', (code) => {
+    if (pendingLogin === state) {
+      pendingLogin = null;
+    }
+    if (code !== 0 && !state.authUrl) {
+      state.error = `vela login exited with status ${code ?? 'unknown'}`;
+    }
+    clearOpenDesignCaches();
+    resolvedInitialUrl?.();
+    resolvedInitialUrl = null;
+  });
+
+  child.once('error', (err) => {
+    state.error = err.message;
+    if (pendingLogin === state) {
+      pendingLogin = null;
+    }
+    resolvedInitialUrl?.();
+    resolvedInitialUrl = null;
+  });
+
+  // Wait briefly (up to 2.5s) to capture the browser authorization URL before returning non-blocking.
+  await Promise.race([
+    new Promise<void>((resolve) => {
+      resolvedInitialUrl = resolve;
+    }),
+    delay(2_500),
+  ]);
+
+  const refreshed = await getAccountStatus(true);
+  return {
+    ...refreshed,
+    ...(state.authUrl ? { authUrl: state.authUrl } : {}),
+    ...(state.error ? { error: state.error } : {}),
+  };
+}
+
+export async function logoutOpenDesign(): Promise<AccountStatus> {
+  if (pendingLogin) {
+    try {
+      pendingLogin.child.kill('SIGTERM');
+    } catch {
+      /* ignore */
+    }
+    pendingLogin = null;
+  }
+  const bin = await resolveVelaBinary();
+  if (bin) {
+    const { amrHome } = await resolveActiveCredentials();
+    await execFileAsync(bin, ['logout'], {
+      env: amrHome ? { ...process.env, AMR_HOME: amrHome } : process.env,
+      timeout: 10_000,
+      windowsHide: true,
+    }).catch(() => {});
+  }
+  clearOpenDesignCaches();
+  return getAccountStatus(true);
+}
+
+function normalizeOpenDesignRow(row: Record<string, unknown>): ModelDescriptor | null {
+  if (row.enabled === false) return null;
+  const modelId = typeof row.model === 'string' ? row.model.trim() : '';
+  const kind = typeof row.kind === 'string' ? row.kind.trim() : '';
+  if (!modelId) return null;
+
+  let modality: ModelModality | null = null;
+  const categories: string[] = [];
+  if (kind === 'image') {
+    modality = 'image';
+    categories.push('TEXT-TO-IMAGE');
+  } else if (kind === 'video') {
+    modality = 'video';
+    categories.push('IMAGE-TO-VIDEO', 'TEXT-TO-VIDEO');
+  } else if (kind === 'audio' || kind === 'audio_speech') {
+    modality = 'audio';
+    categories.push('TEXT-TO-SPEECH');
+  } else if (kind === 'audio_music') {
+    modality = 'audio';
+    categories.push('TEXT-TO-MUSIC');
+  } else if (kind === 'audio_sound_effects') {
+    modality = 'audio';
+    categories.push('TEXT-TO-SFX');
+  } else {
+    return null;
+  }
+
+  const caps = row.capabilities && typeof row.capabilities === 'object' ? (row.capabilities as Record<string, unknown>) : {};
+  const recommended = Array.isArray(row.recommended_capabilities)
+    ? row.recommended_capabilities.filter((v): v is string => typeof v === 'string')
+    : [];
+  const label =
+    (typeof row.display_name === 'string' && row.display_name.trim()) ||
+    modelId;
+  const description =
+    (typeof row.llm_description === 'string' && row.llm_description.trim()) ||
+    (typeof row.description === 'string' && row.description.trim()) ||
+    undefined;
+
+  return {
+    id: `opendesign:${modelId}`,
+    name: label,
+    displayName: label,
+    providerId: 'opendesign-account',
+    providerKind: 'opendesign-account',
+    modality,
+    categories: [...new Set([...categories, ...recommended.map((r) => r.toUpperCase())])],
+    ...(description ? { description: description.slice(0, 500) } : {}),
+    costTier: 'standard',
+    priceLabel: 'OpenDesign Cloud',
+    supportsReferenceImages: caps.edits === true || (typeof caps.max_input_images === 'number' && caps.max_input_images > 0),
+    supportsFirstLastFrame: modality === 'video' && typeof caps.max_input_images === 'number' && caps.max_input_images >= 2,
+  };
+}
+
+export async function listOpenDesignModels(forceRefresh = false): Promise<ModelDescriptor[]> {
+  if (!forceRefresh && cachedModels && Date.now() - cachedModels.fetchedAt < MODELS_CACHE_TTL_MS) {
+    return cachedModels.models;
+  }
+
+  const auth = await getOpenDesignBearer();
+  if (!auth) return [];
+
+  try {
+    const res = await fetch(`${auth.apiUrl}${OPENDESIGN_MODELS_PATH}`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${auth.token}`,
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) {
+      return cachedModels?.models ?? [];
+    }
+    const json = (await res.json()) as { models?: unknown[] };
+    const rows = Array.isArray(json?.models) ? json.models : [];
+    const models = rows
+      .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
+      .map(normalizeOpenDesignRow)
+      .filter((m): m is ModelDescriptor => m !== null);
+
+    cachedModels = { fetchedAt: Date.now(), models };
+    return models;
+  } catch {
+    return cachedModels?.models ?? [];
+  }
+}
+
+async function uploadOpenDesignReference(
+  apiBase: string,
+  token: string,
+  input: string | Buffer,
+  signal?: AbortSignal,
+): Promise<string> {
+  let bytes: Buffer;
+  let mimeType = 'image/png';
+  if (Buffer.isBuffer(input)) {
+    bytes = input;
+  } else if (/^data:([^;]+);base64,(.+)$/i.test(input)) {
+    const m = /^data:([^;]+);base64,(.+)$/i.exec(input)!;
+    mimeType = m[1];
+    bytes = Buffer.from(m[2], 'base64');
+  } else if (/^https?:\/\//i.test(input)) {
+    const fetched = await fetch(input, { signal });
+    if (!fetched.ok) throw new Error(`Failed to fetch reference image (${fetched.status})`);
+    mimeType = fetched.headers.get('content-type')?.split(';')[0] || 'image/png';
+    bytes = Buffer.from(await fetched.arrayBuffer());
+  } else {
+    bytes = await readFile(input);
+    mimeType = mimeTypeFromPath(input);
+  }
+
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+  };
+
+  const createRes = await fetch(`${apiBase}/api/v1/media/uploads`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ size_bytes: bytes.length, mime_type: mimeType }),
+    signal: signal ?? AbortSignal.timeout(30_000),
+  });
+  if (!createRes.ok) {
+    throw new Error(`OpenDesign upload init failed (HTTP ${createRes.status})`);
+  }
+  const created = (await createRes.json()) as { asset_id?: string; upload_url?: string };
+  if (!created.asset_id || !created.upload_url) {
+    throw new Error('OpenDesign upload init returned invalid payload');
+  }
+
+  const putRes = await fetch(created.upload_url, {
+    method: 'PUT',
+    headers: { 'Content-Type': mimeType, 'Content-Length': String(bytes.length) },
+    body: bytes as unknown as BodyInit,
+    signal: signal ?? AbortSignal.timeout(60_000),
+  });
+  if (!putRes.ok) {
+    throw new Error(`OpenDesign upload storage PUT failed (HTTP ${putRes.status})`);
+  }
+
+  const commitRes = await fetch(`${apiBase}/api/v1/media/uploads/${encodeURIComponent(created.asset_id)}/commit`, {
+    method: 'POST',
+    headers,
+    body: '{}',
+    signal: signal ?? AbortSignal.timeout(30_000),
+  });
+  if (!commitRes.ok) {
+    throw new Error(`OpenDesign upload commit failed (HTTP ${commitRes.status})`);
+  }
+  return created.asset_id;
+}
+
+function stripProviderPrefix(modelId: string): string {
+  return modelId.startsWith('opendesign:') ? modelId.slice('opendesign:'.length) : modelId;
+}
+
+async function pollOpenDesignTask(
+  taskUrl: string,
+  token: string,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<Record<string, any>> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    signal?.throwIfAborted();
+    await delay(2_500, undefined, { signal });
+    const res = await fetch(taskUrl, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: signal ?? AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) {
+      if (res.status >= 500 || res.status === 429) continue;
+      throw new Error(`OpenDesign task poll HTTP ${res.status}`);
+    }
+    const task = (await res.json()) as Record<string, any>;
+    if (task.status === 'succeeded') return task;
+    if (['failed', 'expired', 'cancelled', 'canceled'].includes(String(task.status))) {
+      throw new Error(`OpenDesign task ${task.status}: ${JSON.stringify(task.error ?? {})}`);
+    }
+  }
+  throw new Error('OpenDesign media generation timed out');
+}
+
+export async function generateOpenDesignImage(opts: {
+  model: string;
+  prompt: string;
+  aspectRatio?: string;
+  resolution?: string;
+  referenceImages?: Array<string | Buffer>;
+  signal?: AbortSignal;
+}): Promise<{ urls: string[]; taskId: string }> {
+  const auth = await getOpenDesignBearer();
+  if (!auth) throw new Error('OpenDesign account is not signed in');
+  const modelId = stripProviderPrefix(opts.model);
+  const headers = { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' };
+
+  const uploaded = opts.referenceImages?.length
+    ? await Promise.all(opts.referenceImages.map((r) => uploadOpenDesignReference(auth.apiUrl, auth.token, r, opts.signal)))
+    : [];
+
+  const endpoint = uploaded.length > 0 ? '/api/v1/media/images/edits' : '/api/v1/media/images/generations';
+  const payload: Record<string, unknown> = {
+    model: modelId,
+    prompt: opts.prompt,
+    ...(uploaded.length ? { images: uploaded } : {}),
+    ...(opts.aspectRatio && opts.aspectRatio !== 'auto'
+      ? { output: { aspect_ratio: opts.aspectRatio, resolution: opts.resolution || '1k' } }
+      : {}),
+  };
+
+  const submitRes = await fetch(`${auth.apiUrl}${endpoint}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+    signal: opts.signal ?? AbortSignal.timeout(90_000),
+  });
+  if (!submitRes.ok) {
+    const errText = await submitRes.text().catch(() => '');
+    throw new Error(`OpenDesign image submit HTTP ${submitRes.status}: ${errText.slice(0, 300)}`);
+  }
+  const submitted = (await submitRes.json()) as { task_id?: string };
+  if (!submitted.task_id) throw new Error('OpenDesign did not return task_id');
+
+  const task = await pollOpenDesignTask(
+    `${auth.apiUrl}/api/v1/media/images/tasks/${encodeURIComponent(submitted.task_id)}`,
+    auth.token,
+    180_000,
+    opts.signal,
+  );
+  const urls = Array.isArray(task.assets)
+    ? task.assets.map((a: any) => a?.url).filter((u: unknown): u is string => typeof u === 'string')
+    : [];
+  if (!urls.length) throw new Error('OpenDesign image task succeeded without assets');
+  return { urls, taskId: submitted.task_id };
+}
+
+export async function generateOpenDesignVideo(opts: {
+  model: string;
+  prompt: string;
+  image?: string | Buffer;
+  lastImage?: string | Buffer;
+  duration?: number;
+  resolution?: string;
+  aspectRatio?: string;
+  generateAudio?: boolean;
+  signal?: AbortSignal;
+}): Promise<{ buffers: Buffer[]; taskId: string }> {
+  const auth = await getOpenDesignBearer();
+  if (!auth) throw new Error('OpenDesign account is not signed in');
+  const modelId = stripProviderPrefix(opts.model);
+  const headers = { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' };
+
+  const images: Array<{ asset_id: string; role: string }> = [];
+  if (opts.image) {
+    const id = await uploadOpenDesignReference(auth.apiUrl, auth.token, opts.image, opts.signal);
+    images.push({ asset_id: id, role: 'first_frame' });
+  }
+  if (opts.lastImage) {
+    const id = await uploadOpenDesignReference(auth.apiUrl, auth.token, opts.lastImage, opts.signal);
+    images.push({ asset_id: id, role: 'last_frame' });
+  }
+
+  const payload: Record<string, unknown> = {
+    model: modelId,
+    prompt: opts.prompt,
+    ...(images.length ? { images } : {}),
+    ...(opts.duration ? { duration: opts.duration } : {}),
+    ...(opts.resolution ? { resolution: opts.resolution } : {}),
+    ...(opts.aspectRatio && opts.aspectRatio !== 'auto' ? { aspect_ratio: opts.aspectRatio } : {}),
+    ...(opts.generateAudio !== undefined ? { generate_audio: opts.generateAudio } : {}),
+  };
+
+  const submitRes = await fetch(`${auth.apiUrl}/api/v1/media/videos/tasks`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+    signal: opts.signal ?? AbortSignal.timeout(90_000),
+  });
+  if (!submitRes.ok) {
+    const errText = await submitRes.text().catch(() => '');
+    throw new Error(`OpenDesign video submit HTTP ${submitRes.status}: ${errText.slice(0, 300)}`);
+  }
+  const submitted = (await submitRes.json()) as { task_id?: string };
+  if (!submitted.task_id) throw new Error('OpenDesign did not return task_id');
+
+  const taskUrl = `${auth.apiUrl}/api/v1/media/videos/tasks/${encodeURIComponent(submitted.task_id)}`;
+  await pollOpenDesignTask(taskUrl, auth.token, 300_000, opts.signal);
+
+  const contentRes = await fetch(`${taskUrl}/content`, {
+    headers: { Authorization: `Bearer ${auth.token}` },
+    redirect: 'follow',
+    signal: opts.signal ?? AbortSignal.timeout(120_000),
+  });
+  if (!contentRes.ok) {
+    throw new Error(`OpenDesign video download HTTP ${contentRes.status}`);
+  }
+  const buf = Buffer.from(await contentRes.arrayBuffer());
+  return { buffers: [buf], taskId: submitted.task_id };
+}
+
+export async function generateOpenDesignAudio(opts: {
+  model: string;
+  prompt: string;
+  voice?: string;
+  duration?: number;
+  categories?: string[];
+  signal?: AbortSignal;
+}): Promise<{ urls: string[]; taskId: string }> {
+  const auth = await getOpenDesignBearer();
+  if (!auth) throw new Error('OpenDesign account is not signed in');
+  const modelId = stripProviderPrefix(opts.model);
+  const headers = { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' };
+  const cats = (opts.categories ?? []).join(' ').toLowerCase();
+  const isSfx = cats.includes('sfx') || modelId.includes('sound-effects');
+  const isMusic = cats.includes('music') || modelId.includes('music');
+
+  const endpoint = isSfx
+    ? '/api/v1/media/audio/sound-effects'
+    : isMusic
+      ? '/api/v1/media/audio/music'
+      : '/api/v1/media/audio/speech';
+
+  const payload = isSfx
+    ? { model: modelId, parameters: { text: opts.prompt } }
+    : isMusic
+      ? {
+          model: modelId,
+          parameters: {
+            prompt: opts.prompt,
+            ...(opts.duration ? { music_length_ms: Math.round(opts.duration * 1000) } : {}),
+          },
+        }
+      : {
+          model: modelId,
+          ...(opts.voice ? { voice: opts.voice } : {}),
+          parameters: { text: opts.prompt },
+        };
+
+  const submitRes = await fetch(`${auth.apiUrl}${endpoint}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+    signal: opts.signal ?? AbortSignal.timeout(90_000),
+  });
+  if (!submitRes.ok) {
+    const errText = await submitRes.text().catch(() => '');
+    throw new Error(`OpenDesign audio submit HTTP ${submitRes.status}: ${errText.slice(0, 300)}`);
+  }
+  const submitted = (await submitRes.json()) as { task_id?: string };
+  if (!submitted.task_id) throw new Error('OpenDesign did not return task_id');
+
+  const task = await pollOpenDesignTask(
+    `${auth.apiUrl}/api/v1/media/audio/tasks/${encodeURIComponent(submitted.task_id)}`,
+    auth.token,
+    180_000,
+    opts.signal,
+  );
+  const urls = Array.isArray(task.assets)
+    ? task.assets.map((a: any) => a?.url).filter((u: unknown): u is string => typeof u === 'string')
+    : [];
+  if (!urls.length) throw new Error('OpenDesign audio task succeeded without assets');
+  return { urls, taskId: submitted.task_id };
+}
+
+export async function generateOpenDesignText(opts: {
+  model: string;
+  messages: ChatMessage[];
+  tools?: ChatToolDefinition[];
+  temperature?: number;
+  maxTokens?: number;
+  signal?: AbortSignal;
+}): Promise<AtlasTextResponse> {
+  const auth = await getOpenDesignBearer();
+  const key = auth?.runtimeKey || auth?.token;
+  if (!auth || !key) throw new Error('OpenDesign account is not signed in');
+
+  const res = await fetch(`${auth.apiUrl}/v1/chat/completions`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${key}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: stripProviderPrefix(opts.model),
+      messages: opts.messages,
+      ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
+      ...(opts.maxTokens !== undefined ? { max_tokens: opts.maxTokens } : {}),
+      ...(opts.tools?.length ? { tools: opts.tools, tool_choice: 'auto' } : {}),
+    }),
+    signal: opts.signal ?? AbortSignal.timeout(120_000),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`OpenDesign text HTTP ${res.status}: ${text.slice(0, 300)}`);
+  }
+  const json = (await res.json()) as any;
+  const choice = json?.choices?.[0];
+  return {
+    content: choice?.message?.content ?? '',
+    toolCalls: Array.isArray(choice?.message?.tool_calls) ? choice.message.tool_calls : [],
+    finishReason: choice?.finish_reason,
+  };
+}

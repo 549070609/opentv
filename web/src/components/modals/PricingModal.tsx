@@ -1,0 +1,131 @@
+import { Check, Gem, Sparkles, X } from 'lucide-react';
+import { CURATED_MODELS, FLAGSHIP_VIDEO_BENCHMARK_USD_PER_SEC } from '@shared/model-presets';
+import { useAppStore, useI18n } from '../../store/useAppStore';
+
+export function PricingModal() {
+  const t = useI18n();
+  const locale = useAppStore((s) => s.locale);
+  const closeModal = useAppStore((s) => s.closeModal);
+  const openModal = useAppStore((s) => s.openModal);
+
+  const budgetVideos = CURATED_MODELS.filter(
+    (m) => m.modality === 'video' && m.costTier === 'budget-10x',
+  ).slice(0, 6);
+
+  return (
+    <div className="otv-modal-backdrop" onClick={closeModal} data-testid="pricing-modal">
+      <div className="otv-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="otv-modal-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Gem size={17} style={{ color: 'var(--otv-gold)' }} />
+            <h2 className="otv-modal-title">{t.modals.pricingTitle}</h2>
+          </div>
+          <button type="button" className="otv-icon-btn" onClick={closeModal}>
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="otv-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <div
+            className="otv-card otv-card-pad"
+            style={{ background: 'var(--otv-grad-banner)', gap: 8 }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Sparkles size={16} style={{ color: 'var(--otv-cyan)' }} />
+              <strong>
+                {locale === 'zh-CN'
+                  ? '为什么 OpenTV 可以做到 1/5 ~ 1/10 制作成本？'
+                  : 'How OpenTV cuts AI Short Drama cost by 5x–10x'}
+              </strong>
+            </div>
+            <div className="otv-muted" style={{ fontSize: 12 }}>
+              {locale === 'zh-CN'
+                ? `对比旗舰 Seedance 2.5 ($${FLAGSHIP_VIDEO_BENCHMARK_USD_PER_SEC}/s)，OpenTV 优先路由 MiniMax H3 ($0.015/s)、HappyWan ($0.045/s) 与 Nano Banana 3 ($0.017/张)，一部 60 秒 12 镜短剧仅需约 $0.35 ~ $0.65。`
+                : `Compared to flagship Seedance 2.5 ($${FLAGSHIP_VIDEO_BENCHMARK_USD_PER_SEC}/s), OpenTV routes seamlessly to MiniMax H3 ($0.015/s), HappyWan ($0.045/s), and Nano Banana 3 ($0.017/img).`}
+            </div>
+          </div>
+
+          <div className="otv-grid-2">
+            <div className="otv-card otv-card-pad" style={{ background: 'var(--otv-surface-2)', gap: 10 }}>
+              <div className="otv-form-row">
+                <strong style={{ fontSize: 14 }}>BYOK / Open Source Studio</strong>
+                <span className="otv-badge otv-badge-success">Free</span>
+              </div>
+              <div className="otv-muted" style={{ fontSize: 12 }}>
+                {locale === 'zh-CN'
+                  ? '自带 AtlasCloud / Fal / WaveSpeed / OpenAI-Compatible 密钥，零加价按量直连模型。'
+                  : 'Bring your own AtlasCloud, Fal, WaveSpeed, or OpenAI-compatible API keys with zero markup.'}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
+                <div style={{ display: 'flex', gap: 6 }}><Check size={14} /> 本地项目目录 + 无限画布 + FFmpeg</div>
+                <div style={{ display: 'flex', gap: 6 }}><Check size={14} /> 18 个 MCP 工具 + Codex / Antigravity / Claude</div>
+                <div style={{ display: 'flex', gap: 6 }}><Check size={14} /> AtlasCloud 600+ 实时多模态模型</div>
+              </div>
+              <button
+                type="button"
+                className="otv-btn otv-btn-primary"
+                onClick={() => openModal('settings', 'models')}
+              >
+                {locale === 'zh-CN' ? '配置我的模型密钥' : 'Configure API Keys'}
+              </button>
+            </div>
+
+            <div className="otv-card otv-card-pad" style={{ background: 'var(--otv-surface-2)', gap: 10 }}>
+              <div className="otv-form-row">
+                <strong style={{ fontSize: 14 }}>OpenDesign Cloud</strong>
+                <span className="otv-badge otv-badge-gold">Cloud</span>
+              </div>
+              <div className="otv-muted" style={{ fontSize: 12 }}>
+                {locale === 'zh-CN'
+                  ? '一键登录 OpenDesign 账号，免配 API Key 直接调用官方云端媒体模型与团队积分。'
+                  : 'Sign in with OpenDesign to access hosted media models without managing API keys.'}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
+                <div style={{ display: 'flex', gap: 6 }}><Check size={14} /> vela CLI 一键登录与实时目录同步</div>
+                <div style={{ display: 'flex', gap: 6 }}><Check size={14} /> 与本地 BYOK 模型混合工作流编排</div>
+                <div style={{ display: 'flex', gap: 6 }}><Check size={14} /> 随时切回本地密钥模式</div>
+              </div>
+              <button
+                type="button"
+                className="otv-btn"
+                onClick={() => openModal('settings', 'models')}
+              >
+                {locale === 'zh-CN' ? '前往登录 OpenDesign' : 'Open Account Settings'}
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <strong style={{ fontSize: 13 }}>
+              {locale === 'zh-CN' ? '1/10 成本推荐视频模型明细' : '1/10-Cost Video Model Benchmarks'}
+            </strong>
+            {budgetVideos.map((m) => (
+              <div
+                key={m.id}
+                className="otv-form-row"
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: 'var(--otv-radius-sm)',
+                  background: 'var(--otv-surface-2)',
+                }}
+              >
+                <div>
+                  <strong style={{ fontSize: 12 }}>{m.displayName}</strong>
+                  <div className="otv-subtle" style={{ fontSize: 11 }}>{m.id}</div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span className="otv-badge otv-badge-cyan">{m.priceLabel}</span>
+                  {m.priceUsd && (
+                    <span className="otv-badge otv-badge-success">
+                      -{Math.round((1 - m.priceUsd / FLAGSHIP_VIDEO_BENCHMARK_USD_PER_SEC) * 100)}%
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

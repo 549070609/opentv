@@ -1,0 +1,891 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  Captions,
+  Check,
+  Download,
+  Film,
+  Image as ImageIcon,
+  Loader2,
+  Lock,
+  Music,
+  Play,
+  Scissors,
+  Sparkles,
+  Unlock,
+  Users,
+} from 'lucide-react';
+import { OFFICIAL_MATERIAL_PRESETS } from '@shared/material-presets';
+import type { AssetItem, AssetRef, CanvasNode, ScriptShot } from '@shared/types';
+import { api } from '@/api/client';
+import { useAppStore } from '@/store/useAppStore';
+import '../canvas/workspace-panels.css';
+
+interface StoryboardRow {
+  id: string;
+  index: number;
+  title: string;
+  scene: string;
+  camera?: string;
+  dialogue?: string;
+  durationSec: number;
+  sourceScriptNodeId?: string;
+  imageNode?: CanvasNode;
+  videoNode?: CanvasNode;
+  audioNode?: CanvasNode;
+  imageAsset?: AssetRef;
+  videoAsset?: AssetRef;
+  audioAsset?: AssetRef;
+}
+
+type AssetTab = 'image' | 'video' | 'audio';
+type ImageSubFilter = 'all' | 'character' | 'scene' | 'item';
+type VideoSubFilter = 'all' | 'clip' | 'final';
+
+const SPEAKER_VOICES = ['Zephyr', 'Puck', 'Kore', 'Fenrir', 'Aoede'] as const;
+
+export const StoryboardView: React.FC = () => {
+  const locale = useAppStore((s) => s.locale);
+  const activeProjectId = useAppStore((s) => s.activeProjectId);
+  const project = useAppStore((s) => s.getActiveProject());
+  const canvas = useAppStore((s) => s.getActiveCanvas());
+  const projectAssets = useAppStore((s) => s.projectAssets);
+  const userPresets = useAppStore((s) => s.userPresets);
+  const setViewMode = useAppStore((s) => s.setViewMode);
+  const updateNode = useAppStore((s) => s.updateNode);
+  const runNode = useAppStore((s) => s.runNode);
+  const selectNodeTake = useAppStore((s) => s.selectNodeTake);
+  const stitchCanvas = useAppStore((s) => s.stitchCanvas);
+  const selectNode = useAppStore((s) => s.selectNode);
+  const extractEntities = useAppStore((s) => s.extractEntities);
+  const updateCanvasConsistencyLock = useAppStore((s) => s.updateCanvasConsistencyLock);
+  const pushToast = useAppStore((s) => s.pushToast);
+
+  const [assetTab, setAssetTab] = useState<AssetTab>('image');
+  const [imgSub, setImgSub] = useState<ImageSubFilter>('all');
+  const [vidSub, setVidSub] = useState<VideoSubFilter>('all');
+  const [stitching, setStitching] = useState(false);
+  const [extracting, setExtracting] = useState(false);
+  const [generateSrt, setGenerateSrt] = useState(true);
+
+  const isZh = locale === 'zh-CN';
+  const assets: AssetItem[] = activeProjectId ? projectAssets[activeProjectId] ?? [] : [];
+  const nodes = canvas?.nodes ?? [];
+  const edges = canvas?.edges ?? [];
+  const entities = project?.entities ?? [];
+  const consistencyLock = canvas?.consistencyLock;
+
+  const allPresets = useMemo(() => [...userPresets, ...OFFICIAL_MATERIAL_PRESETS], [userPresets]);
+  const stylePresets = useMemo(() => allPresets.filter((p) => p.category === 'style'), [allPresets]);
+  const palettePresets = useMemo(() => allPresets.filter((p) => p.category === 'palette'), [allPresets]);
+
+  const filteredAssets = useMemo(() => {
+    return assets.filter((a) => {
+      if (a.kind !== assetTab) return false;
+      if (assetTab === 'image' && imgSub !== 'all') {
+        if (imgSub === 'character') return a.category === 'character' || a.role === 'character';
+        if (imgSub === 'scene') return a.category === 'scene' || a.role === 'scene';
+        if (imgSub === 'item') return a.category === 'item';
+      }
+      if (assetTab === 'video' && vidSub !== 'all') {
+        if (vidSub === 'final') return a.category === 'final' || a.role === 'final';
+        if (vidSub === 'clip') return a.category !== 'final' && a.role !== 'final';
+      }
+      return true;
+    });
+  }, [assets, assetTab, imgSub, vidSub]);
+
+  const audioBgmNodes = useMemo(
+    () =>
+      nodes.filter(
+        (n) =>
+          n.type === 'audio' &&
+          (n.data.audioTrackKind === 'bgm' ||
+            n.data.audioTrackKind === 'sfx' ||
+            n.data.mode === 'text-to-music' ||
+            n.data.mode === 'text-to-sfx'),
+      ),
+    [nodes],
+  );
+
+  // Derive shot-by-shot rows from script/director ScriptShot[] or connected canvas chains
+  const shots: StoryboardRow[] = useMemo(() => {
+    const nodeById = new Map(nodes.map((n) => [n.id, n]));
+    const videoNodes = nodes.filter((n) => n.type === 'video');
+    const imageNodes = nodes.filter((n) => n.type === 'image');
+    const voiceNodes = nodes.filter(
+      (n) =>
+        n.type === 'audio' &&
+        n.data.audioTrackKind !== 'bgm' &&
+        n.data.audioTrackKind !== 'sfx' &&
+        n.data.mode !== 'text-to-music' &&
+        n.data.mode !== 'text-to-sfx',
+    );
+    const scriptContainers = nodes.filter((n) => (n.type === 'script' || n.type === 'director') && (n.data.scriptShots?.length ?? 0) > 0);
+    const scriptShots: Array<{ shot: ScriptShot; ownerNodeId: string }> = scriptContainers.flatMap((n) =>
+      (n.data.scriptShots ?? []).map((shot) => ({ shot, ownerNodeId: n.id })),
+    );
+
+    if (scriptShots.length > 0) {
+      return scriptShots.map(({ shot: s, ownerNodeId }, idx) => {
+        const imageNode = (s.imageNodeId ? nodeById.get(s.imageNodeId) : undefined) ?? imageNodes[idx];
+        const videoNode = (s.videoNodeId ? nodeById.get(s.videoNodeId) : undefined) ?? videoNodes[idx];
+        const audioNode = (s.audioNodeId ? nodeById.get(s.audioNodeId) : undefined) ?? voiceNodes[idx];
+        return {
+          id: s.id,
+          index: s.index,
+          title: s.title,
+          scene: s.visualPrompt || s.scene,
+          camera: s.camera,
+          dialogue: s.dialogue ?? audioNode?.data.dialogueText ?? audioNode?.data.prompt,
+          durationSec: s.durationSec,
+          sourceScriptNodeId: ownerNodeId,
+          imageNode,
+          videoNode,
+          audioNode,
+          imageAsset: imageNode?.data.outputAssets?.[0],
+          videoAsset: videoNode?.data.outputAssets?.[0],
+          audioAsset: audioNode?.data.outputAssets?.[0],
+        };
+      });
+    }
+
+    if (videoNodes.length > 0) {
+      return videoNodes.map((vn, idx) => {
+        const upstreamImgId = edges.find((e) => e.target === vn.id && nodeById.get(e.source)?.type === 'image')?.source;
+        const imgNode = upstreamImgId ? nodeById.get(upstreamImgId) : imageNodes[idx];
+        const audNode = voiceNodes[idx];
+        return {
+          id: vn.id,
+          index: idx + 1,
+          title: vn.data.label,
+          scene: vn.data.prompt || imgNode?.data.prompt || '',
+          dialogue: audNode?.data.dialogueText || audNode?.data.prompt,
+          durationSec: vn.data.durationSec ?? 5,
+          imageNode: imgNode,
+          videoNode: vn,
+          audioNode: audNode,
+          imageAsset: imgNode?.data.outputAssets?.[0],
+          videoAsset: vn.data.outputAssets?.[0],
+          audioAsset: audNode?.data.outputAssets?.[0],
+        };
+      });
+    }
+
+    return imageNodes.map((inNode, idx) => ({
+      id: inNode.id,
+      index: idx + 1,
+      title: inNode.data.label,
+      scene: inNode.data.prompt || '',
+      durationSec: 5,
+      imageNode: inNode,
+      audioNode: voiceNodes[idx],
+      imageAsset: inNode.data.outputAssets?.[0],
+      audioAsset: voiceNodes[idx]?.data.outputAssets?.[0],
+    }));
+  }, [nodes, edges]);
+
+  const editorOutput = useMemo(() => {
+    const editorNodes = nodes.filter((n) => n.type === 'editor');
+    for (const ed of editorNodes) {
+      const out = ed.data.outputAssets?.[0];
+      if (out) return out;
+    }
+    return assets.find((a) => a.category === 'final' || a.role === 'final');
+  }, [nodes, assets]);
+
+  const resolveUrl = (ref?: AssetRef) => {
+    if (!ref) return '';
+    return ref.url || (activeProjectId ? api.getAssetFileUrl(activeProjectId, ref.relativePath) : '');
+  };
+
+  const updateShotField = (row: StoryboardRow, patch: { scene?: string; dialogue?: string }) => {
+    if (row.sourceScriptNodeId) {
+      const owner = nodes.find((n) => n.id === row.sourceScriptNodeId);
+      if (owner?.data.scriptShots) {
+        const nextShots = owner.data.scriptShots.map((s) =>
+          s.id === row.id
+            ? {
+                ...s,
+                ...(patch.scene !== undefined ? { visualPrompt: patch.scene, scene: patch.scene } : {}),
+                ...(patch.dialogue !== undefined ? { dialogue: patch.dialogue } : {}),
+              }
+            : s,
+        );
+        updateNode(owner.id, { scriptShots: nextShots });
+      }
+    }
+    if (patch.scene !== undefined) {
+      if (row.imageNode) updateNode(row.imageNode.id, { prompt: patch.scene });
+      if (row.videoNode) updateNode(row.videoNode.id, { prompt: patch.scene });
+    }
+    if (patch.dialogue !== undefined && row.audioNode) {
+      updateNode(row.audioNode.id, { dialogueText: patch.dialogue, prompt: patch.dialogue });
+    }
+  };
+
+  const moveShot = (row: StoryboardRow, dir: -1 | 1) => {
+    if (!row.sourceScriptNodeId) return;
+    const owner = nodes.find((n) => n.id === row.sourceScriptNodeId);
+    const list = owner?.data.scriptShots;
+    if (!owner || !list) return;
+    const idx = list.findIndex((s) => s.id === row.id);
+    const targetIdx = idx + dir;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= list.length) return;
+    const copy = [...list];
+    const [item] = copy.splice(idx, 1);
+    copy.splice(targetIdx, 0, item);
+    const reindexed = copy.map((s, i) => ({ ...s, index: i + 1 }));
+    updateNode(owner.id, { scriptShots: reindexed });
+  };
+
+  const handleToggleEntityLock = (entityId: string) => {
+    const prevIds = consistencyLock?.characterIds ?? [];
+    const nextIds = prevIds.includes(entityId)
+      ? prevIds.filter((id) => id !== entityId)
+      : [...prevIds, entityId];
+    void updateCanvasConsistencyLock({ characterIds: nextIds });
+  };
+
+  const handleToggleLock = () => {
+    const nextLocked = !(consistencyLock?.locked ?? false);
+    const defaultChars =
+      (consistencyLock?.characterIds?.length ?? 0) > 0
+        ? consistencyLock!.characterIds
+        : entities.filter((e) => e.kind === 'character').map((e) => e.id);
+    const selectedStyle = stylePresets.find((s) => s.id === consistencyLock?.styleId);
+    const selectedPalette = palettePresets.find((p) => p.id === consistencyLock?.paletteId);
+    const stylePrompt = [selectedStyle?.promptSnippet, selectedPalette?.promptSnippet].filter(Boolean).join(', ');
+    void updateCanvasConsistencyLock({
+      locked: nextLocked,
+      characterIds: defaultChars,
+      stylePrompt: stylePrompt || consistencyLock?.stylePrompt,
+    });
+  };
+
+  const handleExtractFromCanvas = async () => {
+    const text =
+      shots.map((s) => `${s.title}: ${s.scene} ${s.dialogue ?? ''}`).join('\n') ||
+      nodes.map((n) => n.data.prompt ?? '').filter(Boolean).join('\n');
+    if (!text.trim() || extracting) return;
+    setExtracting(true);
+    try {
+      await extractEntities({ text, createCharacterNodes: true });
+    } finally {
+      setExtracting(false);
+    }
+  };
+
+  const handleStitchAll = async () => {
+    const clipPaths = shots
+      .map((s) => s.videoAsset?.relativePath)
+      .filter((p): p is string => Boolean(p));
+    const voicePaths = shots
+      .map((s) => s.audioAsset?.relativePath)
+      .filter((p): p is string => Boolean(p));
+    const bgmPaths = audioBgmNodes
+      .flatMap((n) => n.data.outputAssets ?? [])
+      .map((a) => a.relativePath);
+    const audioPaths = [...voicePaths, ...bgmPaths];
+
+    if (clipPaths.length === 0) {
+      pushToast(isZh ? '暂无已生成的分镜视频片段，请先运行视频节点' : 'No video clips ready to stitch', 'warning');
+      return;
+    }
+
+    let cursor = 0;
+    const subtitles = generateSrt
+      ? shots
+          .map((s) => {
+            const dur = s.durationSec || 5;
+            const entry = {
+              startSec: cursor,
+              endSec: cursor + dur,
+              text: (s.dialogue ?? '').trim(),
+            };
+            cursor += dur;
+            return entry;
+          })
+          .filter((sub) => sub.text.length > 0)
+      : undefined;
+
+    setStitching(true);
+    try {
+      await stitchCanvas({
+        clipPaths,
+        audioPaths,
+        aspectRatio: project?.aspectRatio ?? '9:16',
+        generateSrt,
+        subtitles,
+      });
+    } finally {
+      setStitching(false);
+    }
+  };
+
+  const totalDuration = shots.reduce((acc, s) => acc + (s.durationSec || 5), 0);
+  const finalUrl = resolveUrl(editorOutput);
+
+  return (
+    <div className="otv-storyboard">
+      {/* Left Project Materials Panel */}
+      <aside className="otv-storyboard-sidebar">
+        <div className="otv-drawer-header">
+          <h3 className="otv-drawer-title">{isZh ? '项目素材' : 'Project Media'}</h3>
+          <span className="otv-badge">{assets.length}</span>
+        </div>
+
+        <div className="otv-drawer-body">
+          <div className="otv-seg-tabs">
+            {(
+              [
+                { id: 'image', label: isZh ? '图片' : 'Images' },
+                { id: 'video', label: isZh ? '视频' : 'Videos' },
+                { id: 'audio', label: isZh ? '音频' : 'Audio' },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className={`otv-seg-tab ${assetTab === t.id ? 'active' : ''}`}
+                onClick={() => setAssetTab(t.id)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          {assetTab === 'image' && (
+            <div className="otv-chip-rail">
+              {(
+                [
+                  { id: 'all', label: isZh ? '全部' : 'All' },
+                  { id: 'character', label: isZh ? '角色' : 'Character' },
+                  { id: 'scene', label: isZh ? '场景' : 'Scene' },
+                  { id: 'item', label: isZh ? '物品' : 'Item' },
+                ] as const
+              ).map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={`otv-chip ${imgSub === s.id ? 'active' : ''}`}
+                  onClick={() => setImgSub(s.id)}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {assetTab === 'video' && (
+            <div className="otv-chip-rail">
+              {(
+                [
+                  { id: 'all', label: isZh ? '全部' : 'All' },
+                  { id: 'clip', label: isZh ? '视频片段' : 'Clips' },
+                  { id: 'final', label: isZh ? '成片' : 'Final' },
+                ] as const
+              ).map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={`otv-chip ${vidSub === s.id ? 'active' : ''}`}
+                  onClick={() => setVidSub(s.id)}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {filteredAssets.length === 0 ? (
+            <div className="otv-muted" style={{ fontSize: 12, textAlign: 'center', padding: '16px 4px' }}>
+              {isZh ? '该分类暂无本地素材' : 'No media in this category'}
+            </div>
+          ) : (
+            <div className="otv-asset-grid-2">
+              {filteredAssets.map((a) => {
+                const src = resolveUrl(a);
+                return (
+                  <div key={a.relativePath} className="otv-asset-tile">
+                    <div className="otv-asset-thumb">
+                      {a.kind === 'image' && <img src={src} alt={a.name} />}
+                      {a.kind === 'video' && <video src={src} muted preload="metadata" />}
+                      {a.kind === 'audio' && <Music size={20} className="otv-subtle" />}
+                    </div>
+                    <div style={{ padding: '6px 8px', fontSize: 11, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {a.name}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div style={{ padding: '12px', borderTop: '1px solid var(--otv-border-subtle)' }}>
+          <button
+            type="button"
+            className="otv-btn"
+            style={{ width: '100%' }}
+            onClick={() => setViewMode('canvas')}
+          >
+            <ArrowLeft size={14} />
+            <span>{isZh ? '返回节点画布' : 'Back to Node Canvas'}</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Right Main Storyboard Area */}
+      <main className="otv-storyboard-main">
+        {/* Top Header */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
+              {isZh ? '分镜故事板' : 'Storyboard'} · {canvas?.name ?? project?.name ?? 'Canvas'}
+            </h2>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span className="otv-badge">{shots.length} {isZh ? '个镜头' : 'shots'}</span>
+              <span className="otv-badge">{totalDuration}s</span>
+              <span className="otv-badge otv-badge-accent">{project?.aspectRatio ?? '9:16'}</span>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={`otv-chip ${generateSrt ? 'active' : ''}`}
+              onClick={() => setGenerateSrt((v) => !v)}
+              title={isZh ? '合成时自动生成并封装 SRT 字幕轨' : 'Generate & mux SRT subtitles'}
+            >
+              <Captions size={13} />
+              <span>{isZh ? '生成并内嵌 SRT 字幕' : 'Embed SRT Subtitles'}</span>
+              {generateSrt && <Check size={12} />}
+            </button>
+
+            <button
+              type="button"
+              className="otv-btn otv-btn-primary"
+              disabled={stitching}
+              onClick={() => void handleStitchAll()}
+            >
+              {stitching ? <Loader2 size={14} className="otv-spin" /> : <Scissors size={14} />}
+              <span>{isZh ? '一键合成成片 (FFmpeg)' : 'Stitch Final MP4 (FFmpeg)'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Character & Style Consistency Lock Strip */}
+        <div className="otv-consistency-strip">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+                {isZh ? '角色与画风一致性锁定' : 'Character & Style Consistency Lock'}
+              </span>
+              <span className={`otv-badge ${consistencyLock?.locked ? 'otv-badge-success' : ''}`}>
+                {consistencyLock?.locked ? (isZh ? '已锁定注入下游节点' : 'Locked') : isZh ? '未锁定' : 'Unlocked'}
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <select
+                className="otv-select"
+                value={consistencyLock?.styleId ?? ''}
+                onChange={(e) => {
+                  const styleId = e.target.value || undefined;
+                  const styleObj = stylePresets.find((s) => s.id === styleId);
+                  const palObj = palettePresets.find((p) => p.id === consistencyLock?.paletteId);
+                  void updateCanvasConsistencyLock({
+                    styleId,
+                    stylePrompt: [styleObj?.promptSnippet, palObj?.promptSnippet].filter(Boolean).join(', '),
+                  });
+                }}
+              >
+                <option value="">{isZh ? '选择锁定画风...' : 'Lock Style...'}</option>
+                {stylePresets.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {isZh ? s.name : s.nameEn}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                className="otv-select"
+                value={consistencyLock?.paletteId ?? ''}
+                onChange={(e) => {
+                  const paletteId = e.target.value || undefined;
+                  const styleObj = stylePresets.find((s) => s.id === consistencyLock?.styleId);
+                  const palObj = palettePresets.find((p) => p.id === paletteId);
+                  void updateCanvasConsistencyLock({
+                    paletteId,
+                    stylePrompt: [styleObj?.promptSnippet, palObj?.promptSnippet].filter(Boolean).join(', '),
+                  });
+                }}
+              >
+                <option value="">{isZh ? '选择锁定配色...' : 'Lock Palette...'}</option>
+                {palettePresets.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {isZh ? p.name : p.nameEn}
+                  </option>
+                ))}
+              </select>
+
+              {entities.length === 0 && (
+                <button
+                  type="button"
+                  className="otv-btn"
+                  disabled={extracting}
+                  onClick={() => void handleExtractFromCanvas()}
+                >
+                  {extracting ? <Loader2 size={13} className="otv-spin" /> : <Users size={13} />}
+                  <span>{isZh ? '提取角色与场景' : 'Extract Entities'}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                className={`otv-btn ${consistencyLock?.locked ? 'otv-btn-primary' : ''}`}
+                onClick={handleToggleLock}
+              >
+                {consistencyLock?.locked ? <Lock size={13} /> : <Unlock size={13} />}
+                <span>{isZh ? '锁定一致性' : 'Lock Consistency'}</span>
+              </button>
+            </div>
+          </div>
+
+          {entities.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              {entities.map((ent) => {
+                const active = consistencyLock?.characterIds?.includes(ent.id) ?? false;
+                return (
+                  <button
+                    key={ent.id}
+                    type="button"
+                    className={`otv-chip ${active ? 'active' : ''}`}
+                    onClick={() => handleToggleEntityLock(ent.id)}
+                    title={ent.visualPrompt || ent.description}
+                  >
+                    <span>{ent.name}</span>
+                    <span className="otv-subtle" style={{ fontSize: 10 }}>
+                      {ent.kind === 'character' ? (ent.voiceId ?? '角色') : ent.kind === 'scene' ? '场景' : '道具'}
+                    </span>
+                    {active && <Check size={11} />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Visual Multi-Track Timeline Bar */}
+        {shots.length > 0 && (
+          <div className="otv-timeline-panel">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontSize: 12, fontWeight: 600 }}>
+                {isZh ? '多轨时间线预览' : 'Multi-Track Timeline'}
+              </span>
+              <span className="otv-subtle" style={{ fontSize: 11 }}>
+                {totalDuration}s {isZh ? '总时长' : 'total'}
+              </span>
+            </div>
+
+            <div className="otv-timeline-track">
+              <span className="otv-subtle" style={{ fontSize: 11 }}>{isZh ? '视频片段' : 'Video Clips'}</span>
+              <div className="otv-timeline-lane">
+                {shots.map((s) => (
+                  <div
+                    key={`v-${s.id}`}
+                    className="otv-timeline-clip"
+                    style={{ flex: `${Math.max(1, s.durationSec)} 1 0` }}
+                    title={s.title}
+                  >
+                    <span>#{s.index} {s.title}</span>
+                    <span>{s.durationSec}s</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="otv-timeline-track">
+              <span className="otv-subtle" style={{ fontSize: 11 }}>{isZh ? '对白 TTS' : 'Dialogue'}</span>
+              <div className="otv-timeline-lane">
+                {shots.map((s) => (
+                  <div
+                    key={`a-${s.id}`}
+                    className="otv-timeline-clip audio"
+                    style={{ flex: `${Math.max(1, s.durationSec)} 1 0`, opacity: s.dialogue || s.audioAsset ? 1 : 0.35 }}
+                    title={s.dialogue || s.title}
+                  >
+                    <span>{s.audioNode?.data.voiceId ?? s.audioNode?.data.speakerVoice ?? 'TTS'}</span>
+                    <span>{s.dialogue ? s.dialogue.slice(0, 12) : '—'}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="otv-timeline-track">
+              <span className="otv-subtle" style={{ fontSize: 11 }}>BGM / SFX</span>
+              <div className="otv-timeline-lane">
+                {audioBgmNodes.length === 0 ? (
+                  <span className="otv-subtle" style={{ fontSize: 11, padding: '0 6px' }}>
+                    {isZh ? '暂无独立 BGM/SFX 节点（可在画布添加音频节点并设为 BGM/SFX）' : 'No BGM/SFX nodes'}
+                  </span>
+                ) : (
+                  audioBgmNodes.map((n) => (
+                    <div key={n.id} className="otv-timeline-clip bgm" style={{ flex: '1 1 0' }}>
+                      <span>{n.data.label}</span>
+                      <span>{(n.data.audioTrackKind ?? 'bgm').toUpperCase()}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Final Stitched MP4 Player */}
+        {finalUrl && (
+          <div className="otv-card otv-card-pad" style={{ gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span className="otv-badge otv-badge-success">{isZh ? '成片已导出' : 'Final Ready'}</span>
+                <span style={{ fontWeight: 600 }}>{editorOutput?.name ?? 'final.mp4'}</span>
+              </div>
+              <a href={finalUrl} download={editorOutput?.name ?? 'final.mp4'} className="otv-btn">
+                <Download size={13} />
+                <span>{isZh ? '下载 MP4' : 'Download MP4'}</span>
+              </a>
+            </div>
+            <video
+              src={finalUrl}
+              controls
+              playsInline
+              style={{ width: '100%', maxHeight: 340, borderRadius: 'var(--otv-radius-sm)', background: 'var(--otv-inset)' }}
+            />
+          </div>
+        )}
+
+        {/* Shot List */}
+        {shots.length === 0 ? (
+          <div className="otv-card otv-card-pad" style={{ alignItems: 'center', textAlign: 'center', padding: 36, gap: 12 }}>
+            <Sparkles size={28} className="otv-subtle" />
+            <div style={{ fontSize: 14, fontWeight: 600 }}>
+              {isZh ? '当前画布暂无分镜镜头' : 'No storyboard shots yet'}
+            </div>
+            <div className="otv-muted" style={{ fontSize: 12.5, maxWidth: 420 }}>
+              {isZh
+                ? '返回节点画布，使用「导演台」或「短剧/漫剧一键成片」创建镜头节点后，此处将自动呈现分镜卡片与成片剪辑线。'
+                : 'Return to Node Canvas and add Director, Image, or Video nodes to populate this storyboard.'}
+            </div>
+            <button type="button" className="otv-btn otv-btn-primary" onClick={() => setViewMode('canvas')}>
+              <ArrowLeft size={14} />
+              <span>{isZh ? '返回节点画布' : 'Return to Node Canvas'}</span>
+            </button>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {shots.map((shot, idx) => {
+              const imgUrl = resolveUrl(shot.imageAsset);
+              const vidUrl = resolveUrl(shot.videoAsset);
+              const audUrl = resolveUrl(shot.audioAsset);
+              const imgTakes = shot.imageNode?.data.takeHistory ?? [];
+              const vidTakes = shot.videoNode?.data.takeHistory ?? [];
+              return (
+                <div key={shot.id} className="otv-shot-card">
+                  {/* Keyframe Preview */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div className="otv-shot-frame">
+                      {imgUrl ? (
+                        <img src={imgUrl} alt={shot.title} />
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                          <ImageIcon size={20} className="otv-subtle" />
+                          <span className="otv-subtle" style={{ fontSize: 11 }}>{isZh ? '待生成关键帧' : 'No keyframe'}</span>
+                        </div>
+                      )}
+                    </div>
+                    {shot.imageNode && imgTakes.length > 1 && (
+                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                        {imgTakes.map((tk, tIdx) => (
+                          <button
+                            key={tk.id}
+                            type="button"
+                            className={`otv-badge ${(shot.imageNode!.data.activeTakeIndex ?? imgTakes.length - 1) === tIdx ? 'otv-badge-accent' : ''}`}
+                            style={{ cursor: 'pointer', height: 20, fontSize: 10 }}
+                            onClick={() => void selectNodeTake(shot.imageNode!.id, tIdx)}
+                          >
+                            Img v{tIdx + 1}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Generated Video Clip */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div className="otv-shot-frame">
+                      {vidUrl ? (
+                        <video src={vidUrl} controls playsInline preload="metadata" />
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                          <Film size={20} className="otv-subtle" />
+                          <span className="otv-subtle" style={{ fontSize: 11 }}>{isZh ? '待生成视频片段' : 'No video clip'}</span>
+                        </div>
+                      )}
+                    </div>
+                    {shot.videoNode && vidTakes.length > 1 && (
+                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                        {vidTakes.map((tk, tIdx) => (
+                          <button
+                            key={tk.id}
+                            type="button"
+                            className={`otv-badge ${(shot.videoNode!.data.activeTakeIndex ?? vidTakes.length - 1) === tIdx ? 'otv-badge-accent' : ''}`}
+                            style={{ cursor: 'pointer', height: 20, fontSize: 10 }}
+                            onClick={() => void selectNodeTake(shot.videoNode!.id, tIdx)}
+                          >
+                            Vid v{tIdx + 1}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Details + Inline Edit + Audio + Actions */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, overflow: 'hidden' }}>
+                    <div className="otv-shot-head">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 160px' }}>
+                        <span className="otv-badge otv-badge-accent">#{shot.index}</span>
+                        <span style={{ fontSize: 13.5, fontWeight: 600, minWidth: 0, wordBreak: 'break-word' }}>
+                          {shot.title}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                        <span className="otv-badge">{shot.durationSec}s</span>
+                        {shot.sourceScriptNodeId && (
+                          <>
+                            <button
+                              type="button"
+                              className="otv-icon-btn"
+                              style={{ width: 26, height: 26 }}
+                              disabled={idx === 0}
+                              title={isZh ? '上移镜头' : 'Move Up'}
+                              onClick={() => moveShot(shot, -1)}
+                            >
+                              <ArrowUp size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              className="otv-icon-btn"
+                              style={{ width: 26, height: 26 }}
+                              disabled={idx === shots.length - 1}
+                              title={isZh ? '下移镜头' : 'Move Down'}
+                              onClick={() => moveShot(shot, 1)}
+                            >
+                              <ArrowDown size={13} />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {shot.camera && (
+                      <div className="otv-shot-camera">
+                        {isZh ? '运镜：' : 'Camera: '}
+                        {shot.camera}
+                      </div>
+                    )}
+
+                    <textarea
+                      className="otv-textarea"
+                      rows={2}
+                      value={shot.scene}
+                      onChange={(e) => updateShotField(shot, { scene: e.target.value })}
+                      placeholder={isZh ? '编辑镜头画面提示词...' : 'Edit shot visual prompt...'}
+                      style={{ fontSize: 12, padding: '6px 9px', minHeight: 46 }}
+                    />
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <input
+                        type="text"
+                        className="otv-input"
+                        style={{ flex: '1 1 200px' }}
+                        value={shot.dialogue ?? ''}
+                        onChange={(e) => updateShotField(shot, { dialogue: e.target.value })}
+                        placeholder={isZh ? '台词 / 旁白（自动生成 TTS & SRT 字幕）...' : 'Dialogue / voiceover...'}
+                      />
+                      {shot.audioNode && (
+                        <select
+                          className="otv-select"
+                          value={shot.audioNode.data.voiceId ?? shot.audioNode.data.speakerVoice ?? 'Zephyr'}
+                          onChange={(e) =>
+                            updateNode(shot.audioNode!.id, { voiceId: e.target.value, speakerVoice: e.target.value })
+                          }
+                          aria-label={isZh ? '选择音色' : 'Speaker Voice'}
+                        >
+                          {SPEAKER_VOICES.map((v) => (
+                            <option key={v} value={v}>
+                              {v}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+
+                    {audUrl && <audio src={audUrl} controls preload="metadata" style={{ width: '100%', height: 32 }} />}
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      {shot.imageNode && (
+                        <button
+                          type="button"
+                          className="otv-btn"
+                          onClick={() => void runNode(shot.imageNode!.id)}
+                        >
+                          <Play size={12} />
+                          <span>{isZh ? '重新生成分镜图' : 'Regen Frame'}</span>
+                        </button>
+                      )}
+                      {shot.videoNode && (
+                        <button
+                          type="button"
+                          className="otv-btn"
+                          onClick={() => void runNode(shot.videoNode!.id)}
+                        >
+                          <Play size={12} />
+                          <span>{isZh ? '重新生成视频' : 'Regen Video'}</span>
+                        </button>
+                      )}
+                      {shot.audioNode && (
+                        <button
+                          type="button"
+                          className="otv-btn"
+                          onClick={() => void runNode(shot.audioNode!.id)}
+                        >
+                          <Play size={12} />
+                          <span>{isZh ? '重新生成配音' : 'Regen Audio'}</span>
+                        </button>
+                      )}
+                      {(shot.videoNode || shot.imageNode) && (
+                        <button
+                          type="button"
+                          className="otv-btn otv-btn-ghost"
+                          onClick={() => {
+                            selectNode((shot.videoNode ?? shot.imageNode)!.id);
+                            setViewMode('canvas');
+                          }}
+                        >
+                          <span>{isZh ? '定位节点' : 'Locate'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </main>
+    </div>
+  );
+};

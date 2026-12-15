@@ -1,0 +1,507 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Background,
+  BackgroundVariant,
+  ReactFlow,
+  ReactFlowProvider,
+  applyEdgeChanges,
+  applyNodeChanges,
+  useReactFlow,
+  useViewport,
+  type Connection,
+  type Edge,
+  type EdgeChange,
+  type Node,
+  type NodeChange,
+  type NodeTypes,
+} from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
+import { Film, FolderOpen, Image as ImageIcon, Music, Play } from 'lucide-react';
+import type { CanvasEdge, CanvasNode, CanvasNodeData, NodeType } from '@shared/types';
+import { useAppStore } from '@/store/useAppStore';
+import { LIBTV_NODE_MENU } from '../drawers/AddNodeDrawer';
+import { CanvasBottomBar } from './CanvasBottomBar';
+import { NodeParamDock } from './NodeParamDock';
+import { AudioNode } from './nodes/AudioNode';
+import { DirectorNode } from './nodes/DirectorNode';
+import { EditorNode } from './nodes/EditorNode';
+import { ImageNode } from './nodes/ImageNode';
+import { ScriptNode } from './nodes/ScriptNode';
+import { TextNode } from './nodes/TextNode';
+import { VideoNode } from './nodes/VideoNode';
+import './workspace-panels.css';
+
+const NODE_TYPES: NodeTypes = {
+  text: TextNode,
+  script: ScriptNode,
+  image: ImageNode,
+  video: VideoNode,
+  director: DirectorNode,
+  editor: EditorNode,
+  audio: AudioNode,
+};
+
+const CanvasInner: React.FC = () => {
+  const locale = useAppStore((s) => s.locale);
+  const canvas = useAppStore((s) => s.getActiveCanvas());
+  const selectedNodeIds = useAppStore((s) => s.selectedNodeIds);
+  const selectedNodeId = useAppStore((s) => s.selectedNodeId);
+  const canvasToolMode = useAppStore((s) => s.canvasToolMode);
+  const setNodes = useAppStore((s) => s.setNodes);
+  const setEdges = useAppStore((s) => s.setEdges);
+  const addNode = useAppStore((s) => s.addNode);
+  const connectNodes = useAppStore((s) => s.connectNodes);
+  const selectNode = useAppStore((s) => s.selectNode);
+  const setSelectedNodeIds = useAppStore((s) => s.setSelectedNodeIds);
+  const openModal = useAppStore((s) => s.openModal);
+
+  const reactFlow = useReactFlow();
+  const viewport = useViewport();
+  const stageRef = useRef<HTMLDivElement>(null);
+  const lastPaneClickRef = useRef<number>(0);
+  const measuredRef = useRef<Record<string, { width?: number; height?: number }>>({});
+
+  const [spawnPicker, setSpawnPicker] = useState<{
+    screenX: number;
+    screenY: number;
+    flowX: number;
+    flowY: number;
+  } | null>(null);
+
+  const isZh = locale === 'zh-CN';
+
+  const canvasNodes = canvas?.nodes ?? [];
+  const canvasEdges = canvas?.edges ?? [];
+
+  const rfNodes: Node<CanvasNodeData>[] = useMemo(
+    () =>
+      canvasNodes.map((n) => ({
+        id: n.id,
+        type: n.type,
+        position: n.position,
+        data: n.data,
+        selected: selectedNodeIds.includes(n.id),
+        measured: measuredRef.current[n.id],
+      })),
+    [canvasNodes, selectedNodeIds],
+  );
+
+  const runningIds = useMemo(
+    () =>
+      new Set(
+        canvasNodes
+          .filter((n) => n.data.status === 'running' || n.data.status === 'queued')
+          .map((n) => n.id),
+      ),
+    [canvasNodes],
+  );
+
+  const rfEdges: Edge[] = useMemo(
+    () =>
+      canvasEdges.map((e) => ({
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        sourceHandle: e.sourceHandle ?? undefined,
+        targetHandle: e.targetHandle ?? undefined,
+        animated: Boolean(e.animated) || runningIds.has(e.source) || runningIds.has(e.target),
+        label: e.label,
+      })),
+    [canvasEdges, runningIds],
+  );
+
+  const handleNodesChange = useCallback(
+    (changes: NodeChange<Node<CanvasNodeData>>[]) => {
+      for (const c of changes) {
+        if (c.type === 'dimensions' && c.dimensions) {
+          measuredRef.current[c.id] = c.dimensions;
+        }
+      }
+
+      const selectChanges = changes.filter(
+        (c): c is Extract<NodeChange<Node<CanvasNodeData>>, { type: 'select' }> => c.type === 'select',
+      );
+      if (selectChanges.length > 0) {
+        const validIds = new Set(canvasNodes.map((n) => n.id));
+        const nextSelected = new Set(
+          useAppStore.getState().selectedNodeIds.filter((id) => validIds.has(id)),
+        );
+        for (const c of selectChanges) {
+          if (c.selected && validIds.has(c.id)) nextSelected.add(c.id);
+          else nextSelected.delete(c.id);
+        }
+        setSelectedNodeIds(Array.from(nextSelected));
+      }
+
+      const structuralChanges = changes.filter(
+        (c) => c.type === 'position' || c.type === 'remove' || c.type === 'add' || c.type === 'replace',
+      );
+      if (structuralChanges.length === 0) return;
+
+      const nextRf = applyNodeChanges(structuralChanges, rfNodes);
+      const shouldPersist = structuralChanges.some(
+        (c) =>
+          (c.type === 'position' && c.dragging === false) ||
+          c.type === 'remove' ||
+          c.type === 'add' ||
+          c.type === 'replace',
+      );
+      const mapped: CanvasNode[] = nextRf.map((n) => ({
+        id: n.id,
+        type: (n.type as NodeType) ?? 'text',
+        position: n.position,
+        data: n.data,
+      }));
+      setNodes(mapped, shouldPersist);
+    },
+    [canvasNodes, rfNodes, setNodes, setSelectedNodeIds],
+  );
+
+  const handleEdgesChange = useCallback(
+    (changes: EdgeChange[]) => {
+      const relevant = changes.filter((c) => c.type !== 'select');
+      if (relevant.length === 0) return;
+      const nextRf = applyEdgeChanges(relevant, rfEdges);
+      const mapped: CanvasEdge[] = nextRf.map((e) => ({
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        sourceHandle: e.sourceHandle ?? null,
+        targetHandle: e.targetHandle ?? null,
+        animated: e.animated,
+        label: 'label' in e && typeof e.label === 'string' ? e.label : undefined,
+      }));
+      setEdges(mapped, true);
+    },
+    [rfEdges, setEdges],
+  );
+
+  const handleConnect = useCallback(
+    (connection: Connection) => {
+      if (connection.source && connection.target) {
+        connectNodes(connection.source, connection.target, connection.sourceHandle, connection.targetHandle);
+      }
+    },
+    [connectNodes],
+  );
+
+  const handleAutoLayout = useCallback(() => {
+    if (canvasNodes.length === 0) return;
+    const inDeg = new Map<string, number>();
+    const adj = new Map<string, string[]>();
+    for (const n of canvasNodes) {
+      inDeg.set(n.id, 0);
+      adj.set(n.id, []);
+    }
+    for (const e of canvasEdges) {
+      if (adj.has(e.source) && inDeg.has(e.target)) {
+        adj.get(e.source)!.push(e.target);
+        inDeg.set(e.target, (inDeg.get(e.target) ?? 0) + 1);
+      }
+    }
+
+    const level = new Map<string, number>();
+    const queue: string[] = [];
+    for (const [id, deg] of inDeg.entries()) {
+      if (deg === 0) {
+        level.set(id, 0);
+        queue.push(id);
+      }
+    }
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      const currLv = level.get(curr) ?? 0;
+      for (const nxt of adj.get(curr) ?? []) {
+        level.set(nxt, Math.max(level.get(nxt) ?? 0, currLv + 1));
+        inDeg.set(nxt, (inDeg.get(nxt) ?? 1) - 1);
+        if ((inDeg.get(nxt) ?? 0) <= 0) queue.push(nxt);
+      }
+    }
+    for (const n of canvasNodes) {
+      if (!level.has(n.id)) level.set(n.id, 0);
+    }
+
+    const buckets = new Map<number, CanvasNode[]>();
+    for (const n of canvasNodes) {
+      const lv = level.get(n.id) ?? 0;
+      const list = buckets.get(lv) ?? [];
+      list.push(n);
+      buckets.set(lv, list);
+    }
+
+    const laidOut: CanvasNode[] = [];
+    const sortedLevels = Array.from(buckets.keys()).sort((a, b) => a - b);
+    for (const lv of sortedLevels) {
+      const col = buckets.get(lv) ?? [];
+      col.forEach((n, idx) => {
+        laidOut.push({
+          ...n,
+          position: { x: 100 + lv * 360, y: 80 + idx * 290 },
+        });
+      });
+    }
+    setNodes(laidOut, true);
+    window.setTimeout(() => void reactFlow.fitView({ padding: 0.2, duration: 250 }), 60);
+  }, [canvasNodes, canvasEdges, setNodes, reactFlow]);
+
+  useEffect(() => {
+    const onFocusNode = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ nodeId?: string }>).detail;
+      if (!detail?.nodeId) return;
+      const target = canvasNodes.find((n) => n.id === detail.nodeId);
+      if (!target) return;
+      void reactFlow.setCenter(target.position.x + 140, target.position.y + 100, {
+        zoom: 1,
+        duration: 280,
+      });
+    };
+
+    const onAddCenter = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ nodeType?: NodeType }>).detail;
+      if (!detail?.nodeType || !stageRef.current) return;
+      const rect = stageRef.current.getBoundingClientRect();
+      const center = reactFlow.screenToFlowPosition({
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+      });
+      addNode(detail.nodeType, {
+        position: { x: Math.round(center.x - 140), y: Math.round(center.y - 90) },
+      });
+    };
+
+    const onAutoLayoutEv = () => handleAutoLayout();
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return;
+      }
+      if (ev.key === 'v' || ev.key === 'V') {
+        useAppStore.getState().setCanvasToolMode('select');
+      } else if (ev.key === 'h' || ev.key === 'H') {
+        useAppStore.getState().setCanvasToolMode('pan');
+      }
+    };
+
+    window.addEventListener('opentv:focus-node', onFocusNode);
+    window.addEventListener('opentv:add-node-center', onAddCenter);
+    window.addEventListener('opentv:auto-layout', onAutoLayoutEv);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('opentv:focus-node', onFocusNode);
+      window.removeEventListener('opentv:add-node-center', onAddCenter);
+      window.removeEventListener('opentv:auto-layout', onAutoLayoutEv);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [canvasNodes, reactFlow, addNode, handleAutoLayout]);
+
+  const openSpawnPickerAt = (clientX: number, clientY: number) => {
+    if (!stageRef.current) return;
+    const rect = stageRef.current.getBoundingClientRect();
+    const flowPos = reactFlow.screenToFlowPosition({ x: clientX, y: clientY });
+    setSpawnPicker({
+      screenX: Math.min(Math.max(16, clientX - rect.left), Math.max(16, rect.width - 240)),
+      screenY: Math.min(Math.max(16, clientY - rect.top), Math.max(16, rect.height - 320)),
+      flowX: Math.round(flowPos.x),
+      flowY: Math.round(flowPos.y),
+    });
+  };
+
+  const selectedNode = useMemo(
+    () => canvasNodes.find((n) => n.id === selectedNodeId),
+    [canvasNodes, selectedNodeId],
+  );
+
+  // Position NodeParamDock neatly below the selected node when within stage, clamped cleanly
+  const dockAnchorStyle = useMemo((): React.CSSProperties | undefined => {
+    if (!selectedNode || !stageRef.current) return undefined;
+    const rect = stageRef.current.getBoundingClientRect();
+    if (rect.width < 400 || rect.height < 300) return undefined;
+    const nodeScreenX = selectedNode.position.x * viewport.zoom + viewport.x + 140 * viewport.zoom;
+    const nodeScreenY = selectedNode.position.y * viewport.zoom + viewport.y + 240 * viewport.zoom;
+    const dockHalfW = Math.min(340, (rect.width - 36) / 2);
+    const clampedLeft = Math.min(Math.max(nodeScreenX, dockHalfW + 18), rect.width - dockHalfW - 18);
+    const maxTop = Math.max(24, rect.height - 285);
+    const clampedTop = Math.min(Math.max(nodeScreenY + 14, 24), maxTop);
+    return {
+      left: `${Math.round(clampedLeft)}px`,
+      top: `${Math.round(clampedTop)}px`,
+      bottom: 'auto',
+      transform: 'translateX(-50%)',
+    };
+  }, [selectedNode, viewport]);
+
+  return (
+    <div
+      ref={stageRef}
+      className="otv-flow-wrap"
+      onDoubleClick={(e) => {
+        const el = e.target as HTMLElement;
+        if (el.closest('.react-flow__node') || el.closest('.otv-param-dock-wrap') || el.closest('.otv-canvas-bottom-bar')) {
+          return;
+        }
+        openSpawnPickerAt(e.clientX, e.clientY);
+      }}
+    >
+      <ReactFlow
+        nodes={rfNodes}
+        edges={rfEdges}
+        nodeTypes={NODE_TYPES}
+        onNodesChange={handleNodesChange}
+        onEdgesChange={handleEdgesChange}
+        onConnect={handleConnect}
+        onPaneClick={(e) => {
+          setSpawnPicker(null);
+          selectNode(null);
+          const now = Date.now();
+          if (now - lastPaneClickRef.current < 320) {
+            openSpawnPickerAt(e.clientX, e.clientY);
+            lastPaneClickRef.current = 0;
+          } else {
+            lastPaneClickRef.current = now;
+          }
+        }}
+        panOnDrag={canvasToolMode === 'pan' ? true : [1, 2]}
+        selectionOnDrag={canvasToolMode === 'select'}
+        zoomOnDoubleClick={false}
+        minZoom={0.15}
+        maxZoom={2.5}
+        proOptions={{ hideAttribution: true }}
+      >
+        <Background variant={BackgroundVariant.Dots} gap={22} size={1.4} color="var(--otv-dot-color)" />
+      </ReactFlow>
+
+      {/* Empty Canvas Onboarding */}
+      {canvasNodes.length === 0 && (
+        <div className="otv-empty-canvas-overlay">
+          <div className="otv-empty-canvas-box">
+            <div className="otv-empty-hint-pill">
+              <Play size={12} />
+              <span>{isZh ? '双击画布 ▷ 创建节点' : 'Double-click canvas ▷ Create node'}</span>
+            </div>
+
+            <div className="otv-empty-cards-4">
+              <button type="button" className="otv-empty-card" onClick={() => openModal('link-folder')}>
+                <span className="otv-menu-node-icon">
+                  <FolderOpen size={17} />
+                </span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  <span style={{ fontSize: 13, fontWeight: 600 }}>
+                    {isZh ? '连接本地文件夹' : 'Link Local Folder'}
+                  </span>
+                  <span className="otv-subtle" style={{ fontSize: 11.5 }}>
+                    {isZh ? '同步本地素材与脚本' : 'Sync local media & scripts'}
+                  </span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                className="otv-empty-card"
+                onClick={() => addNode('image', { position: { x: 240, y: 140 } })}
+              >
+                <span className="otv-menu-node-icon">
+                  <ImageIcon size={17} />
+                </span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  <span style={{ fontSize: 13, fontWeight: 600 }}>{isZh ? '生成图片' : 'Generate Image'}</span>
+                  <span className="otv-subtle" style={{ fontSize: 11.5 }}>
+                    Nano Banana 3 · GPT Image
+                  </span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                className="otv-empty-card"
+                onClick={() => addNode('video', { position: { x: 240, y: 140 } })}
+              >
+                <span className="otv-menu-node-icon">
+                  <Film size={17} />
+                </span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  <span style={{ fontSize: 13, fontWeight: 600 }}>{isZh ? '生成视频' : 'Generate Video'}</span>
+                  <span className="otv-subtle" style={{ fontSize: 11.5 }}>
+                    MiniMax H3 $0.015/s · HappyWan
+                  </span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                className="otv-empty-card"
+                onClick={() => addNode('audio', { position: { x: 240, y: 140 } })}
+              >
+                <span className="otv-menu-node-icon">
+                  <Music size={17} />
+                </span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  <span style={{ fontSize: 13, fontWeight: 600 }}>{isZh ? '生成音频' : 'Generate Audio'}</span>
+                  <span className="otv-subtle" style={{ fontSize: 11.5 }}>
+                    TTS · SFX · BGM
+                  </span>
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Double-Click Quick Node Picker */}
+      {spawnPicker && (
+        <div
+          className="otv-popover"
+          style={{
+            position: 'absolute',
+            left: spawnPicker.screenX,
+            top: spawnPicker.screenY,
+            width: 220,
+            zIndex: 50,
+          }}
+        >
+          <div className="otv-subtle" style={{ fontSize: 11, fontWeight: 600, padding: '4px 6px' }}>
+            {isZh ? '在此位置创建节点' : 'Add Node Here'}
+          </div>
+          {LIBTV_NODE_MENU.map((item) => (
+            <button
+              key={item.type}
+              type="button"
+              className="otv-mention-item"
+              onClick={() => {
+                addNode(item.type, { position: { x: spawnPicker.flowX, y: spawnPicker.flowY } });
+                setSpawnPicker(null);
+              }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                {item.icon}
+                <span>{isZh ? item.labelZh : item.labelEn}</span>
+              </span>
+              {item.isNew && (
+                <span className="otv-badge otv-badge-accent" style={{ height: 18, fontSize: 10 }}>
+                  NEW
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Floating Node Parameter Dock */}
+      {selectedNode && <NodeParamDock key={selectedNode.id} node={selectedNode} anchorStyle={dockAnchorStyle} />}
+
+      {/* Bottom-Left Floating Toolbar */}
+      <CanvasBottomBar
+        zoomPercent={Math.round(viewport.zoom * 100)}
+        onSetZoom={(z) => void reactFlow.zoomTo(z, { duration: 200 })}
+        onFitView={() => void reactFlow.fitView({ padding: 0.2, duration: 250 })}
+        onAutoLayout={handleAutoLayout}
+      />
+    </div>
+  );
+};
+
+export const CanvasWorkspace: React.FC = () => (
+  <ReactFlowProvider>
+    <CanvasInner />
+  </ReactFlowProvider>
+);

@@ -1,0 +1,29 @@
+{
+  "name": "@opentv/desktop",
+  "productName": "OpenTV",
+  "private": true,
+  "version": "0.1.0",
+  "description": "OpenTV cross-platform Electron desktop shell for macOS, Windows, and Linux.",
+  "type": "module",
+  "main": "dist/main.mjs",
+  "author": "OpenTV Contributors",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "electron .",
+    "pack:dir": "electron-builder --dir",
+    "pack:mac": "CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac",
+    "pack:win": "electron-builder --win",
+    "pack:linux": "electron-builder --linux"
+  },
+  "dependencies": {
+    "electron-updater": "^6.6.2"
+  },
+  "devDependencies": {
+    "electron": "^35.2.0",
+    "electron-builder": "^26.0.12"
+  }
+}

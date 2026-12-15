@@ -1,0 +1,269 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { after, describe, it } from 'node:test';
+import { promisify } from 'node:util';
+import {
+  computeEstimatedCostUsd,
+  getCostSavingsBadge,
+  resolveModelAlias,
+} from '../shared/model-presets.ts';
+import { exportProjectZip, importProjectZip } from '../server/projects/archive.ts';
+import { ProjectStore } from '../server/projects/store.ts';
+import {
+  getMediaToolStatus,
+  probeMedia,
+  resolveMediaBinaries,
+  stitchClips,
+} from '../server/media/ffmpeg.ts';
+
+const execFileAsync = promisify(execFile);
+
+describe('OpenTV Stage B Unit Tests', () => {
+  const tempDirs: string[] = [];
+
+  async function makeTempDir(prefix: string): Promise<string> {
+    const dir = await mkdtemp(path.join(os.tmpdir(), prefix));
+    tempDirs.push(dir);
+    return dir;
+  }
+
+  after(async () => {
+    for (const dir of tempDirs) {
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
+
+  it('performs local-folder project & multi-canvas JSON CRUD', async () => {
+    const root = await makeTempDir('opentv-unit-proj-');
+    const store = new ProjectStore(root);
+
+    const { project, canvas: c1 } = await store.createProject({
+      name: '霓虹短剧测试',
+      kind: 'short-drama',
+      aspectRatio: '9:16',
+    });
+
+    assert.ok(project.id);
+    assert.equal(project.aspectRatio, '9:16');
+    assert.equal(project.canvases.length, 1);
+    assert.equal(c1.id, 'canvas-1');
+    assert.ok(existsSync(path.join(project.rootDir, 'project.json')));
+    assert.ok(existsSync(path.join(project.rootDir, 'canvases', 'canvas-1.canvas.json')));
+
+    const listed = await store.listProjects();
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0].id, project.id);
+
+    const updatedProj = await store.updateProject(project.id, {
+      name: '霓虹雨夜 Ep1',
+      tags: ['short-drama', '9:16'],
+    });
+    assert.equal(updatedProj.name, '霓虹雨夜 Ep1');
+
+    // Multi-canvas CRUD
+    const c2 = await store.createCanvas(project.id, { name: '分镜画布 2' });
+    const canvases = await store.listCanvases(project.id);
+    assert.equal(canvases.length, 2);
+
+    const { node: textNode } = await store.addNode(project.id, c2.id, {
+      type: 'text',
+      position: { x: 100, y: 120 },
+      data: { label: '剧本', prompt: '暴雨夜霓虹街头，女主回头。' },
+    });
+    const { node: imgNode } = await store.addNode(project.id, c2.id, {
+      type: 'image',
+      position: { x: 420, y: 120 },
+      data: { label: '首帧图', model: 'google/nano-banana-3/text-to-image' },
+    });
+    const { edge } = await store.connectNodes(project.id, c2.id, {
+      source: textNode.id,
+      target: imgNode.id,
+    });
+    assert.equal(edge.source, textNode.id);
+    assert.equal(edge.target, imgNode.id);
+
+    const fetchedC2 = await store.getCanvas(project.id, c2.id);
+    assert.equal(fetchedC2.nodes.length, 2);
+    assert.equal(fetchedC2.edges.length, 1);
+
+    const dup = await store.duplicateCanvas(project.id, c2.id, '分镜画布 2 副本');
+    assert.equal(dup.nodes.length, 2);
+    assert.equal(dup.edges.length, 1);
+
+    const delRes = await store.deleteCanvas(project.id, dup.id);
+    assert.ok(delRes.activeCanvasId);
+
+    const afterDelete = await store.listCanvases(project.id);
+    assert.equal(afterDelete.length, 2);
+
+    // Asset saving + traversal protection
+    const sampleBuf = Buffer.from('fake-png-bytes');
+    const savedAsset = await store.saveAssetBuffer(project.id, {
+      buffer: sampleBuf,
+      filename: 'hero-frame.png',
+      kind: 'image',
+      category: 'character',
+      role: 'first_frame',
+      source: 'uploaded',
+    });
+    assert.ok(savedAsset.relativePath.startsWith('assets/characters/'));
+    const absAsset = await store.resolveAssetAbsolutePath(project.id, savedAsset.relativePath);
+    assert.deepEqual(await readFile(absAsset), sampleBuf);
+
+    await assert.rejects(
+      () => store.resolveAssetAbsolutePath(project.id, '../project.json'),
+      /Unsafe|assets/,
+    );
+    await assert.rejects(
+      () => store.resolveAssetAbsolutePath(project.id, '/etc/passwd'),
+      /Unsafe/,
+    );
+  });
+
+  it('links an external local folder as an OpenTV project', async () => {
+    const root = await makeTempDir('opentv-unit-root-');
+    const externalDir = await makeTempDir('opentv-external-folder-');
+    await writeFile(path.join(externalDir, 'script.txt'), 'Cyber ChangAn Episode 1', 'utf8');
+
+    const store = new ProjectStore(root);
+    const { project, canvas } = await store.linkFolder(externalDir, {
+      name: 'External Cyber Folder',
+      kind: 'comic-drama',
+      aspectRatio: '16:9',
+    });
+
+    assert.equal(project.linkedExternal, true);
+    assert.equal(project.rootDir, path.resolve(externalDir));
+    assert.equal(canvas.id, 'canvas-1');
+    assert.ok(existsSync(path.join(externalDir, 'project.json')));
+    assert.ok(existsSync(path.join(externalDir, 'assets', 'videos')));
+
+    const projects = await store.listProjects();
+    assert.equal(projects.length, 1);
+    assert.equal(projects[0].id, project.id);
+  });
+
+  it('exports and imports .opentv.zip preserving canvases and assets', async () => {
+    const root1 = await makeTempDir('opentv-zip-src-');
+    const root2 = await makeTempDir('opentv-zip-dst-');
+    const store1 = new ProjectStore(root1);
+    const store2 = new ProjectStore(root2);
+
+    const { project } = await store1.createProject({
+      name: 'Exportable Drama',
+      kind: 'short-drama',
+      aspectRatio: '9:16',
+    });
+    await store1.addNode(project.id, 'canvas-1', {
+      type: 'director',
+      data: { label: '总导演台', prompt: '霓虹雨夜双人对手戏' },
+    });
+    const asset = await store1.saveAssetBuffer(project.id, {
+      buffer: Buffer.from('hello-opentv-asset'),
+      filename: 'ref.png',
+      kind: 'image',
+    });
+
+    const { buffer, filename } = await exportProjectZip(store1, project.id);
+    assert.ok(filename.endsWith('.opentv.zip'));
+    assert.ok(buffer.length > 100);
+
+    const imported = await importProjectZip(store2, buffer, { name: 'Imported Drama' });
+    assert.equal(imported.project.name, 'Imported Drama');
+    assert.equal(imported.canvas.nodes.length, 1);
+    assert.equal(imported.canvas.nodes[0].type, 'director');
+
+    const importedAssets = await store2.listProjectAssets(imported.project.id);
+    assert.equal(importedAssets.length, 1);
+    const absImportedAsset = await store2.resolveAssetAbsolutePath(
+      imported.project.id,
+      asset.relativePath,
+    );
+    assert.equal((await readFile(absImportedAsset)).toString('utf8'), 'hello-opentv-asset');
+  });
+
+  it('resolves model aliases and 1/10-cost pricing helpers accurately', () => {
+    assert.equal(resolveModelAlias('h3'), 'minimax/h3/image-to-video');
+    assert.equal(resolveModelAlias('happywan'), 'alibaba/happywan/image-to-video');
+    assert.equal(resolveModelAlias('magi2'), 'sand-ai/magi-2/image-to-video');
+    assert.equal(resolveModelAlias('nano-banana-3'), 'google/nano-banana-3/text-to-image');
+    assert.equal(resolveModelAlias('gpt-6.3-astra'), 'openai/gpt-6.3-astra-codex');
+
+    const h3Cost = computeEstimatedCostUsd('minimax/h3-developer/image-to-video', { durationSec: 5 });
+    assert.equal(h3Cost, 0.075);
+
+    const badge = getCostSavingsBadge('budget-10x', 0.015, 'video');
+    assert.equal(badge, '1/5~1/10 价');
+  });
+
+  it('stitches synthetic video + audio clips with FFmpeg and probes valid MP4 output', async () => {
+    const status = await getMediaToolStatus();
+    assert.equal(status.ffmpegAvailable, true, 'ffmpeg must be available');
+    assert.equal(status.ffprobeAvailable, true, 'ffprobe must be available');
+
+    const { ffmpeg } = await resolveMediaBinaries();
+    assert.ok(ffmpeg);
+
+    const workDir = await makeTempDir('opentv-ffmpeg-test-');
+    const clip1 = path.join(workDir, 'clip1.mp4');
+    const clip2 = path.join(workDir, 'clip2.mp4');
+    const ttsWav = path.join(workDir, 'tts.wav');
+    const finalMp4 = path.join(workDir, 'out', 'final.mp4');
+
+    // Generate two 1-second 720x1280 test clips (one silent, one with sine audio) + a TTS wav
+    await execFileAsync(ffmpeg, [
+      '-y',
+      '-f', 'lavfi',
+      '-i', 'color=c=#112244:s=720x1280:d=1.0:r=24',
+      '-c:v', 'libx264',
+      '-pix_fmt', 'yuv420p',
+      clip1,
+    ]);
+    await execFileAsync(ffmpeg, [
+      '-y',
+      '-f', 'lavfi',
+      '-i', 'color=c=#441122:s=720x1280:d=1.0:r=24',
+      '-f', 'lavfi',
+      '-i', 'sine=frequency=440:duration=1.0',
+      '-c:v', 'libx264',
+      '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac',
+      '-shortest',
+      clip2,
+    ]);
+    await execFileAsync(ffmpeg, [
+      '-y',
+      '-f', 'lavfi',
+      '-i', 'sine=frequency=660:duration=1.5',
+      ttsWav,
+    ]);
+
+    const result = await stitchClips({
+      clips: [{ path: clip1 }, { path: clip2 }],
+      audioTracks: [{ path: ttsWav, role: 'voiceover', volume: 0.9 }],
+      outputPath: finalMp4,
+      width: 720,
+      height: 1280,
+      fps: 24,
+    });
+
+    assert.equal(result.width, 720);
+    assert.equal(result.height, 1280);
+    assert.equal(result.hasAudio, true);
+    assert.ok(result.durationSec >= 1.8);
+    assert.ok(result.sizeBytes > 1000);
+
+    const probed = await probeMedia(finalMp4);
+    assert.equal(probed.hasVideo, true);
+    assert.equal(probed.hasAudio, true);
+    assert.equal(probed.videoCodec, 'h264');
+    assert.equal(probed.audioCodec, 'aac');
+    assert.equal(probed.width, 720);
+    assert.equal(probed.height, 1280);
+    assert.ok(probed.durationSec >= 1.8);
+  });
+});

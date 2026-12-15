@@ -1,0 +1,688 @@
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+
+const IMAGE_EXTENSIONS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.bmp',
+  '.gif',
+  '.avif',
+]);
+
+export interface MediaToolStatus {
+  ffmpegAvailable: boolean;
+  ffprobeAvailable: boolean;
+  ffmpegPath?: string;
+  ffprobePath?: string;
+}
+
+export interface MediaProbeResult {
+  durationSec: number;
+  width: number;
+  height: number;
+  hasAudio: boolean;
+  hasVideo: boolean;
+  videoCodec?: string;
+  audioCodec?: string;
+  fps?: number;
+  sizeBytes?: number;
+}
+
+export interface StitchClipInput {
+  path: string;
+  durationSec?: number;
+  trimStartSec?: number;
+  trimEndSec?: number;
+  volume?: number;
+}
+
+export interface StitchAudioInput {
+  path: string;
+  role?: 'voiceover' | 'bgm' | 'sfx';
+  startSec?: number;
+  volume?: number;
+  loop?: boolean;
+}
+
+export interface SubtitleCue {
+  startSec: number;
+  endSec: number;
+  text: string;
+}
+
+export interface StitchOptions {
+  clips: StitchClipInput[];
+  audioTracks?: StitchAudioInput[];
+  outputPath: string;
+  width?: number;
+  height?: number;
+  fps?: number;
+  subtitlesSrt?: string;
+  subtitles?: SubtitleCue[];
+  keepClipAudio?: boolean;
+}
+
+export interface StitchResult {
+  outputPath: string;
+  srtPath?: string;
+  durationSec: number;
+  width: number;
+  height: number;
+  sizeBytes: number;
+  hasAudio: boolean;
+}
+
+function formatSrtTimestamp(seconds: number): string {
+  const safe = Math.max(0, seconds);
+  const totalMs = Math.round(safe * 1000);
+  const ms = totalMs % 1000;
+  const totalSec = Math.floor(totalMs / 1000);
+  const s = totalSec % 60;
+  const totalMin = Math.floor(totalSec / 60);
+  const m = totalMin % 60;
+  const h = Math.floor(totalMin / 60);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+}
+
+export function buildSrtFromCues(cues: SubtitleCue[]): string {
+  return cues
+    .filter((c) => c.text && c.text.trim().length > 0)
+    .map((cue, idx) => {
+      const start = formatSrtTimestamp(cue.startSec);
+      const end = formatSrtTimestamp(Math.max(cue.startSec + 0.5, cue.endSec));
+      return `${idx + 1}\n${start} --> ${end}\n${cue.text.trim()}\n`;
+    })
+    .join('\n');
+}
+
+export function buildSrtFromShots(
+  shots: Array<{ dialogue?: string; scene?: string; durationSec?: number }>,
+  clipDurations: number[] = [],
+): string {
+  const cues: SubtitleCue[] = [];
+  let cursor = 0;
+  for (let i = 0; i < shots.length; i++) {
+    const shot = shots[i];
+    const dur = Math.max(
+      0.5,
+      clipDurations[i] ?? shot.durationSec ?? 5,
+    );
+    const text = (shot.dialogue || shot.scene || '').trim();
+    if (text) {
+      cues.push({
+        startSec: cursor,
+        endSec: cursor + Math.max(0.8, dur - 0.15),
+        text,
+      });
+    }
+    cursor += dur;
+  }
+  return buildSrtFromCues(cues);
+}
+
+let cachedBinaryPaths: { ffmpeg?: string; ffprobe?: string } | null = null;
+
+async function resolveBinary(
+  envVar: string | undefined,
+  candidates: string[],
+  commandName: string,
+): Promise<string | undefined> {
+  if (envVar && existsSync(envVar)) {
+    return envVar;
+  }
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  try {
+    const { stdout } = await execFileAsync('which', [commandName], {
+      timeout: 3000,
+    });
+    const found = stdout.trim().split('\n')[0]?.trim();
+    if (found && existsSync(found)) {
+      return found;
+    }
+  } catch {
+    // Not found in PATH
+  }
+  return undefined;
+}
+
+export async function resolveMediaBinaries(): Promise<{
+  ffmpeg?: string;
+  ffprobe?: string;
+}> {
+  if (cachedBinaryPaths) {
+    return cachedBinaryPaths;
+  }
+  const ffmpeg = await resolveBinary(
+    process.env.FFMPEG_PATH,
+    ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'],
+    'ffmpeg',
+  );
+  const ffprobeSibling = ffmpeg
+    ? path.join(path.dirname(ffmpeg), 'ffprobe')
+    : undefined;
+  const ffprobe = await resolveBinary(
+    process.env.FFPROBE_PATH ?? (ffprobeSibling && existsSync(ffprobeSibling) ? ffprobeSibling : undefined),
+    ['/opt/homebrew/bin/ffprobe', '/usr/local/bin/ffprobe', '/usr/bin/ffprobe'],
+    'ffprobe',
+  );
+  cachedBinaryPaths = { ffmpeg, ffprobe };
+  return cachedBinaryPaths;
+}
+
+export async function getMediaToolStatus(): Promise<MediaToolStatus> {
+  const { ffmpeg, ffprobe } = await resolveMediaBinaries();
+  return {
+    ffmpegAvailable: Boolean(ffmpeg),
+    ffprobeAvailable: Boolean(ffprobe),
+    ffmpegPath: ffmpeg,
+    ffprobePath: ffprobe,
+  };
+}
+
+function parseFrameRate(raw?: string): number | undefined {
+  if (!raw) return undefined;
+  const parts = raw.split('/');
+  if (parts.length === 2) {
+    const num = Number(parts[0]);
+    const den = Number(parts[1]);
+    if (Number.isFinite(num) && Number.isFinite(den) && den > 0) {
+      return Number((num / den).toFixed(2));
+    }
+  }
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+export async function probeMedia(filePath: string): Promise<MediaProbeResult> {
+  const { ffprobe } = await resolveMediaBinaries();
+  if (!ffprobe) {
+    throw new Error('ffprobe binary not found; set FFPROBE_PATH or install ffmpeg');
+  }
+  const fileStat = await stat(filePath);
+  const ext = path.extname(filePath).toLowerCase();
+
+  const { stdout } = await execFileAsync(
+    ffprobe,
+    [
+      '-v',
+      'quiet',
+      '-print_format',
+      'json',
+      '-show_format',
+      '-show_streams',
+      filePath,
+    ],
+    { timeout: 15000, maxBuffer: 4 * 1024 * 1024 },
+  );
+
+  const parsed = JSON.parse(stdout) as {
+    format?: { duration?: string };
+    streams?: Array<{
+      codec_type?: string;
+      codec_name?: string;
+      width?: number;
+      height?: number;
+      avg_frame_rate?: string;
+      r_frame_rate?: string;
+      duration?: string;
+    }>;
+  };
+
+  const streams = parsed.streams ?? [];
+  const videoStream = streams.find((s) => s.codec_type === 'video');
+  const audioStream = streams.find((s) => s.codec_type === 'audio');
+
+  const rawDuration =
+    Number(parsed.format?.duration) ||
+    Number(videoStream?.duration) ||
+    Number(audioStream?.duration) ||
+    0;
+
+  const isStaticImage = IMAGE_EXTENSIONS.has(ext);
+  const durationSec = isStaticImage
+    ? 0
+    : Number.isFinite(rawDuration)
+      ? Number(rawDuration.toFixed(3))
+      : 0;
+
+  return {
+    durationSec,
+    width: videoStream?.width ?? 0,
+    height: videoStream?.height ?? 0,
+    hasAudio: Boolean(audioStream),
+    hasVideo: Boolean(videoStream),
+    videoCodec: videoStream?.codec_name,
+    audioCodec: audioStream?.codec_name,
+    fps: parseFrameRate(videoStream?.avg_frame_rate ?? videoStream?.r_frame_rate),
+    sizeBytes: fileStat.size,
+  };
+}
+
+async function runFfmpeg(ffmpegBin: string, args: string[]): Promise<void> {
+  try {
+    await execFileAsync(ffmpegBin, args, {
+      timeout: 300_000,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+  } catch (error) {
+    const err = error as Error & { stderr?: string };
+    const stderrTail = err.stderr ? err.stderr.slice(-1200) : err.message;
+    throw new Error(`FFmpeg failed: ${stderrTail}`);
+  }
+}
+
+export async function stitchClips(options: StitchOptions): Promise<StitchResult> {
+  if (!options.clips || options.clips.length === 0) {
+    throw new Error('stitchClips requires at least one input clip');
+  }
+
+  const { ffmpeg } = await resolveMediaBinaries();
+  if (!ffmpeg) {
+    throw new Error('ffmpeg binary not found; set FFMPEG_PATH or install ffmpeg');
+  }
+
+  const width = options.width ?? 1080;
+  const height = options.height ?? 1920;
+  const fps = options.fps ?? 24;
+  const keepClipAudio = options.keepClipAudio ?? true;
+
+  await mkdir(path.dirname(options.outputPath), { recursive: true });
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), `opentv-stitch-${randomUUID()}-`));
+
+  try {
+    const normalizedPaths: string[] = [];
+    const vf = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=${fps},format=yuv420p`;
+
+    for (let i = 0; i < options.clips.length; i++) {
+      const clip = options.clips[i];
+      const absClipPath = path.resolve(clip.path);
+      const ext = path.extname(absClipPath).toLowerCase();
+      const isImage = IMAGE_EXTENSIONS.has(ext);
+      const segPath = path.join(tempDir, `seg-${String(i).padStart(3, '0')}.mp4`);
+
+      if (isImage) {
+        const segDur = Math.max(0.5, clip.durationSec ?? 3);
+        await runFfmpeg(ffmpeg, [
+          '-y',
+          '-loop',
+          '1',
+          '-t',
+          String(segDur),
+          '-i',
+          absClipPath,
+          '-f',
+          'lavfi',
+          '-t',
+          String(segDur),
+          '-i',
+          'anullsrc=channel_layout=stereo:sample_rate=44100',
+          '-vf',
+          vf,
+          '-c:v',
+          'libx264',
+          '-preset',
+          'fast',
+          '-crf',
+          '20',
+          '-pix_fmt',
+          'yuv420p',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '192k',
+          '-ar',
+          '44100',
+          '-ac',
+          '2',
+          '-shortest',
+          segPath,
+        ]);
+        normalizedPaths.push(segPath);
+        continue;
+      }
+
+      const probe = await probeMedia(absClipPath);
+      if (!probe.hasVideo) {
+        throw new Error(`Input clip has no video stream: ${absClipPath}`);
+      }
+
+      const args: string[] = ['-y'];
+      if (clip.trimStartSec !== undefined && clip.trimStartSec > 0) {
+        args.push('-ss', String(clip.trimStartSec));
+      }
+      args.push('-i', absClipPath);
+
+      const useOriginalAudio = keepClipAudio && probe.hasAudio;
+      if (!useOriginalAudio) {
+        const silentDur = Math.max(
+          0.5,
+          clip.durationSec ?? (probe.durationSec > 0 ? probe.durationSec : 5),
+        );
+        args.push(
+          '-f',
+          'lavfi',
+          '-t',
+          String(silentDur),
+          '-i',
+          'anullsrc=channel_layout=stereo:sample_rate=44100',
+        );
+      }
+
+      if (clip.trimEndSec !== undefined && clip.trimEndSec > 0) {
+        const dur = Math.max(0.2, clip.trimEndSec - (clip.trimStartSec ?? 0));
+        args.push('-t', String(dur));
+      } else if (clip.durationSec !== undefined && clip.durationSec > 0) {
+        args.push('-t', String(clip.durationSec));
+      }
+
+      args.push('-vf', vf);
+
+      if (useOriginalAudio) {
+        const clipVol = clip.volume ?? 1;
+        if (clipVol !== 1) {
+          args.push('-af', `volume=${clipVol}`);
+        }
+        args.push('-map', '0:v:0', '-map', '0:a:0');
+      } else {
+        args.push('-map', '0:v:0', '-map', '1:a:0', '-shortest');
+      }
+
+      args.push(
+        '-c:v',
+        'libx264',
+        '-preset',
+        'fast',
+        '-crf',
+        '20',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-ar',
+        '44100',
+        '-ac',
+        '2',
+        segPath,
+      );
+
+      await runFfmpeg(ffmpeg, args);
+      normalizedPaths.push(segPath);
+    }
+
+    const concatListPath = path.join(tempDir, 'concat.txt');
+    const concatContent = normalizedPaths
+      .map((p) => `file '${p.replace(/'/g, "'\\''")}'`)
+      .join('\n');
+    await writeFile(concatListPath, concatContent, 'utf8');
+
+    const stitchedVideoPath = path.join(tempDir, 'stitched-video.mp4');
+    await runFfmpeg(ffmpeg, [
+      '-y',
+      '-f',
+      'concat',
+      '-safe',
+      '0',
+      '-i',
+      concatListPath,
+      '-c',
+      'copy',
+      '-movflags',
+      '+faststart',
+      stitchedVideoPath,
+    ]);
+
+    const audioTracks = (options.audioTracks ?? []).filter((a) => existsSync(a.path));
+    const hasExtraAudio = audioTracks.length > 0;
+    const resolvedSrt =
+      options.subtitlesSrt?.trim() ||
+      (options.subtitles?.length ? buildSrtFromCues(options.subtitles) : '');
+    const hasSubtitles = resolvedSrt.length > 0;
+
+    let currentVideoPath = stitchedVideoPath;
+    let savedSrtPath: string | undefined;
+
+    if (hasExtraAudio) {
+      const mixedPath = path.join(tempDir, 'mixed.mp4');
+      const stitchedProbe = await probeMedia(stitchedVideoPath);
+      const totalVideoDur = Math.max(1, stitchedProbe.durationSec || 5);
+
+      const mixArgs: string[] = ['-y', '-i', stitchedVideoPath];
+      const filterParts: string[] = [];
+      const audioInputsForMix: string[] = ['[0:a]'];
+
+      for (let idx = 0; idx < audioTracks.length; idx++) {
+        const track = audioTracks[idx];
+        const inputIndex = idx + 1;
+        if (track.loop) {
+          mixArgs.push('-stream_loop', '-1');
+        }
+        mixArgs.push('-i', path.resolve(track.path));
+
+        const defaultVol = track.role === 'bgm' ? 0.25 : 1.0;
+        const vol = track.volume ?? defaultVol;
+        const delayMs = Math.max(0, Math.round((track.startSec ?? 0) * 1000));
+        const label = `[a${inputIndex}]`;
+
+        const chain: string[] = [
+          'aformat=sample_rates=44100:channel_layouts=stereo',
+          `volume=${vol}`,
+        ];
+        if (delayMs > 0) {
+          chain.push(`adelay=${delayMs}|${delayMs}`);
+        }
+        if (track.loop) {
+          chain.push(`atrim=0:${totalVideoDur}`);
+        }
+        filterParts.push(`[${inputIndex}:a]${chain.join(',')}${label}`);
+        audioInputsForMix.push(label);
+      }
+
+      filterParts.push(
+        `${audioInputsForMix.join('')}amix=inputs=${audioInputsForMix.length}:duration=first:dropout_transition=2:normalize=0[aout]`,
+      );
+
+      mixArgs.push(
+        '-filter_complex',
+        filterParts.join(';'),
+        '-map',
+        '0:v:0',
+        '-map',
+        '[aout]',
+        '-c:v',
+        'copy',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-ar',
+        '44100',
+        '-ac',
+        '2',
+        '-shortest',
+        '-movflags',
+        '+faststart',
+        mixedPath,
+      );
+
+      await runFfmpeg(ffmpeg, mixArgs);
+      currentVideoPath = mixedPath;
+    }
+
+    if (hasSubtitles && resolvedSrt) {
+      const srtPath = path.join(tempDir, 'subtitles.srt');
+      await writeFile(srtPath, resolvedSrt, 'utf8');
+      const sidecarSrtPath = options.outputPath.replace(/\.mp4$/i, '.srt');
+      if (sidecarSrtPath !== options.outputPath) {
+        await writeFile(sidecarSrtPath, resolvedSrt, 'utf8');
+        savedSrtPath = sidecarSrtPath;
+      }
+      const subPath = path.join(tempDir, 'subtitled.mp4');
+      try {
+        await runFfmpeg(ffmpeg, [
+          '-y',
+          '-i',
+          currentVideoPath,
+          '-i',
+          srtPath,
+          '-map',
+          '0:v:0',
+          '-map',
+          '0:a:0',
+          '-map',
+          '1:0',
+          '-c:v',
+          'copy',
+          '-c:a',
+          'copy',
+          '-c:s',
+          'mov_text',
+          '-metadata:s:s:0',
+          'language=zho',
+          '-movflags',
+          '+faststart',
+          subPath,
+        ]);
+        currentVideoPath = subPath;
+      } catch {
+        // Fallback silently to non-subtitled MP4 if mov_text muxing fails
+      }
+    }
+
+    await runFfmpeg(ffmpeg, [
+      '-y',
+      '-i',
+      currentVideoPath,
+      '-map',
+      '0',
+      '-c',
+      'copy',
+      '-movflags',
+      '+faststart',
+      options.outputPath,
+    ]);
+
+    const finalProbe = await probeMedia(options.outputPath);
+    return {
+      outputPath: options.outputPath,
+      ...(savedSrtPath ? { srtPath: savedSrtPath } : {}),
+      durationSec: finalProbe.durationSec,
+      width: finalProbe.width || width,
+      height: finalProbe.height || height,
+      sizeBytes: finalProbe.sizeBytes ?? 0,
+      hasAudio: finalProbe.hasAudio,
+    };
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+}
+
+export async function alignSequentialAudioTracks(
+  clips: StitchClipInput[],
+  tracks: StitchAudioInput[],
+): Promise<StitchAudioInput[]> {
+  if (tracks.length === 0) return [];
+
+  const clipStartTimes: number[] = [];
+  let cursor = 0;
+  for (const clip of clips) {
+    clipStartTimes.push(Number(cursor.toFixed(3)));
+    let dur = clip.durationSec;
+    if (!dur || dur <= 0) {
+      const ext = path.extname(clip.path).toLowerCase();
+      if (IMAGE_EXTENSIONS.has(ext)) {
+        dur = 3;
+      } else {
+        try {
+          const probe = await probeMedia(clip.path);
+          dur = probe.durationSec > 0 ? probe.durationSec : 5;
+        } catch {
+          dur = 5;
+        }
+      }
+    }
+    if (clip.trimStartSec !== undefined && clip.trimEndSec !== undefined) {
+      dur = Math.max(0.2, clip.trimEndSec - clip.trimStartSec);
+    }
+    cursor += dur;
+  }
+
+  let voiceoverIdx = 0;
+  let nextVoiceoverSec = 0;
+  let sfxIdx = 0;
+  const aligned: StitchAudioInput[] = [];
+
+  for (const track of tracks) {
+    if (track.startSec !== undefined) {
+      aligned.push(track);
+      continue;
+    }
+
+    if (track.role === 'bgm') {
+      aligned.push({
+        ...track,
+        startSec: 0,
+        volume: track.volume ?? 0.25,
+        loop: track.loop ?? true,
+      });
+      continue;
+    }
+
+    if (track.role === 'sfx') {
+      const startSec = clipStartTimes[sfxIdx] ?? nextVoiceoverSec;
+      sfxIdx += 1;
+      aligned.push({
+        ...track,
+        startSec: Number(startSec.toFixed(3)),
+        volume: track.volume ?? 0.8,
+      });
+      continue;
+    }
+
+    const slotStart = clipStartTimes[voiceoverIdx] ?? nextVoiceoverSec;
+    const startSec = Math.max(nextVoiceoverSec, slotStart);
+    let audioDur = 3;
+    try {
+      const probe = await probeMedia(track.path);
+      if (probe.durationSec > 0) {
+        audioDur = probe.durationSec;
+      }
+    } catch {
+      // Keep default duration fallback
+    }
+    nextVoiceoverSec = startSec + Math.max(0.5, audioDur);
+    voiceoverIdx += 1;
+
+    aligned.push({
+      ...track,
+      startSec: Number(startSec.toFixed(3)),
+      volume: track.volume ?? 1.0,
+    });
+  }
+
+  return aligned;
+}
+
+export const ffmpegMedia = {
+  resolveMediaBinaries,
+  getMediaToolStatus,
+  probeMedia,
+  stitchClips,
+  alignSequentialAudioTracks,
+  buildSrtFromCues,
+  buildSrtFromShots,
+};

@@ -1,0 +1,261 @@
+import { useState } from 'react';
+import { Bot, Check, Copy, Plug, RefreshCw, Sparkles, Terminal } from 'lucide-react';
+import { useAppStore, useI18n } from '../../store/useAppStore';
+
+const BUILT_IN_SKILLS = [
+  {
+    id: 'opentv-director',
+    name: 'opentv-director',
+    titleZh: 'OpenTV 无限画布导演技能',
+    titleEn: 'OpenTV Canvas Director Skill',
+    descZh: '将自然语言创意直接转化为画布节点工作流（文本 -> 分镜 -> 关键帧 -> 视频 -> 配音 -> FFmpeg 合成）。',
+    descEn: 'Convert natural language ideas into wired canvas DAG workflows and run generation via MCP.',
+  },
+  {
+    id: 'opentv-short-drama',
+    name: 'opentv-short-drama',
+    titleZh: '9:16 竖屏短剧全流程技能',
+    titleEn: '9:16 Vertical Short Drama Playbook',
+    descZh: '3秒黄金钩子开场、角色一致性、H3/HappyWan 低成本生视频与竖屏字幕安全区排版。',
+    descEn: 'End-to-end vertical short drama pipeline with 3s viral hooks, H3/HappyWan clips, and FFmpeg merge.',
+  },
+  {
+    id: 'opentv-comic-drama',
+    name: 'opentv-comic-drama',
+    titleZh: '国风/二次元漫剧制作技能',
+    titleEn: 'Motion Comic Production Playbook',
+    descZh: '小说/脚本拆解 -> Nano Banana 3 / GPT Image 2.6 定妆与条漫帧 -> 动效视频与旁白成片。',
+    descEn: 'Novel-to-comic pipeline using Nano Banana 3 character sheets, dynamic panels, and voiceover.',
+  },
+];
+
+export function PluginsView() {
+  const t = useI18n();
+  const locale = useAppStore((s) => s.locale);
+  const mcpConfig = useAppStore((s) => s.mcpConfig);
+  const localAgents = useAppStore((s) => s.localAgents);
+  const refreshAgents = useAppStore((s) => s.refreshAgents);
+  const refreshMcpConfig = useAppStore((s) => s.refreshMcpConfig);
+  const openModal = useAppStore((s) => s.openModal);
+
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const copyText = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
+    } catch {
+      // ignore
+    }
+  };
+
+  const fallbackClients = mcpConfig?.clients ?? [
+    {
+      id: 'codex',
+      name: 'Codex CLI',
+      format: 'toml' as const,
+      pathHint: '~/.codex/config.toml',
+      configText: `[mcp_servers.opentv]\ncommand = "npm"\nargs = ["run", "mcp", "--silent"]`,
+    },
+    {
+      id: 'claude-code',
+      name: 'Claude Code',
+      format: 'json' as const,
+      pathHint: '~/.claude.json',
+      configText: JSON.stringify(
+        {
+          mcpServers: {
+            opentv: {
+              type: 'http',
+              url: mcpConfig?.endpoint ?? 'http://127.0.0.1:41730/mcp',
+            },
+          },
+        },
+        null,
+        2,
+      ),
+    },
+    {
+      id: 'antigravity',
+      name: 'Antigravity',
+      format: 'json' as const,
+      pathHint: '~/.gemini/antigravity/mcp_config.json',
+      configText: JSON.stringify(
+        {
+          mcpServers: {
+            opentv: {
+              serverUrl: mcpConfig?.endpoint ?? 'http://127.0.0.1:41730/mcp',
+            },
+          },
+        },
+        null,
+        2,
+      ),
+    },
+    {
+      id: 'opencode',
+      name: 'OpenCode / Cursor',
+      format: 'json' as const,
+      pathHint: '.cursor/mcp.json',
+      configText: JSON.stringify(
+        {
+          mcpServers: {
+            opentv: {
+              url: mcpConfig?.endpoint ?? 'http://127.0.0.1:41730/mcp',
+            },
+          },
+        },
+        null,
+        2,
+      ),
+    },
+  ];
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }} data-testid="plugins-view">
+      <div className="otv-form-row" style={{ flexWrap: 'wrap' }}>
+        <div>
+          <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{t.plugins.title}</h1>
+          <div className="otv-muted" style={{ fontSize: 12, marginTop: 4, maxWidth: 720 }}>
+            {t.plugins.subtitle}
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button
+            type="button"
+            className="otv-btn"
+            onClick={() => {
+              void refreshAgents();
+              void refreshMcpConfig();
+            }}
+          >
+            <RefreshCw size={14} />
+            <span>{t.app.refresh}</span>
+          </button>
+          <button type="button" className="otv-btn otv-btn-primary" onClick={() => openModal('settings', 'agents')}>
+            <Bot size={14} />
+            <span>{t.settings.creativeAgent}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Endpoint Summary */}
+      <div className="otv-grid-2">
+        <div className="otv-card otv-card-pad" style={{ gap: 8 }}>
+          <div className="otv-form-row">
+            <span style={{ fontWeight: 600 }}>{t.plugins.mcpEndpoint}</span>
+            <button
+              type="button"
+              className="otv-btn"
+              onClick={() =>
+                void copyText('endpoint', mcpConfig?.endpoint ?? 'http://127.0.0.1:41730/mcp')
+              }
+            >
+              {copiedId === 'endpoint' ? <Check size={13} /> : <Copy size={13} />}
+              <span>{copiedId === 'endpoint' ? t.app.copied : t.app.copy}</span>
+            </button>
+          </div>
+          <pre className="otv-code-block">{mcpConfig?.endpoint ?? 'http://127.0.0.1:41730/mcp'}</pre>
+        </div>
+
+        <div className="otv-card otv-card-pad" style={{ gap: 8 }}>
+          <div className="otv-form-row">
+            <span style={{ fontWeight: 600 }}>{t.plugins.stdioCommand}</span>
+            <button
+              type="button"
+              className="otv-btn"
+              onClick={() =>
+                void copyText('stdio', mcpConfig?.stdioCommand ?? 'npm run mcp --silent')
+              }
+            >
+              {copiedId === 'stdio' ? <Check size={13} /> : <Copy size={13} />}
+              <span>{copiedId === 'stdio' ? t.app.copied : t.app.copy}</span>
+            </button>
+          </div>
+          <pre className="otv-code-block">{mcpConfig?.stdioCommand ?? 'npm run mcp --silent'}</pre>
+        </div>
+      </div>
+
+      {/* One-Click Client Setup Cards */}
+      <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>
+          {locale === 'zh-CN' ? '一键接入外部编码 Agent (MCP)' : 'One-Click Coding Agent MCP Configs'}
+        </h2>
+        <div className="otv-grid-2">
+          {fallbackClients.map((client) => (
+            <div key={client.id} className="otv-card otv-card-pad" style={{ gap: 10 }}>
+              <div className="otv-form-row">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Plug size={15} className="otv-accent-text" />
+                  <div>
+                    <div style={{ fontWeight: 600 }}>{client.name}</div>
+                    {client.pathHint && (
+                      <div className="otv-subtle" style={{ fontSize: 11 }}>{client.pathHint}</div>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="otv-btn"
+                  onClick={() => void copyText(client.id, client.configText)}
+                >
+                  {copiedId === client.id ? <Check size={13} /> : <Copy size={13} />}
+                  <span>{copiedId === client.id ? t.app.copied : t.plugins.copyConfig}</span>
+                </button>
+              </div>
+              <pre className="otv-code-block">{client.configText}</pre>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Local Agent CLI Status */}
+      <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>{t.plugins.localAgents}</h2>
+        <div className="otv-grid-3">
+          {localAgents.map((agent) => (
+            <div key={agent.id} className="otv-card otv-card-pad" style={{ gap: 8 }}>
+              <div className="otv-form-row">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Terminal size={15} className="otv-muted" />
+                  <strong>{agent.label}</strong>
+                </div>
+                <span className={`otv-badge ${agent.installed ? 'otv-badge-success' : ''}`}>
+                  {agent.installed ? t.plugins.installed : t.plugins.notInstalled}
+                </span>
+              </div>
+              <div className="otv-subtle" style={{ fontSize: 11, fontFamily: 'var(--otv-font-mono)' }}>
+                {agent.bin} {agent.version ? `· ${agent.version}` : ''}
+              </div>
+              {agent.description && (
+                <div className="otv-muted" style={{ fontSize: 12 }}>{agent.description}</div>
+              )}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Built-in Skills */}
+      <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>{t.plugins.builtInSkills}</h2>
+        <div className="otv-grid-3">
+          {BUILT_IN_SKILLS.map((sk) => (
+            <div key={sk.id} className="otv-card otv-card-pad" style={{ gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Sparkles size={15} style={{ color: 'var(--otv-cyan)' }} />
+                <strong>{locale === 'zh-CN' ? sk.titleZh : sk.titleEn}</strong>
+              </div>
+              <div className="otv-subtle" style={{ fontSize: 11, fontFamily: 'var(--otv-font-mono)' }}>
+                skills/{sk.name}/SKILL.md
+              </div>
+              <div className="otv-muted" style={{ fontSize: 12 }}>
+                {locale === 'zh-CN' ? sk.descZh : sk.descEn}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}

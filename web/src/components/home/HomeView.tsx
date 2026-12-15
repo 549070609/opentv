@@ -1,0 +1,433 @@
+import { useRef, useState } from 'react';
+import {
+  ArrowRight,
+  Bot,
+  Clapperboard,
+  Clock,
+  FolderInput,
+  FolderOpen,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  Wand2,
+  X,
+} from 'lucide-react';
+import { useAppStore, useI18n } from '../../store/useAppStore';
+
+export function HomeView() {
+  const t = useI18n();
+  const locale = useAppStore((s) => s.locale);
+  const projects = useAppStore((s) => s.projects);
+  const models = useAppStore((s) => s.models);
+  const localAgents = useAppStore((s) => s.localAgents);
+  const announcementDismissed = useAppStore((s) => s.announcementDismissed);
+  const dismissAnnouncement = useAppStore((s) => s.dismissAnnouncement);
+  const createProject = useAppStore((s) => s.createProject);
+  const openProject = useAppStore((s) => s.openProject);
+  const deleteProject = useAppStore((s) => s.deleteProject);
+  const importProjectZip = useAppStore((s) => s.importProjectZip);
+  const openModal = useAppStore((s) => s.openModal);
+  const setHomeTab = useAppStore((s) => s.setHomeTab);
+  const pushToast = useAppStore((s) => s.pushToast);
+
+  const textModels = models.filter((m) => m.modality === 'text');
+  const [prompt, setPrompt] = useState('');
+  const [selectedAgentId, setSelectedAgentId] = useState('opentv-native');
+  const [selectedModelId, setSelectedModelId] = useState(
+    textModels[0]?.id ?? 'deepseek-ai/deepseek-v4.1-flash',
+  );
+  const [searchQuery, setSearchQuery] = useState('');
+  const [creating, setCreating] = useState(false);
+
+  const zipInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleNewCanvas = async () => {
+    setCreating(true);
+    try {
+      const idx = projects.length + 1;
+      await createProject({
+        name: locale === 'zh-CN' ? `新建短剧画布 ${idx}` : `New Canvas ${idx}`,
+        kind: 'short-drama',
+        aspectRatio: '9:16',
+      });
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleComposerLaunch = async (overridePrompt?: string, kind: 'short-drama' | 'comic-drama' | 'video' = 'short-drama') => {
+    const finalPrompt = (overridePrompt ?? prompt).trim();
+    if (!finalPrompt) return;
+    setCreating(true);
+    try {
+      const shortTitle = finalPrompt.replace(/\s+/g, ' ').slice(0, 18);
+      await createProject({
+        name: shortTitle || (locale === 'zh-CN' ? 'AI 创作项目' : 'AI Studio Project'),
+        kind,
+        aspectRatio: '9:16',
+        description: finalPrompt,
+        initialPrompt: finalPrompt,
+        launchAgent: true,
+        agentId: selectedAgentId,
+        modelId: selectedModelId,
+      });
+      setPrompt('');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Failed to launch project', 'error');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleZipChange = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      await importProjectZip(file);
+      pushToast(locale === 'zh-CN' ? '项目包导入成功' : 'Project imported', 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Import failed', 'error');
+    }
+  };
+
+  const filteredProjects = projects.filter((p) => {
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.toLowerCase();
+    return p.name.toLowerCase().includes(q) || p.rootDir.toLowerCase().includes(q);
+  });
+
+  const quickPills: Array<{
+    label: string;
+    onClick: () => void;
+  }> = [
+    {
+      label: t.home.quickPills.shortDrama,
+      onClick: () =>
+        void handleComposerLaunch(
+          locale === 'zh-CN'
+            ? '创作一部 9:16 赛博雨夜都市悬疑短剧《霓虹雨夜》，拆解 3 个分镜，用 Nano Banana 3 生成首帧，MiniMax H3 生视频，Gemini TTS 配音并合成成片。'
+            : 'Create a 9:16 neon rain detective short drama with 3 shots using Nano Banana 3 keyframes, MiniMax H3 video, Gemini TTS, and FFmpeg stitch.',
+          'short-drama',
+        ),
+    },
+    {
+      label: t.home.quickPills.comicDrama,
+      onClick: () =>
+        void handleComposerLaunch(
+          locale === 'zh-CN'
+            ? '制作一部国风赛博漫剧《赛博长安》，玄墨金纹唐装剑客在朱雀大街全息灯笼下对峙，生成角色定妆、3张漫剧分镜与动态视频并合成。'
+            : 'Build a Cyber Guofeng motion comic in ChangAn with consistent hero sheet, 3 illustrated panels, dynamic video clips, voiceover, and FFmpeg final cut.',
+          'comic-drama',
+        ),
+    },
+    {
+      label: t.home.quickPills.lowCostVideo,
+      onClick: () =>
+        void handleComposerLaunch(
+          locale === 'zh-CN'
+            ? '使用 1/10 成本视频模型 @model:minimax/h3-developer/image-to-video 和 @model:alibaba/happywan/image-to-video 搭建双片段对比测试工作流。'
+            : 'Create a 1/10-cost comparison workflow using MiniMax H3 Developer ($0.015/s) and HappyWan ($0.045/s) with FFmpeg merge.',
+          'video',
+        ),
+    },
+    {
+      label: t.home.quickPills.linkLocal,
+      onClick: () => openModal('link-folder'),
+    },
+  ];
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }} data-testid="home-view">
+      {!announcementDismissed && (
+        <div className="otv-announcement">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 220px' }}>
+            <span className="otv-badge otv-badge-cyan">NEW</span>
+            <span style={{ fontSize: 13, fontWeight: 500, wordBreak: 'break-word' }}>{t.home.announcement}</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="otv-btn"
+              onClick={() => openModal('pricing')}
+            >
+              <span>{t.home.viewModels}</span>
+              <ArrowRight size={13} />
+            </button>
+            <button
+              type="button"
+              className="otv-icon-btn"
+              onClick={dismissAnnouncement}
+              aria-label="Dismiss banner"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="otv-action-grid-2">
+        <button
+          type="button"
+          className="otv-hero-card"
+          onClick={() => void handleNewCanvas()}
+          disabled={creating}
+          data-testid="new-canvas-card"
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+            <span className="otv-hero-card-icon">
+              <Plus size={20} />
+            </span>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 15, fontWeight: 600 }}>{t.home.newCanvasTitle}</div>
+              <div className="otv-muted" style={{ fontSize: 12, marginTop: 2 }}>
+                {t.home.newCanvasDesc}
+              </div>
+            </div>
+          </div>
+          <ArrowRight size={16} className="otv-subtle" />
+        </button>
+
+        <div className="otv-hero-card" style={{ cursor: 'default' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0, flex: '1 1 200px' }}>
+            <span
+              className="otv-hero-card-icon"
+              style={{ background: 'var(--otv-cyan-soft)', color: 'var(--otv-cyan)' }}
+            >
+              <FolderInput size={20} />
+            </span>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 15, fontWeight: 600 }}>{t.home.importLocalTitle}</div>
+              <div className="otv-muted" style={{ fontSize: 12, marginTop: 2 }}>
+                {t.home.importLocalDesc}
+              </div>
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="otv-btn"
+              onClick={() => openModal('link-folder')}
+              data-testid="link-folder-btn"
+            >
+              <FolderOpen size={13} />
+              <span>{t.home.linkFolder}</span>
+            </button>
+            <button
+              type="button"
+              className="otv-btn"
+              onClick={() => zipInputRef.current?.click()}
+            >
+              <span>ZIP</span>
+            </button>
+            <input
+              ref={zipInputRef}
+              type="file"
+              accept=".zip,.opentv.zip"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                void handleZipChange(e.target.files?.[0]);
+                e.currentTarget.value = '';
+              }}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Central Agent Creation Composer */}
+      <section className="otv-composer-card">
+        <div className="otv-form-row" style={{ flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <span className="otv-brand-icon" style={{ width: 22, height: 22 }}>
+              <Wand2 size={13} />
+            </span>
+            <span style={{ fontWeight: 600, fontSize: 14 }}>{t.home.composerTitle}</span>
+          </div>
+          <span className="otv-badge otv-badge-accent">
+            <Sparkles size={11} />
+            <span>MCP + DAG Agent</span>
+          </span>
+        </div>
+
+        <textarea
+          className="otv-textarea"
+          rows={3}
+          placeholder={t.home.composerPlaceholder}
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+              void handleComposerLaunch();
+            }
+          }}
+          data-testid="home-composer-input"
+        />
+
+        <div className="otv-form-row" style={{ flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Bot size={14} className="otv-muted" />
+              <select
+                className="otv-select"
+                value={selectedAgentId}
+                onChange={(e) => setSelectedAgentId(e.target.value)}
+                aria-label="Select Agent"
+              >
+                <option value="opentv-native">
+                  {locale === 'zh-CN' ? 'OpenTV 内置创作 Agent' : 'OpenTV Built-in Agent'}
+                </option>
+                {localAgents
+                  .filter((a) => a.installed)
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.label} ({a.version ?? 'CLI'})
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <select
+              className="otv-select"
+              value={selectedModelId}
+              onChange={(e) => setSelectedModelId(e.target.value)}
+              aria-label="Select Model"
+            >
+              {textModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.displayName} {m.priceLabel ? `(${m.priceLabel})` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <button
+            type="button"
+            className="otv-btn otv-btn-primary"
+            disabled={creating || !prompt.trim()}
+            onClick={() => void handleComposerLaunch()}
+            data-testid="home-composer-launch"
+          >
+            <Sparkles size={14} />
+            <span>{t.home.composerLaunch}</span>
+          </button>
+        </div>
+
+        <div className="otv-composer-pills">
+          {quickPills.map((pill) => (
+            <button key={pill.label} type="button" className="otv-pill" onClick={pill.onClick}>
+              <span>{pill.label}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* Recent Projects Grid */}
+      <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div className="otv-form-row" style={{ flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>{t.home.recentProjects}</h2>
+            <span className="otv-badge">{projects.length}</span>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', maxWidth: '100%' }}>
+            <div className="otv-search-wrap" style={{ width: 220, maxWidth: '100%' }}>
+              <Search size={14} className="otv-subtle" />
+              <input
+                type="text"
+                placeholder={t.home.searchProjects}
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+            {projects.length > 8 && (
+              <button type="button" className="otv-btn" onClick={() => setHomeTab('projects')}>
+                <span>{t.home.allProjects}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {filteredProjects.length === 0 ? (
+          <div
+            className="otv-card otv-card-pad"
+            style={{ alignItems: 'center', padding: '36px 20px', textAlign: 'center' }}
+          >
+            <Clapperboard size={28} className="otv-subtle" />
+            <p className="otv-muted" style={{ margin: '10px 0 0' }}>
+              {t.home.noProjects}
+            </p>
+          </div>
+        ) : (
+          <div className="otv-grid-4">
+            {filteredProjects.slice(0, 8).map((p) => (
+              <div
+                key={p.id}
+                className="otv-project-card"
+                style={{ cursor: 'pointer' }}
+                onClick={() => void openProject(p.id)}
+                data-testid={`project-card-${p.id}`}
+              >
+                <div className="otv-project-thumb">
+                  {p.coverAssetPath ? (
+                    <img
+                      src={`/api/projects/${encodeURIComponent(p.id)}/assets/file?path=${encodeURIComponent(p.coverAssetPath)}`}
+                      alt={p.name}
+                    />
+                  ) : (
+                    <Clapperboard size={28} className="otv-subtle" />
+                  )}
+                  <span
+                    className="otv-badge"
+                    style={{ position: 'absolute', top: 8, left: 8 }}
+                  >
+                    {p.aspectRatio}
+                  </span>
+                  <button
+                    type="button"
+                    className="otv-icon-btn"
+                    style={{
+                      position: 'absolute',
+                      top: 6,
+                      right: 6,
+                      width: 26,
+                      height: 26,
+                      background: 'var(--otv-surface-1)',
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void deleteProject(p.id);
+                    }}
+                    title={t.app.delete}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+                <div className="otv-project-body">
+                  <div
+                    style={{
+                      fontWeight: 600,
+                      fontSize: 13,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {p.name}
+                  </div>
+                  <div className="otv-form-row">
+                    <span className="otv-subtle" style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <Clock size={11} />
+                      {new Date(p.updatedAt).toLocaleDateString()}
+                    </span>
+                    <span className="otv-badge otv-badge-accent">
+                      ${(p.totalCostUsd ?? 0).toFixed(3)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
