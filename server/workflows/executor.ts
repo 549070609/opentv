@@ -40,6 +40,7 @@ import {
   buildSrtFromShots,
   ffmpegMedia,
 } from '../media/ffmpeg.ts';
+import { enrichAssetRefsWithDimensions } from '../media/image-dimensions.ts';
 import {
   type AudioModelSource,
   prepareAudioModelUpdate,
@@ -1267,6 +1268,9 @@ export class WorkflowExecutor {
       const modeLower = (effectiveNode.data.mode || '').toLowerCase();
       const executionIdempotencyKey =
         options.idempotencyKey?.trim() || `${jobId}:${effectiveNode.id}`;
+      // Effective generation params resolved for the provider call, persisted on the take.
+      let resolvedTakeAspectRatio: AspectRatio | undefined;
+      let resolvedTakeDurationSec: number | undefined;
 
       if (effectiveNode.type === 'text') {
         if (effectiveNode.data.model || modeLower === 'llm') {
@@ -1358,6 +1362,7 @@ export class WorkflowExecutor {
         const requestedModel = effectiveNode.data.model?.trim() || undefined;
         usedModel = requestedModel;
         const aspectRatio = validationContext.aspectRatio;
+        resolvedTakeAspectRatio = aspectRatio;
         const imagePrompt =
           imageMode === 'image-to-image'
             ? combinedPrompt ||
@@ -1426,6 +1431,8 @@ export class WorkflowExecutor {
         usedModel = requestedModel;
         const durationSec = effectiveNode.data.durationSec ?? 5;
         const aspectRatio = effectiveNode.data.aspectRatio ?? project.aspectRatio ?? '9:16';
+        resolvedTakeAspectRatio = aspectRatio;
+        resolvedTakeDurationSec = durationSec;
         const videoPrompt =
           isTextToVideo || isLipsync || isUpscale
             ? combinedPrompt
@@ -1478,6 +1485,7 @@ export class WorkflowExecutor {
             source: 'generated',
             durationSec,
           });
+          let emittedAsset = saved;
           try {
             const abs = await this.store.resolveAssetAbsolutePath(
               project.id,
@@ -1494,6 +1502,7 @@ export class WorkflowExecutor {
                 height: probe.height || undefined,
               },
             );
+            emittedAsset = enriched;
             savedRefs.push(toAssetRef(enriched));
           } catch {
             savedRefs.push(toAssetRef(saved));
@@ -1502,7 +1511,7 @@ export class WorkflowExecutor {
             type: 'assets:updated',
             projectId: project.id,
             canvasId: canvas.id,
-            payload: { asset: saved },
+            payload: { asset: emittedAsset },
           });
         }
         updatePatch.outputAssets = savedRefs;
@@ -1522,6 +1531,7 @@ export class WorkflowExecutor {
             : combinedPrompt;
         const effectiveVoiceId =
           effectiveNode.data.speakerVoice || effectiveNode.data.voiceId;
+        resolvedTakeDurationSec = effectiveNode.data.durationSec;
 
         const res = await this.providers.generateAudio({
           model: requestedModel,
@@ -1600,8 +1610,10 @@ export class WorkflowExecutor {
             'editor_missing_media',
           );
         }
+        const editorAspectRatio = effectiveNode.data.aspectRatio ?? project.aspectRatio;
+        resolvedTakeAspectRatio = editorAspectRatio;
         const dims = dimensionsForAspect(
-          effectiveNode.data.aspectRatio ?? project.aspectRatio,
+          editorAspectRatio,
           effectiveNode.data.resolution ?? '1080p',
         );
         const filename = `final-${Date.now()}-${randomUUID()}.mp4`;
@@ -1673,6 +1685,10 @@ export class WorkflowExecutor {
       controller.signal.throwIfAborted();
       job = this.upsertJob({ ...job, cancellable: false });
       const latestNode = canvas.nodes.find((n) => n.id === nodeId) ?? currentNode;
+      const isVisualNode =
+        effectiveNode.type === 'image' ||
+        effectiveNode.type === 'video' ||
+        effectiveNode.type === 'editor';
       const take: NodeTake = {
         id: `take-${randomUUID().slice(0, 6)}`,
         createdAt: new Date().toISOString(),
@@ -1680,6 +1696,16 @@ export class WorkflowExecutor {
         providerId: usedProviderId,
         ...(effectiveNode.type === 'audio' && updatePatch.outputAssets?.[0]?.role === 'voiceover'
           ? { voiceId: effectiveNode.data.speakerVoice || effectiveNode.data.voiceId }
+          : {}),
+        ...(isVisualNode && resolvedTakeAspectRatio !== undefined
+          ? { aspectRatio: resolvedTakeAspectRatio }
+          : {}),
+        ...(isVisualNode && effectiveNode.data.resolution !== undefined
+          ? { resolution: effectiveNode.data.resolution }
+          : {}),
+        ...((effectiveNode.type === 'video' || effectiveNode.type === 'audio') &&
+        resolvedTakeDurationSec !== undefined
+          ? { durationSec: resolvedTakeDurationSec }
           : {}),
         prompt: combinedPrompt,
         costUsd,
@@ -1816,20 +1842,44 @@ export class WorkflowExecutor {
     const { canvas: updatedCanvas, meta: updatedNode } = await this.store.mutateCanvas<CanvasNode>(
       projectId,
       targetCanvasId ?? canvasId,
-      (current) => {
+      async (current) => {
         const existing = current.nodes.find(node => node.id === nodeId);
         if (!existing) {
           throw new Error(`Node not found: ${nodeId}`);
         }
-        const chosen = existing.data.takeHistory?.[takeIndex];
+        const takes = existing.data.takeHistory;
+        const chosen = takes?.[takeIndex];
         if (!chosen) {
           throw new Error(`Invalid take index: ${takeIndex}`);
         }
+        const enrichedOutputs = await enrichAssetRefsWithDimensions(
+          {
+            resolveAssetAbsolutePath: (pid, rel) => this.store.resolveAssetAbsolutePath(pid, rel),
+            probeVideoDimensions: async (absPath) => {
+              const probe = await ffmpegMedia.probeMedia(absPath);
+              return probe.width > 0 && probe.height > 0
+                ? { width: probe.width, height: probe.height }
+                : undefined;
+            },
+          },
+          projectId,
+          chosen.outputAssets,
+        );
+        const nextTakeHistory =
+          enrichedOutputs.changed && takes
+            ? takes.map((take, idx) =>
+                idx === takeIndex ? { ...take, outputAssets: enrichedOutputs.assets } : take,
+              )
+            : undefined;
         const dataPatch: Partial<CanvasNodeData> = {
           activeTakeIndex: takeIndex,
-          ...(chosen.outputAssets ? { outputAssets: chosen.outputAssets } : {}),
+          ...(enrichedOutputs.assets ? { outputAssets: enrichedOutputs.assets } : {}),
+          ...(nextTakeHistory ? { takeHistory: nextTakeHistory } : {}),
           ...(chosen.textContent !== undefined ? { outputText: chosen.textContent } : {}),
           ...(chosen.modelId ? { model: chosen.modelId, providerId: chosen.providerId } : {}),
+          ...(chosen.aspectRatio !== undefined ? { aspectRatio: chosen.aspectRatio } : {}),
+          ...(chosen.resolution !== undefined ? { resolution: chosen.resolution } : {}),
+          ...(chosen.durationSec !== undefined ? { durationSec: chosen.durationSec } : {}),
           ...(chosen.costUsd !== undefined ? { lastCostUsd: chosen.costUsd } : {}),
           ...(chosen.durationMs !== undefined ? { lastDurationMs: chosen.durationMs } : {}),
         };
