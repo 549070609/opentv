@@ -8,6 +8,8 @@ import {
   RefreshCw,
   Search,
 } from 'lucide-react';
+import { Button } from 'open-design-ui/button';
+import { cn } from 'open-design-ui/cn';
 import { useNavigate } from 'react-router';
 import { api } from '../../api/client';
 import { buildWorkspacePath } from '../../router/paths';
@@ -70,10 +72,15 @@ export function AssetsView() {
               : 'Browse all locally generated images, clips, audio stems, and stitched finals'}
           </div>
         </div>
-        <button type="button" className="otv-btn" onClick={() => void refreshAllAssets()}>
-          <RefreshCw size={14} />
+        <Button
+          type="button"
+          variant="secondary"
+          size="lg"
+          icon={<RefreshCw size={14} aria-hidden="true" />}
+          onClick={() => void refreshAllAssets()}
+        >
           <span>{t.app.refresh}</span>
-        </button>
+        </Button>
       </div>
 
       <div className="otv-filter-bar">
@@ -87,15 +94,16 @@ export function AssetsView() {
               { id: 'script', label: t.assets.scripts, count: counts.script },
             ] as const
           ).map((tab) => (
-            <button
+            <Button
               key={tab.id}
               type="button"
-              className={`otv-pill ${kindFilter === tab.id ? 'active' : ''}`}
+              variant="plain"
+              className={cn('otv-pill', kindFilter === tab.id && 'active')}
               onClick={() => setKindFilter(tab.id)}
             >
               <span>{tab.label}</span>
               <span className="otv-pill-count">{tab.count}</span>
-            </button>
+            </Button>
           ))}
         </div>
 
@@ -182,16 +190,17 @@ export function AssetsView() {
                     >
                       {asset.projectName ?? asset.projectId}
                     </span>
-                    <button
+                    <Button
                       type="button"
+                      variant="plain"
                       className="otv-link-action"
                       onClick={() =>
                         void navigate(buildWorkspacePath(asset.projectId, 'canvas', asset.canvasId))
                       }
                     >
                       <span>{locale === 'zh-CN' ? '打开项目' : 'Open'}</span>
-                      <ArrowUpRight size={12} />
-                    </button>
+                      <ArrowUpRight size={12} aria-hidden="true" />
+                    </Button>
                   </div>
                 </div>
               </div>

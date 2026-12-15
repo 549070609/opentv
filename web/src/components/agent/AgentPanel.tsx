@@ -18,6 +18,8 @@ import {
   X,
   AlertCircle,
 } from 'lucide-react';
+import { Button } from 'open-design-ui/button';
+import { IconButton } from 'open-design-ui/icon-button';
 import type { AgentExecutionMode, AssetRef, MentionItem } from '@shared/types';
 import { useAppStore } from '@/store/useAppStore';
 import '../canvas/workspace-panels.css';
@@ -229,14 +231,16 @@ export const AgentPanel: React.FC = () => {
 
   if (agentDock === 'closed') {
     return (
-      <button
+      <Button
         type="button"
-        className="otv-btn otv-btn-primary otv-agent-reopen-pill"
+        variant="primary"
+        size="lg"
+        className="otv-agent-reopen-pill"
+        icon={<Sparkles size={14} aria-hidden="true" />}
         onClick={() => setAgentDock('sidebar')}
       >
-        <Sparkles size={14} />
         <span>OpenTV Agent</span>
-      </button>
+      </Button>
     );
   }
 
@@ -387,38 +391,54 @@ export const AgentPanel: React.FC = () => {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
-            <button
+            <IconButton
               type="button"
-              className="otv-icon-btn"
+              variant="ghost"
+              size="md"
               title={isZh ? '新建对话' : 'New Session'}
+              aria-label={isZh ? '新建对话' : 'New Session'}
+              icon={<Plus size={14} strokeWidth={1.8} aria-hidden="true" />}
               onClick={() => void handleNewSession()}
-            >
-              <Plus size={14} strokeWidth={1.8} />
-            </button>
-            <button
+            />
+            <IconButton
               type="button"
-              className="otv-icon-btn"
+              variant="ghost"
+              size="md"
               title={isZh ? '切换 Agent / 模型' : 'Agent & Model Settings'}
+              aria-label={isZh ? '切换 Agent / 模型' : 'Agent & Model Settings'}
+              icon={<Cpu size={14} strokeWidth={1.7} aria-hidden="true" />}
               onClick={() => setConfigOpen((v) => !v)}
-            >
-              <Cpu size={14} strokeWidth={1.7} />
-            </button>
-            <button
+            />
+            <IconButton
               type="button"
-              className="otv-icon-btn"
+              variant="ghost"
+              size="md"
               title={agentDock === 'floating' ? (isZh ? '停靠右侧栏' : 'Dock Sidebar') : isZh ? '浮动窗口' : 'Float Window'}
+              aria-label={agentDock === 'floating' ? (isZh ? '停靠右侧栏' : 'Dock Sidebar') : isZh ? '浮动窗口' : 'Float Window'}
+              icon={
+                agentDock === 'floating' ? (
+                  <Minimize2 size={14} strokeWidth={1.7} aria-hidden="true" />
+                ) : (
+                  <Maximize2 size={14} strokeWidth={1.7} aria-hidden="true" />
+                )
+              }
               onClick={() => setAgentDock(agentDock === 'floating' ? 'sidebar' : 'floating')}
-            >
-              {agentDock === 'floating' ? <Minimize2 size={14} strokeWidth={1.7} /> : <Maximize2 size={14} strokeWidth={1.7} />}
-            </button>
-            <button
+            />
+            <IconButton
               type="button"
-              className="otv-icon-btn"
+              variant="ghost"
+              size="md"
               title={isZh ? '收起 Agent 面板' : 'Close Agent Panel'}
+              aria-label={isZh ? '收起 Agent 面板' : 'Close Agent Panel'}
+              icon={
+                agentDock === 'floating' ? (
+                  <X size={14} strokeWidth={1.7} aria-hidden="true" />
+                ) : (
+                  <PanelRightClose size={14} strokeWidth={1.7} aria-hidden="true" />
+                )
+              }
               onClick={() => setAgentDock('closed')}
-            >
-              {agentDock === 'floating' ? <X size={14} strokeWidth={1.7} /> : <PanelRightClose size={14} strokeWidth={1.7} />}
-            </button>
+            />
           </div>
         </div>
 
@@ -474,15 +494,16 @@ export const AgentPanel: React.FC = () => {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 7, width: '100%', marginTop: 4 }}>
               {quickPrompts.map((qp) => (
-                <button
+                <Button
                   key={qp.title}
                   type="button"
+                  variant="plain"
                   className="otv-agent-prompt-card"
                   onClick={() => void handleSend(qp.prompt)}
                 >
                   <span>{qp.title}</span>
-                  <ArrowRight size={13} className="otv-subtle" style={{ flexShrink: 0 }} />
-                </button>
+                  <ArrowRight size={13} className="otv-subtle" style={{ flexShrink: 0 }} aria-hidden="true" />
+                </Button>
               ))}
             </div>
           </div>
@@ -550,9 +571,10 @@ export const AgentPanel: React.FC = () => {
               </div>
             ) : (
               mentionCandidates.map((item) => (
-                <button
+                <Button
                   key={`${item.kind}:${item.id}`}
                   type="button"
+                  variant="plain"
                   className="otv-mention-item"
                   onClick={() => pickMention(item)}
                 >
@@ -581,7 +603,7 @@ export const AgentPanel: React.FC = () => {
                           ? '资源'
                           : 'Asset'}
                   </span>
-                </button>
+                </Button>
               ))
             )}
           </div>
@@ -594,9 +616,10 @@ export const AgentPanel: React.FC = () => {
               {isZh ? '内置创作技能快捷指令' : 'Built-in Skill Shortcuts'}
             </div>
             {SLASH_COMMANDS.map((sc) => (
-              <button
+              <Button
                 key={sc.cmd}
                 type="button"
+                variant="plain"
                 className="otv-mention-item"
                 onClick={() => {
                   setInput(sc.insert);
@@ -606,7 +629,7 @@ export const AgentPanel: React.FC = () => {
               >
                 <span style={{ fontWeight: 600 }}>{sc.cmd}</span>
                 <span className="otv-subtle" style={{ fontSize: 11 }}>{sc.label}</span>
-              </button>
+              </Button>
             ))}
           </div>
         )}
@@ -617,26 +640,29 @@ export const AgentPanel: React.FC = () => {
             {selectedNodes.map((n) => (
               <span key={n.id} className="otv-badge otv-badge-accent">
                 <span>{n.data.label}</span>
-                <button
+                <Button
                   type="button"
-                  style={{ display: 'inline-flex', padding: 0, color: 'inherit' }}
+                  variant="plain"
+                  style={{ display: 'inline-flex', padding: 0, color: 'inherit', cursor: 'pointer' }}
                   aria-label="Detach node"
                   onClick={() => selectNode(null)}
                 >
-                  <X size={11} />
-                </button>
+                  <X size={11} aria-hidden="true" />
+                </Button>
               </span>
             ))}
             {attachments.map((att, idx) => (
               <span key={`${att.relativePath}-${idx}`} className="otv-badge otv-badge-cyan">
                 <span>{att.name}</span>
-                <button
+                <Button
                   type="button"
-                  style={{ display: 'inline-flex', padding: 0, color: 'inherit' }}
+                  variant="plain"
+                  style={{ display: 'inline-flex', padding: 0, color: 'inherit', cursor: 'pointer' }}
+                  aria-label={isZh ? '移除附件' : 'Remove attachment'}
                   onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
                 >
-                  <X size={11} />
-                </button>
+                  <X size={11} aria-hidden="true" />
+                </Button>
               </span>
             ))}
           </div>
@@ -676,48 +702,49 @@ export const AgentPanel: React.FC = () => {
                 style={{ display: 'none' }}
                 onChange={(e) => void handleUploadAttachment(e.target.files)}
               />
-              <button
+              <IconButton
                 type="button"
-                className="otv-icon-btn"
-                style={{ width: 28, height: 28 }}
+                variant="ghost"
+                size="md"
                 title={isZh ? '上传本地文件/剧本' : 'Upload file'}
+                aria-label={isZh ? '上传本地文件/剧本' : 'Upload file'}
+                icon={<Upload size={13} strokeWidth={1.7} aria-hidden="true" />}
                 onClick={() => fileInputRef.current?.click()}
-              >
-                <Upload size={13} strokeWidth={1.7} />
-              </button>
-              <button
+              />
+              <IconButton
                 type="button"
-                className="otv-icon-btn"
-                style={{ width: 28, height: 28 }}
+                variant="ghost"
+                size="md"
                 title={isZh ? '@ 提及模型/节点/资源' : '@ Mention'}
+                aria-label={isZh ? '@ 提及模型/节点/资源' : '@ Mention'}
+                icon={<AtSign size={13} strokeWidth={1.7} aria-hidden="true" />}
                 onClick={() => {
                   setMentionOpen((v) => !v);
                   setSlashOpen(false);
                 }}
-              >
-                <AtSign size={13} strokeWidth={1.7} />
-              </button>
-              <button
+              />
+              <IconButton
                 type="button"
-                className="otv-icon-btn"
-                style={{ width: 28, height: 28 }}
+                variant="ghost"
+                size="md"
                 title={isZh ? '/ 快捷导演技能' : '/ Skill shortcuts'}
+                aria-label={isZh ? '/ 快捷导演技能' : '/ Skill shortcuts'}
+                icon={<Slash size={13} strokeWidth={1.7} aria-hidden="true" />}
                 onClick={() => {
                   setSlashOpen((v) => !v);
                   setMentionOpen(false);
                 }}
-              >
-                <Slash size={13} strokeWidth={1.7} />
-              </button>
-              <button
+              />
+              <Button
                 type="button"
-                className="otv-btn otv-btn-ghost"
-                style={{ height: 26, padding: '0 7px', fontSize: 11, maxWidth: 112 }}
+                variant="ghost"
+                size="sm"
+                style={{ maxWidth: 112 }}
                 onClick={() => setConfigOpen((v) => !v)}
                 title={`${activeAgentLabel} · ${activeModelLabel}`}
               >
                 <span className="otv-tab-label">{activeAgentLabel}</span>
-              </button>
+              </Button>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
@@ -733,16 +760,18 @@ export const AgentPanel: React.FC = () => {
                 <option value="canvas-only">{isZh ? '仅改画布' : 'Canvas Only'}</option>
               </select>
 
-              <button
+              <Button
                 type="button"
-                className="otv-btn otv-btn-primary"
-                style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
-                disabled={!input.trim() || sending || !activeProjectId}
+                variant="primary"
+                size="md"
+                className="otv-btn-primary"
+                loading={sending}
+                disabled={!input.trim() || !activeProjectId}
+                icon={sending ? undefined : <Send size={12} aria-hidden="true" />}
                 onClick={() => void handleSend()}
               >
-                {sending ? <Loader2 size={13} className="otv-spin" /> : <Send size={12} />}
                 <span>{isZh ? '发送' : 'Send'}</span>
-              </button>
+              </Button>
             </div>
           </div>
         </div>

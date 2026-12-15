@@ -16,6 +16,8 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react';
+import { Button } from 'open-design-ui/button';
+import { IconButton } from 'open-design-ui/icon-button';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { homeTabToPath, pathToHomeTab } from '../../router/paths';
 import { useAppStore, useI18n, type HomeTab } from '../../store/useAppStore';
@@ -110,19 +112,21 @@ export function HomeShell() {
             <span>{t.app.creditsCost}</span>
           </NavLink>
 
-          <button
+          <Button
             type="button"
+            variant="plain"
             className="otv-nav-item"
             onClick={() => openModal('pricing')}
           >
-            <Gem size={15} strokeWidth={1.7} style={{ color: 'var(--otv-cyan)' }} />
+            <Gem size={15} strokeWidth={1.7} style={{ color: 'var(--otv-cyan)' }} aria-hidden="true" />
             <span>{t.app.memberCenter}</span>
-          </button>
+          </Button>
 
           <div className="otv-divider" style={{ margin: '6px 0' }} />
 
-          <button
+          <Button
             type="button"
+            variant="plain"
             className="otv-nav-item"
             style={{ height: 42 }}
             onClick={() => setShowUserMenu((v) => !v)}
@@ -139,7 +143,7 @@ export function HomeShell() {
                 {accountStatus?.signedIn ? 'OpenDesign Cloud' : 'AtlasCloud / Local'}
               </div>
             </div>
-          </button>
+          </Button>
 
           {showUserMenu && (
             <div
@@ -154,51 +158,55 @@ export function HomeShell() {
                 gap: 4,
               }}
             >
-              <button
+              <Button
                 type="button"
+                variant="plain"
                 className="otv-nav-item"
                 onClick={() => {
                   toggleTheme();
                 }}
               >
-                {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+                {theme === 'dark' ? <Sun size={14} aria-hidden="true" /> : <Moon size={14} aria-hidden="true" />}
                 <span>{theme === 'dark' ? t.app.lightMode : t.app.darkMode}</span>
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
+                variant="plain"
                 className="otv-nav-item"
                 onClick={() => {
                   setShowUserMenu(false);
                   openModal('settings', 'models');
                 }}
               >
-                <Settings size={14} />
+                <Settings size={14} aria-hidden="true" />
                 <span>{t.app.settings}</span>
-              </button>
+              </Button>
               {accountStatus?.signedIn ? (
-                <button
+                <Button
                   type="button"
+                  variant="plain"
                   className="otv-nav-item"
                   onClick={() => {
                     setShowUserMenu(false);
                     void logoutOpenDesign();
                   }}
                 >
-                  <LogOut size={14} />
+                  <LogOut size={14} aria-hidden="true" />
                   <span>{t.app.signOut}</span>
-                </button>
+                </Button>
               ) : (
-                <button
+                <Button
                   type="button"
+                  variant="plain"
                   className="otv-nav-item"
                   onClick={() => {
                     setShowUserMenu(false);
                     void loginOpenDesign();
                   }}
                 >
-                  <LogIn size={14} />
+                  <LogIn size={14} aria-hidden="true" />
                   <span>{t.app.signIn}</span>
-                </button>
+                </Button>
               )}
             </div>
           )}
@@ -217,15 +225,15 @@ export function HomeShell() {
         </div>
       </main>
 
-      <button
+      <IconButton
         type="button"
+        variant="plain"
         className="otv-home-help-fab"
         title={t.app.help}
         aria-label={t.app.help}
+        icon={<HelpCircle size={16} strokeWidth={1.7} aria-hidden="true" />}
         onClick={() => openModal('help')}
-      >
-        <HelpCircle size={16} strokeWidth={1.7} />
-      </button>
+      />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { lazy, useEffect, useState } from 'react';
 import { AlertTriangle, FolderKanban, Home } from 'lucide-react';
+import { buttonClasses, buttonSizes } from 'open-design-ui/button';
 import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router';
 import { CanvasSubBar } from '../components/chrome/CanvasSubBar';
 import { LazyBoundary, RouteLoadingFallback } from '../components/common/RouteBoundary';
@@ -148,12 +149,20 @@ export function WorkspaceLayout() {
                 : `Project "${projectId ?? ''}" does not exist or could not be loaded.`)}
           </p>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <Link to="/projects" className="otv-btn otv-btn-primary">
-              <FolderKanban size={13} />
+            <Link
+              to="/projects"
+              data-odui-component="button"
+              className={buttonClasses('primary', buttonSizes.lg)}
+            >
+              <FolderKanban size={13} aria-hidden="true" />
               <span>{isZh ? '返回全部项目' : 'All Projects'}</span>
             </Link>
-            <Link to="/" className="otv-btn">
-              <Home size={13} />
+            <Link
+              to="/"
+              data-odui-component="button"
+              className={buttonClasses('secondary', buttonSizes.lg)}
+            >
+              <Home size={13} aria-hidden="true" />
               <span>{isZh ? '返回首页' : 'Back to Home'}</span>
             </Link>
           </div>

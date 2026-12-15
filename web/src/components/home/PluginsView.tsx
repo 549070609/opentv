@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Bot, Check, Copy, Plug, RefreshCw, Sparkles, Terminal } from 'lucide-react';
+import { Button } from 'open-design-ui/button';
+import { cn } from 'open-design-ui/cn';
 import { useAppStore, useI18n } from '../../store/useAppStore';
 
 const BUILT_IN_SKILLS = [
@@ -126,25 +128,27 @@ export function PluginsView() {
           <div className="otv-page-subtitle">{t.plugins.subtitle}</div>
         </div>
         <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
-          <button
+          <Button
             type="button"
-            className="otv-btn"
+            variant="secondary"
+            size="lg"
+            icon={<RefreshCw size={14} aria-hidden="true" />}
             onClick={() => {
               void refreshAgents();
               void refreshMcpConfig();
             }}
           >
-            <RefreshCw size={14} />
             <span>{t.app.refresh}</span>
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className="otv-btn otv-btn-primary"
+            variant="primary"
+            size="lg"
+            icon={<Bot size={14} aria-hidden="true" />}
             onClick={() => openModal('settings', 'agents')}
           >
-            <Bot size={14} />
             <span>{t.settings.creativeAgent}</span>
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -154,14 +158,15 @@ export function PluginsView() {
           <div style={{ fontWeight: 600, fontSize: 13 }}>{t.plugins.mcpEndpoint}</div>
           <div className="otv-kv-copy">
             <code title={endpointUrl}>{endpointUrl}</code>
-            <button
+            <Button
               type="button"
-              className="otv-btn"
+              variant="secondary"
+              size="sm"
+              icon={copiedId === 'endpoint' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
               onClick={() => void copyText('endpoint', endpointUrl)}
             >
-              {copiedId === 'endpoint' ? <Check size={13} /> : <Copy size={13} />}
               <span>{copiedId === 'endpoint' ? t.app.copied : t.app.copy}</span>
-            </button>
+            </Button>
           </div>
         </div>
 
@@ -169,14 +174,15 @@ export function PluginsView() {
           <div style={{ fontWeight: 600, fontSize: 13 }}>{t.plugins.stdioCommand}</div>
           <div className="otv-kv-copy">
             <code title={stdioCmd}>{stdioCmd}</code>
-            <button
+            <Button
               type="button"
-              className="otv-btn"
+              variant="secondary"
+              size="sm"
+              icon={copiedId === 'stdio' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
               onClick={() => void copyText('stdio', stdioCmd)}
             >
-              {copiedId === 'stdio' ? <Check size={13} /> : <Copy size={13} />}
               <span>{copiedId === 'stdio' ? t.app.copied : t.app.copy}</span>
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -186,7 +192,7 @@ export function PluginsView() {
         <section className="otv-card otv-card-pad" style={{ gap: 14 }}>
           <div className="otv-form-row" style={{ flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-              <Plug size={15} className="otv-accent-text" />
+              <Plug size={15} className="otv-accent-text" aria-hidden="true" />
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontWeight: 600, fontSize: 14 }}>
                   {locale === 'zh-CN' ? '一键接入外部编码 Agent (MCP)' : 'Connect External Coding Agents (MCP)'}
@@ -200,28 +206,30 @@ export function PluginsView() {
               </div>
             </div>
 
-            <button
+            <Button
               type="button"
-              className="otv-btn"
+              variant="secondary"
+              size="lg"
+              icon={copiedId === activeClient.id ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
               onClick={() => void copyText(activeClient.id, activeClient.configText)}
             >
-              {copiedId === activeClient.id ? <Check size={13} /> : <Copy size={13} />}
               <span>{copiedId === activeClient.id ? t.app.copied : t.plugins.copyConfig}</span>
-            </button>
+            </Button>
           </div>
 
           <div className="otv-seg-tabs" role="tablist" aria-label="MCP Clients">
             {clients.map((client) => (
-              <button
+              <Button
                 key={client.id}
                 type="button"
+                variant="plain"
                 role="tab"
                 aria-selected={client.id === activeClient.id}
-                className={`otv-seg-tab ${client.id === activeClient.id ? 'active' : ''}`}
+                className={cn('otv-seg-tab', client.id === activeClient.id && 'active')}
                 onClick={() => setActiveClientId(client.id)}
               >
                 {client.name}
-              </button>
+              </Button>
             ))}
           </div>
 
