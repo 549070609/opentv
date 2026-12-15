@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
   createDefaultMcpDeps,
@@ -5,8 +7,11 @@ import {
 } from '../server/mcp/tools.ts';
 import { loadLocalEnvOnce } from '../server/providers/store.ts';
 
+const __filename = fileURLToPath(import.meta.url);
+const REPO_ROOT = path.resolve(path.dirname(__filename), '..');
+
 async function main(): Promise<void> {
-  loadLocalEnvOnce();
+  loadLocalEnvOnce(REPO_ROOT);
   const deps = createDefaultMcpDeps();
   const server = createOpenTvMcpServer(deps);
   const transport = new StdioServerTransport();

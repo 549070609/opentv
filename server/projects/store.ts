@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
   mkdir,
@@ -186,6 +186,65 @@ export interface SaveAssetBufferOptions {
   durationSec?: number;
 }
 
+export const CANVAS_REVISION_PATTERN = /^[a-f0-9]{64}$/;
+
+function canonicalizeValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalizeValue);
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      const v = (value as Record<string, unknown>)[key];
+      if (v !== undefined) {
+        out[key] = canonicalizeValue(v);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+export function computeCanvasRevision(
+  canvas: Pick<CanvasDocument, 'id' | 'projectId' | 'name' | 'nodes' | 'edges' | 'consistencyLock'>,
+): string {
+  const payload = canonicalizeValue({
+    id: canvas.id,
+    projectId: canvas.projectId,
+    name: canvas.name,
+    nodes: canvas.nodes,
+    edges: canvas.edges,
+    consistencyLock: canvas.consistencyLock ?? null,
+  });
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+}
+
+export class CanvasRevisionConflictError extends Error {
+  readonly code = 'CANVAS_REVISION_CONFLICT';
+  readonly expectedRevision: string;
+  readonly currentRevision: string;
+
+  constructor(expectedRevision: string, currentRevision: string) {
+    super(
+      `Canvas revision conflict: expected ${expectedRevision}, but current canvas revision is ${currentRevision}. Re-read the canvas before writing.`,
+    );
+    this.name = 'CanvasRevisionConflictError';
+    this.expectedRevision = expectedRevision;
+    this.currentRevision = currentRevision;
+  }
+}
+
+export interface CanvasWriteOptions {
+  expectedRevision?: string;
+}
+
+function attachCanvasRevision(doc: CanvasDocument): CanvasDocument {
+  return {
+    ...doc,
+    revision: computeCanvasRevision(doc),
+  };
+}
+
 export interface AddNodeInput {
   id?: string;
   type: NodeType;
@@ -198,6 +257,7 @@ export interface AddNodeInput {
 export class ProjectStore {
   readonly projectsRoot: string;
   onWrite?: (projectId: string) => void;
+  private readonly projectLocks = new Map<string, Promise<unknown>>();
 
   constructor(projectsRoot?: string) {
     this.projectsRoot = path.resolve(
@@ -205,6 +265,24 @@ export class ProjectStore {
         process.env.OPENTV_PROJECTS_DIR ??
         path.join(os.homedir(), 'OpenTVProjects'),
     );
+  }
+
+  private async withProjectLock<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
+    const key = sanitizeId(projectId);
+    const prev = this.projectLocks.get(key) ?? Promise.resolve();
+    const next = prev.catch(() => undefined).then(fn);
+    const tracked = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.projectLocks.set(key, tracked);
+    try {
+      return await next;
+    } finally {
+      if (this.projectLocks.get(key) === tracked) {
+        this.projectLocks.delete(key);
+      }
+    }
   }
 
   private notifyWrite(projectId: string): void {
@@ -336,7 +414,7 @@ export class ProjectStore {
     const canvasName = input.initialCanvasName?.trim() || '画布 1';
     const canvasFile = `canvases/${canvasId}.canvas.json`;
 
-    const canvas: CanvasDocument = {
+    const canvas: CanvasDocument = attachCanvasRevision({
       id: canvasId,
       projectId: id,
       name: canvasName,
@@ -345,7 +423,7 @@ export class ProjectStore {
       viewport: { x: 0, y: 0, zoom: 1 },
       createdAt: now,
       updatedAt: now,
-    };
+    });
 
     const project: ProjectMetadata = {
       id,
@@ -560,7 +638,7 @@ export class ProjectStore {
     filtered.push({ id: project.id, rootDir: resolvedDir });
     await this.writeLinkedRecords(filtered);
 
-    return { project, canvas };
+    return { project, canvas: attachCanvasRevision(canvas) };
   }
 
   // ==================== MULTI-CANVAS CRUD ====================
@@ -580,7 +658,7 @@ export class ProjectStore {
     const absPath = path.join(project.rootDir, ref.file);
     const doc = await readJsonFile<CanvasDocument>(absPath);
     doc.projectId = project.id;
-    return doc;
+    return attachCanvasRevision(doc);
   }
 
   async createCanvas(
@@ -604,7 +682,7 @@ export class ProjectStore {
     const file = `canvases/${id}.canvas.json`;
     const now = new Date().toISOString();
 
-    const doc: CanvasDocument = {
+    const doc: CanvasDocument = attachCanvasRevision({
       id,
       projectId: project.id,
       name,
@@ -613,7 +691,7 @@ export class ProjectStore {
       viewport: input.viewport ?? { x: 0, y: 0, zoom: 1 },
       createdAt: now,
       updatedAt: now,
-    };
+    });
 
     const nextCanvases: CanvasRef[] = [
       ...project.canvases,
@@ -644,6 +722,20 @@ export class ProjectStore {
     patch: Partial<
       Pick<CanvasDocument, 'name' | 'nodes' | 'edges' | 'viewport' | 'consistencyLock'>
     >,
+    options?: CanvasWriteOptions,
+  ): Promise<CanvasDocument> {
+    return this.withProjectLock(projectId, () =>
+      this.updateCanvasUnlocked(projectId, canvasId, patch, options),
+    );
+  }
+
+  private async updateCanvasUnlocked(
+    projectId: string,
+    canvasId: string,
+    patch: Partial<
+      Pick<CanvasDocument, 'name' | 'nodes' | 'edges' | 'viewport' | 'consistencyLock'>
+    >,
+    options?: CanvasWriteOptions,
   ): Promise<CanvasDocument> {
     const project = await this.getProject(projectId);
     const ref = project.canvases.find((c) => c.id === canvasId);
@@ -652,15 +744,24 @@ export class ProjectStore {
     }
     const absPath = path.join(project.rootDir, ref.file);
     const existing = await readJsonFile<CanvasDocument>(absPath);
+    existing.projectId = project.id;
+
+    if (options?.expectedRevision !== undefined) {
+      const currentRevision = computeCanvasRevision(existing);
+      if (currentRevision !== options.expectedRevision) {
+        throw new CanvasRevisionConflictError(options.expectedRevision, currentRevision);
+      }
+    }
+
     const now = new Date().toISOString();
 
-    const updated: CanvasDocument = {
+    const updated: CanvasDocument = attachCanvasRevision({
       ...existing,
       ...patch,
       id: existing.id,
       projectId: project.id,
       updatedAt: now,
-    };
+    });
 
     const nextCanvases = project.canvases.map((item) =>
       item.id === canvasId
@@ -682,6 +783,32 @@ export class ProjectStore {
     });
 
     return updated;
+  }
+
+  async mutateCanvas<T>(
+    projectId: string,
+    canvasId: string | undefined,
+    mutator: (canvas: CanvasDocument) => Promise<{
+      patch: Partial<Pick<CanvasDocument, 'name' | 'nodes' | 'edges' | 'viewport' | 'consistencyLock'>>;
+      meta: T;
+    }> | {
+      patch: Partial<Pick<CanvasDocument, 'name' | 'nodes' | 'edges' | 'viewport' | 'consistencyLock'>>;
+      meta: T;
+    },
+    options?: CanvasWriteOptions,
+  ): Promise<{ canvas: CanvasDocument; meta: T }> {
+    return this.withProjectLock(projectId, async () => {
+      const canvas = await this.getCanvas(projectId, canvasId);
+      if (options?.expectedRevision !== undefined) {
+        const currentRevision = canvas.revision ?? computeCanvasRevision(canvas);
+        if (currentRevision !== options.expectedRevision) {
+          throw new CanvasRevisionConflictError(options.expectedRevision, currentRevision);
+        }
+      }
+      const { patch, meta } = await mutator(canvas);
+      const updated = await this.updateCanvasUnlocked(projectId, canvas.id, patch, options);
+      return { canvas: updated, meta };
+    });
   }
 
   async deleteCanvas(
@@ -737,32 +864,44 @@ export class ProjectStore {
     projectId: string,
     canvasId: string | undefined,
     input: AddNodeInput,
+    options?: CanvasWriteOptions,
   ): Promise<{ canvas: CanvasDocument; node: CanvasNode }> {
-    const canvas = await this.getCanvas(projectId, canvasId);
-    const id = input.id ? sanitizeId(input.id) : `node-${randomUUID().slice(0, 8)}`;
-    const position = input.position ?? {
-      x: 120 + (canvas.nodes.length % 4) * 320,
-      y: 100 + Math.floor(canvas.nodes.length / 4) * 260,
-    };
+    return this.withProjectLock(projectId, async () => {
+      const canvas = await this.getCanvas(projectId, canvasId);
+      if (options?.expectedRevision !== undefined && canvas.revision !== options.expectedRevision) {
+        throw new CanvasRevisionConflictError(
+          options.expectedRevision,
+          canvas.revision ?? computeCanvasRevision(canvas),
+        );
+      }
+      const id = input.id ? sanitizeId(input.id) : `node-${randomUUID().slice(0, 8)}`;
+      const position = input.position ?? {
+        x: 120 + (canvas.nodes.length % 4) * 320,
+        y: 100 + Math.floor(canvas.nodes.length / 4) * 260,
+      };
 
-    const node: CanvasNode = {
-      id,
-      type: input.type,
-      position,
-      ...(input.width ? { width: input.width } : {}),
-      ...(input.height ? { height: input.height } : {}),
-      data: {
-        label: input.data?.label ?? defaultNodeLabel(input.type),
-        nodeType: input.type,
-        status: 'idle',
-        ...input.data,
-      },
-    };
+      const node: CanvasNode = {
+        id,
+        type: input.type,
+        position,
+        ...(input.width ? { width: input.width } : {}),
+        ...(input.height ? { height: input.height } : {}),
+        data: {
+          label: input.data?.label ?? defaultNodeLabel(input.type),
+          nodeType: input.type,
+          status: 'idle',
+          ...input.data,
+        },
+      };
 
-    const updated = await this.updateCanvas(projectId, canvas.id, {
-      nodes: [...canvas.nodes, node],
+      const updated = await this.updateCanvasUnlocked(
+        projectId,
+        canvas.id,
+        { nodes: [...canvas.nodes, node] },
+        options,
+      );
+      return { canvas: updated, node };
     });
-    return { canvas: updated, node };
   }
 
   async updateNode(
@@ -775,39 +914,59 @@ export class ProjectStore {
       height?: number;
       data?: Partial<CanvasNodeData>;
     },
+    options?: CanvasWriteOptions,
   ): Promise<{ canvas: CanvasDocument; node: CanvasNode }> {
-    const canvas = await this.getCanvas(projectId, canvasId);
-    const existing = canvas.nodes.find((n) => n.id === nodeId);
-    if (!existing) {
-      throw new Error(`Node not found: ${nodeId}`);
-    }
+    return this.withProjectLock(projectId, async () => {
+      const canvas = await this.getCanvas(projectId, canvasId);
+      if (options?.expectedRevision !== undefined && canvas.revision !== options.expectedRevision) {
+        throw new CanvasRevisionConflictError(
+          options.expectedRevision,
+          canvas.revision ?? computeCanvasRevision(canvas),
+        );
+      }
+      const existing = canvas.nodes.find((n) => n.id === nodeId);
+      if (!existing) {
+        throw new Error(`Node not found: ${nodeId}`);
+      }
 
-    const updatedNode: CanvasNode = {
-      ...existing,
-      ...(patch.position ? { position: patch.position } : {}),
-      ...(patch.width !== undefined ? { width: patch.width } : {}),
-      ...(patch.height !== undefined ? { height: patch.height } : {}),
-      data: {
-        ...existing.data,
-        ...(patch.data ?? {}),
-      },
-    };
+      const updatedNode: CanvasNode = {
+        ...existing,
+        ...(patch.position ? { position: patch.position } : {}),
+        ...(patch.width !== undefined ? { width: patch.width } : {}),
+        ...(patch.height !== undefined ? { height: patch.height } : {}),
+        data: {
+          ...existing.data,
+          ...(patch.data ?? {}),
+        },
+      };
 
-    const updated = await this.updateCanvas(projectId, canvas.id, {
-      nodes: canvas.nodes.map((n) => (n.id === nodeId ? updatedNode : n)),
+      const updated = await this.updateCanvasUnlocked(
+        projectId,
+        canvas.id,
+        { nodes: canvas.nodes.map((n) => (n.id === nodeId ? updatedNode : n)) },
+        options,
+      );
+      return { canvas: updated, node: updatedNode };
     });
-    return { canvas: updated, node: updatedNode };
   }
 
   async deleteNode(
     projectId: string,
     canvasId: string | undefined,
     nodeId: string,
+    options?: CanvasWriteOptions,
   ): Promise<CanvasDocument> {
-    const canvas = await this.getCanvas(projectId, canvasId);
-    return this.updateCanvas(projectId, canvas.id, {
-      nodes: canvas.nodes.filter((n) => n.id !== nodeId),
-      edges: canvas.edges.filter((e) => e.source !== nodeId && e.target !== nodeId),
+    return this.withProjectLock(projectId, async () => {
+      const canvas = await this.getCanvas(projectId, canvasId);
+      return this.updateCanvasUnlocked(
+        projectId,
+        canvas.id,
+        {
+          nodes: canvas.nodes.filter((n) => n.id !== nodeId),
+          edges: canvas.edges.filter((e) => e.source !== nodeId && e.target !== nodeId),
+        },
+        options,
+      );
     });
   }
 
@@ -822,58 +981,73 @@ export class ProjectStore {
       targetHandle?: string | null;
       label?: string;
     },
+    options?: CanvasWriteOptions,
   ): Promise<{ canvas: CanvasDocument; edge: CanvasEdge }> {
-    const canvas = await this.getCanvas(projectId, canvasId);
-    if (!canvas.nodes.some((n) => n.id === input.source)) {
-      throw new Error(`Source node not found: ${input.source}`);
-    }
-    if (!canvas.nodes.some((n) => n.id === input.target)) {
-      throw new Error(`Target node not found: ${input.target}`);
-    }
-    if (input.source === input.target) {
-      throw new Error('Cannot connect a node to itself');
-    }
+    return this.withProjectLock(projectId, async () => {
+      const canvas = await this.getCanvas(projectId, canvasId);
+      if (options?.expectedRevision !== undefined && canvas.revision !== options.expectedRevision) {
+        throw new CanvasRevisionConflictError(
+          options.expectedRevision,
+          canvas.revision ?? computeCanvasRevision(canvas),
+        );
+      }
+      if (!canvas.nodes.some((n) => n.id === input.source)) {
+        throw new Error(`Source node not found: ${input.source}`);
+      }
+      if (!canvas.nodes.some((n) => n.id === input.target)) {
+        throw new Error(`Target node not found: ${input.target}`);
+      }
+      if (input.source === input.target) {
+        throw new Error('Cannot connect a node to itself');
+      }
 
-    const existing = canvas.edges.find(
-      (e) =>
-        e.source === input.source &&
-        e.target === input.target &&
-        (e.sourceHandle ?? null) === (input.sourceHandle ?? null) &&
-        (e.targetHandle ?? null) === (input.targetHandle ?? null),
-    );
-    if (existing) {
-      return { canvas, edge: existing };
-    }
+      const existing = canvas.edges.find(
+        (e) =>
+          e.source === input.source &&
+          e.target === input.target &&
+          (e.sourceHandle ?? null) === (input.sourceHandle ?? null) &&
+          (e.targetHandle ?? null) === (input.targetHandle ?? null),
+      );
+      if (existing) {
+        return { canvas, edge: existing };
+      }
 
-    const edge: CanvasEdge = {
-      id: input.id ?? `edge-${input.source}-${input.target}-${randomUUID().slice(0, 4)}`,
-      source: input.source,
-      target: input.target,
-      ...(input.sourceHandle !== undefined ? { sourceHandle: input.sourceHandle } : {}),
-      ...(input.targetHandle !== undefined ? { targetHandle: input.targetHandle } : {}),
-      ...(input.label ? { label: input.label } : {}),
-    };
+      const edge: CanvasEdge = {
+        id: input.id ?? `edge-${input.source}-${input.target}-${randomUUID().slice(0, 4)}`,
+        source: input.source,
+        target: input.target,
+        ...(input.sourceHandle !== undefined ? { sourceHandle: input.sourceHandle } : {}),
+        ...(input.targetHandle !== undefined ? { targetHandle: input.targetHandle } : {}),
+        ...(input.label ? { label: input.label } : {}),
+      };
 
-    const updated = await this.updateCanvas(projectId, canvas.id, {
-      edges: [...canvas.edges, edge],
+      const updated = await this.updateCanvasUnlocked(
+        projectId,
+        canvas.id,
+        { edges: [...canvas.edges, edge] },
+        options,
+      );
+      return { canvas: updated, edge };
     });
-    return { canvas: updated, edge };
   }
 
   async disconnectNodes(
     projectId: string,
     canvasId: string | undefined,
     opts: { edgeId?: string; source?: string; target?: string },
+    options?: CanvasWriteOptions,
   ): Promise<CanvasDocument> {
-    const canvas = await this.getCanvas(projectId, canvasId);
-    const nextEdges = canvas.edges.filter((e) => {
-      if (opts.edgeId && e.id === opts.edgeId) return false;
-      if (opts.source && opts.target && e.source === opts.source && e.target === opts.target) {
-        return false;
-      }
-      return true;
+    return this.withProjectLock(projectId, async () => {
+      const canvas = await this.getCanvas(projectId, canvasId);
+      const nextEdges = canvas.edges.filter((e) => {
+        if (opts.edgeId && e.id === opts.edgeId) return false;
+        if (opts.source && opts.target && e.source === opts.source && e.target === opts.target) {
+          return false;
+        }
+        return true;
+      });
+      return this.updateCanvasUnlocked(projectId, canvas.id, { edges: nextEdges }, options);
     });
-    return this.updateCanvas(projectId, canvas.id, { edges: nextEdges });
   }
 
   // ==================== ASSET MANAGEMENT ====================

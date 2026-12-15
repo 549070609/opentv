@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { ProjectStore } from '../projects/store.ts';
+import type { TemplateStore } from '../projects/templates.ts';
 import type { ProviderService } from '../providers/store.ts';
 import type { WorkflowExecutor } from '../workflows/executor.ts';
+import { DEFAULT_MCP_TOOL_TIMEOUT_SEC, resolveExternalNodeRuntime } from './hosts.ts';
+import { resolveOpenTvHome } from './runtime-state.ts';
 import {
   callOpenTvMcpTool,
   listMcpToolSchemas,
@@ -24,15 +27,18 @@ const SUPPORTED_PROTOCOL_VERSIONS = [
 
 export interface McpClientSnippet {
   id: string;
+  hostId: string;
   name: string;
   format: 'json' | 'toml';
   pathHint: string;
+  setupCommand: string;
   configText: string;
 }
 
 export interface McpClientConfigsResult {
   endpoint: string;
   stdioCommand: string;
+  managedLauncherPath: string;
   clients: McpClientSnippet[];
 }
 
@@ -43,14 +49,18 @@ export function getClientConfigs(
   const normalizedBase = baseUrl.replace(/\/+$/, '');
   const endpoint = `${normalizedBase}/mcp`;
   const mcpEntry = path.join(repoDir, 'mcp', 'index.ts');
+  const managedLauncherPath = path.join(resolveOpenTvHome(), 'run-mcp.mjs');
+  const externalNode = resolveExternalNodeRuntime();
   const stdioCommand = `node --experimental-strip-types ${mcpEntry}`;
 
   const clients: McpClientSnippet[] = [
     {
       id: 'claude-code',
+      hostId: 'claude',
       name: 'Claude Code',
       format: 'json',
       pathHint: '.mcp.json / ~/.claude.json',
+      setupCommand: 'npm run setup -- --host claude',
       configText: JSON.stringify(
         {
           mcpServers: {
@@ -66,21 +76,26 @@ export function getClientConfigs(
     },
     {
       id: 'codex',
+      hostId: 'codex',
       name: 'Codex CLI',
       format: 'toml',
       pathHint: '~/.codex/config.toml',
-      configText: `[mcp_servers.opentv]\nurl = "${endpoint}"\n\n# Or local stdio transport:\n# [mcp_servers.opentv]\n# command = "node"\n# args = ["--experimental-strip-types", "${mcpEntry}"]`,
+      setupCommand: 'npm run setup -- --host codex',
+      configText: `[mcp_servers.opentv]\nurl = ${JSON.stringify(endpoint)}\ntool_timeout_sec = ${DEFAULT_MCP_TOOL_TIMEOUT_SEC}\n\n# Or managed local stdio launcher (survives desktop restarts):\n# [mcp_servers.opentv]\n# command = ${JSON.stringify(externalNode.command)}\n# args = ${JSON.stringify([managedLauncherPath])}\n# tool_timeout_sec = ${DEFAULT_MCP_TOOL_TIMEOUT_SEC}`,
     },
     {
       id: 'antigravity',
+      hostId: 'agy',
       name: 'Antigravity',
       format: 'json',
-      pathHint: '~/.gemini/antigravity/mcp_config.json',
+      pathHint: '~/.gemini/config/mcp_config.json',
+      setupCommand: 'npm run setup -- --host agy',
       configText: JSON.stringify(
         {
           mcpServers: {
             opentv: {
-              serverUrl: endpoint,
+              url: endpoint,
+              timeoutSeconds: DEFAULT_MCP_TOOL_TIMEOUT_SEC,
             },
           },
         },
@@ -90,14 +105,17 @@ export function getClientConfigs(
     },
     {
       id: 'cursor',
+      hostId: 'cursor',
       name: 'Cursor',
       format: 'json',
-      pathHint: '.cursor/mcp.json',
+      pathHint: '~/.cursor/mcp.json',
+      setupCommand: 'npm run setup -- --host cursor',
       configText: JSON.stringify(
         {
           mcpServers: {
             opentv: {
               url: endpoint,
+              timeoutSeconds: DEFAULT_MCP_TOOL_TIMEOUT_SEC,
             },
           },
         },
@@ -107,9 +125,11 @@ export function getClientConfigs(
     },
     {
       id: 'opencode',
+      hostId: 'opencode',
       name: 'OpenCode',
       format: 'json',
       pathHint: 'opencode.json',
+      setupCommand: 'npm run setup -- --host opencode',
       configText: JSON.stringify(
         {
           mcp: {
@@ -129,6 +149,7 @@ export function getClientConfigs(
   return {
     endpoint,
     stdioCommand,
+    managedLauncherPath,
     clients,
   };
 }
@@ -312,6 +333,7 @@ export async function handleMcpHttp(
     store: ProjectStore;
     executor: WorkflowExecutor;
     providers: ProviderService;
+    templateStore?: TemplateStore;
     agentRuntime?: unknown;
   },
 ): Promise<Response> {
@@ -444,6 +466,7 @@ export async function handleMcpHttp(
     projectStore: serverDeps.store,
     executor: serverDeps.executor,
     providers: serverDeps.providers,
+    templateStore: serverDeps.templateStore,
     state: session ? session.state : fallbackState,
   };
 

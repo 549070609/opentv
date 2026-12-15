@@ -210,6 +210,7 @@ export interface CanvasDocument {
   edges: CanvasEdge[];
   viewport?: CanvasViewport;
   consistencyLock?: ConsistencyLock;
+  revision?: string;
   createdAt: string;
   updatedAt: string;
 }

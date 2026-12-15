@@ -1,7 +1,20 @@
 import { useState } from 'react';
-import { Bot, Check, Copy, Plug, RefreshCw, Sparkles, Terminal } from 'lucide-react';
+import {
+  AlertCircle,
+  Bot,
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  Plug,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Terminal,
+} from 'lucide-react';
 import { Button } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
+import { api, type McpCheckResponse } from '../../api/client';
 import { useAppStore, useI18n } from '../../store/useAppStore';
 
 const BUILT_IN_SKILLS = [
@@ -41,6 +54,14 @@ export function PluginsView() {
   const openModal = useAppStore((s) => s.openModal);
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [checkingMcp, setCheckingMcp] = useState(false);
+  const [mcpCheck, setMcpCheck] = useState<McpCheckResponse | null>(null);
+  const [mcpCheckError, setMcpCheckError] = useState<string | null>(null);
+  const [setupTransport, setSetupTransport] = useState<'stdio' | 'http'>('stdio');
+  const [installingHostId, setInstallingHostId] = useState<string | null>(null);
+  const [hostInstallStatus, setHostInstallStatus] = useState<
+    Record<string, { ok: boolean; message: string }>
+  >({});
 
   const copyText = async (id: string, text: string) => {
     try {
@@ -52,12 +73,66 @@ export function PluginsView() {
     }
   };
 
+  const runMcpSelfCheck = async () => {
+    setCheckingMcp(true);
+    setMcpCheckError(null);
+    try {
+      const result = await api.checkMcpConnection('both');
+      setMcpCheck(result);
+    } catch (error) {
+      setMcpCheckError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCheckingMcp(false);
+    }
+  };
+
+  const installToHost = async (clientId: string, hostId: string) => {
+    setInstallingHostId(clientId);
+    try {
+      const res = await api.setupMcpHost({
+        host: hostId,
+        transport: setupTransport,
+        installSkills: true,
+        verify: true,
+      });
+      const verified = res.verification?.ok;
+      const toolCount = res.verification?.toolCount;
+      const target = res.setup.configFile ?? res.setup.launcherPath;
+      setHostInstallStatus((prev) => ({
+        ...prev,
+        [clientId]: {
+          ok: res.setup.ok && verified !== false,
+          message:
+            locale === 'zh-CN'
+              ? verified
+                ? `已写入 ${target}（真实握手通过，${toolCount ?? 22} 个工具）`
+                : `已写入 ${target}${res.verification?.error ? `；握手提示：${res.verification.error}` : ''}`
+              : verified
+                ? `Configured ${target} (handshake verified, ${toolCount ?? 22} tools)`
+                : `Configured ${target}${res.verification?.error ? `; probe: ${res.verification.error}` : ''}`,
+        },
+      }));
+    } catch (error) {
+      setHostInstallStatus((prev) => ({
+        ...prev,
+        [clientId]: {
+          ok: false,
+          message: error instanceof Error ? error.message : String(error),
+        },
+      }));
+    } finally {
+      setInstallingHostId(null);
+    }
+  };
+
   const clients = mcpConfig?.clients ?? [
     {
       id: 'claude-code',
+      hostId: 'claude',
       name: 'Claude Code',
       format: 'json' as const,
       pathHint: '~/.claude.json',
+      setupCommand: 'npm run setup -- --host claude',
       configText: JSON.stringify(
         {
           mcpServers: {
@@ -73,21 +148,26 @@ export function PluginsView() {
     },
     {
       id: 'codex',
+      hostId: 'codex',
       name: 'Codex CLI',
       format: 'toml' as const,
       pathHint: '~/.codex/config.toml',
-      configText: `[mcp_servers.opentv]\nurl = "${mcpConfig?.endpoint ?? 'http://127.0.0.1:41730/mcp'}"`,
+      setupCommand: 'npm run setup -- --host codex',
+      configText: `[mcp_servers.opentv]\nurl = "${mcpConfig?.endpoint ?? 'http://127.0.0.1:41730/mcp'}"\ntool_timeout_sec = 1200`,
     },
     {
       id: 'antigravity',
+      hostId: 'agy',
       name: 'Antigravity',
       format: 'json' as const,
-      pathHint: '~/.gemini/antigravity/mcp_config.json',
+      pathHint: '~/.gemini/config/mcp_config.json',
+      setupCommand: 'npm run setup -- --host agy',
       configText: JSON.stringify(
         {
           mcpServers: {
             opentv: {
-              serverUrl: mcpConfig?.endpoint ?? 'http://127.0.0.1:41730/mcp',
+              url: mcpConfig?.endpoint ?? 'http://127.0.0.1:41730/mcp',
+              timeoutSeconds: 1200,
             },
           },
         },
@@ -97,9 +177,11 @@ export function PluginsView() {
     },
     {
       id: 'cursor',
+      hostId: 'cursor',
       name: 'Cursor',
       format: 'json' as const,
-      pathHint: '.cursor/mcp.json',
+      pathHint: '~/.cursor/mcp.json',
+      setupCommand: 'npm run setup -- --host cursor',
       configText: JSON.stringify(
         {
           mcpServers: {
@@ -127,7 +209,26 @@ export function PluginsView() {
           <h1 className="otv-page-title">{t.plugins.title}</h1>
           <div className="otv-page-subtitle">{t.plugins.subtitle}</div>
         </div>
-        <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+        <div style={{ display: 'flex', gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>
+          <Button
+            type="button"
+            variant="secondary"
+            size="lg"
+            loading={checkingMcp}
+            icon={checkingMcp ? undefined : <ShieldCheck size={14} aria-hidden="true" />}
+            onClick={() => void runMcpSelfCheck()}
+            data-testid="mcp-self-check-btn"
+          >
+            <span>
+              {locale === 'zh-CN'
+                ? checkingMcp
+                  ? '握手中...'
+                  : '真实握手自检'
+                : checkingMcp
+                  ? 'Checking...'
+                  : 'Verify MCP'}
+            </span>
+          </Button>
           <Button
             type="button"
             variant="secondary"
@@ -151,6 +252,81 @@ export function PluginsView() {
           </Button>
         </div>
       </div>
+
+      {/* Real Handshake Self-Check Result */}
+      {(mcpCheck || mcpCheckError) && (
+        <div className="otv-card otv-card-pad" style={{ gap: 10 }} data-testid="mcp-self-check-result">
+          <div className="otv-form-row">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {mcpCheck?.ok && !mcpCheckError ? (
+                <CheckCircle2 size={15} style={{ color: 'var(--otv-success)' }} />
+              ) : (
+                <AlertCircle size={15} style={{ color: 'var(--otv-danger)' }} />
+              )}
+              <strong>
+                {locale === 'zh-CN'
+                  ? mcpCheck?.ok && !mcpCheckError
+                    ? 'MCP 真实协议握手自检通过（initialize → tools/list → resources/list → probe）'
+                    : 'MCP 自检发现异常（敏感凭据已自动脱敏）'
+                  : mcpCheck?.ok && !mcpCheckError
+                    ? 'MCP Real Handshake Passed (initialize → tools/list → resources/list → probe)'
+                    : 'MCP Self-Check Failed (secrets redacted)'}
+              </strong>
+            </div>
+            {mcpCheck?.checkedAt && (
+              <span className="otv-subtle" style={{ fontSize: 11 }}>
+                {new Date(mcpCheck.checkedAt).toLocaleTimeString()}
+              </span>
+            )}
+          </div>
+          {mcpCheckError && (
+            <div className="otv-muted" style={{ fontSize: 12, color: 'var(--otv-danger)' }}>
+              {mcpCheckError}
+            </div>
+          )}
+          {mcpCheck && (
+            <div className="otv-grid-2">
+              {(['http', 'stdio'] as const).map((kind) => {
+                const probe = mcpCheck[kind];
+                if (!probe) return null;
+                return (
+                  <div
+                    key={kind}
+                    style={{
+                      padding: 10,
+                      borderRadius: 8,
+                      background: 'var(--otv-surface-2)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                      fontSize: 12,
+                    }}
+                  >
+                    <div className="otv-form-row">
+                      <strong>{kind === 'http' ? 'Streamable HTTP (/mcp)' : 'Stdio MCP (mcp/index.ts)'}</strong>
+                      <span className={`otv-badge ${probe.ok ? 'otv-badge-success' : ''}`}>
+                        {probe.ok
+                          ? `${probe.toolCount ?? 0} tools · ${probe.latencyMs}ms`
+                          : probe.code ?? 'FAILED'}
+                      </span>
+                    </div>
+                    {probe.ok ? (
+                      <div className="otv-subtle" style={{ fontSize: 11 }}>
+                        {probe.serverName} {probe.serverVersion ?? ''} · {probe.resourceCount ?? 0} resources
+                        {typeof probe.projectCount === 'number' ? ` · ${probe.projectCount} projects` : ''}
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: 11, color: 'var(--otv-danger)', wordBreak: 'break-word' }}>
+                        {probe.error}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Compact Endpoint & Stdio Bar */}
       <div className="otv-grid-2">
@@ -190,7 +366,7 @@ export function PluginsView() {
       {/* Unified Tabbed MCP Client Setup Card */}
       {activeClient && (
         <section className="otv-card otv-card-pad" style={{ gap: 14 }}>
-          <div className="otv-form-row" style={{ flexWrap: 'wrap' }}>
+          <div className="otv-form-row" style={{ flexWrap: 'wrap', gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
               <Plug size={15} className="otv-accent-text" aria-hidden="true" />
               <div style={{ minWidth: 0 }}>
@@ -206,15 +382,53 @@ export function PluginsView() {
               </div>
             </div>
 
-            <Button
-              type="button"
-              variant="secondary"
-              size="lg"
-              icon={copiedId === activeClient.id ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-              onClick={() => void copyText(activeClient.id, activeClient.configText)}
-            >
-              <span>{copiedId === activeClient.id ? t.app.copied : t.plugins.copyConfig}</span>
-            </Button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <Button
+                type="button"
+                variant={setupTransport === 'stdio' ? 'primary' : 'secondary'}
+                size="sm"
+                onClick={() => setSetupTransport('stdio')}
+              >
+                {locale === 'zh-CN' ? '受管 Stdio' : 'Managed Stdio'}
+              </Button>
+              <Button
+                type="button"
+                variant={setupTransport === 'http' ? 'primary' : 'secondary'}
+                size="sm"
+                onClick={() => setSetupTransport('http')}
+              >
+                HTTP (:41730)
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                size="lg"
+                loading={installingHostId === activeClient.id}
+                disabled={installingHostId !== null}
+                icon={installingHostId === activeClient.id ? undefined : <Download size={13} aria-hidden="true" />}
+                onClick={() => void installToHost(activeClient.id, activeClient.hostId ?? activeClient.id)}
+                data-testid="mcp-install-host-btn"
+              >
+                <span>
+                  {locale === 'zh-CN'
+                    ? installingHostId === activeClient.id
+                      ? '写入中...'
+                      : '一键写入配置'
+                    : installingHostId === activeClient.id
+                      ? 'Installing...'
+                      : 'One-Click Install'}
+                </span>
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="lg"
+                icon={copiedId === activeClient.id ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                onClick={() => void copyText(activeClient.id, activeClient.configText)}
+              >
+                <span>{copiedId === activeClient.id ? t.app.copied : t.plugins.copyConfig}</span>
+              </Button>
+            </div>
           </div>
 
           <div className="otv-seg-tabs" role="tablist" aria-label="MCP Clients">
@@ -232,6 +446,25 @@ export function PluginsView() {
               </Button>
             ))}
           </div>
+
+          {hostInstallStatus[activeClient.id] && (
+            <div
+              style={{
+                fontSize: 12,
+                padding: '7px 10px',
+                borderRadius: 6,
+                background: hostInstallStatus[activeClient.id]!.ok
+                  ? 'var(--otv-success-soft)'
+                  : 'var(--otv-danger-soft)',
+                color: hostInstallStatus[activeClient.id]!.ok
+                  ? 'var(--otv-success)'
+                  : 'var(--otv-danger)',
+                wordBreak: 'break-word',
+              }}
+            >
+              {hostInstallStatus[activeClient.id]!.message}
+            </div>
+          )}
 
           <pre className="otv-code-block">{activeClient.configText}</pre>
         </section>

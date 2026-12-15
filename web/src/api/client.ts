@@ -31,17 +31,62 @@ export interface HealthResponse {
 
 export interface McpClientConfig {
   id: string;
+  hostId?: string;
   name: string;
   format: 'json' | 'toml';
   configText: string;
   pathHint?: string;
+  setupCommand?: string;
 }
 
 export interface McpConfigResponse {
   endpoint: string;
   stdioCommand: string;
+  managedLauncherPath?: string;
   clients: McpClientConfig[];
   tools?: Array<{ name: string; description?: string }>;
+}
+
+export interface McpProbeResult {
+  ok: boolean;
+  transport: 'stdio' | 'http';
+  target: string;
+  serverName?: string;
+  serverVersion?: string;
+  protocolVersion?: string;
+  toolCount?: number;
+  resourceCount?: number;
+  projectCount?: number;
+  latencyMs: number;
+  code?: string;
+  error?: string;
+}
+
+export interface McpCheckResponse {
+  ok: boolean;
+  endpoint: string;
+  http: McpProbeResult | null;
+  stdio: McpProbeResult | null;
+  checkedAt: string;
+}
+
+export interface McpSetupResponse {
+  setup: {
+    ok: boolean;
+    host: string;
+    adapter: string;
+    transport: 'stdio' | 'http';
+    dryRun: boolean;
+    serverName: string;
+    launcherPath: string;
+    endpoint: string;
+    configFile?: string;
+    skillsDirectory?: string;
+    installedSkills: string[];
+    registrationMode: string;
+    notes: string[];
+  };
+  verification: McpProbeResult | null;
 }
 
 export class ApiError extends Error {
@@ -500,5 +545,25 @@ export const api = {
 
   async getMcpConfig(): Promise<McpConfigResponse> {
     return request<McpConfigResponse>('/api/mcp/config');
+  },
+
+  async checkMcpConnection(mode: 'both' | 'http' | 'stdio' = 'both'): Promise<McpCheckResponse> {
+    return request<McpCheckResponse>('/api/mcp/check', {
+      method: 'POST',
+      body: JSON.stringify({ mode }),
+    });
+  },
+
+  async setupMcpHost(input: {
+    host: string;
+    transport?: 'stdio' | 'http';
+    installSkills?: boolean;
+    force?: boolean;
+    verify?: boolean;
+  }): Promise<McpSetupResponse> {
+    return request<McpSetupResponse>('/api/mcp/setup', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
   },
 };

@@ -22,7 +22,13 @@ import { emitEvent } from '../events.ts';
 import { ffmpegMedia } from '../media/ffmpeg.ts';
 import { exportProjectZip } from '../projects/archive.ts';
 import { extractProjectEntities } from '../projects/entities.ts';
-import { ProjectStore, sanitizeFilename, sanitizeId } from '../projects/store.ts';
+import {
+  CANVAS_REVISION_PATTERN,
+  CanvasRevisionConflictError,
+  ProjectStore,
+  sanitizeFilename,
+  sanitizeId,
+} from '../projects/store.ts';
 import { TemplateStore } from '../projects/templates.ts';
 import {
   createWorkflowProviderAdapter,
@@ -109,6 +115,12 @@ const NODE_TYPE_ENUM = z.enum([
 
 const ASPECT_RATIO_ENUM = z.enum(['auto', '9:16', '16:9', '1:1', '4:3', '3:4']);
 const RESOLUTION_ENUM = z.enum(['480p', '720p', '1080p', '2k', '4k']);
+
+const EXPECTED_REVISION_SCHEMA = z
+  .string()
+  .regex(CANVAS_REVISION_PATTERN, 'expectedRevision must be a 64-character lowercase SHA-256 hex digest from opentv_get_canvas')
+  .optional()
+  .describe('Optional 64-char SHA-256 canvasRevision from opentv_get_canvas for optimistic concurrency control.');
 
 const STYLE_PRESETS_SCHEMA = z
   .object({
@@ -401,7 +413,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         args.canvasId,
       );
       rememberCurrent(deps, canvas.projectId, canvas.id);
-      return { canvas };
+      return { canvas, canvasRevision: canvas.revision };
     },
   },
   {
@@ -411,6 +423,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
     inputShape: {
       projectId: z.string().min(1),
       canvasId: z.string().optional(),
+      expectedRevision: EXPECTED_REVISION_SCHEMA,
       id: z.string().optional(),
       type: NODE_TYPE_ENUM,
       position: z.object({ x: z.number(), y: z.number() }).optional(),
@@ -469,6 +482,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
           position: args.position,
           data: dataPatch,
         },
+        args.expectedRevision ? { expectedRevision: String(args.expectedRevision) } : undefined,
       );
       rememberCurrent(deps, canvas.projectId, canvas.id);
       emitEvent({
@@ -480,6 +494,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       return {
         node,
         canvasId: canvas.id,
+        canvasRevision: canvas.revision,
         nodeCount: canvas.nodes.length,
       };
     },
@@ -491,6 +506,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
     inputShape: {
       projectId: z.string().min(1),
       canvasId: z.string().optional(),
+      expectedRevision: EXPECTED_REVISION_SCHEMA,
       nodeId: z.string().min(1),
       position: z.object({ x: z.number(), y: z.number() }).optional(),
       label: z.string().optional(),
@@ -537,6 +553,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
           position: args.position,
           data: dataPatch,
         },
+        args.expectedRevision ? { expectedRevision: String(args.expectedRevision) } : undefined,
       );
       rememberCurrent(deps, canvas.projectId, canvas.id);
       emitEvent({
@@ -555,6 +572,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       return {
         node,
         canvasId: canvas.id,
+        canvasRevision: canvas.revision,
       };
     },
   },
@@ -566,6 +584,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
     inputShape: {
       projectId: z.string().min(1),
       canvasId: z.string().optional(),
+      expectedRevision: EXPECTED_REVISION_SCHEMA,
       nodeId: z.string().min(1),
     },
     handler: async (args, deps) => {
@@ -573,6 +592,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         String(args.projectId),
         args.canvasId,
         String(args.nodeId),
+        args.expectedRevision ? { expectedRevision: String(args.expectedRevision) } : undefined,
       );
       rememberCurrent(deps, canvas.projectId, canvas.id);
       emitEvent({
@@ -585,6 +605,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         ok: true,
         deletedNodeId: String(args.nodeId),
         canvasId: canvas.id,
+        canvasRevision: canvas.revision,
         nodeCount: canvas.nodes.length,
         edgeCount: canvas.edges.length,
       };
@@ -597,6 +618,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
     inputShape: {
       projectId: z.string().min(1),
       canvasId: z.string().optional(),
+      expectedRevision: EXPECTED_REVISION_SCHEMA,
       source: z.string().min(1),
       target: z.string().min(1),
       sourceHandle: z.string().nullable().optional(),
@@ -614,6 +636,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
           targetHandle: args.targetHandle,
           label: args.label,
         },
+        args.expectedRevision ? { expectedRevision: String(args.expectedRevision) } : undefined,
       );
       rememberCurrent(deps, canvas.projectId, canvas.id);
       emitEvent({
@@ -625,6 +648,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       return {
         edge,
         canvasId: canvas.id,
+        canvasRevision: canvas.revision,
         edgeCount: canvas.edges.length,
       };
     },
@@ -637,6 +661,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
     inputShape: {
       projectId: z.string().min(1),
       canvasId: z.string().optional(),
+      expectedRevision: EXPECTED_REVISION_SCHEMA,
       edgeId: z.string().optional(),
       source: z.string().optional(),
       target: z.string().optional(),
@@ -653,6 +678,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
           source: args.source,
           target: args.target,
         },
+        args.expectedRevision ? { expectedRevision: String(args.expectedRevision) } : undefined,
       );
       rememberCurrent(deps, canvas.projectId, canvas.id);
       emitEvent({
@@ -664,6 +690,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       return {
         ok: true,
         canvasId: canvas.id,
+        canvasRevision: canvas.revision,
         edgeCount: canvas.edges.length,
       };
     },
@@ -675,10 +702,13 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
     inputShape: {
       projectId: z.string().min(1),
       canvasId: z.string().optional(),
+      expectedRevision: EXPECTED_REVISION_SCHEMA,
       replaceExisting: z.boolean().optional(),
       nodes: z.array(
         z.object({
           id: z.string().optional(),
+          key: z.string().optional(),
+          refId: z.string().optional(),
           type: NODE_TYPE_ENUM,
           position: z.object({ x: z.number(), y: z.number() }).optional(),
           label: z.string().optional(),
@@ -708,8 +738,10 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         .array(
           z.object({
             id: z.string().optional(),
-            source: z.string().min(1),
-            target: z.string().min(1),
+            source: z.string().min(1).optional(),
+            target: z.string().min(1).optional(),
+            sourceKey: z.string().min(1).optional(),
+            targetKey: z.string().min(1).optional(),
             sourceHandle: z.string().nullable().optional(),
             targetHandle: z.string().nullable().optional(),
             label: z.string().optional(),
@@ -719,98 +751,118 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
     },
     handler: async (args, deps) => {
       const projectId = String(args.projectId);
-      const canvas = await deps.projectStore.getCanvas(projectId, args.canvasId);
-      const baseNodes: CanvasNode[] = args.replaceExisting ? [] : [...canvas.nodes];
-      const baseEdges: CanvasEdge[] = args.replaceExisting ? [] : [...canvas.edges];
-
-      const existingIds = new Set(baseNodes.map((n) => n.id));
-      const addedNodes: CanvasNode[] = [];
-
-      for (const rawNode of args.nodes as Array<Record<string, any>>) {
-        const nodeType = rawNode.type as NodeType;
-        const requestedId = rawNode.id ? sanitizeId(String(rawNode.id)) : `node-${randomUUID().slice(0, 8)}`;
-        const nodeId = existingIds.has(requestedId)
-          ? `${requestedId}-${randomUUID().slice(0, 4)}`
-          : requestedId;
-        existingIds.add(nodeId);
-
-        const idx = baseNodes.length;
-        const position = rawNode.position ?? {
-          x: 100 + (idx % 4) * 340,
-          y: 100 + Math.floor(idx / 4) * 260,
-        };
-        const node: CanvasNode = {
-          id: nodeId,
-          type: nodeType,
-          position,
-          data: {
-            label: rawNode.label ?? defaultLabelForType(nodeType),
-            nodeType,
-            status: 'idle',
-            ...(rawNode.data ?? {}),
-            ...(rawNode.prompt !== undefined ? { prompt: rawNode.prompt } : {}),
-            ...(rawNode.negativePrompt !== undefined ? { negativePrompt: rawNode.negativePrompt } : {}),
-            ...(rawNode.dialogueText !== undefined ? { dialogueText: rawNode.dialogueText } : {}),
-            ...(rawNode.model !== undefined ? { model: rawNode.model } : {}),
-            ...(rawNode.providerId !== undefined ? { providerId: rawNode.providerId } : {}),
-            ...(rawNode.mode !== undefined ? { mode: rawNode.mode } : {}),
-            ...(rawNode.aspectRatio !== undefined ? { aspectRatio: rawNode.aspectRatio } : {}),
-            ...(rawNode.resolution !== undefined ? { resolution: rawNode.resolution } : {}),
-            ...(rawNode.durationSec !== undefined ? { durationSec: rawNode.durationSec } : {}),
-            ...(rawNode.generateAudio !== undefined ? { generateAudio: rawNode.generateAudio } : {}),
-            ...(rawNode.voiceId !== undefined ? { voiceId: rawNode.voiceId } : {}),
-            ...(rawNode.speakerVoice !== undefined ? { speakerVoice: rawNode.speakerVoice } : {}),
-            ...(rawNode.audioTrackKind !== undefined ? { audioTrackKind: rawNode.audioTrackKind } : {}),
-            ...(rawNode.seed !== undefined ? { seed: rawNode.seed } : {}),
-            ...(rawNode.fps !== undefined ? { fps: rawNode.fps } : {}),
-            ...(rawNode.width !== undefined ? { width: rawNode.width } : {}),
-            ...(rawNode.height !== undefined ? { height: rawNode.height } : {}),
-            ...(rawNode.autoCreateWorkflow !== undefined ? { autoCreateWorkflow: rawNode.autoCreateWorkflow } : {}),
-            ...(rawNode.presets !== undefined ? { presets: rawNode.presets } : {}),
-          },
-        };
-        baseNodes.push(node);
-        addedNodes.push(node);
-      }
-
-      const addedEdges: CanvasEdge[] = [];
-      for (const rawEdge of (args.edges ?? []) as Array<Record<string, any>>) {
-        const source = String(rawEdge.source);
-        const target = String(rawEdge.target);
-        if (!existingIds.has(source)) {
-          throw new Error(`Source node not found: ${source}`);
-        }
-        if (!existingIds.has(target)) {
-          throw new Error(`Target node not found: ${target}`);
-        }
-        if (source === target) {
-          throw new Error(`Cannot connect node ${source} to itself`);
-        }
-        const duplicate = baseEdges.some(
-          (e) =>
-            e.source === source &&
-            e.target === target &&
-            (e.sourceHandle ?? null) === (rawEdge.sourceHandle ?? null) &&
-            (e.targetHandle ?? null) === (rawEdge.targetHandle ?? null),
-        );
-        if (duplicate) continue;
-
-        const edge: CanvasEdge = {
-          id: rawEdge.id ?? `edge-${source}-${target}-${randomUUID().slice(0, 4)}`,
-          source,
-          target,
-          ...(rawEdge.sourceHandle !== undefined ? { sourceHandle: rawEdge.sourceHandle } : {}),
-          ...(rawEdge.targetHandle !== undefined ? { targetHandle: rawEdge.targetHandle } : {}),
-          ...(rawEdge.label !== undefined ? { label: rawEdge.label } : {}),
-        };
-        baseEdges.push(edge);
-        addedEdges.push(edge);
-      }
-
-      const updated: CanvasDocument = await deps.projectStore.updateCanvas(
+      const { canvas: updated, meta } = await deps.projectStore.mutateCanvas(
         projectId,
-        canvas.id,
-        { nodes: baseNodes, edges: baseEdges },
+        args.canvasId,
+        (canvas) => {
+          const baseNodes: CanvasNode[] = args.replaceExisting ? [] : [...canvas.nodes];
+          const baseEdges: CanvasEdge[] = args.replaceExisting ? [] : [...canvas.edges];
+
+          const existingIds = new Set(baseNodes.map((n) => n.id));
+          const aliasToNodeId = new Map<string, string>();
+          const addedNodes: CanvasNode[] = [];
+
+          for (const rawNode of args.nodes as Array<Record<string, any>>) {
+            const nodeType = rawNode.type as NodeType;
+            const rawAlias = rawNode.id ?? rawNode.key ?? rawNode.refId;
+            const requestedId = rawAlias ? sanitizeId(String(rawAlias)) : `node-${randomUUID().slice(0, 8)}`;
+            const nodeId = existingIds.has(requestedId)
+              ? `${requestedId}-${randomUUID().slice(0, 4)}`
+              : requestedId;
+            existingIds.add(nodeId);
+            for (const alias of [rawNode.id, rawNode.key, rawNode.refId]) {
+              if (typeof alias === 'string' && alias.trim()) {
+                aliasToNodeId.set(alias, nodeId);
+              }
+            }
+
+            const idx = baseNodes.length;
+            const position = rawNode.position ?? {
+              x: 100 + (idx % 4) * 340,
+              y: 100 + Math.floor(idx / 4) * 260,
+            };
+            const node: CanvasNode = {
+              id: nodeId,
+              type: nodeType,
+              position,
+              data: {
+                label: rawNode.label ?? defaultLabelForType(nodeType),
+                nodeType,
+                status: 'idle',
+                ...(rawNode.data ?? {}),
+                ...(rawNode.prompt !== undefined ? { prompt: rawNode.prompt } : {}),
+                ...(rawNode.negativePrompt !== undefined ? { negativePrompt: rawNode.negativePrompt } : {}),
+                ...(rawNode.dialogueText !== undefined ? { dialogueText: rawNode.dialogueText } : {}),
+                ...(rawNode.model !== undefined ? { model: rawNode.model } : {}),
+                ...(rawNode.providerId !== undefined ? { providerId: rawNode.providerId } : {}),
+                ...(rawNode.mode !== undefined ? { mode: rawNode.mode } : {}),
+                ...(rawNode.aspectRatio !== undefined ? { aspectRatio: rawNode.aspectRatio } : {}),
+                ...(rawNode.resolution !== undefined ? { resolution: rawNode.resolution } : {}),
+                ...(rawNode.durationSec !== undefined ? { durationSec: rawNode.durationSec } : {}),
+                ...(rawNode.generateAudio !== undefined ? { generateAudio: rawNode.generateAudio } : {}),
+                ...(rawNode.voiceId !== undefined ? { voiceId: rawNode.voiceId } : {}),
+                ...(rawNode.speakerVoice !== undefined ? { speakerVoice: rawNode.speakerVoice } : {}),
+                ...(rawNode.audioTrackKind !== undefined ? { audioTrackKind: rawNode.audioTrackKind } : {}),
+                ...(rawNode.seed !== undefined ? { seed: rawNode.seed } : {}),
+                ...(rawNode.fps !== undefined ? { fps: rawNode.fps } : {}),
+                ...(rawNode.width !== undefined ? { width: rawNode.width } : {}),
+                ...(rawNode.height !== undefined ? { height: rawNode.height } : {}),
+                ...(rawNode.autoCreateWorkflow !== undefined ? { autoCreateWorkflow: rawNode.autoCreateWorkflow } : {}),
+                ...(rawNode.presets !== undefined ? { presets: rawNode.presets } : {}),
+              },
+            };
+            baseNodes.push(node);
+            addedNodes.push(node);
+          }
+
+          const addedEdges: CanvasEdge[] = [];
+          for (const rawEdge of (args.edges ?? []) as Array<Record<string, any>>) {
+            const rawSource = rawEdge.source ?? rawEdge.sourceKey;
+            const rawTarget = rawEdge.target ?? rawEdge.targetKey;
+            if (typeof rawSource !== 'string' || !rawSource.trim()) {
+              throw new Error('Edge is missing required source (or sourceKey)');
+            }
+            if (typeof rawTarget !== 'string' || !rawTarget.trim()) {
+              throw new Error('Edge is missing required target (or targetKey)');
+            }
+            const source = aliasToNodeId.get(rawSource) ?? String(rawSource);
+            const target = aliasToNodeId.get(rawTarget) ?? String(rawTarget);
+            if (!existingIds.has(source)) {
+              throw new Error(`Source node not found: ${source}`);
+            }
+            if (!existingIds.has(target)) {
+              throw new Error(`Target node not found: ${target}`);
+            }
+            if (source === target) {
+              throw new Error(`Cannot connect node ${source} to itself`);
+            }
+            const duplicate = baseEdges.some(
+              (e) =>
+                e.source === source &&
+                e.target === target &&
+                (e.sourceHandle ?? null) === (rawEdge.sourceHandle ?? null) &&
+                (e.targetHandle ?? null) === (rawEdge.targetHandle ?? null),
+            );
+            if (duplicate) continue;
+
+            const edge: CanvasEdge = {
+              id: rawEdge.id ?? `edge-${source}-${target}-${randomUUID().slice(0, 4)}`,
+              source,
+              target,
+              ...(rawEdge.sourceHandle !== undefined ? { sourceHandle: rawEdge.sourceHandle } : {}),
+              ...(rawEdge.targetHandle !== undefined ? { targetHandle: rawEdge.targetHandle } : {}),
+              ...(rawEdge.label !== undefined ? { label: rawEdge.label } : {}),
+            };
+            baseEdges.push(edge);
+            addedEdges.push(edge);
+          }
+
+          return {
+            patch: { nodes: baseNodes, edges: baseEdges },
+            meta: { addedNodes, addedEdges, aliasToNodeId },
+          };
+        },
+        args.expectedRevision ? { expectedRevision: String(args.expectedRevision) } : undefined,
       );
       rememberCurrent(deps, updated.projectId, updated.id);
       emitEvent({
@@ -821,10 +873,12 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       });
       return {
         canvas: updated,
-        addedNodeCount: addedNodes.length,
-        addedEdgeCount: addedEdges.length,
-        addedNodes,
-        addedEdges,
+        canvasRevision: updated.revision,
+        addedNodeCount: meta.addedNodes.length,
+        addedEdgeCount: meta.addedEdges.length,
+        addedNodes: meta.addedNodes,
+        addedEdges: meta.addedEdges,
+        idMap: Object.fromEntries(meta.aliasToNodeId.entries()),
       };
     },
   },
@@ -1271,6 +1325,20 @@ export async function callOpenTvMcpTool(
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof CanvasRevisionConflictError) {
+      const payload = {
+        error: message,
+        code: error.code,
+        expectedRevision: error.expectedRevision,
+        currentRevision: error.currentRevision,
+        hint: 'Re-read the canvas with opentv_get_canvas to obtain the latest canvasRevision before retrying.',
+      };
+      return {
+        isError: true,
+        content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
+        structuredContent: payload,
+      };
+    }
     return {
       isError: true,
       content: [{ type: 'text', text: message }],
