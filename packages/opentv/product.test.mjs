@@ -7,9 +7,8 @@ import { Window } from 'happy-dom';
 import { assertContract, checkProduct, createFakeHost, formatReport } from '@opendesignai/contracts/testing';
 import manifest from '@opendesignai/opentv/open-design.json' with { type: 'json' };
 
-test('the built product mounts twice below the supplied basename and releases its resources', async (t) => {
-  const basePath = '/studios/test-tv';
-  const window = new Window({ url: `http://localhost${basePath}/projects?hostChrome=1` });
+function setupWindow(t, path) {
+  const window = new Window({ url: `http://localhost${path}` });
   t.after(() => window.happyDOM.close());
   for (const key of [
     'window', 'document', 'location', 'history', 'HTMLElement', 'Element', 'Node',
@@ -27,6 +26,12 @@ test('the built product mounts twice below the supplied basename and releases it
     close() { streams.delete(this); }
   };
   globalThis.fetch = window.fetch = async () => Response.json([]);
+  return { window, streams, connectionCount: () => connections };
+}
+
+test('the built product mounts twice below the supplied basename and releases its resources', async (t) => {
+  const basePath = '/studios/test-tv';
+  const { window, streams, connectionCount } = setupWindow(t, basePath + '/projects?hostChrome=1');
   const report = await checkProduct({
     manifest,
     load: () => import('@opendesignai/opentv/App'),
@@ -59,7 +64,7 @@ test('the built product mounts twice below the supplied basename and releases it
   });
   console.log(formatReport(report));
   assertContract(report);
-  assert.equal(connections, 2);
+  assert.equal(connectionCount(), 2);
   assert.equal(streams.size, 0);
   for (const id of ['mount.remount', 'unmount.releases-listeners', 'unmount.releases-timers']) {
     assert.equal(report.runtimeChecks.find((check) => check.id === id).status, 'pass', id);
@@ -123,18 +128,30 @@ test('Stage3D styling ships in the emitted product CSS', async () => {
   assert.match(css, /\.otv-stage3d-wrap/);
 });
 
-test('sample videos and posters are hashed files referenced relative to the home module', async () => {
-  const dist = new URL('./dist/', import.meta.url);
-  const files = await readdir(dist);
-  const videos = files.filter((name) => /^final-\d+-[\w-]+\.mp4$/.test(name));
-  const posters = files.filter((name) => /^thumb-2-[\w-]+\.png$/.test(name));
-  assert.equal(videos.length, 2);
-  assert.equal(posters.length, 2);
-
-  const chunks = await Promise.all(files.filter((name) => name.endsWith('.js'))
-    .map((name) => readFile(new URL(name, dist), 'utf8')));
-  for (const asset of [...videos, ...posters]) {
-    assert.ok(chunks.some((js) => js.includes(`"${asset}", import.meta.url`)), asset);
+test('home previews use the product API and ship no media files', async (t) => {
+  const basePath = '/studios/test-tv';
+  const { window } = setupWindow(t, basePath + '/');
+  const { mount } = await import('@opendesignai/opentv/App');
+  const el = window.document.body.appendChild(window.document.createElement('div'));
+  const handle = await mount(el, createFakeHost({ product: manifest.name, basePath }).context());
+  try {
+    // The home module constructs the URLs at runtime. Check what the player receives.
+    for (const [card, id] of [
+      ['case-neon-rain', 'short-drama-neon-rain'],
+      ['case-cyber-changan', 'comic-drama-cyber-changan'],
+    ]) {
+      const button = await waitFor(() => el.querySelector(`[data-testid="home-poster-${card}"]`));
+      button.click();
+      const video = await waitFor(() => el.querySelector('dialog video'));
+      assert.equal(video.getAttribute('poster'), `/api/opentv/examples/${id}/poster.png`);
+      assert.equal(video.getAttribute('src'), `/api/opentv/examples/${id}/preview.mp4`);
+      video.closest('dialog').close();
+      await waitFor(() => !el.querySelector('dialog video'));
+    }
+  } finally {
+    await handle.unmount();
   }
-  assert.ok(!chunks.some((js) => /data:(?:video\/mp4|image\/png);base64,[a-zA-Z0-9+/]{10000}/.test(js)));
+
+  const files = await readdir(new URL('./dist/', import.meta.url), { recursive: true });
+  assert.deepEqual(files.filter((name) => /\.(?:mp4|png)$/i.test(name)), []);
 });
