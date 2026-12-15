@@ -594,7 +594,7 @@ export const Stage3DNode: React.FC<NodeProps> = ({ id, data, selected }) => {
       );
       await refreshProjectAssets(project.id);
       pushToast(
-        tx('3D 白模已加载：{2}（{1}ms）', 'Loaded 3D set: {0} ({1}ms)', [preset.nameEn, result.durationMs, preset.name]),
+        tx('3D 白模已加载：{2}（{1}ms）', 'Loaded 3D set: {0} ({1}ms)', [txLabel(preset), result.durationMs, preset.name]),
         'success',
       );
     } catch (err) {

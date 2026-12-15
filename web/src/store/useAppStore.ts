@@ -23,6 +23,7 @@ import {
   applyNodeOverrides,
   validateCanvasNodeInputs,
   validateCanvasWorkflowInputs,
+  VIDEO_FRAME_REFERENCE_CONFLICT_EN,
 } from '@shared/node-validation';
 import type {
   AccountStatus,
@@ -307,7 +308,17 @@ function localizeValidationMessage(message: string): string {
   const prefixed = /^Node "([\s\S]+?)": ([\s\S]*)$/.exec(message);
   if (prefixed) {
     const [, label, rest] = prefixed;
-    return tx(message, 'Node "{0}": {1}', [label, tx(rest, rest)]);
+    return tx(message, 'Node "{0}": {1}', [label, localizeValidationBody(rest)]);
+  }
+  return localizeValidationBody(message);
+}
+
+/** Translate one validation sentence; model-prefixed messages keep the model name as `{0}`. */
+function localizeValidationBody(message: string): string {
+  const conflictSuffix = ` ${VIDEO_FRAME_REFERENCE_CONFLICT_EN}`;
+  if (message.endsWith(conflictSuffix)) {
+    const modelName = message.slice(0, -conflictSuffix.length);
+    return tx(message, `{0}${conflictSuffix}`, [modelName]);
   }
   return tx(message, message);
 }

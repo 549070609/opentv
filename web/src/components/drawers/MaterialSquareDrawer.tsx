@@ -65,7 +65,7 @@ export const MaterialSquareDrawer: React.FC = () => {
         ...(preset.aspectHint ? { aspectRatio: preset.aspectHint } : {}),
       });
       pushToast(
-        tx('已将「{2}」应用到 {1}', 'Applied "{0}" to {1}', [preset.nameEn, selectedNode.data.label, preset.name]),
+        tx('已将「{2}」应用到 {1}', 'Applied "{0}" to {1}', [txLabel(preset), selectedNode.data.label, preset.name]),
         'success',
       );
       return;
@@ -88,7 +88,7 @@ export const MaterialSquareDrawer: React.FC = () => {
       },
     });
     pushToast(
-      tx('已在画布创建「{1}」参考节点', 'Created reference node for "{0}"', [preset.nameEn, preset.name]),
+      tx('已在画布创建「{1}」参考节点', 'Created reference node for "{0}"', [txLabel(preset), preset.name]),
       'success',
     );
   };
