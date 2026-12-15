@@ -1815,10 +1815,19 @@ if (entryArg && path.resolve(entryArg) === path.resolve(__filename)) {
   startServer()
     .then((handle) => {
       console.log(`OpenTV server listening on ${handle.url}`);
+      let closing = false;
       const shutdown = async () => {
+        if (closing) return;
+        closing = true;
         await handle.close();
         process.exit(0);
       };
+      if (process.env.OPENTV_DESKTOP_APP === '1' && process.connected) {
+        process.on('message', message => {
+          if (message === 'opentv:shutdown') void shutdown();
+        });
+        process.once('disconnect', shutdown);
+      }
       process.once('SIGINT', shutdown);
       process.once('SIGTERM', shutdown);
     })

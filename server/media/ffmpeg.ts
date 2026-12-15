@@ -145,6 +145,15 @@ async function resolveBinary(
       return candidate;
     }
   }
+  if (process.platform === 'win32') {
+    for (const entry of (process.env.PATH ?? '').split(path.delimiter)) {
+      const dir = entry.replace(/^"|"$/g, '');
+      if (!path.isAbsolute(dir)) continue;
+      const candidate = path.join(dir, commandName + '.exe');
+      if (existsSync(candidate)) return candidate;
+    }
+    return undefined;
+  }
   try {
     const { stdout } = await execFileAsync('which', [commandName], {
       timeout: 3000,

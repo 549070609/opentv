@@ -103,3 +103,22 @@ matching installers, block maps, signed Mac ZIPs and latest*.yml metadata.
 Combine both Mac ZIP entries in one latest-mac.yml before distribution.
 Validate an upgrade from an older installed version on each OS with a
 controlled feed before enabling public distribution.
+
+## Windows x64 acceptance checklist
+
+After native media preparation run `npm --prefix desktop run pack:win`.
+This builds assisted NSIS with a stable app ID and a distinct setup name.
+The optional portable target has its own filename and skips the updater.
+
+- Check an unsigned installer in a clean VM. Record any SmartScreen or
+  unknown-publisher warning. Install as a standard user into a writable
+  directory containing spaces and non-ASCII characters.
+- Open both shortcuts without system Node or FFmpeg. Check the folder
+  picker, create a project, export and reopen it. Verify the bundled
+  executables and FFmpeg concatenation with spaces in the temp path.
+- Close the window. Verify the sidecar exits, the port is released and
+  runtime.json is removed. Repeat while upgrading from the previous
+  version, including a user-approved updater restart. Confirm shortcuts,
+  the chosen install path and projects survive without duplicate entries.
+- Uninstall while open and after a normal exit. Confirm shortcuts and
+  program files are removed, projects survive and no sidecar remains.

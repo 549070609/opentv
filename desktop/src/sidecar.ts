@@ -248,7 +248,7 @@ export class DesktopSidecarManager {
     const child = spawn(nodeBin, args, {
       cwd: this.appRoot,
       env,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
       windowsHide: true,
     });
     this.child = child;
@@ -305,11 +305,13 @@ export class DesktopSidecarManager {
         resolve();
       };
       child.once('exit', done);
+      // Windows SIGTERM terminates immediately. Ask the server to flush
+      // its state first, keeping the existing deadline for a stuck child.
       try {
-        child.kill('SIGTERM');
+        if (child.connected) child.send('opentv:shutdown');
+        else child.kill('SIGTERM');
       } catch {
-        done();
-        return;
+        // The channel may already be closing. Still wait for exit.
       }
       killTimer = setTimeout(() => {
         try {

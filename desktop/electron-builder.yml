@@ -62,7 +62,12 @@ win:
       arch:
         - x64
 
+portable:
+  artifactName: OpenTV-${version}-${os}-${arch}-portable.${ext}
+
 nsis:
+  artifactName: OpenTV-${version}-${os}-${arch}-setup.${ext}
+  perMachine: false
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
