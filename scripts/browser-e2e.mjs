@@ -186,7 +186,7 @@ async function main() {
     const cover = '[data-testid="home-poster-case-cyber-changan"]';
     const useTemplate = '[data-testid="featured-case-case-cyber-changan"]';
     await page.mouse.move(1, 1);
-    assert.equal(await page.$eval(useTemplate, el => getComputedStyle(el).opacity), '0');
+    assert.equal(await page.$eval(useTemplate, el => getComputedStyle(el).opacity), '1');
     await page.hover(cover);
     assert.equal(await page.$eval(useTemplate, el => getComputedStyle(el).opacity), '1');
     const countProjects = async () => {

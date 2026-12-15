@@ -10,7 +10,7 @@ import {
   type TemplateRemixSubmission,
 } from '../../data/templateRemix';
 import { buildWorkspacePath } from '../../router/paths';
-import { useAppStore, useI18n } from '../../store/useAppStore';
+import { useAgentTextModels, useAppStore, useI18n } from '../../store/useAppStore';
 import { TemplateRemixModal } from './TemplateRemixModal';
 
 interface FeaturedTemplateWallProps {
@@ -72,12 +72,18 @@ export function FeaturedTemplateWall({
   const navigate = useNavigate();
   const locale = useAppStore((s) => s.locale);
   const templates = useAppStore((s) => s.templates);
+  const localAgents = useAppStore((s) => s.localAgents);
+  const defaultAgent = useAppStore((s) => s.userSettings.defaultAgent?.agentId);
+  const selectedAgentId =
+    localAgents.find((a) => a.id === defaultAgent && a.installed)?.id ?? 'opentv-native';
+  const { selectedModelId } = useAgentTextModels(selectedAgentId);
   const createProject = useAppStore((s) => s.createProject);
   const createProjectFromTemplate = useAppStore((s) => s.createProjectFromTemplate);
   const uploadAsset = useAppStore((s) => s.uploadAsset);
   const createSession = useAppStore((s) => s.createSession);
   const sendAgentMessage = useAppStore((s) => s.sendAgentMessage);
   const setAgentDock = useAppStore((s) => s.setAgentDock);
+  const setViewMode = useAppStore((s) => s.setViewMode);
   const setNodes = useAppStore((s) => s.setNodes);
   const setEdges = useAppStore((s) => s.setEdges);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -227,17 +233,26 @@ export function FeaturedTemplateWall({
       });
 
       setAgentDock('sidebar');
+      setViewMode('storyboard');
       const existingSessions = useAppStore.getState().sessions[created.id] ?? [];
-      const session = existingSessions[0] ?? (await createSession(created.id, { title: projectName }));
+      const session =
+        existingSessions[0] ??
+        (await createSession(created.id, {
+          title: projectName,
+          agentId: selectedAgentId,
+          modelId: selectedModelId,
+        }));
       void sendAgentMessage(created.id, session.id, {
         content: remixPrompt,
+        agentId: selectedAgentId,
+        modelId: selectedModelId,
         mode: 'auto',
         attachments: uploadedAsset ? [uploadedAsset] : undefined,
       });
 
       setRemixTarget(null);
       const cid = useAppStore.getState().activeCanvasId ?? created.activeCanvasId ?? created.canvases?.[0]?.id;
-      void navigate(buildWorkspacePath(created.id, 'canvas', cid));
+      void navigate(buildWorkspacePath(created.id, 'storyboard', cid));
       pushToast(
         zh
           ? `已启动「${baseTitle}」同款创作，AI 导演正在为你生成定妆分镜…`

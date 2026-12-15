@@ -1806,10 +1806,9 @@ svg.otv-subtle {
   outline-offset: calc(-1 * var(--od-space-2));
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .otv-featured-card:not(:hover, :focus-within) .otv-featured-use {
-    opacity: 0;
-  }
+/* Keep the primary Remix CTA visible on template cards so new users spot it immediately. */
+.otv-featured-card .otv-featured-use {
+  opacity: 1;
 }
 
 .otv-featured-fallback {
