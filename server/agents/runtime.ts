@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rmdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DEFAULT_MODEL_BY_MODALITY, resolveModelAlias } from '../../shared/model-presets.ts';
 import type {
@@ -12,15 +12,24 @@ import type {
   AssetCategory,
   AssetRef,
   CanvasDocument,
+  CanvasEdge,
   CanvasNode,
+  LocalAgentInfo,
   MentionItem,
   NodeType,
 } from '../../shared/types.ts';
 import { emitEvent } from '../events.ts';
+import { DEFAULT_MCP_TOOL_TIMEOUT_SEC } from '../mcp/hosts.ts';
 import { ffmpegMedia } from '../media/ffmpeg.ts';
+import { extractProjectEntities } from '../projects/entities.ts';
 import { ProjectStore, sanitizeId, writeJsonAtomic } from '../projects/store.ts';
+import { TemplateStore } from '../projects/templates.ts';
 import type { ChatMessage, ChatToolDefinition } from '../providers/atlascloud.ts';
-import { getProviderService, ProviderService } from '../providers/store.ts';
+import {
+  createWorkflowProviderAdapter,
+  getProviderService,
+  ProviderService,
+} from '../providers/store.ts';
 import { WorkflowExecutor } from '../workflows/executor.ts';
 import { discoverLocalAgents, resolveCliBinary, resolveDiscoveredAgentBinary } from './discovery.ts';
 
@@ -30,6 +39,7 @@ export interface AgentRuntimeDeps {
   projectStore: ProjectStore;
   providers?: ProviderService;
   executor?: WorkflowExecutor;
+  templateStore?: TemplateStore;
   mcpUrl?: string;
 }
 
@@ -51,7 +61,7 @@ interface ResolvedMentions {
   preferredMediaModels: string[];
 }
 
-const NATIVE_AGENT_TOOLS: ChatToolDefinition[] = [
+export const NATIVE_AGENT_TOOLS: ChatToolDefinition[] = [
   {
     type: 'function',
     function: {
@@ -130,6 +140,20 @@ const NATIVE_AGENT_TOOLS: ChatToolDefinition[] = [
   {
     type: 'function',
     function: {
+      name: 'delete_node',
+      description: 'Delete a node and all edges connected to it from the active canvas.',
+      parameters: {
+        type: 'object',
+        required: ['nodeId'],
+        properties: {
+          nodeId: { type: 'string' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'connect_nodes',
       description: 'Connect source node output to target node input on the canvas.',
       parameters: {
@@ -148,18 +172,36 @@ const NATIVE_AGENT_TOOLS: ChatToolDefinition[] = [
   {
     type: 'function',
     function: {
-      name: 'batch_build_workflow',
-      description: 'Create multiple connected workflow nodes and edges in one atomic operation (great for multi-shot short dramas or motion comics).',
+      name: 'disconnect_nodes',
+      description: 'Disconnect an edge by edgeId or by (source, target) node IDs on the active canvas.',
       parameters: {
         type: 'object',
-        required: ['nodes', 'edges'],
         properties: {
+          edgeId: { type: 'string' },
+          source: { type: 'string' },
+          target: { type: 'string' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'batch_build_workflow',
+      description: 'Create or replace multiple connected workflow nodes and edges in one atomic operation (great for multi-shot short dramas or motion comics).',
+      parameters: {
+        type: 'object',
+        required: ['nodes'],
+        properties: {
+          replaceExisting: { type: 'boolean' },
           nodes: {
             type: 'array',
             items: {
               type: 'object',
-              required: ['type', 'label'],
+              required: ['type'],
               properties: {
+                id: { type: 'string' },
+                key: { type: 'string' },
                 refId: { type: 'string' },
                 type: { type: 'string', enum: ['text', 'script', 'director', 'image', 'video', 'audio', 'editor'] },
                 label: { type: 'string' },
@@ -178,10 +220,11 @@ const NATIVE_AGENT_TOOLS: ChatToolDefinition[] = [
             type: 'array',
             items: {
               type: 'object',
-              required: ['source', 'target'],
               properties: {
                 source: { type: 'string' },
                 target: { type: 'string' },
+                sourceKey: { type: 'string' },
+                targetKey: { type: 'string' },
                 sourceHandle: { type: 'string' },
                 targetHandle: { type: 'string' },
                 label: { type: 'string' },
@@ -249,6 +292,65 @@ const NATIVE_AGENT_TOOLS: ChatToolDefinition[] = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'extract_entities',
+      description: 'Extract recurring characters (with distinct voiceIds), scenes, and props from text or a script/director node and persist them to project.entities.',
+      parameters: {
+        type: 'object',
+        properties: {
+          nodeId: { type: 'string' },
+          text: { type: 'string' },
+          createCharacterNodes: { type: 'boolean' },
+          createMaterialPresets: { type: 'boolean' },
+          model: { type: 'string' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_templates',
+      description: 'List built-in and saved WorkflowTemplates (short-drama, comic-drama, lipsync, commercial, custom).',
+      parameters: {
+        type: 'object',
+        properties: {
+          category: { type: 'string', enum: ['short-drama', 'comic-drama', 'lipsync', 'commercial', 'custom'] },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'instantiate_template',
+      description: 'Create a new canvas tab inside the current project from a WorkflowTemplate.',
+      parameters: {
+        type: 'object',
+        required: ['templateId'],
+        properties: {
+          templateId: { type: 'string' },
+          name: { type: 'string' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'cancel_job',
+      description: 'Abort an in-flight WorkflowJob via AbortController and mark it cancelled.',
+      parameters: {
+        type: 'object',
+        required: ['jobId'],
+        properties: {
+          jobId: { type: 'string' },
+        },
+      },
+    },
+  },
 ];
 
 function summarizeNode(node: CanvasNode): Record<string, unknown> {
@@ -280,21 +382,223 @@ function dimensionsForAspectRatio(aspectRatio?: AspectRatio): { width: number; h
   }
 }
 
+const VALID_NODE_TYPES = new Set<NodeType>([
+  'text',
+  'script',
+  'director',
+  'image',
+  'video',
+  'audio',
+  'editor',
+]);
+
+export interface LocalCliInvocation {
+  args: string[];
+  stdinPayload?: string;
+  env: NodeJS.ProcessEnv;
+  requiresAgyMcpPlugin: boolean;
+}
+
+export function buildLocalCliInvocation(options: {
+  agentId: string;
+  mode: AgentExecutionMode;
+  modelId?: string;
+  agentInfo?: Pick<LocalAgentInfo, 'models' | 'argsTemplate'>;
+  projectRootDir: string;
+  instructions: string;
+  latestUserMsg: string;
+  mcpUrl?: string;
+  baseEnv?: NodeJS.ProcessEnv;
+}): LocalCliInvocation {
+  const {
+    agentId,
+    mode,
+    modelId,
+    agentInfo,
+    projectRootDir,
+    instructions,
+    latestUserMsg,
+    mcpUrl,
+  } = options;
+  const fullPrompt = `${instructions}\n\nUser request:\n${latestUserMsg}`;
+  const requestedModel =
+    modelId && modelId !== 'default' && !modelId.includes('/') ? modelId : undefined;
+  const env: NodeJS.ProcessEnv = {
+    ...(options.baseEnv ?? process.env),
+    ...(mcpUrl ? { OPENTV_MCP_URL: mcpUrl } : {}),
+  };
+
+  const mountSessionMcp = Boolean(mcpUrl && mode !== 'plan');
+
+  if (agentId === 'codex') {
+    const codexModel =
+      requestedModel && (!agentInfo?.models.length || agentInfo.models.includes(requestedModel))
+        ? requestedModel
+        : agentInfo?.models[0] || 'gpt-6.2-astra';
+    return {
+      args: [
+        'exec',
+        '--json',
+        '--ephemeral',
+        '--skip-git-repo-check',
+        ...(mode === 'auto'
+          ? ['--dangerously-bypass-approvals-and-sandbox']
+          : ['-s', mode === 'plan' ? 'read-only' : 'workspace-write', '-c', 'approval_policy="never"']),
+        // Use a dedicated session server key so it never merges url onto a persistent stdio [mcp_servers.opentv] table.
+        ...(mountSessionMcp
+          ? [
+              '-c',
+              `mcp_servers.opentv_session.url=${JSON.stringify(mcpUrl)}`,
+              '-c',
+              `mcp_servers.opentv_session.tool_timeout_sec=${DEFAULT_MCP_TOOL_TIMEOUT_SEC}`,
+            ]
+          : []),
+        '-C',
+        projectRootDir,
+        '-m',
+        codexModel,
+        '-',
+      ],
+      stdinPayload: fullPrompt,
+      env,
+      requiresAgyMcpPlugin: false,
+    };
+  }
+
+  if (agentId === 'agy' || agentId === 'antigravity') {
+    const agyModel =
+      requestedModel && (!agentInfo?.models.length || agentInfo.models.includes(requestedModel))
+        ? requestedModel
+        : undefined;
+    return {
+      args: [
+        '--output-format',
+        'stream-json',
+        '--input-format',
+        'stream-json',
+        '--mode',
+        mode === 'plan' ? 'plan' : 'auto',
+        ...(mode === 'auto' ? ['--dangerously-skip-permissions'] : []),
+        ...(agyModel ? ['--model', agyModel] : []),
+      ],
+      stdinPayload: JSON.stringify({ event: 'user', message: { content: fullPrompt } }) + '\n',
+      env,
+      requiresAgyMcpPlugin: mountSessionMcp,
+    };
+  }
+
+  if (agentId === 'claude') {
+    const claudeModel =
+      requestedModel && (!agentInfo?.models.length || agentInfo.models.includes(requestedModel))
+        ? requestedModel
+        : undefined;
+    const mcpConfigJson = mountSessionMcp
+      ? JSON.stringify({
+          mcpServers: {
+            opentv: {
+              type: 'http',
+              url: mcpUrl,
+            },
+          },
+        })
+      : undefined;
+    return {
+      args: [
+        '-p',
+        '--output-format',
+        'stream-json',
+        '--verbose',
+        ...(mode === 'auto' ? ['--permission-mode', 'bypassPermissions'] : []),
+        ...(claudeModel ? ['--model', claudeModel] : []),
+        ...(mcpConfigJson ? ['--mcp-config', mcpConfigJson] : []),
+        '--append-system-prompt',
+        instructions,
+        latestUserMsg,
+      ],
+      env,
+      requiresAgyMcpPlugin: false,
+    };
+  }
+
+  if (agentInfo?.argsTemplate?.length) {
+    return {
+      args: agentInfo.argsTemplate.map((t) =>
+        t.replaceAll('{prompt}', fullPrompt).replaceAll('{cwd}', projectRootDir),
+      ),
+      env,
+      requiresAgyMcpPlugin: false,
+    };
+  }
+
+  return {
+    args: [fullPrompt],
+    env,
+    requiresAgyMcpPlugin: false,
+  };
+}
+
+export async function stageAgySessionMcpPlugin(
+  projectRootDir: string,
+  mcpUrl: string,
+): Promise<{ pluginDir: string; cleanup: () => Promise<void> }> {
+  const agentsDir = path.join(projectRootDir, '.agents');
+  const pluginsDir = path.join(agentsDir, 'plugins');
+  const pluginName = `opentv-session-${randomUUID().slice(0, 8)}`;
+  const pluginDir = path.join(pluginsDir, pluginName);
+  await mkdir(pluginDir, { recursive: true });
+  await writeFile(
+    path.join(pluginDir, 'plugin.json'),
+    JSON.stringify({ name: pluginName }, null, 2) + '\n',
+    'utf8',
+  );
+  await writeFile(
+    path.join(pluginDir, 'mcp_config.json'),
+    JSON.stringify(
+      {
+        mcpServers: {
+          opentv: {
+            url: mcpUrl,
+            timeoutSeconds: DEFAULT_MCP_TOOL_TIMEOUT_SEC,
+          },
+        },
+      },
+      null,
+      2,
+    ) + '\n',
+    'utf8',
+  );
+
+  const cleanup = async () => {
+    await rm(pluginDir, { recursive: true, force: true }).catch(() => undefined);
+    // Prune parent directories only if empty so user customizations are never touched.
+    await rmdir(pluginsDir).catch(() => undefined);
+    await rmdir(agentsDir).catch(() => undefined);
+  };
+
+  return { pluginDir, cleanup };
+}
+
 export class AgentRuntime {
   readonly projectStore: ProjectStore;
   readonly providers: ProviderService;
+  readonly templateStore: TemplateStore;
   private executor?: WorkflowExecutor;
   private defaultMcpUrl: string;
 
   constructor(deps: AgentRuntimeDeps) {
     this.projectStore = deps.projectStore;
     this.providers = deps.providers ?? getProviderService();
+    this.templateStore = deps.templateStore ?? new TemplateStore();
     this.executor = deps.executor;
     this.defaultMcpUrl = deps.mcpUrl ?? 'http://127.0.0.1:41730/mcp';
   }
 
   setExecutor(executor: WorkflowExecutor): void {
     this.executor = executor;
+  }
+
+  setMcpUrl(mcpUrl: string): void {
+    this.defaultMcpUrl = mcpUrl;
   }
 
   private async sessionsDir(projectId: string): Promise<string> {
@@ -576,7 +880,7 @@ export class AgentRuntime {
     }
   }
 
-  private async executeNativeTool(
+  async executeNativeTool(
     session: AgentSession,
     name: string,
     rawArgs: Record<string, unknown>,
@@ -584,10 +888,16 @@ export class AgentRuntime {
     const projectId = session.projectId;
     const canvasId = session.canvasId;
 
-    if (session.mode === 'plan' && !['list_models', 'get_canvas', 'list_assets'].includes(name)) {
+    if (
+      session.mode === 'plan' &&
+      !['list_models', 'get_canvas', 'list_assets', 'list_templates'].includes(name)
+    ) {
       return { error: `Mode is "plan" (read-only). Tool "${name}" is disabled.` };
     }
-    if (session.mode === 'canvas-only' && ['run_node', 'run_workflow', 'stitch_video'].includes(name)) {
+    if (
+      session.mode === 'canvas-only' &&
+      ['run_node', 'run_workflow', 'stitch_video', 'cancel_job'].includes(name)
+    ) {
       return { error: `Mode is "canvas-only". Execution tool "${name}" is skipped.` };
     }
 
@@ -616,6 +926,7 @@ export class AgentRuntime {
         return {
           id: canvas.id,
           name: canvas.name,
+          revision: canvas.revision,
           nodes: canvas.nodes.map(summarizeNode),
           edges: canvas.edges,
         };
@@ -641,7 +952,11 @@ export class AgentRuntime {
       }
 
       case 'update_node': {
-        const res = await this.projectStore.updateNode(projectId, canvasId, String(rawArgs.nodeId), {
+        const nodeId = typeof rawArgs.nodeId === 'string' ? rawArgs.nodeId.trim() : '';
+        if (!nodeId) {
+          return { error: 'update_node requires a non-empty nodeId' };
+        }
+        const res = await this.projectStore.updateNode(projectId, canvasId, nodeId, {
           data: {
             ...(typeof rawArgs.label === 'string' ? { label: rawArgs.label } : {}),
             ...(typeof rawArgs.prompt === 'string' ? { prompt: rawArgs.prompt } : {}),
@@ -657,6 +972,23 @@ export class AgentRuntime {
         return { updatedNode: summarizeNode(res.node) };
       }
 
+      case 'delete_node': {
+        const nodeId = typeof rawArgs.nodeId === 'string' ? rawArgs.nodeId.trim() : '';
+        if (!nodeId) {
+          return { error: 'delete_node requires a non-empty nodeId' };
+        }
+        const canvas = await this.projectStore.deleteNode(projectId, canvasId, nodeId);
+        emitEvent({ type: 'canvas:updated', projectId, canvasId: canvas.id, payload: { canvas } });
+        return {
+          ok: true,
+          deletedNodeId: nodeId,
+          canvasId: canvas.id,
+          canvasRevision: canvas.revision,
+          nodeCount: canvas.nodes.length,
+          edgeCount: canvas.edges.length,
+        };
+      }
+
       case 'connect_nodes': {
         const res = await this.projectStore.connectNodes(projectId, canvasId, {
           source: String(rawArgs.source),
@@ -666,61 +998,124 @@ export class AgentRuntime {
           label: typeof rawArgs.label === 'string' ? rawArgs.label : undefined,
         });
         emitEvent({ type: 'canvas:updated', projectId, canvasId: res.canvas.id, payload: { canvas: res.canvas } });
-        return { edge: res.edge };
+        return { edge: res.edge, canvasRevision: res.canvas.revision };
+      }
+
+      case 'disconnect_nodes': {
+        if (!rawArgs.edgeId && !(rawArgs.source && rawArgs.target)) {
+          return { error: 'Provide edgeId or both source and target' };
+        }
+        const canvas = await this.projectStore.disconnectNodes(projectId, canvasId, {
+          edgeId: typeof rawArgs.edgeId === 'string' ? rawArgs.edgeId : undefined,
+          source: typeof rawArgs.source === 'string' ? rawArgs.source : undefined,
+          target: typeof rawArgs.target === 'string' ? rawArgs.target : undefined,
+        });
+        emitEvent({ type: 'canvas:updated', projectId, canvasId: canvas.id, payload: { canvas } });
+        return {
+          ok: true,
+          canvasId: canvas.id,
+          canvasRevision: canvas.revision,
+          edgeCount: canvas.edges.length,
+        };
       }
 
       case 'batch_build_workflow': {
         const nodesInput = Array.isArray(rawArgs.nodes) ? (rawArgs.nodes as Record<string, any>[]) : [];
         const edgesInput = Array.isArray(rawArgs.edges) ? (rawArgs.edges as Record<string, any>[]) : [];
-        const refMap = new Map<string, string>();
-        let latestCanvas: CanvasDocument | null = null;
-        const createdIds: string[] = [];
+        const { canvas: updatedCanvas, meta } = await this.projectStore.mutateCanvas(
+          projectId,
+          canvasId,
+          (canvas) => {
+            const baseNodes: CanvasNode[] = rawArgs.replaceExisting === true ? [] : [...canvas.nodes];
+            const baseEdges: CanvasEdge[] = rawArgs.replaceExisting === true ? [] : [...canvas.edges];
+            const existingIds = new Set(baseNodes.map((n) => n.id));
+            const refMap = new Map<string, string>();
+            const createdIds: string[] = [];
 
-        for (let i = 0; i < nodesInput.length; i++) {
-          const item = nodesInput[i];
-          const res = await this.projectStore.addNode(projectId, canvasId, {
-            type: item.type as NodeType,
-            position: item.position ?? { x: 100 + (i % 4) * 320, y: 100 + Math.floor(i / 4) * 260 },
-            data: {
-              label: item.label || item.type,
-              ...(item.prompt ? { prompt: item.prompt } : {}),
-              ...(item.dialogueText ? { dialogueText: item.dialogueText } : {}),
-              ...(item.model ? { model: item.model } : {}),
-              ...(item.aspectRatio ? { aspectRatio: item.aspectRatio } : {}),
-              ...(item.resolution ? { resolution: item.resolution } : {}),
-              ...(item.durationSec ? { durationSec: item.durationSec } : {}),
-              ...(item.voiceId ? { voiceId: item.voiceId } : {}),
-            },
-          });
-          latestCanvas = res.canvas;
-          createdIds.push(res.node.id);
-          if (typeof item.refId === 'string' && item.refId) {
-            refMap.set(item.refId, res.node.id);
-          }
-        }
+            for (const item of nodesInput) {
+              if (!item || typeof item !== 'object' || !VALID_NODE_TYPES.has(item.type as NodeType)) {
+                throw new Error(
+                  `Invalid node type "${String(item?.type)}". Expected one of: ${[...VALID_NODE_TYPES].join(', ')}`,
+                );
+              }
+              const nodeType = item.type as NodeType;
+              const rawAlias = item.id ?? item.key ?? item.refId;
+              const requestedId = rawAlias ? sanitizeId(String(rawAlias)) : `node-${randomUUID().slice(0, 8)}`;
+              const nodeId = existingIds.has(requestedId)
+                ? `${requestedId}-${randomUUID().slice(0, 4)}`
+                : requestedId;
+              existingIds.add(nodeId);
+              for (const alias of [item.id, item.key, item.refId]) {
+                if (typeof alias === 'string' && alias.trim()) {
+                  refMap.set(alias, nodeId);
+                }
+              }
+              const idx = baseNodes.length;
+              const node: CanvasNode = {
+                id: nodeId,
+                type: nodeType,
+                position: item.position ?? { x: 100 + (idx % 4) * 320, y: 100 + Math.floor(idx / 4) * 260 },
+                data: {
+                  label: item.label || item.type,
+                  nodeType,
+                  status: 'idle',
+                  ...(item.prompt ? { prompt: item.prompt } : {}),
+                  ...(item.dialogueText ? { dialogueText: item.dialogueText } : {}),
+                  ...(item.model ? { model: item.model } : {}),
+                  ...(item.aspectRatio ? { aspectRatio: item.aspectRatio } : {}),
+                  ...(item.resolution ? { resolution: item.resolution } : {}),
+                  ...(item.durationSec ? { durationSec: item.durationSec } : {}),
+                  ...(item.voiceId ? { voiceId: item.voiceId } : {}),
+                },
+              };
+              baseNodes.push(node);
+              createdIds.push(nodeId);
+            }
 
-        const createdEdges: string[] = [];
-        for (const edge of edgesInput) {
-          const src = refMap.get(String(edge.source)) ?? String(edge.source);
-          const tgt = refMap.get(String(edge.target)) ?? String(edge.target);
-          const res = await this.projectStore.connectNodes(projectId, canvasId, {
-            source: src,
-            target: tgt,
-            sourceHandle: typeof edge.sourceHandle === 'string' ? edge.sourceHandle : undefined,
-            targetHandle: typeof edge.targetHandle === 'string' ? edge.targetHandle : undefined,
-            label: typeof edge.label === 'string' ? edge.label : undefined,
-          });
-          latestCanvas = res.canvas;
-          createdEdges.push(res.edge.id);
-        }
+            const createdEdges: string[] = [];
+            for (const edge of edgesInput) {
+              const rawSrc = edge.source ?? edge.sourceKey;
+              const rawTgt = edge.target ?? edge.targetKey;
+              if (typeof rawSrc !== 'string' || !rawSrc.trim() || typeof rawTgt !== 'string' || !rawTgt.trim()) {
+                throw new Error('Each edge requires source/sourceKey and target/targetKey');
+              }
+              const src = refMap.get(rawSrc) ?? rawSrc;
+              const tgt = refMap.get(rawTgt) ?? rawTgt;
+              if (!existingIds.has(src)) throw new Error(`Source node not found: ${src}`);
+              if (!existingIds.has(tgt)) throw new Error(`Target node not found: ${tgt}`);
+              if (src === tgt) throw new Error(`Cannot connect node ${src} to itself`);
+              const duplicate = baseEdges.some(
+                (e) =>
+                  e.source === src &&
+                  e.target === tgt &&
+                  (e.sourceHandle ?? null) === (edge.sourceHandle ?? null) &&
+                  (e.targetHandle ?? null) === (edge.targetHandle ?? null),
+              );
+              if (duplicate) continue;
+              const newEdge: CanvasEdge = {
+                id: typeof edge.id === 'string' ? edge.id : `edge-${src}-${tgt}-${randomUUID().slice(0, 4)}`,
+                source: src,
+                target: tgt,
+                ...(typeof edge.sourceHandle === 'string' ? { sourceHandle: edge.sourceHandle } : {}),
+                ...(typeof edge.targetHandle === 'string' ? { targetHandle: edge.targetHandle } : {}),
+                ...(typeof edge.label === 'string' ? { label: edge.label } : {}),
+              };
+              baseEdges.push(newEdge);
+              createdEdges.push(newEdge.id);
+            }
 
-        if (latestCanvas) {
-          emitEvent({ type: 'canvas:updated', projectId, canvasId: latestCanvas.id, payload: { canvas: latestCanvas } });
-        }
+            return {
+              patch: { nodes: baseNodes, edges: baseEdges },
+              meta: { createdIds, refMap, createdEdges },
+            };
+          },
+        );
+        emitEvent({ type: 'canvas:updated', projectId, canvasId: updatedCanvas.id, payload: { canvas: updatedCanvas } });
         return {
-          createdNodeIds: createdIds,
-          refIdMap: Object.fromEntries(refMap.entries()),
-          createdEdges,
+          createdNodeIds: meta.createdIds,
+          refIdMap: Object.fromEntries(meta.refMap.entries()),
+          createdEdges: meta.createdEdges,
+          canvasRevision: updatedCanvas.revision,
         };
       }
 
@@ -818,6 +1213,88 @@ export class AgentRuntime {
           relativePath: a.relativePath,
           durationSec: a.durationSec,
         }));
+      }
+
+      case 'extract_entities': {
+        let sourceText = typeof rawArgs.text === 'string' ? rawArgs.text.trim() : '';
+        if (!sourceText && typeof rawArgs.nodeId === 'string') {
+          const canvas = await this.projectStore.getCanvas(projectId, canvasId);
+          const node = canvas.nodes.find((n) => n.id === String(rawArgs.nodeId));
+          if (!node) {
+            throw new Error(`Node not found: ${rawArgs.nodeId}`);
+          }
+          const shotsText = node.data.scriptShots?.length
+            ? node.data.scriptShots.map((s) => `${s.title}: ${s.scene} (${s.dialogue ?? ''})`).join('\n')
+            : '';
+          sourceText = [node.data.outputText, node.data.prompt, shotsText].filter(Boolean).join('\n\n').trim();
+        }
+        const result = await extractProjectEntities(
+          this.projectStore,
+          createWorkflowProviderAdapter(this.providers),
+          projectId,
+          {
+            text: sourceText || undefined,
+            canvasId,
+            createCharacterNodes: rawArgs.createCharacterNodes === true,
+            createMaterialPresets: rawArgs.createMaterialPresets === true,
+            model: typeof rawArgs.model === 'string' ? rawArgs.model : undefined,
+          },
+        );
+        return {
+          entities: result.entities,
+          canvasId: result.canvas?.id,
+          createdNodes: result.createdNodes,
+        };
+      }
+
+      case 'list_templates': {
+        const category = typeof rawArgs.category === 'string' ? (rawArgs.category as any) : undefined;
+        const templates = await this.templateStore.listTemplates(category);
+        return {
+          templates: templates.map((t) => ({
+            id: t.id,
+            name: t.name,
+            category: t.category,
+            aspectRatio: t.aspectRatio,
+            description: t.description,
+            nodeCount: t.nodes.length,
+            builtin: t.builtin,
+          })),
+          totalCount: templates.length,
+        };
+      }
+
+      case 'instantiate_template': {
+        const templateId = String(rawArgs.templateId);
+        const res = await this.templateStore.instantiateCanvas(
+          this.projectStore,
+          projectId,
+          templateId,
+          { name: typeof rawArgs.name === 'string' ? rawArgs.name : undefined },
+        );
+        emitEvent({
+          type: 'canvas:updated',
+          projectId: res.canvas.projectId,
+          canvasId: res.canvas.id,
+          payload: { canvas: res.canvas },
+        });
+        return {
+          canvasId: res.canvas.id,
+          name: res.canvas.name,
+          nodeCount: res.canvas.nodes.length,
+          edgeCount: res.canvas.edges.length,
+          canvasRevision: res.canvas.revision,
+        };
+      }
+
+      case 'cancel_job': {
+        if (!this.executor) {
+          return { error: 'WorkflowExecutor is not attached to AgentRuntime.' };
+        }
+        const jobId = String(rawArgs.jobId);
+        const cancelled = this.executor.cancelJob(jobId);
+        const job = this.executor.getJob(jobId);
+        return { ok: true, jobId, cancelled, job };
       }
 
       default:
@@ -987,74 +1464,22 @@ export class AgentRuntime {
       .filter(Boolean)
       .join('\n');
 
-    const fullPrompt = `${instructions}\n\nUser request:\n${latestUserMsg}`;
-    const requestedModel = session.modelId && session.modelId !== 'default' && !session.modelId.includes('/')
-      ? session.modelId
-      : undefined;
+    const invocation = buildLocalCliInvocation({
+      agentId: session.agentId,
+      mode: session.mode,
+      modelId: session.modelId,
+      agentInfo,
+      projectRootDir: project.rootDir,
+      instructions,
+      latestUserMsg,
+      mcpUrl,
+    });
+    const { args, stdinPayload, env: spawnEnv, requiresAgyMcpPlugin } = invocation;
 
-    let args: string[];
-    let stdinPayload: string | undefined;
-
-    if (session.agentId === 'codex') {
-      const codexModel =
-        requestedModel && (!agentInfo?.models.length || agentInfo.models.includes(requestedModel))
-          ? requestedModel
-          : agentInfo?.models[0] || 'gpt-6.2-astra';
-      args = [
-        'exec',
-        '--json',
-        '--ephemeral',
-        '--skip-git-repo-check',
-        ...(session.mode === 'auto'
-          ? ['--dangerously-bypass-approvals-and-sandbox']
-          : ['-s', session.mode === 'plan' ? 'read-only' : 'workspace-write', '-c', 'approval_policy="never"']),
-        ...(mcpUrl ? ['-c', `mcp_servers.opentv.url=${JSON.stringify(mcpUrl)}`] : []),
-        '-C',
-        project.rootDir,
-        '-m',
-        codexModel,
-        '-',
-      ];
-      stdinPayload = fullPrompt;
-    } else if (session.agentId === 'agy' || session.agentId === 'antigravity') {
-      const agyModel =
-        requestedModel && (!agentInfo?.models.length || agentInfo.models.includes(requestedModel))
-          ? requestedModel
-          : undefined;
-      args = [
-        '--output-format',
-        'stream-json',
-        '--input-format',
-        'stream-json',
-        '--mode',
-        session.mode === 'plan' ? 'plan' : 'auto',
-        ...(session.mode === 'auto' ? ['--dangerously-skip-permissions'] : []),
-        ...(agyModel ? ['--model', agyModel] : []),
-      ];
-      stdinPayload = JSON.stringify({ event: 'user', message: { content: fullPrompt } }) + '\n';
-    } else if (session.agentId === 'claude') {
-      const claudeModel =
-        requestedModel && (!agentInfo?.models.length || agentInfo.models.includes(requestedModel))
-          ? requestedModel
-          : undefined;
-      args = [
-        '-p',
-        '--output-format',
-        'stream-json',
-        '--verbose',
-        ...(session.mode === 'auto' ? ['--permission-mode', 'bypassPermissions'] : []),
-        ...(claudeModel ? ['--model', claudeModel] : []),
-        '--append-system-prompt',
-        instructions,
-        latestUserMsg,
-      ];
-    } else if (agentInfo?.argsTemplate?.length) {
-      args = agentInfo.argsTemplate.map((t) =>
-        t.replaceAll('{prompt}', fullPrompt).replaceAll('{cwd}', project.rootDir),
-      );
-    } else {
-      args = [fullPrompt];
-    }
+    const agyPlugin =
+      requiresAgyMcpPlugin && mcpUrl
+        ? await stageAgySessionMcpPlugin(project.rootDir, mcpUrl)
+        : null;
 
     const emitDelta = (delta: string) => {
       if (!delta) return;
@@ -1083,12 +1508,14 @@ export class AgentRuntime {
       });
     };
 
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(bin, args, {
-        cwd: project.rootDir,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        windowsHide: true,
-      });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(bin, args, {
+          cwd: project.rootDir,
+          env: spawnEnv,
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true,
+        });
 
       let buffer = '';
       let stderr = '';
@@ -1253,7 +1680,12 @@ export class AgentRuntime {
       } else {
         child.stdin?.end();
       }
-    });
+      });
+    } finally {
+      if (agyPlugin) {
+        await agyPlugin.cleanup();
+      }
+    }
 
     // Refresh canvas state in case the local CLI agent modified project files or called MCP.
     const refreshedCanvas = await this.projectStore.getCanvas(session.projectId, session.canvasId).catch(() => null);

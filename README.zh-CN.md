@@ -84,7 +84,14 @@ npm run build && npm start   # 打开 http://127.0.0.1:41730（热更新开发�
 
 ### 3. 接入本地编程与推理 Agent（BYOA + MCP）
 
-运行独立 Stdio MCP 服务（`npm run mcp`），或在 Studio 启动后直接连接 Streamable HTTP 端点（`http://127.0.0.1:41730/mcp`）。
+查看 [`install.md`](install.md)，或一行命令写入宿主机配置（生成固定受管入口 `~/.opentv/run-mcp.mjs`、复制内置 Skill 并完成真实协议握手自检）：
+
+```sh
+npm run setup -- --host codex   # 可选：claude | agy | cursor | opencode | <agent>
+npm run mcp:check
+```
+
+也可以在 Studio 或桌面端启动后直接连接固定 Streamable HTTP 端点（`http://127.0.0.1:41730/mcp`）。
 
 <a id="agent-墙"></a>
 
@@ -299,14 +306,14 @@ OpenTV 将**可视化单节点画布精调**与**本地 Agent 自动编排**结�
 
 ### 连接本地 Agent（MCP）
 
-Studio 运行时直接连接 Streamable HTTP（`http://127.0.0.1:41730/mcp`），或使用独立 Stdio 模式（`npm run mcp`）：
+推荐使用一键安装脚本（`npm run setup -- --host codex|claude|agy|cursor|opencode`，详见 [`install.md`](install.md)），也可在 Studio 运行时直连 Streamable HTTP（`http://127.0.0.1:41730/mcp`）或使用独立 Stdio 模式（`npm run mcp`）：
 
 - **Claude Code（`.mcp.json`）**：`{"mcpServers":{"opentv":{"type":"http","url":"http://127.0.0.1:41730/mcp"}}}`
-- **Codex CLI（`~/.codex/config.toml`）**：`[mcp_servers.opentv]` + `url = "http://127.0.0.1:41730/mcp"`
-- **Antigravity（`~/.gemini/antigravity/mcp_config.json`）**：`{"mcpServers":{"opentv":{"serverUrl":"http://127.0.0.1:41730/mcp"}}}`
+- **Codex CLI（`~/.codex/config.toml`）**：`[mcp_servers.opentv]` + `url = "http://127.0.0.1:41730/mcp"` + `tool_timeout_sec = 1200`
+- **Antigravity（`~/.gemini/config/mcp_config.json`）**：`{"mcpServers":{"opentv":{"url":"http://127.0.0.1:41730/mcp","timeoutSeconds":1200}}}`
 - **通用 Stdio 客户端**：`command: "node"`, `args: ["--experimental-strip-types", "/path/to/opentv/mcp/index.ts"]`
 
-> 可通过 `GET /api/mcp/config` 或 Studio 内的 **插件扩展** 获取 **Cursor** 与 **OpenCode** 接入配置。
+> 可通过 `GET /api/mcp/config` 或 Studio 内的 **插件扩展** 一键写入配置并执行真实握手自检。
 
 <details>
 <summary><strong>查看全部 22 个原子 MCP 工具与 4 个 MCP 资源</strong></summary>

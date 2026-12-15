@@ -84,7 +84,14 @@ npm run build && npm start   # Open http://127.0.0.1:41730 (or `npm run dev` for
 
 ### 3. Connect Your Local Agent (BYOA + MCP)
 
-Run OpenTV's standalone Stdio MCP server (`npm run mcp`) or point your agent to the live Streamable HTTP endpoint (`http://127.0.0.1:41730/mcp`) while Studio is running.
+Follow [`install.md`](install.md) or run the one-command host installer to create a fixed managed launcher (`~/.opentv/run-mcp.mjs`), install built-in Skills, and run a real MCP handshake check:
+
+```sh
+npm run setup -- --host codex   # or: claude | agy | cursor | opencode | <agent>
+npm run mcp:check
+```
+
+You can also connect directly to the built-in Streamable HTTP endpoint (`http://127.0.0.1:41730/mcp`) while Studio or Desktop is running.
 
 <a id="agent-wall"></a>
 
@@ -299,14 +306,14 @@ Projects live in `~/OpenTVProjects/<projectId>` (or any linked local directory) 
 
 ### Connect Your Local Agent (MCP)
 
-Use Streamable HTTP while Studio is running (`http://127.0.0.1:41730/mcp`) or standalone Stdio (`npm run mcp`):
+Use one-command setup (`npm run setup -- --host codex|claude|agy|cursor|opencode`, see [`install.md`](install.md)), Streamable HTTP while Studio is running (`http://127.0.0.1:41730/mcp`), or standalone Stdio (`npm run mcp`):
 
 - **Claude Code (`.mcp.json`)**: `{"mcpServers":{"opentv":{"type":"http","url":"http://127.0.0.1:41730/mcp"}}}`
-- **Codex CLI (`~/.codex/config.toml`)**: `[mcp_servers.opentv]` + `url = "http://127.0.0.1:41730/mcp"`
-- **Antigravity (`~/.gemini/antigravity/mcp_config.json`)**: `{"mcpServers":{"opentv":{"serverUrl":"http://127.0.0.1:41730/mcp"}}}`
+- **Codex CLI (`~/.codex/config.toml`)**: `[mcp_servers.opentv]` + `url = "http://127.0.0.1:41730/mcp"` + `tool_timeout_sec = 1200`
+- **Antigravity (`~/.gemini/config/mcp_config.json`)**: `{"mcpServers":{"opentv":{"url":"http://127.0.0.1:41730/mcp","timeoutSeconds":1200}}}`
 - **Any Stdio MCP Client**: `command: "node"`, `args: ["--experimental-strip-types", "/path/to/opentv/mcp/index.ts"]`
 
-> Fetch ready-to-paste configs for **Cursor** and **OpenCode** via `GET /api/mcp/config` or **Plugins & Extensions** inside Studio.
+> Fetch ready-to-paste configs or click **One-Click Install / Verify MCP** inside **Plugins & Extensions** (or `GET /api/mcp/config`).
 
 <details>
 <summary><strong>Browse all 22 Atomic MCP Tools &amp; 4 MCP Resources</strong></summary>
