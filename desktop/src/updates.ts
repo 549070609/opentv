@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -28,33 +29,60 @@ async function hasDeveloperId(): Promise<boolean> {
   }
 }
 
-export async function checkDesktopUpdate(
-  packaged: boolean,
-  confirmRestart: (version: string) => Promise<boolean>,
-  platform = process.platform,
-  env = process.env,
-  signed = hasDeveloperId,
-  load: () => Promise<Updater> = async () => (await import('electron-updater')).default.autoUpdater,
-): Promise<void> {
+const RELEASES = 'https://github.com/nexu-io/opentv/releases';
+
+interface UpdateOptions {
+  packaged: boolean;
+  userData: string;
+  promptRelease: (version: string) => Promise<'open' | 'skip' | 'later'>;
+  openExternal: (url: string) => Promise<void>;
+  confirmRestart: (version: string) => Promise<boolean>;
+  prepareRestart: () => Promise<void>;
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  signed?: () => Promise<boolean>;
+  load?: () => Promise<Updater>;
+}
+
+export async function checkDesktopUpdate({
+  packaged, userData, promptRelease, openExternal, confirmRestart, prepareRestart,
+  platform = process.platform, env = process.env, signed = hasDeveloperId,
+  load = async () => (await import('electron-updater')).default.autoUpdater,
+}: UpdateOptions): Promise<void> {
   if (!packaged) return;
   try {
-    if (platform === 'darwin') {
-      if (!(await signed())) return;
-    } else if (platform === 'linux') {
-      if (!env.APPIMAGE) return;
-    } else if (platform !== 'win32' || env.PORTABLE_EXECUTABLE_FILE) {
-      return;
+    const canInstall = platform === 'darwin' && await signed();
+    if (!canInstall) {
+      // Until NSIS has a trusted publisher and AppImage verifies a signed
+      // manifest, only inspect metadata. Never use release-provided URLs.
+      const nsis = platform === 'win32' && !env.PORTABLE_EXECUTABLE_FILE;
+      const appImage = platform === 'linux' && Boolean(env.APPIMAGE);
+      if (!nsis && !appImage) return;
     }
 
     const updater = await load();
-    // Provider failures can arrive as events, rejections or both.
     updater.on('error', () => {});
-    updater.autoDownload = true;
+    updater.autoDownload = canInstall;
     updater.autoInstallOnAppQuit = false;
     const result = await updater.checkForUpdates();
-    if (!result?.isUpdateAvailable || !result.downloadPromise) return;
+    if (!result?.isUpdateAvailable) return;
+    const version = result.updateInfo.version;
+
+    if (!canInstall) {
+      const file = path.join(userData, 'skipped-release.txt');
+      if (await readFile(file, 'utf8').catch(() => '') === version) return;
+      const choice = await promptRelease(version);
+      if (choice === 'skip') await writeFile(file, version, 'utf8');
+      if (choice === 'open') await openExternal(RELEASES);
+      return;
+    }
+
+    if (!result.downloadPromise) return;
     await result.downloadPromise;
-    if (await confirmRestart(result.updateInfo.version)) updater.quitAndInstall();
+    if (await confirmRestart(version)) {
+      await prepareRestart();
+      updater.quitAndInstall();
+    }
   } catch {
     // A private repository, missing manifest or offline host must not block work.
   }

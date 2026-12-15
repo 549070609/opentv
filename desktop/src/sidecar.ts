@@ -307,11 +307,22 @@ export class DesktopSidecarManager {
       child.once('exit', done);
       // Windows SIGTERM terminates immediately. Ask the server to flush
       // its state first, keeping the existing deadline for a stuck child.
-      try {
-        if (child.connected) child.send('opentv:shutdown');
-        else child.kill('SIGTERM');
-      } catch {
-        // The channel may already be closing. Still wait for exit.
+      const terminate = () => {
+        if (settled) return;
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          // The process may already be exiting.
+        }
+      };
+      if (child.connected) {
+        try {
+          child.send('opentv:shutdown', error => { if (error) terminate(); });
+        } catch {
+          terminate();
+        }
+      } else {
+        terminate();
       }
       killTimer = setTimeout(() => {
         try {

@@ -107,10 +107,19 @@ for distribution. The test does not interact with a native file dialog.
 After the first window loads, installed NSIS, AppImage and Developer ID
 Mac builds check the public GitHub Releases feed for nexu-io/opentv once
 per launch. No repository token is bundled. Missing access, missing
-metadata and failed downloads are silent. A completed download prompts
-for restart. Later leaves the current install untouched and retries on
-next launch. Unsigned and ad-hoc Mac builds skip Squirrel entirely and
-require manual replacement. Portable Windows and unpacked Linux skip checks.
+metadata and failed downloads are silent. Portable Windows and unpacked
+Linux skip checks.
+
+- Windows NSIS and Linux AppImage only announce new versions. They never
+  download or install updates. Users can open the fixed
+  [Releases page](https://github.com/nexu-io/opentv/releases) in their
+  browser, defer, or skip this version across launches. A newer version
+  prompts again. Automatic installation requires a future trusted publisher
+  or signed manifest verification.
+- Developer ID Mac candidates are notarized during packaging. A completed
+  download prompts for restart. Accepting stops the sidecar before handing
+  control to Squirrel. Later retries next launch. Unsigned and ad-hoc Mac
+  builds skip checks and require manual replacement.
 
 Run `npm --prefix desktop run test:updates` for offline simulations.
 The candidate builds never publish. For future release testing, retain the
@@ -133,7 +142,7 @@ The optional portable target has its own filename and skips the updater.
   executables and FFmpeg concatenation with spaces in the temp path.
 - Close the window. Verify the sidecar exits, the port is released and
   runtime.json is removed. Repeat while upgrading from the previous
-  version, including a user-approved updater restart. Confirm shortcuts,
+  version using the manually downloaded NSIS installer. Confirm shortcuts,
   the chosen install path and projects survive without duplicate entries.
 - Uninstall while open and after a normal exit. Confirm shortcuts and
   program files are removed, projects survive and no sidecar remains.
