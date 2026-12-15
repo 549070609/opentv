@@ -1,3 +1,4 @@
+import { animateSpinner } from '@/utils/animateSpinner';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -599,7 +600,7 @@ export const AgentPanel: React.FC = () => {
                         <summary>
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                             {tc.status === 'running' ? (
-                              <Loader2 size={12} className="otv-spin" />
+                              <Loader2 ref={animateSpinner} size={12} className="otv-spin" />
                             ) : tc.status === 'error' ? (
                               <AlertCircle size={12} style={{ color: 'var(--otv-danger)' }} />
                             ) : (

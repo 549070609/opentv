@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import {
   ChevronDown,
-  FolderOpen,
   GitBranch,
   Home,
   MessageSquare,
@@ -10,15 +9,7 @@ import {
 } from 'lucide-react';
 import { Button } from 'open-design-ui/button';
 import { Divider } from 'open-design-ui/divider';
-import {
-  Dropdown,
-  DropdownContent,
-  DropdownGroup,
-  DropdownGroupLabel,
-  DropdownItem,
-  DropdownSeparator,
-  DropdownTrigger,
-} from 'open-design-ui/dropdown';
+import { ProjectSwitcher } from '@/components/chrome/ProjectSwitcherEntry';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useLocation, useNavigate } from 'react-router';
 import { buildWorkspacePath, parseWorkspacePath } from '../../router/paths';
@@ -158,57 +149,22 @@ export function ProjectTabBar() {
       </div>
 
       <div className="otv-row1-right">
-        <Dropdown>
-          <DropdownTrigger
-            render={
-              <IconButton
-                type="button"
-                variant="ghost"
-                size="md"
-                title={t.app.projectSwitcher}
-                aria-label={t.app.projectSwitcher}
-                icon={<ChevronDown size={14} strokeWidth={1.7} aria-hidden="true" />}
-                data-testid="tab-switcher-btn"
-              />
-            }
-          />
-          <DropdownContent
-            placement="bottom-end"
-            positionerClassName="otv-od-positioner"
-            style={{ width: 240 }}
-          >
-            <DropdownItem
-              disabled={creating}
-              icon={<Plus size={14} aria-hidden="true" />}
-              onClick={() => void handleQuickNew()}
-            >
-              {t.app.newProject}
-            </DropdownItem>
-            <DropdownItem
-              icon={<FolderOpen size={14} aria-hidden="true" />}
-              onClick={() => openModal('link-folder')}
-            >
-              {t.home.linkFolder}
-            </DropdownItem>
-            {projects.length > 0 && (
-              <>
-                <DropdownSeparator />
-                <DropdownGroup>
-                  <DropdownGroupLabel>{t.home.recentProjects}</DropdownGroupLabel>
-                  {projects.slice(0, 8).map((p) => (
-                    <DropdownItem
-                      key={p.id}
-                      icon={<GitBranch size={13} aria-hidden="true" />}
-                      onClick={() => navigateToProject(p.id)}
-                    >
-                      <span className="otv-tab-label">{p.name}</span>
-                    </DropdownItem>
-                  ))}
-                </DropdownGroup>
-              </>
-            )}
-          </DropdownContent>
-        </Dropdown>
+        <ProjectSwitcher
+          creating={creating}
+          handleQuickNew={handleQuickNew}
+          navigateToProject={navigateToProject}
+          trigger={
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="md"
+              title={t.app.projectSwitcher}
+              aria-label={t.app.projectSwitcher}
+              icon={<ChevronDown size={14} strokeWidth={1.7} aria-hidden="true" />}
+              data-testid="tab-switcher-btn"
+            />
+          }
+        />
 
         <Button
           type="button"

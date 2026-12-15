@@ -1,3 +1,5 @@
+import { PortalContainer } from '../../productRoot';
+import { animateSpinner } from '@/utils/animateSpinner';
 import React, { Component, Suspense, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, Home, Loader2, RefreshCw, X } from 'lucide-react';
 import { Button } from 'open-design-ui/button';
@@ -19,7 +21,7 @@ export function RouteLoadingFallback({ variant = 'page', label }: RouteLoadingFa
     return (
       <div className="otv-modal-backdrop" role="status" aria-busy="true" data-testid="modal-loading">
         <div className="otv-route-loading-pill">
-          <Loader2 size={16} className="otv-spin" />
+          <Loader2 ref={animateSpinner} size={16} className="otv-spin" />
           <span>{text}</span>
         </div>
       </div>
@@ -29,7 +31,7 @@ export function RouteLoadingFallback({ variant = 'page', label }: RouteLoadingFa
   if (variant === 'panel') {
     return (
       <aside className="otv-route-panel-loading" role="status" aria-busy="true" data-testid="panel-loading">
-        <Loader2 size={16} className="otv-spin" />
+        <Loader2 ref={animateSpinner} size={16} className="otv-spin" />
         <span className="otv-muted" style={{ fontSize: 12 }}>
           {text}
         </span>
@@ -39,7 +41,7 @@ export function RouteLoadingFallback({ variant = 'page', label }: RouteLoadingFa
 
   return (
     <div className="otv-route-loading" role="status" aria-busy="true" data-testid="route-loading">
-      <Loader2 size={18} className="otv-spin" />
+      <Loader2 ref={animateSpinner} size={18} className="otv-spin" />
       <span className="otv-muted" style={{ fontSize: 13 }}>
         {text}
       </span>
@@ -70,6 +72,8 @@ function isChunkLoadError(error: Error): boolean {
 }
 
 export class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, RouteErrorBoundaryState> {
+  static contextType = PortalContainer;
+
   state: RouteErrorBoundaryState = { error: null };
 
   static getDerivedStateFromError(error: Error): RouteErrorBoundaryState {
@@ -117,6 +121,7 @@ export class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, Route
     const { variant = 'page', onClose } = this.props;
     const isZh = useAppStore.getState().locale === 'zh-CN';
     const chunkError = isChunkLoadError(error);
+    const standalone = !this.context;
 
     const card = (
       <div
@@ -148,14 +153,14 @@ export class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, Route
           )}
         </div>
         <p className="otv-muted" style={{ margin: 0, fontSize: 12.5 }}>
-          {chunkError
+          {chunkError && standalone
             ? isZh
               ? '可能是前端资源已更新或网络连接中断，请刷新页面以获取最新资源。'
               : 'A lazy-loaded bundle could not be fetched. Reload the page to fetch the latest assets.'
             : error.message || (isZh ? '发生了未预期的界面错误。' : 'An unexpected rendering error occurred.')}
         </p>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          {chunkError ? (
+          {chunkError && standalone ? (
             <Button type="button" variant="primary" size="lg" onClick={this.handleReload}>
               <RefreshCw size={13} aria-hidden="true" />
               <span>{isZh ? '刷新页面' : 'Reload Page'}</span>
@@ -166,9 +171,11 @@ export class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, Route
                 <RefreshCw size={13} aria-hidden="true" />
                 <span>{isZh ? '重试' : 'Retry'}</span>
               </Button>
-              <Button type="button" variant="secondary" size="lg" onClick={this.handleReload}>
-                <span>{isZh ? '刷新页面' : 'Reload Page'}</span>
-              </Button>
+              {standalone && (
+                <Button type="button" variant="secondary" size="lg" onClick={this.handleReload}>
+                  <span>{isZh ? '刷新页面' : 'Reload Page'}</span>
+                </Button>
+              )}
             </>
           )}
           {onClose ? (

@@ -32,6 +32,14 @@ interface QueuedEvent {
 
 const MAX_PENDING_CONSENT_EVENTS = 50;
 
+// Only standalone owns the browser SDK. The mounted entry leaves analytics
+// to its host and never imports the client or accumulates a local queue.
+type TrackingLoader = () => Promise<typeof import('./tracert-client')>;
+let loadTracking: TrackingLoader | undefined;
+export function registerTrackingLoader(loader: TrackingLoader): void {
+  loadTracking = loader;
+}
+
 let runtimeConfig: BrowserTrackingRuntimeConfig | null = null;
 let runtimeConfigPromise: Promise<BrowserTrackingRuntimeConfig | null> | null = null;
 let tracertClient: TracertClient | null = null;
@@ -184,6 +192,8 @@ function flushBootQueue(client: TracertClient): void {
 }
 
 async function ensureTracertInitialized(): Promise<TracertClient | null> {
+  const load = loadTracking;
+  if (!load) return null;
   const cfg = await resolveRuntimeConfig();
   if (!cfg || !shouldCollectNow() || !cfg.tracert) {
     bootQueue = [];
@@ -212,7 +222,7 @@ async function ensureTracertInitialized(): Promise<TracertClient | null> {
   const targetTracert = cfg.tracert;
   initPromise = (async () => {
     try {
-      const { createTrackingClient } = await import('./tracert-client');
+      const { createTrackingClient } = await load();
       if (!shouldCollectNow()) {
         bootQueue = [];
         return null;
@@ -244,6 +254,7 @@ async function ensureTracertInitialized(): Promise<TracertClient | null> {
 }
 
 export async function initWebTracking(input: InitWebTrackingInput): Promise<void> {
+  if (!loadTracking) return;
   consentEnabled = Boolean(input.telemetryEnabled);
   if (input.locale) currentLocale = input.locale;
   if (input.account !== undefined) latestAccount = input.account;
@@ -296,7 +307,7 @@ export function trackEvent(
   event: string,
   properties?: Record<string, unknown>,
 ): void {
-  if (consentEnabled === false || isBrowserDntEnabled()) return;
+  if (!loadTracking || consentEnabled === false || isBrowserDntEnabled()) return;
   if (runtimeConfig && (!runtimeConfig.enabled || runtimeConfig.locked)) return;
 
   const surface = detectClientSurface();
@@ -315,8 +326,7 @@ export function trackEvent(
     return;
   }
 
-  // Bound events while consent is unknown (including a host that never
-  // enables the standalone SDK). Once approved, replay the entire import gap.
+  // Bound events while consent is unknown. Replay the full approved import gap.
   if (bootQueue.length < MAX_PENDING_CONSENT_EVENTS || (initPromise && shouldCollectNow())) {
     bootQueue.push({ event, properties: cleaned });
   }

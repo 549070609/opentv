@@ -1,34 +1,88 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import postcss from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 
 const scope = '[data-od-product="opentv"]';
+const parser = selectorParser();
+const outsideSlots = parser.astSync(':where(:not([data-od-header-slot], [data-od-header-slot] *))').first.first;
+
+function isRoot(node) {
+  if (node.type === 'tag') return /^(html|body)$/i.test(node.value);
+  if (node.type === 'pseudo') return /^:(root|host)$/i.test(node.value);
+  return node.type === 'id' && node.value === 'root';
+}
 
 function scopeSelectors(rule) {
-  const selectors = selectorParser().astSync(rule.selector);
   const scoped = new Set();
+  const selectors = parser.astSync(rule.selector);
+  selectors.walkComments(comment => { comment.remove(); });
   for (const selector of selectors.nodes) {
     const first = selector.first;
-    if (first.type === 'combinator' || first.type === 'nesting') {
-      throw rule.error('Flatten nested selectors before scoping mounted CSS');
-    }
-    if ([':root', ':host', 'html', 'body', '#root'].includes(first.toString().trim())) {
+    if (!first || first.type === 'combinator') throw rule.error('Expected an absolute selector');
+    // The shell owns global element defaults, including scrollbar resets.
+    if (first.type === 'universal' || (first.type === 'tag' && !isRoot(first) && selector.nodes.length === 1) ||
+        (first.type === 'pseudo' && first.value.startsWith('::'))) continue;
+    const root = isRoot(first);
+    selector.walk(node => {
+      if (node.type === 'nesting') throw rule.error('Flatten nested selectors before scoping mounted CSS');
+      if (node !== first && isRoot(node)) throw rule.error('Unsupported nested document root');
+    });
+    if (root) {
       first.remove();
-      const relation = selector.nodes.find(node => node.type === 'combinator');
-      if (relation && ![' ', '>'].includes(relation.value)) {
-        throw rule.error('A mounted root cannot target its siblings');
+      if (!selector.first) {
+        scoped.add(scope);
+        continue;
       }
-      scoped.add(scope + selector.toString());
-    } else {
-      scoped.add(scope + ' ' + selector.toString().trim());
+      if (selector.first.type !== 'combinator') throw rule.error('Unsupported document root modifier');
+      if (![' ', '>'].includes(selector.first.value)) throw rule.error('A mounted root cannot target its siblings');
     }
+
+    // Guard the subject, including descendants of a host slot. Pseudo-elements
+    // must follow the guard, including the legacy :before and :after syntax.
+    const pseudo = selector.nodes.find(node => node.type === 'pseudo' &&
+      /^(::|:(before|after|first-letter|first-line)$)/i.test(node.value));
+    if (pseudo) selector.insertBefore(pseudo, outsideSlots.clone());
+    else selector.append(outsideSlots.clone());
+    scoped.add(scope + ' ' + selector.toString().trim());
   }
+  if (!scoped.size) return rule.remove();
   rule.selector = [...scoped].join(', ');
 }
 
-// Only the product package discovers this config. Vite processes lazy
-// chunks and dependency styles (including React Flow) through it too.
+// The shell supplies preflight and --od-* tokens, but no OpenDesign UI utilities.
+// Keep only the library's local theme aliases, component base and utilities.
+function addUiStyles(root, result) {
+  const file = createRequire(import.meta.url).resolve('open-design-ui/styles.css');
+  result.messages.push({ type: 'dependency', plugin: 'opentv-mounted-css', file });
+  const ui = postcss.parse(readFileSync(file, 'utf8'), { from: file });
+  const layers = ui.nodes.filter(node => node.type === 'atrule' && node.name === 'layer' &&
+    ['theme', 'base', 'utilities'].includes(node.params) && node.nodes);
+  for (const layer of layers) layer.params = '';
+  root.prepend(...layers);
+  // The mounted entry inserts a theme root, then a viewport followed by a portal container.
+  root.append(postcss.parse(`
+    :is(:has(> [data-opentv-portals]), :has(+ [data-opentv-portals])) {
+      width: 100%; height: 100%; min-height: 0;
+    }
+  `, { from: file }));
+}
+
+const fallbacks = {
+  '--od-card': '--od-panel',
+  '--od-info': '--od-accent',
+  '--od-danger-ink': '--od-danger',
+  '--od-link': '--od-accent',
+  '--od-border-faint': '--od-border',
+  '--od-brand-foreground': '--od-on-brand',
+};
+
 const mountedCss = {
   postcssPlugin: 'opentv-mounted-css',
-  Once(root) {
+  Once(root, { result }) {
+    if (root.source?.input.file?.replaceAll('\\', '/').endsWith('/web/src/styles/tokens.css')) {
+      addUiStyles(root, result);
+    }
     root.walkAtRules(at => {
       switch (at.name.toLowerCase()) {
         case 'font-face':
@@ -38,9 +92,9 @@ const mountedCss = {
           at.remove();
           break;
         case 'layer':
-          // Retain base's lower priority without registering a global layer name.
           if (!at.nodes) throw at.error('Layer ordering belongs to the shell');
-          at.params = '';
+          if (['base', 'properties'].includes(at.params)) at.remove();
+          else at.params = '';
           break;
         case 'media':
         case 'container':
@@ -54,15 +108,18 @@ const mountedCss = {
       for (let parent = rule.parent; parent; parent = parent.parent) {
         if (parent.type === 'rule') throw rule.error('Flatten nested selectors before scoping mounted CSS');
       }
-      // Keep static loading cues. React Flow's running edges already
-      // have a dashed stroke independent of the dashdraw keyframes.
-      if (rule.selector === '.otv-spin' || rule.selector === '.animate-spin') {
-        rule.append({ prop: 'color', value: 'var(--otv-accent-text)', source: rule.source });
-      }
       scopeSelectors(rule);
     });
-    root.walkDecls(/^(?:--animate-|(?:-webkit-)?animation(?:-|$))/, decl => {
-      decl.remove();
+    root.walkDecls(decl => {
+      if (/^--(?:od|motion)-/.test(decl.prop)) throw decl.error('Shell tokens are read-only');
+      if (/^(?:--animate-|(?:-webkit-)?animation(?:-|$))/i.test(decl.prop)) {
+        decl.remove();
+        return;
+      }
+      decl.value = decl.value.replace(/var\((--od-[\w-]+)\)/g, (value, token) => {
+        if (token === '--od-space-22') return 'var(--od-space-22, 22px)';
+        return fallbacks[token] ? `var(${token}, var(${fallbacks[token]}))` : value;
+      });
     });
   },
 };

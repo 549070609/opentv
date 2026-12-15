@@ -20,6 +20,7 @@ if (manifestFile) {
   const files = new Set();
   function visit(key) {
     const chunk = manifest[key];
+    if (!chunk) throw new Error(`Unknown Vite manifest key: ${key}`);
     if (files.has(chunk.file)) return;
     files.add(chunk.file);
     for (const css of chunk.css ?? []) files.add(css);
@@ -43,7 +44,10 @@ if (manifestFile) {
   console.table(assets.sort((a, b) => b.gzip - a.gzip).slice(0, 12));
 
   // Guard the actual graph. A separate output file can still be eagerly imported.
-  for (const name of ['SettingsCenter', 'tracert-client']) {
+  if (Object.keys(manifest).some(key => /@powerformer\/tracert\/|\/tracert-client\.ts$/.test(key))) {
+    throw new Error('Mounted product must not ship the standalone tracking SDK');
+  }
+  for (const name of ['SettingsCenter', 'ProjectSwitcher']) {
     const chunk = Object.values(manifest).find(asset => asset.name === name);
     if (!chunk || files.has(chunk.file)) throw new Error(`Expected lazy ${name} chunk`);
   }

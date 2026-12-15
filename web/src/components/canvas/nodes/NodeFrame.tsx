@@ -1,3 +1,4 @@
+import { animateSpinner } from '@/utils/animateSpinner';
 import React from 'react';
 import { Handle, Position } from '@xyflow/react';
 import { AlertCircle, Copy, GitBranch, Loader2, Play, Trash2 } from 'lucide-react';
@@ -59,7 +60,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
       <div className="otv-node-eyebrow">
         <div className="otv-node-eyebrow-left">
           <span className="otv-node-eyebrow-icon">
-            {isRunning ? <Loader2 size={12} className="otv-spin" /> : getNodeTypeIcon(nodeType)}
+            {isRunning ? <Loader2 ref={animateSpinner} size={12} className="otv-spin" /> : getNodeTypeIcon(nodeType)}
           </span>
           <span className="otv-node-eyebrow-title" title={data.label}>
             {data.label}
@@ -162,7 +163,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
         {isRunning && (
           <div className="otv-node-running-veil">
             <div className="otv-node-running-pill">
-              <Loader2 size={13} className="otv-spin" />
+              <Loader2 ref={animateSpinner} size={13} className="otv-spin" />
               <span>{data.status === 'queued' ? (isZh ? '排队中…' : 'Queued…') : isZh ? '生成中…' : 'Generating…'}</span>
             </div>
           </div>

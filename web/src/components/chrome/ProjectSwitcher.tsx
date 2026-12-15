@@ -1,0 +1,69 @@
+import { use, type ReactElement } from 'react';
+import { FolderOpen, GitBranch, Plus } from 'lucide-react';
+import { PortalContainer } from '../../productRoot';
+import { useAppStore, useI18n } from '../../store/useAppStore';
+import {
+  Dropdown,
+  DropdownContent,
+  DropdownGroup,
+  DropdownGroupLabel,
+  DropdownItem,
+  DropdownSeparator,
+  DropdownTrigger,
+} from 'open-design-ui/dropdown';
+
+export interface SwitcherProps {
+  trigger: ReactElement;
+  creating: boolean;
+  handleQuickNew: () => Promise<void>;
+  navigateToProject: (id: string) => void;
+  defaultOpen?: boolean;
+}
+
+export function ProjectSwitcher({ trigger, creating, handleQuickNew, navigateToProject, defaultOpen }: SwitcherProps) {
+  const t = useI18n();
+  const projects = useAppStore(s => s.projects);
+  const openModal = useAppStore(s => s.openModal);
+  return (
+    <Dropdown defaultOpen={defaultOpen}>
+      <DropdownTrigger render={trigger} />
+      <DropdownContent
+        container={use(PortalContainer)}
+        placement="bottom-end"
+        positionerClassName="otv-od-positioner"
+        style={{ width: 240 }}
+      >
+        <DropdownItem
+          disabled={creating}
+          icon={<Plus size={14} aria-hidden="true" />}
+          onClick={() => void handleQuickNew()}
+        >
+          {t.app.newProject}
+        </DropdownItem>
+        <DropdownItem
+          icon={<FolderOpen size={14} aria-hidden="true" />}
+          onClick={() => openModal('link-folder')}
+        >
+          {t.home.linkFolder}
+        </DropdownItem>
+        {projects.length > 0 && (
+          <>
+            <DropdownSeparator />
+            <DropdownGroup>
+              <DropdownGroupLabel>{t.home.recentProjects}</DropdownGroupLabel>
+              {projects.slice(0, 8).map((p) => (
+                <DropdownItem
+                  key={p.id}
+                  icon={<GitBranch size={13} aria-hidden="true" />}
+                  onClick={() => navigateToProject(p.id)}
+                >
+                  <span className="otv-tab-label">{p.name}</span>
+                </DropdownItem>
+              ))}
+            </DropdownGroup>
+          </>
+        )}
+      </DropdownContent>
+    </Dropdown>
+  );
+}

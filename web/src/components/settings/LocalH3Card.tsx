@@ -1,3 +1,4 @@
+import { animateSpinner } from '@/utils/animateSpinner';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -344,7 +345,7 @@ export function LocalH3Card() {
               disabled={isLaunching}
               icon={
                 isLaunching ? (
-                  <Loader2 size={13} className="otv-spin" aria-hidden="true" />
+                  <Loader2 ref={animateSpinner} size={13} className="otv-spin" aria-hidden="true" />
                 ) : (
                   <Play size={13} aria-hidden="true" />
                 )
@@ -501,7 +502,7 @@ export function LocalH3Card() {
           <div className="otv-form-row" style={{ gap: 'var(--od-space-8)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-6)', minWidth: 0 }}>
               {launchState.running ? (
-                <Loader2 size={12} className="otv-spin otv-accent-text" />
+                <Loader2 ref={animateSpinner} size={12} className="otv-spin otv-accent-text" />
               ) : (
                 <Terminal size={12} className="otv-subtle" />
               )}

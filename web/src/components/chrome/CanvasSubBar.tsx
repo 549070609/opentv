@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { PortalContainer } from '../../productRoot';
+import { use, useEffect, useState } from 'react';
 import {
   Activity,
   BookmarkPlus,
@@ -501,6 +502,7 @@ export function CanvasSubBar({ hostChrome = false }: { hostChrome?: boolean }) {
             }
           />
           <DropdownContent
+            container={use(PortalContainer)}
             placement="bottom-end"
             positionerClassName="otv-od-positioner"
             style={{ width: 240 }}

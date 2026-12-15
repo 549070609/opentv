@@ -1,3 +1,4 @@
+import { animateSpinner } from '@/utils/animateSpinner';
 import { useState, type ReactNode } from 'react';
 import { GitBranch, Loader2 } from 'lucide-react';
 import { Button } from 'open-design-ui/button';
@@ -172,7 +173,7 @@ export function FeaturedTemplateWall({
                   <span className="otv-featured-poster-title">{cardTitle.split('·')[0].trim()}</span>
                 </div>
                 <div className="otv-featured-poster-cta">
-                  {isOpening ? <Loader2 size={13} className="otv-spin" /> : <GitBranch size={13} />}
+                  {isOpening ? <Loader2 ref={animateSpinner} size={13} className="otv-spin" /> : <GitBranch size={13} />}
                   <span>
                     {isOpening
                       ? locale === 'zh-CN'

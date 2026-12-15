@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { PortalContainer } from '../../productRoot';
+import { use, useEffect, useState } from 'react';
 import {
   Award,
   BookOpen,
@@ -172,6 +173,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
             />
 
             <PopoverContent
+              container={use(PortalContainer)}
               placement="top-start"
               arrow={false}
               sideOffset={6}

@@ -148,7 +148,11 @@ jobs:
       - name: Run offline unit, MCP, router, tracking, SEO, and feature tests
         if: steps.scope.outputs.run_core == 'true'
         run: |
+          export CHROME_PATH="$(command -v google-chrome)"
+          test -x "$CHROME_PATH"
           node --experimental-strip-types --test \
+            tests/mounted-css.test.ts \
+            tests/mounted-ui.test.ts \
             tests/unit.test.ts \
             tests/tracert-tracking.test.ts \
             tests/router-spa.test.ts \
