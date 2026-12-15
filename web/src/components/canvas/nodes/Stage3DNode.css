@@ -5,7 +5,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--od-space-6);
-  padding: calc(var(--od-space-5) + var(--od-space-2)) var(--od-space-8);
+  padding: var(--otv-stage-inset) var(--od-space-8);
   border-radius: var(--otv-radius-sm);
   background: var(--otv-inset);
   border: 1px solid var(--otv-border-subtle);
@@ -47,11 +47,11 @@
   justify-content: center;
   gap: var(--od-space-4);
   height: 24px;
-  padding: 0 calc(var(--od-space-5) + var(--od-space-2));
+  padding: 0 var(--otv-stage-inset);
   border-radius: var(--otv-radius-xs);
   background: var(--otv-surface-2);
   color: var(--otv-text-2);
-  font-size: var(--otv-stage-label-size);
+  font-size: var(--otv-stage-caption);
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
@@ -88,12 +88,12 @@
   display: inline-flex;
   align-items: center;
   gap: var(--od-space-5);
-  padding: calc(var(--od-space-6) / 2) var(--od-space-8);
+  padding: var(--otv-stage-hud-inset) var(--od-space-8);
   border-radius: var(--otv-radius-pill);
   background: var(--otv-stage-hud-bg);
   border: 1px solid var(--otv-stage-hud-border);
   color: var(--otv-stage-hud-text);
-  font-size: var(--otv-stage-label-size);
+  font-size: var(--otv-stage-caption);
   font-weight: 500;
   pointer-events: none;
   z-index: 3;

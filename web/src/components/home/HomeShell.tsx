@@ -32,7 +32,8 @@ import { isHostChromeMode } from '../../utils/hostChrome';
 import { LazyBoundary } from '../common/RouteBoundary';
 
 export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean } = {}) {
-  const hostChrome = hostChromeProp ?? isHostChromeMode();
+  const portalContainer = use(PortalContainer);
+  const hostChrome = !portalContainer && (hostChromeProp ?? isHostChromeMode());
   const t = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
@@ -174,7 +175,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
             />
 
             <PopoverContent
-              container={use(PortalContainer)}
+              container={portalContainer}
               placement="top-start"
               arrow={false}
               sideOffset={6}

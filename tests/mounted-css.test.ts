@@ -28,7 +28,8 @@ test('product CSS handles document roots and rejects ambiguous root semantics', 
   assert.equal(transform('*, ::before, ::backdrop, button { margin: 0 }'), '');
   assert.throws(() => transform('.foo { --od-brand: red }'), /read-only/);
   assert.throws(() => transform(':root + .host {}'), /siblings/);
-  for (const selector of ['html body', ':is(html, body)', ':where(:root)', 'html[data-theme="dark"] .x']) {
+  assert.ok(transform(':root[data-theme="dark"] {}').includes(scope + ' > [data-theme="dark"]'));
+  for (const selector of ['html body', ':is(html, body)', ':where(:root)', 'html[data-mode="dark"] .x']) {
     assert.throws(() => transform(selector + ' {}'), /document root/);
   }
   assert.throws(() => transform('.a { & .b {} }'), /Flatten/);
@@ -51,7 +52,7 @@ test('actual product, design system, stage and React Flow styles stay inside the
     '../web/src/styles/tokens.css',
     '../web/src/styles/global.css',
     '../web/src/components/canvas/workspace-panels.css',
-    '../web/src/components/canvas/nodes/stage-3d.css',
+    '../web/src/components/canvas/nodes/Stage3DNode.css',
     '../web/src/components/settings/settings-center.css',
     '@xyflow/react/dist/style.css',
   ];

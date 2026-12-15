@@ -41,8 +41,7 @@ import {
 import { SelectDropdown } from '@/components/common/SelectDropdown';
 import { useAppStore } from '@/store/useAppStore';
 import { NodeFrame } from './NodeFrame';
-
-import './stage-3d.css';
+import './Stage3DNode.css';
 
 const PRESET_SHORT_LABELS: Record<string, { zh: string; en: string }> = {
   'cyber-street-lamp': { zh: '赛博路灯', en: 'Cyber Lamp' },

@@ -34,6 +34,11 @@ function scopeSelectors(rule) {
         scoped.add(scope);
         continue;
       }
+      // The entry mirrors the shell theme on its immediate child.
+      if (selector.first.type === 'attribute' && selector.first.attribute === 'data-theme' &&
+          selector.first.operator === '=' && ['dark', 'light'].includes(selector.first.value)) {
+        selector.prepend(selectorParser.combinator({ value: '>', spaces: { after: ' ' } }));
+      }
       if (selector.first.type !== 'combinator') throw rule.error('Unsupported document root modifier');
       if (![' ', '>'].includes(selector.first.value)) throw rule.error('A mounted root cannot target its siblings');
     }

@@ -1,9 +1,10 @@
-import { PortalContainer } from '../../productRoot';
 import { animateSpinner } from '@/utils/animateSpinner';
 import React, { Component, Suspense, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, Home, Loader2, RefreshCw, X } from 'lucide-react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { PortalContainer } from '../../productRoot';
+import { navigateApp } from '../../router/navigation';
 import { useAppStore } from '../../store/useAppStore';
 
 export type BoundaryVariant = 'page' | 'panel' | 'modal';
@@ -73,6 +74,7 @@ function isChunkLoadError(error: Error): boolean {
 
 export class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, RouteErrorBoundaryState> {
   static contextType = PortalContainer;
+  declare context: React.ContextType<typeof PortalContainer>;
 
   state: RouteErrorBoundaryState = { error: null };
 
@@ -95,7 +97,7 @@ export class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, Route
   };
 
   private handleReload = () => {
-    window.location.reload();
+    if (!this.context) window.location.reload();
   };
 
   private handleClose = () => {
@@ -107,6 +109,8 @@ export class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, Route
     this.setState({ error: null });
     if (this.props.onGoHome) {
       this.props.onGoHome();
+    } else if (this.context) {
+      navigateApp('/');
     } else {
       window.location.assign('/');
     }
@@ -121,7 +125,6 @@ export class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, Route
     const { variant = 'page', onClose } = this.props;
     const isZh = useAppStore.getState().locale === 'zh-CN';
     const chunkError = isChunkLoadError(error);
-    const standalone = !this.context;
 
     const card = (
       <div
@@ -153,30 +156,24 @@ export class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, Route
           )}
         </div>
         <p className="otv-muted" style={{ margin: 0, fontSize: 12.5 }}>
-          {chunkError && standalone
+          {chunkError
             ? isZh
               ? '可能是前端资源已更新或网络连接中断，请刷新页面以获取最新资源。'
               : 'A lazy-loaded bundle could not be fetched. Reload the page to fetch the latest assets.'
             : error.message || (isZh ? '发生了未预期的界面错误。' : 'An unexpected rendering error occurred.')}
         </p>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          {chunkError && standalone ? (
-            <Button type="button" variant="primary" size="lg" onClick={this.handleReload}>
+          {!chunkError && (
+            <Button type="button" variant="primary" size="lg" onClick={this.handleRetry}>
               <RefreshCw size={13} aria-hidden="true" />
+              <span>{isZh ? '重试' : 'Retry'}</span>
+            </Button>
+          )}
+          {!this.context && (
+            <Button type="button" variant={chunkError ? 'primary' : 'secondary'} size="lg" onClick={this.handleReload}>
+              {chunkError && <RefreshCw size={13} aria-hidden="true" />}
               <span>{isZh ? '刷新页面' : 'Reload Page'}</span>
             </Button>
-          ) : (
-            <>
-              <Button type="button" variant="primary" size="lg" onClick={this.handleRetry}>
-                <RefreshCw size={13} aria-hidden="true" />
-                <span>{isZh ? '重试' : 'Retry'}</span>
-              </Button>
-              {standalone && (
-                <Button type="button" variant="secondary" size="lg" onClick={this.handleReload}>
-                  <span>{isZh ? '刷新页面' : 'Reload Page'}</span>
-                </Button>
-              )}
-            </>
           )}
           {onClose ? (
             <Button type="button" variant="ghost" size="lg" onClick={this.handleClose}>

@@ -1241,6 +1241,7 @@ describe('OpenTV Tracert Tracking Integration Tests', () => {
         });
 
         const mod = await import(pathToFileURL(path.join(repoRoot, 'web', 'src', 'tracking', 'tracert.ts')).href);
+        mod.registerTrackingLoader(() => import(pathToFileURL(path.join(repoRoot, 'web', 'src', 'tracking', 'tracert-client.ts')).href));
         const clearOnDisable = process.env.OPENTV_TEST_CLEAR_ON_DISABLE === '1';
 
         await mod.initWebTracking({
@@ -1476,8 +1477,8 @@ describe('OpenTV Tracert Tracking Integration Tests', () => {
       assert.equal(storedAfterFirst.sessionUtm?.utm_source, 'xcom');
 
       // 2. Second visit with a new session UTM keeps first_touch immutable and updates session_utm
-      collector.reset();
       assert.equal(pricingClicks().length, 1, 'Replay a queued click exactly once');
+      collector.reset();
       await page.goto(`${url}/?utm_source=reddit&utm_medium=post`, {
         waitUntil: 'domcontentloaded',
         timeout: 20_000,
