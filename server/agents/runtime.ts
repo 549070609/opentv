@@ -61,7 +61,7 @@ import { loadGraphModels } from '../projects/account-models.ts';
 import { RUNTIME_SESSIONS, SESSION_DIRECTORIES } from '../projects/session-files.ts';
 import { TemplateStore } from '../projects/templates.ts';
 import type { ChatMessage, ChatToolDefinition } from '../providers/atlascloud.ts';
-import { LinkError } from '../providers/link.ts';
+import { LinkError, storedLinkBilling } from '../providers/link.ts';
 import {
   createWorkflowProviderAdapter,
   getProviderService,
@@ -934,6 +934,7 @@ export class AgentRuntime {
   private defaultMcpUrl?: string;
   private readonly repoRoot: string;
   private readonly activeRuns = new Map<string, ActiveRunEntry>();
+  private readonly sessionLocks = new Map<string, Promise<void>>();
   private readonly sessionListeners = new Map<string, Set<(session: AgentSession) => void>>();
   private readonly lastEmitAt = new Map<string, number>();
 
@@ -992,7 +993,19 @@ export class AgentRuntime {
     }
   }
 
-  private async normalizeSession(session: AgentSession, persist: boolean): Promise<AgentSession> {
+  private async withSessionFile<Result>(file: string, work: () => Promise<Result>): Promise<Result> {
+    const pending = this.sessionLocks.get(file) ?? Promise.resolve();
+    const result = pending.then(work);
+    const settled = result.then(() => undefined, () => undefined);
+    this.sessionLocks.set(file, settled);
+    try {
+      return await result;
+    } finally {
+      if (this.sessionLocks.get(file) === settled) this.sessionLocks.delete(file);
+    }
+  }
+
+  private async normalizeSession(session: AgentSession, file?: string): Promise<AgentSession> {
     let dirty = false;
     const resolvedAgent = resolveAgentIdAlias(session.agentId || NATIVE_AGENT_ID);
     if (resolvedAgent !== session.agentId) {
@@ -1006,6 +1019,9 @@ export class AgentRuntime {
     if (!session.permissionMode) {
       session.permissionMode = 'auto';
       dirty = true;
+    }
+    if (session.billing) {
+      session.billing = session.state === 'failed' ? storedLinkBilling.safeParse(session.billing).data : undefined;
     }
 
     // Recover orphaned `running` / `waiting` sessions across server restarts
@@ -1031,23 +1047,29 @@ export class AgentRuntime {
       dirty = true;
     }
 
-    if (dirty && persist) {
-      await this.saveSession(session);
+    if (dirty && file) {
+      await writeJsonAtomic(file, session);
     }
     return session;
   }
 
   private async readSession(root: string, projectId: string, id: string): Promise<AgentSession | null> {
+    const file = path.join(root, RUNTIME_SESSIONS, `${id}.json`);
+    return this.withSessionFile(file, () => this.readSessionFile(root, projectId, id));
+  }
+
+  private async readSessionFile(root: string, projectId: string, id: string): Promise<AgentSession | null> {
     for (const dir of SESSION_DIRECTORIES) {
       try {
-        const raw = await readFile(path.join(root, dir, `${id}.json`), 'utf8');
+        const file = path.join(root, dir, `${id}.json`);
+        const raw = await readFile(file, 'utf8');
         const session = JSON.parse(raw) as AgentSession;
         if (session?.id !== id || !Array.isArray(session.messages)) continue;
         // A linked or imported folder may have been assigned a different ID.
         session.projectId = projectId;
         // Keep legacy files untouched. The first explicit save writes the
         // current format atomically and shadows the original on later reads.
-        return await this.normalizeSession(session, dir === RUNTIME_SESSIONS);
+        return await this.normalizeSession(session, dir === RUNTIME_SESSIONS ? file : undefined);
       } catch {
         // A missing or corrupt copy must not hide a readable conversation.
       }
@@ -1104,7 +1126,8 @@ export class AgentRuntime {
 
   async saveSession(session: AgentSession): Promise<AgentSession> {
     const root = await this.resolveProjectDir(session.projectId);
-    await writeJsonAtomic(path.join(root, RUNTIME_SESSIONS, `${sanitizeId(session.id)}.json`), session);
+    const file = path.join(root, RUNTIME_SESSIONS, `${sanitizeId(session.id)}.json`);
+    await this.withSessionFile(file, () => writeJsonAtomic(file, session));
     return session;
   }
 
@@ -1135,7 +1158,7 @@ export class AgentRuntime {
     sessionId: string,
     patch: UpdateAgentSessionPatch,
   ): Promise<AgentSession | null> {
-    const session = await this.getSession(projectId, sessionId);
+    const session = await this.getMutableSession(projectId, sessionId);
     if (!session) return null;
 
     if (typeof patch.title === 'string' && patch.title.trim()) {
@@ -2293,7 +2316,7 @@ ${extraGuidance ? `\n${extraGuidance}` : ''}
       });
 
       modelId = response.modelId;
-      session.modelId = modelId;
+      await callbacks.onModelResolved?.(modelId);
       if (response.usage) {
         await callbacks.onUsageUpdate({
           inputTokens: response.usage.promptTokens,
@@ -2494,7 +2517,7 @@ ${extraGuidance ? `\n${extraGuidance}` : ''}
         permissionMode: effectivePerm,
         mcpUrl: effectiveMcpUrl,
         signal: abortSignal,
-        callbacks,
+        callbacks: modelId ? { ...callbacks, onModelResolved: undefined } : callbacks,
       });
       return;
     }
@@ -2505,7 +2528,7 @@ ${extraGuidance ? `\n${extraGuidance}` : ''}
       const switchedModel = await readSwitchedAgentModel(canonicalAgentId);
       const agentInfo = (await discoverLocalAgents()).find(a => a.id === canonicalAgentId);
       if (switchedModel) {
-        session.modelId = switchedModel;
+        await callbacks.onModelResolved?.(switchedModel);
       } else if (effectiveNonDefaultModel && agentInfo?.models.length &&
           !agentInfo.models.includes(effectiveNonDefaultModel)) {
         throw new Error('当前 Agent 的模型列表已更新，请确认所选模型后重新发送。');
@@ -2909,6 +2932,7 @@ ${extraGuidance ? `\n${extraGuidance}` : ''}
     session.state = 'running';
     session.error = undefined;
     session.errorCode = undefined;
+    session.billing = undefined;
     session.turnActivity = {
       startedAt: turnStartedAt,
       updatedAt: turnStartedAt,
@@ -2956,7 +2980,7 @@ ${extraGuidance ? `\n${extraGuidance}` : ''}
   }
 
   private async executeTurn(
-    initialSession: AgentSession,
+    session: AgentSession,
     _userMsg: AgentMessage,
     input: SendAgentMessageInput,
     resolvedMentions: ResolvedMentions,
@@ -2964,7 +2988,7 @@ ${extraGuidance ? `\n${extraGuidance}` : ''}
     turnStartedAt: number,
     abortController: AbortController,
   ): Promise<{ session: AgentSession; assistantMessage?: AgentMessage }> {
-    const session = initialSession;
+    const turn = { ...session };
     const sessionId = session.id;
     const projectId = session.projectId;
     const turnToolCalls: AgentToolCall[] = [];
@@ -2986,15 +3010,16 @@ ${extraGuidance ? `\n${extraGuidance}` : ''}
 
     const callbacks: ProviderAdapterCallbacks = {
       onThreadId: async (threadId) => {
+        if (session.agentId !== turn.agentId) return;
         session.threadId = threadId;
         await this.saveSession(session);
       },
-      onModelResolved: async (resolved) => {
-        if (!session.modelId || session.modelId === 'default') {
-          session.modelId = resolved;
-        }
+      onModelResolved: (resolved) => {
+        if (session.agentId === turn.agentId && session.modelId === turn.modelId) session.modelId = resolved;
+        turn.modelId = resolved;
       },
       onStaleResume: async () => {
+        if (session.agentId !== turn.agentId) return;
         session.threadId = undefined;
         await this.saveSession(session);
       },
@@ -3056,8 +3081,8 @@ ${extraGuidance ? `\n${extraGuidance}` : ''}
             role: 'assistant',
             content: cleanText,
             createdAt: existing?.createdAt ?? new Date().toISOString(),
-            agentId: session.agentId,
-            modelId: session.modelId,
+            agentId: turn.agentId,
+            modelId: turn.modelId,
             status: 'streaming',
             streaming: true,
             phase: phase ?? existing?.phase,
@@ -3074,8 +3099,8 @@ ${extraGuidance ? `\n${extraGuidance}` : ''}
           role: 'assistant',
           content: extracted ? extracted.text : text,
           createdAt: existing?.createdAt ?? new Date().toISOString(),
-          agentId: session.agentId,
-          modelId: session.modelId,
+          agentId: turn.agentId,
+          modelId: turn.modelId,
           status: 'completed',
           streaming: false,
           phase: phase ?? existing?.phase ?? 'final_answer',
@@ -3166,14 +3191,14 @@ ${extraGuidance ? `\n${extraGuidance}` : ''}
 
       const { systemPrompt, projectDir } = await this.buildCanvasSystemPrompt(
         projectId,
-        session.canvasId,
-        session.mode,
+        turn.canvasId,
+        turn.mode,
         `${mentionBlock}${mediaModelHint}`.trim() || undefined,
       );
 
-      if (session.agentId === NATIVE_AGENT_ID) {
+      if (turn.agentId === NATIVE_AGENT_ID) {
         await this.runNativeTurn(
-          session,
+          turn,
           projectDir,
           systemPrompt,
           chosenModel,
@@ -3182,7 +3207,7 @@ ${extraGuidance ? `\n${extraGuidance}` : ''}
         );
       } else {
         await this.runLocalCliTurn(
-          session,
+          turn,
           projectDir,
           `${input.content}${mentionBlock}`,
           systemPrompt,
@@ -3203,8 +3228,8 @@ ${extraGuidance ? `\n${extraGuidance}` : ''}
           role: 'assistant',
           content: '已完成执行。',
           createdAt: new Date().toISOString(),
-          agentId: session.agentId,
-          modelId: session.modelId,
+          agentId: turn.agentId,
+          modelId: turn.modelId,
           status: 'completed',
           phase: 'final_answer',
         };
@@ -3244,8 +3269,10 @@ ${extraGuidance ? `\n${extraGuidance}` : ''}
       }
       const message = error instanceof Error ? error.message : String(error);
       const code = classifyAgentErrorCode(message);
+      const billing = error instanceof LinkError ? error.billing : undefined;
       session.error = message;
       session.errorCode = code;
+      session.billing = billing;
       session.state = code === 'ABORTED' ? 'cancelled' : 'failed';
       session.turnActivity = undefined;
       session.approvals = undefined;
@@ -3254,7 +3281,6 @@ ${extraGuidance ? `\n${extraGuidance}` : ''}
         m.status === 'streaming' ? { ...m, status: 'completed', streaming: false } : m,
       );
       session.updatedAt = new Date().toISOString();
-      const billing = error instanceof LinkError ? error.billing : undefined;
       await this.saveSession(session);
       this.emitSessionSnapshot(session, true);
       emitEvent({
@@ -3294,7 +3320,9 @@ ${extraGuidance ? `\n${extraGuidance}` : ''}
 
   async stopSession(projectId: string, sessionId: string): Promise<AgentSession | null> {
     const active = this.activeRuns.get(sessionId);
-    if (active) {
+    const session = await this.getMutableSession(projectId, sessionId);
+    if (!session || session.state === 'failed') return session;
+    if (active?.projectId === projectId) {
       active.stopped = true;
       for (const resolve of active.pendingApprovals.values()) resolve(false);
       active.pendingApprovals.clear();
@@ -3302,13 +3330,10 @@ ${extraGuidance ? `\n${extraGuidance}` : ''}
       this.activeRuns.delete(sessionId);
     }
 
-    const session = active && active.projectId === projectId
-      ? active.session
-      : await this.getSession(projectId, sessionId);
-    if (!session) return null;
     session.state = 'cancelled';
     session.error = '已手动停止当前生成';
     session.errorCode = 'ABORTED';
+    session.billing = undefined;
     session.turnActivity = undefined;
     session.approvals = undefined;
     session.messages = session.messages.map((m) => {
@@ -3421,7 +3446,7 @@ ${extraGuidance ? `\n${extraGuidance}` : ''}
     messageId: string,
     feedback: Omit<AgentTurnFeedback, 'updatedAt'>,
   ): Promise<AgentSession | null> {
-    const session = await this.getSession(projectId, sessionId);
+    const session = await this.getMutableSession(projectId, sessionId);
     if (!session) return null;
     session.turnFeedback = {
       ...(session.turnFeedback ?? {}),
