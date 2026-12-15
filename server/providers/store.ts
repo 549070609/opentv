@@ -107,6 +107,7 @@ export interface ImageGenerationRequest {
   referenceImages?: Array<string | Buffer>;
   extraParams?: Record<string, unknown>;
   saveToPath?: string;
+  idempotencyKey?: string;
   onProgress?: (status: string) => void | Promise<void>;
   signal?: AbortSignal;
 }
@@ -126,6 +127,7 @@ export interface VideoGenerationRequest {
   generateAudio?: boolean;
   extraParams?: Record<string, unknown>;
   saveToPath?: string;
+  idempotencyKey?: string;
   onProgress?: (status: string) => void | Promise<void>;
   signal?: AbortSignal;
 }
@@ -138,6 +140,7 @@ export interface AudioGenerationRequest {
   duration?: number;
   extraParams?: Record<string, unknown>;
   saveToPath?: string;
+  idempotencyKey?: string;
   onProgress?: (status: string) => void | Promise<void>;
   signal?: AbortSignal;
 }
@@ -1144,6 +1147,7 @@ export class ProviderService {
         aspectRatio: req.aspectRatio,
         resolution: req.resolution,
         referenceImages: req.referenceImages,
+        idempotencyKey: req.idempotencyKey,
         signal: req.signal,
       });
       const downloaded = await Promise.all(res.urls.map((u) => downloadMediaOutput(u, { signal: req.signal })));
@@ -1286,10 +1290,12 @@ export class ProviderService {
         prompt: req.prompt,
         image: req.image,
         lastImage: req.lastImage,
+        referenceImages: req.referenceImages,
         duration: req.duration,
         resolution: req.resolution,
         aspectRatio: req.aspectRatio,
         generateAudio: req.generateAudio,
+        idempotencyKey: req.idempotencyKey,
         signal: req.signal,
       });
       const outputs = await saveOutputIfRequested(
@@ -1416,6 +1422,7 @@ export class ProviderService {
         voice: req.voice,
         duration: req.duration,
         categories: model.categories,
+        idempotencyKey: req.idempotencyKey,
         signal: req.signal,
       });
       const downloaded = await Promise.all(res.urls.map((u) => downloadMediaOutput(u, { signal: req.signal })));
@@ -1552,6 +1559,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
       imagePaths?: string[];
       seed?: number;
       mode?: string;
+      idempotencyKey?: string;
       signal?: AbortSignal;
     }) {
       const res = await service.generateImage({
@@ -1563,6 +1571,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
         resolution: input.resolution,
         referenceImages: input.imagePaths,
         extraParams: input.seed !== undefined ? { seed: input.seed } : undefined,
+        idempotencyKey: input.idempotencyKey,
         signal: input.signal,
       });
       return {
@@ -1593,6 +1602,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
       audioPath?: string;
       mode?: string;
       seed?: number;
+      idempotencyKey?: string;
       signal?: AbortSignal;
     }) {
       const res = await service.generateVideo({
@@ -1612,6 +1622,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
           ...(input.negativePrompt ? { negative_prompt: input.negativePrompt } : {}),
           ...(input.seed !== undefined ? { seed: input.seed } : {}),
         },
+        idempotencyKey: input.idempotencyKey,
         signal: input.signal,
       });
       return {
@@ -1634,6 +1645,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
       voiceId?: string;
       mode?: string;
       durationSec?: number;
+      idempotencyKey?: string;
       signal?: AbortSignal;
     }) {
       const promptText = (input.text || input.prompt || '').trim();
@@ -1643,6 +1655,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
         prompt: promptText,
         voice: input.voiceId,
         duration: input.durationSec,
+        idempotencyKey: input.idempotencyKey,
         signal: input.signal,
       });
       return {
