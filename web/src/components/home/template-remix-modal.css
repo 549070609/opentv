@@ -97,18 +97,6 @@
   display: block;
 }
 
-.otv-remix-thumb-cost {
-  position: absolute;
-  right: var(--od-space-6);
-  bottom: var(--od-space-6);
-  padding: var(--od-space-2) var(--od-space-6);
-  border-radius: var(--otv-radius-pill);
-  background: var(--otv-media-scrim-strong);
-  color: var(--od-neutral-n0);
-  font-size: var(--od-text-xs);
-  font-weight: 500;
-}
-
 .otv-remix-steps {
   display: flex;
   flex-direction: column;

@@ -153,7 +153,6 @@ export function TemplateRemixModal({
                   style={{ objectPosition: item.coverPosition }}
                 />
               )}
-              <span className="otv-remix-thumb-cost">{item.estCost}</span>
             </div>
 
             <nav className="otv-remix-steps" aria-label={zh ? '步骤' : 'Steps'}>
@@ -344,7 +343,7 @@ export function TemplateRemixModal({
               <>
                 <div className="otv-remix-stage-head">
                   <h3>{zh ? '画风与配音' : 'Style & Voice'}</h3>
-                  <p>{zh ? '已默认匹配 1/10 价模型，先出定妆图确认' : '1/10-cost models pre-configured · keyframes first'}</p>
+                  <p>{zh ? '先出分镜定妆图确认，满意再生成视频 · 按实际所选模型计费' : 'Keyframes first for confirmation · billed by selected models'}</p>
                 </div>
 
                 <div className="otv-remix-chips-wrap">
@@ -452,9 +451,7 @@ export function TemplateRemixModal({
                 icon={busy ? undefined : <Sparkles size={14} aria-hidden="true" />}
                 onClick={() => void handleSubmit()}
               >
-                {zh
-                  ? `一键做同款 · ${recipe.previewCost}`
-                  : `Remix now · ${recipe.previewCost}`}
+                {zh ? '一键做同款' : 'Remix now'}
               </Button>
             )}
           </div>

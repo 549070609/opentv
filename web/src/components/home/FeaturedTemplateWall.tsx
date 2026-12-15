@@ -344,8 +344,8 @@ export function FeaturedTemplateWall({
             <div className="otv-modal-footer">
               <span className="otv-muted">
                 {zh
-                  ? `准备：${getTemplateRemixRecipe(preview).needsSummaryZh} · 预估 ${preview.estCost}`
-                  : `Needs: ${getTemplateRemixRecipe(preview).needsSummaryEn} · Est. ${preview.estCost}`}
+                  ? `准备：${getTemplateRemixRecipe(preview).needsSummaryZh} · 按实际所选模型计费`
+                  : `Needs: ${getTemplateRemixRecipe(preview).needsSummaryEn} · billed by selected models`}
               </span>
               <div className="otv-remix-footer-actions">
                 <Button type="button" variant="ghost" size="md" disabled={busy}
