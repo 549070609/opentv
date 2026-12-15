@@ -219,6 +219,11 @@ describe('OpenTV Tracert Tracking Integration Tests', () => {
       undefKey: undefined,
       prompt: 'secret story prompt',
       apiKey: 'sk-1234',
+      appId: 'cli_secret_id_999',
+      appSecret: 'feishu-secret-999',
+      docUrl: 'https://acme.feishu.cn/docx/SecretDocToken1234',
+      docToken: 'SecretDocToken1234',
+      markdown: '# Private Script Body',
       email: 'user@example.com',
       rootDir: '/Users/alice/secret',
       nested: {
@@ -448,6 +453,47 @@ describe('OpenTV Tracert Tracking Integration Tests', () => {
       assert.equal(mcpEvt.properties?.transport, 'http');
       assert.equal(mcpEvt.properties?.surface, 'external_mcp');
       assert.equal(mcpEvt.properties?.outcome, 'success');
+
+      // 4b. Plugin import emits work_created + plugin_import_finished without leaking script content or title
+      const pluginImportRes = await fetch(`${url}/api/plugins/import-to-project`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Tracert-Session-Id': 'sess-corr-1',
+          'X-Tracert-Anonymous-Id': 'anon-corr-1',
+        },
+        body: JSON.stringify({
+          source: 'markdown',
+          title: 'CONFIDENTIAL_SCRIPT_TITLE_999',
+          markdown: '# CONFIDENTIAL_SCRIPT_TITLE_999\n\nSECRET_DIALOGUE_LINE_NEVER_SEND',
+          target: 'new-project',
+          nodeType: 'script',
+          extractEntities: false,
+        }),
+      });
+      assert.equal(pluginImportRes.status, 201);
+      await handle.tracker.flush(3000);
+      await waitForCondition(() =>
+        collector.events.some((e) => e.event === 'plugin_import_finished'),
+      );
+
+      const pluginImportEvt = collector.events.find((e) => e.event === 'plugin_import_finished');
+      assert.ok(pluginImportEvt, 'Expected plugin_import_finished event');
+      assert.equal(pluginImportEvt.properties?.plugin_id, 'web-markdown-importer');
+      assert.equal(pluginImportEvt.properties?.import_mode, 'paste');
+      assert.equal(pluginImportEvt.properties?.target, 'new-project');
+      assert.equal(pluginImportEvt.properties?.node_type, 'script');
+      assert.equal(pluginImportEvt.properties?.outcome, 'success');
+      assert.ok((pluginImportEvt.properties?.char_count as number) > 0);
+      assert.ok(
+        collector.events.some(
+          (e) => e.event === 'work_created' && e.properties?.source === 'import_markdown',
+        ),
+        'Expected work_created with source=import_markdown',
+      );
+      const serializedBatches = JSON.stringify(collector.batches);
+      assert.ok(!serializedBatches.includes('CONFIDENTIAL_SCRIPT_TITLE_999'));
+      assert.ok(!serializedBatches.includes('SECRET_DIALOGUE_LINE_NEVER_SEND'));
 
       // 5. Disabling telemetry via /api/settings stops all subsequent server reporting
       const disableRes = await fetch(`${url}/api/settings`, {

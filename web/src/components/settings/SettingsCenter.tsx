@@ -541,7 +541,7 @@ export function SettingsCenter() {
     if (section === 'mcp') {
       const clients = mcpConfig?.clients ?? [];
       const selectedClient = clients.find((c) => c.id === activeMcpClient) ?? clients[0];
-      const mcpToolCount = mcpConfig?.tools?.length ?? 28;
+      const mcpToolCount = mcpConfig?.tools?.length ?? 29;
 
       return (
         <div className="otv-sc-page">

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { mcpArgs } from '../paths.ts';
 import type { ProjectStore } from '../projects/store.ts';
 import type { TemplateStore } from '../projects/templates.ts';
+import type { PluginRegistry } from '../plugins/registry.ts';
 import type { ProviderService } from '../providers/store.ts';
 import type { WorkflowExecutor } from '../workflows/executor.ts';
 import { DEFAULT_MCP_TOOL_TIMEOUT_SEC, resolveExternalNodeRuntime } from './hosts.ts';
@@ -636,6 +637,7 @@ export async function handleMcpHttp(
     executor: WorkflowExecutor;
     providers: ProviderService;
     templateStore?: TemplateStore;
+    pluginRegistry?: PluginRegistry;
     agentRuntime?: unknown;
     tracker?: OpenTvTracker;
   },
@@ -802,6 +804,7 @@ export async function handleMcpHttp(
     executor: serverDeps.executor,
     providers: serverDeps.providers,
     templateStore: serverDeps.templateStore,
+    ...(serverDeps.pluginRegistry ? { pluginRegistry: serverDeps.pluginRegistry } : {}),
     state: session ? session.state : fallbackState,
     ...(serverDeps.tracker ? { tracker: serverDeps.tracker } : {}),
     transport: 'http',

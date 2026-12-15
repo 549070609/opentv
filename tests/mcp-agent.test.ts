@@ -1036,7 +1036,7 @@ describe('OpenTV Stage C MCP, Local Agent & Stitch Gate', () => {
     const probe = await checkStdioMcpTransport(codexRes.transportConfig as any);
     assert.equal(probe.ok, true, `Managed launcher handshake failed: ${probe.error}`);
     assert.equal(probe.serverName, 'opentv');
-    assert.ok((probe.toolCount ?? 0) >= 28);
+    assert.ok((probe.toolCount ?? 0) >= 29);
     assert.ok((probe.resourceCount ?? 0) >= 4);
 
     // Secret redaction check
@@ -1069,7 +1069,7 @@ describe('OpenTV Stage C MCP, Local Agent & Stitch Gate', () => {
     try {
       const { url } = await handle.listen(0, '127.0.0.1');
 
-      // 1. /api/mcp/config returns full 28-tool catalog, 4 resources, and expanded hosts
+      // 1. /api/mcp/config returns full 29-tool catalog, 4 resources, and expanded hosts
       const cfgRes = await fetch(`${url}/api/mcp/config`);
       assert.equal(cfgRes.status, 200);
       const cfg = (await cfgRes.json()) as {
@@ -1079,7 +1079,7 @@ describe('OpenTV Stage C MCP, Local Agent & Stitch Gate', () => {
         resources: Array<{ uri: string }>;
       };
       assert.equal(cfg.recommendedTimeoutSec, 1200);
-      assert.equal(cfg.tools.length, 28);
+      assert.equal(cfg.tools.length, 29);
       assert.equal(cfg.resources.length, 4);
       const clientIds = new Set(cfg.clients.map((c) => c.id));
       for (const expectedClient of ['codex', 'claude-code', 'antigravity', 'cursor', 'opencode', 'workbuddy', 'deepseek', 'chatgpt']) {
@@ -1112,7 +1112,7 @@ describe('OpenTV Stage C MCP, Local Agent & Stitch Gate', () => {
       assert.notEqual(docCall.isError, true);
       const doc = docCall.structuredContent!;
       assert.equal(doc.ok, true);
-      assert.equal(doc.mcp.toolCount, 28);
+      assert.equal(doc.mcp.toolCount, 29);
       assert.equal(doc.mcp.resourceCount, 4);
       assert.equal(doc.mcp.recommendedTimeoutSec, 1200);
       assert.equal(typeof doc.media.ffmpegAvailable, 'boolean');
