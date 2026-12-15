@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { resolveThemeMode } from 'open-design-ui/dark-mode';
 import { useAppStore } from '../store/useAppStore';
-import { getRuntimeLocale, htmlLang, normalizeLocale, tx } from '@/i18n/runtime';
+import { getRuntimeLocale, htmlLang, tx } from '@/i18n/runtime';
 
 function upsertMeta(attrName: 'name' | 'property', key: string, content: string): void {
   if (typeof document === 'undefined') return;
@@ -20,23 +20,12 @@ function upsertMeta(attrName: 'name' | 'property', key: string, content: string)
  */
 export function useDocumentMeta(): void {
   const locale = useAppStore((s) => s.locale);
-  const setLocale = useAppStore((s) => s.setLocale);
   const theme = useAppStore((s) => s.theme);
   const route = useAppStore((s) => s.route);
   const homeTab = useAppStore((s) => s.homeTab);
   const viewMode = useAppStore((s) => s.viewMode);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   const projects = useAppStore((s) => s.projects);
-
-  // Sync optional `?lang=` query param (any supported locale) once on mount for SEO alternate links.
-  useEffect(() => {
-    try {
-      const langParam = normalizeLocale(new URLSearchParams(window.location.search).get('lang'));
-      if (langParam) setLocale(langParam);
-    } catch {
-      // Ignore query parsing failures
-    }
-  }, [setLocale]);
 
   useEffect(() => {
     const isZh = locale === 'zh-CN';

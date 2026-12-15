@@ -101,6 +101,25 @@ export async function loadLocale(locale: Locale): Promise<void> {
   packs[locale] = await PACK_LOADERS[locale]();
 }
 
+const PACK_TIMEOUT_MS = 4000;
+
+/** `loadLocale` that rejects when the pack stalls, so callers can fall back. */
+export function loadLocaleWithTimeout(locale: Locale, timeoutMs = PACK_TIMEOUT_MS): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`locale pack timeout: ${locale}`)), timeoutMs);
+    loadLocale(locale).then(
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 export function getLocalePack(locale: Locale): LocalePack | undefined {
   return packs[locale];
 }

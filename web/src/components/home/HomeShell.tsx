@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import {
   Award,
   BookOpen,
@@ -39,6 +39,17 @@ import { isLocale, SUPPORTED_LOCALES, tx } from '@/i18n/runtime';
 const SelectDropdown = lazy(() =>
   import('../common/SelectDropdown').then((m) => ({ default: m.SelectDropdown })),
 );
+
+/** Keeps the account menu usable if the dropdown chunk fails to load (offline, stale deploy). */
+class LocalePickerBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
 
 function SidebarUsage({ signedIn }: { signedIn: boolean }) {
   const t = useI18n();
@@ -89,6 +100,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
   const t = useI18n();
   const locale = useAppStore((s) => s.locale);
   const pendingLocale = useAppStore((s) => s.pendingLocale);
+  const localeFallback = <span>{SUPPORTED_LOCALES.find((l) => l.value === (pendingLocale ?? locale))?.label}</span>;
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -272,20 +284,22 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                   <Languages size={14} aria-hidden="true" />
                   <span>{t.app.language}</span>
                 </span>
-                <Suspense fallback={<span>{SUPPORTED_LOCALES.find((l) => l.value === (pendingLocale ?? locale))?.label}</span>}>
-                  <SelectDropdown
-                    size="sm"
-                    placement="bottom-end"
-                    style={{ minWidth: 132 }}
-                    value={pendingLocale ?? locale}
-                    ariaLabel={t.app.language}
-                    testId="locale-select"
-                    onValueChange={(val) => {
-                      if (isLocale(val)) setLocale(val);
-                    }}
-                    options={SUPPORTED_LOCALES.map(({ value, label }) => ({ value, label }))}
-                  />
-                </Suspense>
+                <LocalePickerBoundary fallback={localeFallback}>
+                  <Suspense fallback={localeFallback}>
+                    <SelectDropdown
+                      size="sm"
+                      placement="bottom-end"
+                      style={{ minWidth: 132 }}
+                      value={pendingLocale ?? locale}
+                      ariaLabel={t.app.language}
+                      testId="locale-select"
+                      onValueChange={(val) => {
+                        if (isLocale(val)) setLocale(val);
+                      }}
+                      options={SUPPORTED_LOCALES.map(({ value, label }) => ({ value, label }))}
+                    />
+                  </Suspense>
+                </LocalePickerBoundary>
               </div>
 
               <Divider hairline="subtle" />

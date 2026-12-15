@@ -81,7 +81,7 @@ import {
   needsProviderSetupForWorkflow,
 } from '../utils/providerReadiness';
 import type { ProviderSetupPendingAction } from '../components/modals/ProviderSetupModal';
-import { getRuntimeLocale, htmlLang, isLocale, loadLocale, normalizeLocale, setRuntimeLocale, tx } from '@/i18n/runtime';
+import { getRuntimeLocale, htmlLang, isLocale, loadLocaleWithTimeout, normalizeLocale, setRuntimeLocale, tx } from '@/i18n/runtime';
 
 export type { ThemeMode };
 export type { HomeTab, ViewMode };
@@ -995,7 +995,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     set({ pendingLocale: locale });
-    loadLocale(locale).then(
+    loadLocaleWithTimeout(locale).then(
       () => {
         if (seq !== localeRequestSeq) return;
         try {
@@ -1017,7 +1017,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       },
       () => {
-        // Pack failed to load (e.g. offline): stay on the current language so
+        // Pack failed or stalled (e.g. offline): stay on the current language so
         // the UI never claims a language it cannot show. Picking it again retries.
         if (seq === localeRequestSeq) set({ pendingLocale: null });
       },
