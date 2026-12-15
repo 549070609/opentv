@@ -62,7 +62,7 @@ export const en = {
     creationSettings: 'Creation settings',
     model: 'Model',
     featuredTemplates: 'Featured templates',
-    useTemplate: 'Use template',
+    useTemplate: 'Remix',
     previewSample: 'Preview video',
     dismissBanner: 'Dismiss banner',
   },

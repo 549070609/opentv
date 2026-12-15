@@ -62,7 +62,7 @@ export const zh = {
     creationSettings: '创作设置',
     model: '模型',
     featuredTemplates: '精选模板',
-    useTemplate: '使用模板',
+    useTemplate: '做同款',
     previewSample: '预览样片',
     dismissBanner: '关闭活动横幅',
   },

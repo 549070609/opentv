@@ -4,8 +4,14 @@ import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useNavigate } from 'react-router';
 import { FEATURED_CANVAS_CASES, type FeaturedCanvasCase, type FeaturedCategory } from '../../data/featuredCases';
+import {
+  buildTemplateRemixPrompt,
+  getTemplateRemixRecipe,
+  type TemplateRemixSubmission,
+} from '../../data/templateRemix';
 import { buildWorkspacePath } from '../../router/paths';
 import { useAppStore, useI18n } from '../../store/useAppStore';
+import { TemplateRemixModal } from './TemplateRemixModal';
 
 interface FeaturedTemplateWallProps {
   variant?: 'home' | 'page';
@@ -68,6 +74,10 @@ export function FeaturedTemplateWall({
   const templates = useAppStore((s) => s.templates);
   const createProject = useAppStore((s) => s.createProject);
   const createProjectFromTemplate = useAppStore((s) => s.createProjectFromTemplate);
+  const uploadAsset = useAppStore((s) => s.uploadAsset);
+  const createSession = useAppStore((s) => s.createSession);
+  const sendAgentMessage = useAppStore((s) => s.sendAgentMessage);
+  const setAgentDock = useAppStore((s) => s.setAgentDock);
   const setNodes = useAppStore((s) => s.setNodes);
   const setEdges = useAppStore((s) => s.setEdges);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -75,6 +85,7 @@ export function FeaturedTemplateWall({
   const zh = locale === 'zh-CN';
   const [category, setCategory] = useState<FeaturedCategory>('recommended');
   const [preview, setPreview] = useState<FeaturedCanvasCase | null>(null);
+  const [remixTarget, setRemixTarget] = useState<FeaturedCanvasCase | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const featuredItems = useMemo<FeaturedCanvasCase[]>(() => {
     const serverById = new Map(templates.map((tpl) => [tpl.id, tpl]));
@@ -148,7 +159,7 @@ export function FeaturedTemplateWall({
     ? featuredItems
     : featuredItems.filter(item => item.category === category);
 
-  const onUse = async (item: FeaturedCanvasCase) => {
+  const openRawCanvas = async (item: FeaturedCanvasCase) => {
     if (busy) return;
     onOpeningChange(item.id);
     try {
@@ -169,6 +180,7 @@ export function FeaturedTemplateWall({
           setEdges(graph.edges, true);
         }
       }
+      setRemixTarget(null);
       const cid = useAppStore.getState().activeCanvasId ?? created.activeCanvasId ?? created.canvases?.[0]?.id;
       void navigate(buildWorkspacePath(created.id, 'canvas', cid), {
         state: { remixedTemplateId: item.serverTemplateId },
@@ -182,6 +194,66 @@ export function FeaturedTemplateWall({
     } finally {
       onOpeningChange(null);
     }
+  };
+
+  const submitRemix = async (item: FeaturedCanvasCase, submission: TemplateRemixSubmission) => {
+    if (busy) return;
+    onOpeningChange(item.id);
+    try {
+      const baseTitle = zh ? item.titleZh : item.titleEn;
+      const shortStory = submission.story.replace(/\s+/g, ' ').slice(0, 14);
+      const projectName = zh ? `同款 · ${shortStory || baseTitle}` : `Remix · ${shortStory || baseTitle}`;
+
+      const created = await createProject({
+        name: projectName,
+        kind: item.kind,
+        aspectRatio: item.aspectRatio,
+        description: submission.story,
+      });
+
+      let uploadedAsset = undefined;
+      if (submission.uploadedFile) {
+        uploadedAsset = await uploadAsset(created.id, submission.uploadedFile, {
+          category: 'character',
+          role: 'character',
+        });
+      }
+
+      const remixPrompt = buildTemplateRemixPrompt({
+        item,
+        submission,
+        uploadedAssetPath: uploadedAsset?.relativePath,
+        locale,
+      });
+
+      setAgentDock('sidebar');
+      const existingSessions = useAppStore.getState().sessions[created.id] ?? [];
+      const session = existingSessions[0] ?? (await createSession(created.id, { title: projectName }));
+      void sendAgentMessage(created.id, session.id, {
+        content: remixPrompt,
+        mode: 'auto',
+        attachments: uploadedAsset ? [uploadedAsset] : undefined,
+      });
+
+      setRemixTarget(null);
+      const cid = useAppStore.getState().activeCanvasId ?? created.activeCanvasId ?? created.canvases?.[0]?.id;
+      void navigate(buildWorkspacePath(created.id, 'canvas', cid));
+      pushToast(
+        zh
+          ? `已启动「${baseTitle}」同款创作，AI 导演正在为你生成定妆分镜…`
+          : `Started remix for "${baseTitle}"—AI Director is preparing keyframes…`,
+        'success',
+      );
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Failed to start remix', 'error');
+    } finally {
+      onOpeningChange(null);
+    }
+  };
+
+  const onUse = (item: FeaturedCanvasCase) => {
+    if (busy) return;
+    setRemixTarget(item);
   };
 
   return (
@@ -252,7 +324,7 @@ export function FeaturedTemplateWall({
               </div>
               <div className="otv-featured-copy">
                 <h3 title={title}>{title}</h3>
-                <span title={subtitle}>{item.nodeCount} {zh ? '节点' : 'nodes'} · {item.estCost} · {subtitle}</span>
+                <span title={subtitle}>{item.aspectRatio} · {item.estCost} · {subtitle}</span>
               </div>
             </article>
           );
@@ -270,18 +342,40 @@ export function FeaturedTemplateWall({
             </div>
             <SamplePlayer key={preview.id} {...preview.sample} />
             <div className="otv-modal-footer">
-              <span className="otv-muted">{zh ? '使用模板会创建可编辑的画布，不会自动生成视频。' : 'Opens an editable canvas without generating video.'}</span>
-              <Button type="button" variant="primary" size="lg" disabled={busy} data-testid="use-preview-template"
-                onClick={() => {
-                  dialog.current?.close();
-                  onUse(preview);
-                }}>
-                {t.home.useTemplate}
-              </Button>
+              <span className="otv-muted">
+                {zh
+                  ? `准备：${getTemplateRemixRecipe(preview).needsSummaryZh} · 预估 ${preview.estCost}`
+                  : `Needs: ${getTemplateRemixRecipe(preview).needsSummaryEn} · Est. ${preview.estCost}`}
+              </span>
+              <div className="otv-remix-footer-actions">
+                <Button type="button" variant="ghost" size="md" disabled={busy}
+                  onClick={() => {
+                    const target = preview;
+                    dialog.current?.close();
+                    void openRawCanvas(target);
+                  }}>
+                  {zh ? '直接进画布' : 'Open canvas'}
+                </Button>
+                <Button type="button" variant="primary" size="lg" disabled={busy} data-testid="use-preview-template"
+                  onClick={() => {
+                    const target = preview;
+                    dialog.current?.close();
+                    onUse(target);
+                  }}>
+                  {t.home.useTemplate}
+                </Button>
+              </div>
             </div>
           </div>
         )}
       </dialog>
+      <TemplateRemixModal
+        item={remixTarget}
+        busy={busy}
+        onClose={() => setRemixTarget(null)}
+        onSubmitRemix={submitRemix}
+        onOpenCanvas={openRawCanvas}
+      />
     </section>
   );
 }

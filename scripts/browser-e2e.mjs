@@ -289,6 +289,8 @@ async function main() {
     });
     await checkCampaignPosition();
     await remixBtn.click();
+    await page.waitForSelector('[data-testid="template-remix-modal"][open]', { timeout: 10_000 });
+    await page.click('[data-testid="remix-open-canvas"]');
     await page.waitForSelector('.react-flow__node', { timeout: 15_000 });
     await checkCampaignPosition();
     const tplNodesCount = await page.evaluate(

@@ -17,6 +17,7 @@ import { buildWorkspacePath } from '../../router/paths';
 import { useAgentTextModels, useAppStore, useI18n } from '../../store/useAppStore';
 import { useProjectActions } from '../chrome/ProjectSwitcher';
 import { SelectDropdown } from '../common/SelectDropdown';
+import { HOME_STARTER_PRESETS } from '../../data/templateRemix';
 import { FeaturedTemplateWall } from './FeaturedTemplateWall';
 
 export function HomeView() {
@@ -179,6 +180,27 @@ export function HomeView() {
             icon={<ArrowUp size={17} strokeWidth={2.2} aria-hidden="true" />}
             data-testid="home-composer-launch"
           />
+        </div>
+        <div className="otv-starter-presets" data-testid="home-starter-presets">
+          <span className="otv-starter-label">
+            {locale === 'zh-CN' ? '新手试试：' : 'Try a preset:'}
+          </span>
+          {HOME_STARTER_PRESETS.map((preset) => {
+            const presetPrompt = locale === 'zh-CN' ? preset.promptZh : preset.promptEn;
+            return (
+              <Button
+                key={preset.id}
+                type="button"
+                variant="plain"
+                className="otv-remix-chip"
+                data-testid={`starter-preset-${preset.id}`}
+                data-selected={prompt.trim() === presetPrompt ? 'true' : 'false'}
+                onClick={() => setPrompt(presetPrompt)}
+              >
+                {locale === 'zh-CN' ? preset.labelZh : preset.labelEn}
+              </Button>
+            );
+          })}
         </div>
       </section>
 
