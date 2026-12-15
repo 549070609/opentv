@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -116,6 +116,25 @@ async function waitFor(read) {
 }
 
 test('Stage3D styling ships in the emitted product CSS', async () => {
-  const css = await readFile(new URL('./dist/opentv.css', import.meta.url), 'utf8');
+  const dist = new URL('./dist/', import.meta.url);
+  const styles = (await readdir(dist)).filter((name) => /^opentv-[\w-]+\.css$/.test(name));
+  assert.equal(styles.length, 1);
+  const css = await readFile(new URL(styles[0], dist), 'utf8');
   assert.match(css, /\.otv-stage3d-wrap/);
+});
+
+test('sample videos and posters are hashed files referenced relative to the home module', async () => {
+  const dist = new URL('./dist/', import.meta.url);
+  const files = await readdir(dist);
+  const videos = files.filter((name) => /^final-\d+-[\w-]+\.mp4$/.test(name));
+  const posters = files.filter((name) => /^thumb-2-[\w-]+\.png$/.test(name));
+  assert.equal(videos.length, 2);
+  assert.equal(posters.length, 2);
+
+  const chunks = await Promise.all(files.filter((name) => name.endsWith('.js'))
+    .map((name) => readFile(new URL(name, dist), 'utf8')));
+  for (const asset of [...videos, ...posters]) {
+    assert.ok(chunks.some((js) => js.includes(`"${asset}", import.meta.url`)), asset);
+  }
+  assert.ok(!chunks.some((js) => /data:(?:video\/mp4|image\/png);base64,[a-zA-Z0-9+/]{10000}/.test(js)));
 });

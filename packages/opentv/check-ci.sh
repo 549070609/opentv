@@ -24,7 +24,10 @@ ln -s "$PWD/node_modules" "$scratch/node_modules"
 cd "$scratch"
 if [[ $replace_css == true ]]; then
   # Leave all other artifacts intact, including any future CSS chunks.
-  test -f dist/opentv.css
-  printf '%s\n' '[data-od-product="opentv"] { display: block; }' >dist/opentv.css
+  styles=(dist/opentv-*.css)
+  [[ ${#styles[@]} == 1 && -f ${styles[0]} ]]
+  printf '%s\n' '[data-od-product="opentv"] { display: block; }' >"${styles[0]}"
 fi
-node_modules/.bin/od-app check --manifest open-design.json --tier L2 --budget 10000000
+# The checker counts both external sample videos and posters in whole-dist gzip.
+# Keep the published budget on the first pass and allow room for those files here.
+node_modules/.bin/od-app check --manifest open-design.json --tier L2 --budget 15000000

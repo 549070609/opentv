@@ -29,6 +29,7 @@ export default defineConfig({
   build: {
     lib: { entry: 'src/App.tsx', formats: ['es'], fileName: 'App', cssFileName: 'opentv' },
     rolldownOptions: {
+      output: { assetFileNames: '[name]-[hash][extname]' },
       external: (id, importer) => peers.some((peer) => peer.test(id)) && !storeReact(id, importer),
     },
   },
