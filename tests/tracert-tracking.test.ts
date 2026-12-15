@@ -669,8 +669,35 @@ describe('OpenTV Tracert Tracking Integration Tests', () => {
         pageErrors.push(err instanceof Error ? err.message : String(err));
       });
 
+      // Hold the real SDK chunk until a UI event has fired. Navigation and
+      // the pricing modal must work without waiting for telemetry.
+      let releaseSdk!: () => void;
+      const sdkGate = new Promise<void>((resolve) => { releaseSdk = resolve; });
+      const requests: string[] = [];
+      await page.setRequestInterception(true);
+      page.on('request', async (request) => {
+        const asset = new URL(request.url()).pathname;
+        requests.push(asset);
+        if (asset.includes('vendor-tracking')) await sdkGate;
+        await request.continue();
+      });
+
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20_000 });
       await page.waitForSelector('[data-testid="home-view"]', { timeout: 10_000 });
+
+      await waitForCondition(() => requests.some(asset => asset.includes('vendor-tracking')));
+      assert.ok(!requests.some(asset => asset.includes('SettingsCenter')));
+      await page.click('[data-testid="nav-usage"] + button');
+      await page.waitForSelector('[data-testid="pricing-modal"]');
+      await page.keyboard.press('Escape');
+      const pricingClicks = () => collector.events.filter(event =>
+        event.event === 'element_clicked' &&
+        event.properties?.element === 'open_modal' &&
+        event.properties?.modal_kind === 'pricing',
+      );
+      assert.equal(pricingClicks().length, 0);
+      releaseSdk();
+      await waitForCondition(() => pricingClicks().length > 0, 10_000);
 
       await waitForCondition(
         () => collector.events.some((e) => e.event === 'page_view' && e.context?.page?.path === '/'),
@@ -721,6 +748,8 @@ describe('OpenTV Tracert Tracking Integration Tests', () => {
         browserPageView.identity?.anonymous_id,
         'Server work_created should share browser Tracert anonymous_id via httpPropagation',
       );
+
+      assert.equal(pricingClicks().length, 1, 'Replay a queued click exactly once');
 
       // Turn OFF telemetry in Settings -> Privacy & data -> Help us improve
       await page.goto(`${url}/settings/privacy`, { waitUntil: 'domcontentloaded', timeout: 20_000 });

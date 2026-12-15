@@ -157,7 +157,8 @@ node --experimental-strip-types --test --test-reporter=spec tests/tracert-tracki
 1. 配置解析、敏感字段脱敏（含 `null`-prototype 对象）、HTML 注入转义与 `NODE_TEST_CONTEXT` 静默门禁；
 2. 默认 `spmA: 9` 配置加载、空白 `.env` 占位符回退，以及显式未配置 / 环境变量锁定 / 自动化测试环境 / 磁盘配置损坏时的 fail-closed 与零磁盘身份写入；
 3. 服务端 & MCP 上报、跨端 `X-Tracert-*` 会话关联、DNT 请求头拦截与 `/api/settings` 开关动态启停；
-4. Headless Chrome 实测未配置时零加载 `vendor-tracking` chunk、配置后自动上报 `page_view`、前后端会话 ID 一致及设置页关闭开关后零上报。
+4. Headless Chrome 拦截并延迟加载 `vendor-tracking`，确认加载期间的点击在 SDK 就绪后只上报一次。等待授权时最多缓存 50 条已脱敏事件，授权通过后的 SDK 加载期间按顺序缓存并回放。禁用、撤回授权或初始化失败时清空缓存。
+5. Headless Chrome 实测未配置时零加载 `vendor-tracking` chunk、配置后自动上报 `page_view`、前后端会话 ID 一致及设置页关闭开关后零上报。
 
 ### 手动联调（使用默认 `spmA=9`）
 

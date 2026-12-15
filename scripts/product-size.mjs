@@ -12,7 +12,7 @@ for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) 
   sizes.set(relative(dir, file).split(sep).join('/'), gzipSync(readFileSync(file)).length);
 }
 const total = [...sizes.values()].reduce((sum, bytes) => sum + bytes, 0);
-console.log(`All non-map files: ${total} gzip bytes (od-app default: 102400)`);
+console.log(`All non-map files: ${total} gzip bytes (current od-app calculation)`);
 console.table([...sizes].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([file, gzip]) => ({ file, gzip })));
 
 if (manifestFile) {
@@ -30,10 +30,21 @@ if (manifestFile) {
     if (chunk.isEntry || key === 'style.css') visit(key);
   }
   if (!files.size) throw new Error('No entry in Vite manifest');
-  let bytes = 0;
+  // check-first-load.ts uses level 9, while od-app currently uses the zlib default.
+  const assets = [];
   for (const file of files) {
     if (!sizes.has(file)) throw new Error(`Missing entry asset: ${file}`);
-    bytes += sizes.get(file);
+    const contents = readFileSync(join(dir, file));
+    assets.push({ file, raw: contents.length, gzip: gzipSync(contents, { level: 9 }).length });
   }
-  console.log(`Entry + static imports and CSS: ${bytes} gzip bytes (${files.size} files)`);
+  const raw = assets.reduce((sum, asset) => sum + asset.raw, 0);
+  const gzip = assets.reduce((sum, asset) => sum + asset.gzip, 0);
+  console.log(`Entry + static imports and CSS: ${raw} raw / ${gzip} gzip bytes (${files.size} files)`);
+  console.table(assets.sort((a, b) => b.gzip - a.gzip).slice(0, 12));
+
+  // Guard the actual graph. A separate output file can still be eagerly imported.
+  for (const name of ['SettingsCenter', 'tracert-client']) {
+    const chunk = Object.values(manifest).find(asset => asset.name === name);
+    if (!chunk || files.has(chunk.file)) throw new Error(`Expected lazy ${name} chunk`);
+  }
 }

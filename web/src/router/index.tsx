@@ -5,11 +5,11 @@ import {
   useParams,
   type RouteObject,
 } from 'react-router';
-import { HomeShell } from '../components/home/HomeShell';
 import { RootLayout } from '../layouts/RootLayout';
 import { useAppStore } from '../store/useAppStore';
 import { buildWorkspacePath } from './paths';
 
+const HomeShell = lazy(() => import('../components/home/HomeShell').then(m => ({ default: m.HomeShell })));
 const HomePage = lazy(() => import('../pages/HomePage'));
 const ProjectsPage = lazy(() => import('../pages/ProjectsPage'));
 const AssetsPage = lazy(() => import('../pages/AssetsPage'));

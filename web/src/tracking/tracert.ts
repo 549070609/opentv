@@ -30,7 +30,7 @@ interface QueuedEvent {
   readonly properties: Record<string, unknown>;
 }
 
-const MAX_BOOT_QUEUE = 50;
+const MAX_PENDING_CONSENT_EVENTS = 50;
 
 let runtimeConfig: BrowserTrackingRuntimeConfig | null = null;
 let runtimeConfigPromise: Promise<BrowserTrackingRuntimeConfig | null> | null = null;
@@ -212,68 +212,13 @@ async function ensureTracertInitialized(): Promise<TracertClient | null> {
   const targetTracert = cfg.tracert;
   initPromise = (async () => {
     try {
-      const sdk = await import('@powerformer/tracert');
+      const { createTrackingClient } = await import('./tracert-client');
       if (!shouldCollectNow()) {
         bootQueue = [];
         return null;
       }
       const surface = detectClientSurface();
-      const origin = typeof window !== 'undefined' ? window.location.origin : '';
-      const plugins = [
-        sdk.pageViews({
-          mode: 'history',
-          engagement: { enabled: true, heartbeatMs: 15_000 },
-        }),
-        sdk.webPerformance({
-          softNavigation: true,
-          reportMode: 'load+final',
-          longTasks: true,
-          resources: false,
-        }),
-        ...(origin
-          ? [
-              sdk.httpPropagation({
-                targets: [origin],
-                exclude: ['/api/events', '/api/tracking/config'],
-              }),
-            ]
-          : []),
-      ];
-
-      const client = new sdk.Tracert().init({
-        spmA: targetTracert.spmA,
-        endpoint: targetTracert.endpoint,
-        environment: targetTracert.environment,
-        appVersion: targetTracert.appVersion,
-        consent: { initial: 'granted' },
-        identity: {
-          storage: 'localStorage',
-          sessionScope: 'browser',
-        },
-        queueStorage: surface === 'desktop' ? 'localStorage' : 'sessionStorage',
-        plugins,
-        beforeSend(draft) {
-          const cleaned = sanitizeTrackingProperties({
-            product: OPENTV_PRODUCT,
-            surface,
-            ...(draft.properties ?? {}),
-          });
-          return {
-            ...draft,
-            properties: cleaned,
-          };
-        },
-        onReady(readyClient) {
-          readyClient.setContext('runtime', {
-            product: OPENTV_PRODUCT,
-            surface,
-          });
-          readyClient.setContext('browser', {
-            locale: currentLocale,
-          });
-        },
-      });
-
+      const client = createTrackingClient(targetTracert, surface, () => currentLocale);
       tracertClient = client;
       // Override any stale persisted 'denied' consent when OpenTV's authoritative setting is enabled.
       client.setConsent('granted');
@@ -370,7 +315,9 @@ export function trackEvent(
     return;
   }
 
-  if (bootQueue.length < MAX_BOOT_QUEUE) {
+  // Bound events while consent is unknown (including a host that never
+  // enables the standalone SDK). Once approved, replay the entire import gap.
+  if (bootQueue.length < MAX_PENDING_CONSENT_EVENTS || (initPromise && shouldCollectNow())) {
     bootQueue.push({ event, properties: cleaned });
   }
 }
