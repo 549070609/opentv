@@ -17,6 +17,8 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
+      // Standalone keeps the synchronous node registration and its existing chunks.
+      '@/components/canvas/nodes/Stage3DEntry': path.resolve(rootDir, 'src/components/canvas/nodes/Stage3DNode.tsx'),
       '@shared': sharedDir,
       '@': path.resolve(rootDir, 'src'),
     },

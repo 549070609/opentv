@@ -36,7 +36,7 @@ import { DirectorNode } from './nodes/DirectorNode';
 import { EditorNode } from './nodes/EditorNode';
 import { ImageNode } from './nodes/ImageNode';
 import { ScriptNode } from './nodes/ScriptNode';
-import { Stage3DNode } from './nodes/Stage3DNode';
+import { Stage3DNode } from '@/components/canvas/nodes/Stage3DEntry';
 import { TextNode } from './nodes/TextNode';
 import { VideoNode } from './nodes/VideoNode';
 import './workspace-panels.css';
