@@ -41,7 +41,7 @@ import {
   inspectLocalAgent,
   saveCustomAgent,
 } from './agents/discovery.ts';
-import { AgentRuntime, readSwitchedAgentModel } from './agents/runtime.ts';
+import { AgentRuntime, readSwitchedAgentModel, SessionCanvasMismatchError } from './agents/runtime.ts';
 import { closeEventStreamOnAbort, emitEvent, eventBus } from './events.ts';
 import { checkHttpMcpEndpoint, checkStdioMcpTransport } from './mcp/doctor.ts';
 import {
@@ -352,6 +352,18 @@ export async function createServer(
           code: err.code,
           expectedRevision: err.expectedRevision,
           currentRevision: err.currentRevision,
+        },
+        409,
+      );
+    }
+    if (err instanceof SessionCanvasMismatchError) {
+      return c.json(
+        {
+          error: err.message,
+          code: err.code,
+          sessionId: err.sessionId,
+          sessionCanvasId: err.sessionCanvasId,
+          requestedCanvasId: err.requestedCanvasId,
         },
         409,
       );
@@ -834,6 +846,11 @@ export async function createServer(
     const projectId = c.req.param('id');
     const canvasId = c.req.param('cid');
     const result = await store.deleteCanvas(projectId, canvasId);
+    try {
+      await agentRuntime.stopCanvasSessions(projectId, canvasId);
+    } catch {
+      // Canvas deletion already succeeded; keep cleanup failures non-fatal.
+    }
     const project = await store.getProject(projectId);
     emitEvent({
       type: 'project:updated',
@@ -2042,7 +2059,11 @@ export async function createServer(
   });
 
   api.get('/projects/:id/agent/sessions', async (c) => {
-    const sessions = await agentRuntime.listSessions(c.req.param('id'));
+    const canvasId = c.req.query('canvasId')?.trim() || undefined;
+    const sessions = await agentRuntime.listSessions(
+      c.req.param('id'),
+      canvasId ? { canvasId } : undefined,
+    );
     return c.json({ sessions });
   });
 
@@ -2163,6 +2184,7 @@ export async function createServer(
       attachments?: AssetRef[];
       selectedNodeIds?: string[];
       requestId?: string;
+      canvasId?: string;
     };
     const session = await agentRuntime.enqueueMessage(
       c.req.param('id'),
