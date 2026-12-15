@@ -191,19 +191,8 @@ jobs:
           npm --prefix packages/opentv run build
       - name: Run checkProduct against the built entry
         run: npm --prefix packages/opentv test
-      - name: Check L2 and report known CSS and size failures
-        working-directory: packages/opentv
-        run: |
-          if output=$(npm run check 2>&1); then
-            echo "$output"
-          else
-            echo "$output"
-            case "$(tail -n 1 <<< "$output")" in
-              "od-app: CSS must be anchored to its own product root"|"od-app: artifact budget: "*" gzip bytes exceeds 102400")
-                echo "::warning::Known OpenTV L2 issue (O-D) — $(tail -n 1 <<< "$output")" ;;
-              *) exit 1 ;;
-            esac
-          fi
+      - name: Check the original artifact and enforce all remaining L2 gates
+        run: bash packages/opentv/check-ci.sh
 
   secret-scan:
     name: Secret scan
