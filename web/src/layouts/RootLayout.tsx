@@ -190,7 +190,9 @@ export function RootLayout() {
     if (!hostChrome || typeof window === 'undefined' || window.parent === window) return;
     const currentView = location.pathname.startsWith('/projects/')
       ? 'canvas'
-      : (pathToHomeTab(location.pathname) ?? 'home');
+      : location.pathname.startsWith('/settings')
+        ? 'settings'
+        : (pathToHomeTab(location.pathname) ?? 'home');
     try {
       window.parent.postMessage(
         {

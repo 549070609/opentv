@@ -82,6 +82,7 @@ import {
   loadLocalEnvOnce,
   ProviderService,
 } from './providers/store.ts';
+import { LinkError } from './providers/link.ts';
 import { getCachedAccountUserId } from './providers/opendesign.ts';
 import {
   extractRequestTrackingContext,
@@ -89,7 +90,7 @@ import {
   type OpenTvTrackerOptions,
 } from './tracking.ts';
 import { injectTrackingRuntimeConfigIntoHtml } from '../shared/tracking-config.ts';
-import { WorkflowExecutor } from './workflows/executor.ts';
+import { NodeValidationError, WorkflowExecutor } from './workflows/executor.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 
@@ -261,6 +262,9 @@ export async function createServer(
 
   // Global error handler
   app.onError((err, c) => {
+    if (err instanceof LinkError && err.billing) {
+      return c.json({ error: err.message, billing: err.billing }, err.billing.code === 'tier_limit_exceeded' ? 400 : 402);
+    }
     if (err instanceof ProjectSchemaError) {
       return c.json({ error: err.message }, 400);
     }
@@ -683,7 +687,8 @@ export async function createServer(
   app.get('/api/projects/:id/canvases/:cid', async (c) => {
     const projectId = c.req.param('id');
     const canvasId = c.req.param('cid');
-    const canvas = await store.getCanvas(projectId, canvasId);
+    const rawCanvas = await store.getCanvas(projectId, canvasId);
+    const canvas = await executor.reconcileCanvasExecutionState(rawCanvas);
     return c.json({ canvas });
   });
 
@@ -700,18 +705,23 @@ export async function createServer(
       .replace(/^"|"$/g, '')
       .trim();
     const expectedRevision = body.expectedRevision?.trim() || headerRevision || undefined;
-    const canvas = await store.updateCanvas(
+    const { canvas } = await store.mutateCanvas(
       projectId,
       canvasId,
-      {
-        ...(body.name !== undefined ? { name: body.name } : {}),
-        ...(body.nodes !== undefined ? { nodes: body.nodes } : {}),
-        ...(body.edges !== undefined ? { edges: body.edges } : {}),
-        ...(body.viewport !== undefined ? { viewport: body.viewport } : {}),
-        ...(body.consistencyLock !== undefined
-          ? { consistencyLock: body.consistencyLock }
-          : {}),
-      },
+      (existing) => ({
+        patch: {
+          ...(body.name !== undefined ? { name: body.name } : {}),
+          ...(body.nodes !== undefined
+            ? { nodes: executor.mergeClientCanvasNodes(existing, body.nodes) }
+            : {}),
+          ...(body.edges !== undefined ? { edges: body.edges } : {}),
+          ...(body.viewport !== undefined ? { viewport: body.viewport } : {}),
+          ...(body.consistencyLock !== undefined
+            ? { consistencyLock: body.consistencyLock }
+            : {}),
+        },
+        meta: undefined,
+      }),
       expectedRevision ? { expectedRevision } : undefined,
     );
     emitEvent({
@@ -1021,6 +1031,9 @@ export async function createServer(
         canvas: result.canvas,
       });
     } catch (error) {
+      if (error instanceof NodeValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
       tracker.trackGenerationFinished({
         durationMs: Date.now() - startedAt,
         outcome: 'failure',
