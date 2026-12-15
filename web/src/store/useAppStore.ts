@@ -584,6 +584,7 @@ export interface AppState {
   settingsSection: SettingsSection;
   homeTab: HomeTab;
   userSettings: UserSettingsConfig;
+  savingPermission: boolean;
 
   projects: ProjectMetadata[];
   openProjectIds: string[];
@@ -1254,6 +1255,16 @@ function createAppStore(
     if (error.code !== 'ABORTED') store.getState().pushToast(error.message, 'error');
   }
 
+  // Settings responses are full snapshots. A concurrent refresh or unrelated
+  // PATCH must not undo a permission toggle while it saves or after it settles.
+  let permissionVersion = 0;
+  function settingsSnapshot(settings: UserSettingsConfig, version: number) {
+    const state = store.getState();
+    return state.savingPermission || version !== permissionVersion
+      ? { ...settings, permissionMode: state.userSettings.permissionMode }
+      : settings;
+  }
+
   let accountRequest = 0;
   let loginAttempt = 0;
   let stopLoginPoll: ReturnType<typeof pollBrowserLogin> | undefined;
@@ -1301,6 +1312,7 @@ function createAppStore(
   returnRoute: 'home',
   settingsSection: 'general',
   homeTab: 'home',
+  savingPermission: false,
   userSettings: {
     defaultAgent: { agentId: 'opentv-native' },
     defaultModels: {
@@ -1401,6 +1413,7 @@ function createAppStore(
 
       const accountAtStart = ++accountRequest;
       const billingAtStart = billingVersion;
+      const settingsVersion = permissionVersion;
       const fastPromise = Promise.allSettled([
         api.getHealth(),
         accountSnapshot(capabilities),
@@ -1408,7 +1421,7 @@ function createAppStore(
         api.listProviders(),
       ]).then(([healthR, accountR, settingsR, providersR]) => {
         set((state) => {
-          const nextSettings = settingsR.status === 'fulfilled' ? settingsR.value : state.userSettings;
+          const nextSettings = settingsR.status === 'fulfilled' ? settingsSnapshot(settingsR.value, settingsVersion) : state.userSettings;
           return {
             health: healthR.status === 'fulfilled' ? healthR.value : state.health,
             ...(accountR.status === 'fulfilled' && accountR.value.ok && accountAtStart === accountRequest
@@ -3636,7 +3649,8 @@ function createAppStore(
 
   refreshSettings: async () => {
     try {
-      const userSettings = await api.getSettings();
+      const version = permissionVersion;
+      const userSettings = settingsSnapshot(await api.getSettings(), version);
       set({
         userSettings,
         modelDefaults: get().standalone ? modelDefaults(get().models, userSettings.defaultModels) : get().modelDefaults,
@@ -3650,8 +3664,17 @@ function createAppStore(
   },
 
   updateUserSettings: async (patch) => {
+    const previous = get().userSettings.permissionMode;
+    const toggling = patch.permissionMode !== undefined;
+    if (toggling) {
+      if (get().savingPermission) return false;
+      // A first send can start from the stage before the PATCH returns.
+      set({ savingPermission: true, userSettings: { ...get().userSettings, permissionMode: patch.permissionMode } });
+    }
+    const version = permissionVersion;
     try {
-      const userSettings = await api.updateSettings(patch);
+      const saved = await api.updateSettings(patch);
+      const userSettings = toggling ? saved : settingsSnapshot(saved, version);
       set({
         userSettings,
         modelDefaults: get().standalone ? modelDefaults(get().models, userSettings.defaultModels) : get().modelDefaults,
@@ -3663,8 +3686,14 @@ function createAppStore(
       }
       return true;
     } catch (err) {
+      if (toggling) set({ userSettings: { ...get().userSettings, permissionMode: previous } });
       get().pushToast(err instanceof Error ? err.message : 'Failed to save settings', 'error');
       return false;
+    } finally {
+      if (toggling) {
+        permissionVersion++;
+        set({ savingPermission: false });
+      }
     }
   },
 
@@ -3680,7 +3709,8 @@ function createAppStore(
     }
     const defaultModels = { ...get().userSettings.defaultModels, [model.modality]: model.id };
     try {
-      const userSettings = await api.updateSettings({ defaultModels });
+      const version = permissionVersion;
+      const userSettings = settingsSnapshot(await api.updateSettings({ defaultModels }), version);
       if (get().standalone) rememberProvider(model);
       set({ userSettings, modelDefaults: { ...get().modelDefaults, [model.modality]: modelKey(model) } });
       return true;
@@ -3878,6 +3908,7 @@ function createAppStore(
     bumpSessionLoadSeq(`project:${projectId}`);
     const session = await api.createAgentSession(projectId, {
       ...opts,
+      permissionMode: opts?.permissionMode ?? get().userSettings.permissionMode,
       canvasId: resolvedCanvasId,
     });
     const finalCanvasId = session.canvasId?.trim() || resolvedCanvasId;
