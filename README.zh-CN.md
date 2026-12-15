@@ -35,7 +35,7 @@ OpenTV（`opendesign.tv`）是**开源、本地优先的 Higgsfield & LibTV 替�
 - 🚀 **用你自己的 Agent 执导整部作品（BYOA + Headless MCP）。** 通过 **28 个 Headless MCP 工具**，直接让 **Codex**、**Claude Code**、**DeepSeek**、**Antigravity**、**WorkBuddy** 或 **GPT 6.3 Astra** 驱动环境自检、本地素材导入、剧本拆镜、角色选角、无限画布 DAG 编排、生图生视频、配音口型同步与 FFmpeg 字幕成片（零扫码、本地无并发限制、20 分钟长任务超时）。
 - 🎬 **一键复刻 & 风格化爆款剧集工作流。** 内置**短剧、漫剧、数字人口型广告与 Video Arena 同镜对比模板**（持续扩充至 **100+ 爆款短剧与广告模板**）——保留成熟叙事节奏，几分钟内完成换角色、换画风、换音色与本地化改版。
 - 💰 **成本直降 10 倍 → 打造百万播放爆款与 10 万美金短剧。** 自由混搭 **MiniMax H3**（`$0.015/s`）、**HappyWan**（`$0.045/s`）、**MAGI-2**（`$0.080/s`）与 **Nano Banana 3**（`$0.017/张`），将 60 秒单集制作成本从 `$15–$50+` 直降至 **`~$1.50–$3.50`**，直通 **TikTok、YouTube Shorts、Reels、抖音、小红书、B 站、ReelShort、DramaBox** 及信息流买量投放。
-- 💻 **本地桌面端 + 双模多模态网关。** 每个项目都是透明的本地目录，支持 `.opentv.zip` 便携迁移与原生 **Electron 桌面端**；既可 **100% 免登录 BYOK** 直连 `631+` 实时模型，也可一键连接 **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_zh)** 统一多模态套餐。
+- 💻 **本地桌面端、不限并发与「一套套餐同步本地 Agent」。** 每个项目都是透明的本地目录，支持 `.opentv.zip` 迁移、本地多镜并发调度（告别云端单并发 `429` 排队）与原生 **Electron 桌面端**；可 **100% 免登录 BYOK** 直连 `631+` 模型，或一键登录 **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_zh)**——一套套餐不仅覆盖多模态短漫剧出片，桌面端还将支持类似 `cc-switch` 一键将套餐语言模型同步写入 **Codex、Claude Code、Antigravity、Hermes、OpenCode**！
 
 <a id="quick-start"></a> <a id="快速开始"></a>
 
@@ -102,16 +102,16 @@ OpenTV 内置**完整真机跑通的成片样例**（`examples/`）与**一键�
 <table width="100%">
 <tr>
 <td width="50%" valign="top">
-<img src="docs/assets/readme/showcase/neon-rain-cover.png" width="100%" alt="霓虹雨夜 Neon Rain — 9:16 赛博短剧真机成片 $0.3383"><br>
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme/showcase/neon-rain-cover.png"><img src="docs/assets/readme/showcase/neon-rain-preview.gif" width="100%" alt="霓虹雨夜 Neon Rain — 9:16 赛博短剧真机实拍成片动图 $0.3383"></picture><br>
 <strong>《霓虹雨夜 · Neon Rain》</strong> · <code>9:16 竖屏短剧 · 总价 $0.338 · 省 76%</code><br>
-完整赛博侦探短剧全链路：<code>DeepSeek V4.1</code> → <code>Nano Banana 3</code> → <code>MiniMax H3</code> + <code>HappyWan</code> → <code>Gemini TTS</code> → FFmpeg 内嵌字幕成片。<br>
-<a href="examples/short-drama-neon-rain/final.mp4">观看 final.mp4</a> · <a href="examples/short-drama-neon-rain/cost-report.json">查看逐镜成本账单 →</a>
+真机双镜成片动态预览：<code>DeepSeek V4.1</code> → <code>Nano Banana 3</code> → <code>MiniMax H3</code> + <code>HappyWan</code> → <code>Gemini TTS</code> → FFmpeg 字幕成片。<br>
+<a href="examples/short-drama-neon-rain/final.mp4">观看 final.mp4</a> · <a href="docs/assets/readme/showcase/neon-rain-cover.png">成本海报</a> · <a href="examples/short-drama-neon-rain/cost-report.json">逐镜账单 →</a>
 </td>
 <td width="50%" valign="top">
-<img src="docs/assets/readme/showcase/cyber-changan-cover.png" width="100%" alt="赛博长安 Cyber Chang'an — Codex CLI 端到端执导 16:9 国风漫剧"><br>
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme/showcase/cyber-changan-cover.png"><img src="docs/assets/readme/showcase/cyber-changan-preview.gif" width="100%" alt="赛博长安 Cyber Chang'an — Codex CLI 端到端执导 16:9 国风漫剧成片动图"></picture><br>
 <strong>《赛博长安 · Cyber Chang’an》</strong> · <code>16:9 国风漫剧 · 总价 $0.614 · Codex CLI</code><br>
 由本地 <strong>Codex CLI</strong> 读取故事原文自动执导：<code>GPT Image 2.5</code> + <code>Nano Banana 3</code> → <code>MiniMax H3</code> + <code>MAGI-2</code> → <code>Gemini TTS</code> → FFmpeg。<br>
-<a href="examples/comic-drama-cyber-changan/final.mp4">观看 final.mp4</a> · <a href="examples/comic-drama-cyber-changan/cost-report.json">查看逐镜成本账单 →</a>
+<a href="examples/comic-drama-cyber-changan/final.mp4">观看 final.mp4</a> · <a href="docs/assets/readme/showcase/cyber-changan-cover.png">海报封面</a> · <a href="examples/comic-drama-cyber-changan/cost-report.json">逐镜账单 →</a>
 </td>
 </tr>
 <tr>
@@ -199,20 +199,25 @@ OpenTV 内置**完整真机跑通的成片样例**（`examples/`）与**一键�
 
 ## ✨ 核心能力
 
-### 1. 一键复刻与无限画布掌控 —— 视频即开源工程（Video-as-Code）
+<p align="center">
+  <img src="docs/assets/readme/architecture-flow.webp" width="100%" alt="OpenTV 全链路架构图：一套套餐打通 22 个本地编程 Agent、28 个 Headless MCP 工具、无限画布 DAG、631+ 1/10 成本多模态模型与本地 FFmpeg 成片交付">
+</p>
 
-OpenTV 将**可复用的分镜生产 DAG 与角色实体表**和**具体剧本、角色、画风**解耦，同时保留可视化单节点精调与本地 Agent 全自动编排：
+### 1. 一套套餐打通本地 Agent + 无限画布掌控（Video-as-Code）
 
-- **每部作品都是清晰可读的本地工程目录**：`project.json`（元数据与 `StoryEntity[]`）、`canvases/*.canvas.json`（节点、连线、`takeHistory` 与 `consistencyLock`）、`assets/{characters,images,videos,audio,scripts}/` 以及 `sessions/*.json`。
-- **单节点精调 + Agent 自动搭画布**：先让编程 Agent 几秒钟搭好 12 镜完整工作流，再随时点选任意单镜在悬浮参数坞中精调模型、运镜、提示词或配音。
-- **100% 资产主权与一键复刻**：任意画布可一键「存为模板」或导出 `.opentv.zip` 便携归档，跨设备与团队成员零门槛复用。
+OpenTV 将**可复用的分镜生产 DAG 与角色实体表**和**具体剧本、角色、画风**解耦，同时保留可视化单节点精调与 Headless 级本地 Agent 批量自动化：
+
+- **每部作品都是清晰可读的本地工程目录**：`project.json`（元数据与 `StoryEntity[]`）、`canvases/*.canvas.json`（节点、连线、`takeHistory`、`consistencyLock` 与乐观锁 `canvasRevision`）、`assets/{characters,images,videos,audio,scripts}/` 以及 `sessions/*.json`。
+- **单节点精调 + Headless 无并发限制批量生产**：依托本地算力与多 Provider 路由，告别闭源云端单并发 `429` 排队瓶颈；先让编程 Agent 几秒搭好 12 镜工作流并并发跑图出片，再随时点选任意单镜在悬浮参数坞精调模型、运镜或配音。
+- **一套套餐，Agent 编排 + 短漫剧多模态一站式搞定**：登录 **OpenDesign Go** 不仅解锁 1/10 成本多模态模型，桌面端还将支持类似 **`cc-switch` / `magpie` 一键将套餐内前沿语言模型写入本地 Codex CLI、Claude Code、Antigravity、Hermes 与 OpenCode**（亦完全支持 **100% 免登录 BYOK**）。
 
 | 对比维度 | 闭源 SaaS 视频平台（LibTV / Higgsfield / OpenArt） | OpenTV（`opendesign.tv`） |
 | --- | --- | --- |
-| **Agent 架构** | 仅限平台内置助手 | **BYOA + Headless MCP** —— GPT 6.3 Astra / Codex / Claude Code / DeepSeek / WorkBuddy + 28 MCP 工具 |
+| **Agent 架构** | 仅限平台内置助手 | **BYOA + Headless MCP** —— GPT 6.3 Astra / Codex / Claude Code / DeepSeek (DSH) / WorkBuddy + 28 MCP 工具 |
+| **任务并发与批量出片** | 云端严格单并发排队（频繁 `HTTP 429`） | **本地调度不锁并发** + BYOK 多厂商路由 + `canvasRevision` 乐观锁 |
 | **模型与成本** | 平台积分体系（单集 `~$15–$50+`） | **BYOK**（631+ 模型）+ **OpenDesign Go** 原价直连（**单集 `~$1.50–$3.50`**） |
+| **Agent + 多模态套餐打通** | 编程 Agent 与视频积分分开付费 | **一套套餐打通**：桌面端 `cc-switch` 式一键同步模型至 Codex / Claude / Antigravity / Hermes / OpenCode |
 | **画布控制** | 固定云端 Web 流程 | **单节点精调 + Agent DAG**（`@xyflow/react`），50 步撤销、A/B 多版本 |
-| **高级 LLM / VLM 节点** | 普通文本提示词框 | 独立 **`script` / `director` LLM 节点**（*持续拓展 VLM 视频读帧*） |
 | **资产主权与交付** | 时间轴与素材托管在云端 | **本地真实文件夹** + `.opentv.zip` + 内置 **FFmpeg** 与内嵌 `.srt` 字幕 |
 | **开源与形态** | 闭源 SaaS | **Apache-2.0 完全开源** + 原生 Electron 桌面端 |
 
@@ -263,7 +268,14 @@ OpenTV 将**可复用的分镜生产 DAG 与角色实体表**和**具体剧本�
 | **🎙️ 多角色配音、音效与配乐** | `Gemini 2.5 Flash TTS`（`$0.004`）、`ElevenLabs SFX v3` | `ElevenLabs v3 / Music v2`、`BytePlus Seed Speech`、`Suno` |
 | **✂️ 剪辑交付、字幕与 3D 预演** | 本地 **FFmpeg**（`1080p` + 内嵌 `mov_text` SRT，`$0`） | **路线图：** Blender 与纯 Rust 无头 3D 引擎（`Sculta`）桥接 |
 
-#### 10 倍降本单集预算对比（60 秒竖屏短剧 · 12 镜 × 5 秒）
+#### 10 倍降本单集预算与本地无并发限制对比
+
+<p align="center">
+  <img src="docs/assets/readme/cost-arena-chart.webp" width="100%" alt="OpenTV AI 视频单秒成本对比与 60 秒短剧单集预算可视化（对比 Artlist、Runway、OpenArt、Higgsfield 与 Seedance 2.5）及本地无并发限制优势">
+</p>
+
+<details>
+<summary><strong>展开查看完整单秒比价表与 52 款精选模型 / 别名（实时同步 AtlasCloud 631+ 目录）</strong></summary>
 
 | 方案 / 平台 | 代表模型 | 参考单秒价格 | 60 秒单集预算 |
 | --- | --- | --- | --- |
@@ -273,9 +285,6 @@ OpenTV 将**可复用的分镜生产 DAG 与角色实体表**和**具体剧本�
 | **OpenTV 标准混搭** | `alibaba/happywan` · `sand-ai/magi-2` | **`$0.045 – $0.080/s`** | **`~$3.00 – $5.10`** |
 | **OpenTV 1/10 价混搭** | `minimax/h3-developer` · `nano-banana-3` | **`$0.015/s` · `$0.017/张`** | **`~$1.50 – $3.50`** |
 | **OpenTV 本地 H3**（路线图） | 桌面端一键部署本地 MiniMax H3 | **`$0 / s`（本地算力）** | **`$0` 推理费** |
-
-<details>
-<summary><strong>展开查看 OpenTV 模型竞技场精选模型与快捷别名（52 款精选 · 实时同步 AtlasCloud 631+ 目录）</strong></summary>
 
 完整配置位于 [`shared/model-presets.ts`](shared/model-presets.ts)，内置 `h3`、`h3-dev`、`happywan`、`magi2`、`kling4.5`、`seedance`、`nano-banana-3`、`lipsync`、`upscale-image`、`upscale-video`、`extend`、`ref2v`、`first-last` 等快捷别名：
 
@@ -318,10 +327,11 @@ OpenTV 将生成式视频纳入可复现、可调试的工程化管线：
 | --- | --- | --- |
 | **100+ 爆款短剧与广告模板库** | 内置 4 套一键复刻模板（都市悬疑短剧、国风赛博漫剧、数字人口型广告、Video Arena 盲测）+ **任意画布一键存为模板** + `.opentv.zip` 便携归档 | **TOP 100 爆款短剧、漫剧与带货广告模板专栏**，按悬疑、甜宠、重生爽剧、国风武侠、UGC 带货分类沉淀黄金三秒结构，一键复刻换皮 |
 | **全球短视频与短剧平台分发** | 本地 FFmpeg 导出 `9:16` / `16:9` `1080p` 成片 + 内嵌 `mov_text` 与外挂 `.srt` 字幕 + 逐镜成本账单 | **一键多平台发布与出海本地化**，打通 **TikTok、YouTube Shorts、Instagram Reels、抖音、小红书、B 站、ReelShort、DramaBox** —— 自动横竖屏重构、多语种配音/字幕与爆款封面标题生成 |
-| **信息流视频广告与 UGC 矩阵** | 内置 `tpl-digital-human-lipsync` 数字人口播模板（`VEED Lip-Sync $0.013`）+ 单画布多分支 A/B 出片 | **批量广告创意矩阵与投放导出** —— 一键裂变 10× 开头钩子、主播形象与配音版本，直出 **TikTok Ads、Meta Reels、YouTube Ads、AppLovin** 投放素材 |
+| **一套套餐同步本地 Agent 与生态** | OpenDesign Go（`vela`）登录 + `npm run setup -- --host <agent>` + 28 工具 Headless MCP 与 `canvasRevision` 乐观锁 | **桌面端 `cc-switch` / `magpie` 式一键模型同步**（登录套餐后直接把语言模型写入 **Codex、Claude Code、Antigravity、Hermes、OpenCode**）+ **DSH OpenTV**、**WorkBuddy** 与 **ChatGPT** MCP 接入 |
+| **买量广告与 OpenGame 联动变现** | 内置 `tpl-digital-human-lipsync` 数字人口播模板（`VEED Lip-Sync $0.013`）+ 单画布多分支 A/B 出片 | **OpenTV × [OpenGame](https://github.com/nexu-io/opengame) 联动闭环** —— 一个创意同时产出爆款 9:16 买量短剧/UGC 矩阵与可玩游戏，直出 **TikTok Ads、Meta Reels、YouTube Ads、AppLovin** 投放素材 |
 | **高级多模态 LLM / VLM 节点** | 独立 `text`、`script`、`director` LLM 节点，自动完成拆镜、角色提取与音色分配 | **GPT 6.3 Astra 与 VLM 视频读帧节点** —— 自动逐帧质检穿帮与角色一致性、智能卡点剪辑、自动对轨字幕与失败镜头自动重拍闭环 |
 | **Skill 市场与影视工业手册** | 28 个 Headless MCP 工具 + 3 套内置生产 Skill（`opentv-director`、`opentv-short-drama`、`opentv-comic-drama`）并通过 MCP Resources 暴露 | **OpenTV Skill 市场与 20+ 影视创作手册** —— 涵盖选角导演、微表情表演控制、电影镜头语言、影视调色、动作武指与短视频黄金三秒节奏 |
-| **3D 预演、Blender 与 Computer Use 桥接** | 2D 关键帧、`Ref2V`、首尾帧过渡、口型同步、镜头续写与 4K 超分 | **Computer Use + 3D 预演资产桥接** —— 由 Agent 驱动 **Blender** 与极轻量化纯 **Rust** 无头 3D 引擎（如 **Sculta**）完成统一 3D 场景与机位走位，再结合 **HappyWan** / **MAGI-2** 渲染，让单集成本再降 10 倍 |
+| **3D 白模搭分镜与 Rust 引擎桥接** | 2D 关键帧、`Ref2V`、首尾帧过渡、口型同步、镜头续写与 4K 超分 | **3D 白模分镜 → 视频渲染工作流** —— 由 Agent 通过 Computer Use 驱动 **Blender** 与超轻量纯 **Rust** 无头 3D 引擎（如 **Sculta**）搭建统一 3D 白模场景与机位，再由 **HappyWan** / **MAGI-2** 渲染成片，单集成本再降 10 倍 |
 | **本地算力视频运行时（`$0/s` 推理）** | 双模网关（**OpenDesign Go** + **100% 免登录 BYOK** 631+ 云端模型）+ 原生 Electron 桌面端 | **桌面端一键部署本地 MiniMax H3 与 ComfyUI 运行时**，支持本地 GPU 零 API 费用无限生成 |
 | **实时 Video Arena 与团队文档插件** | 画布同镜 A/B 对比、用量与节省统计、本地文件夹挂载与 `fs.watch` 实时热同步 | **多模型实时 Video Arena**（盲测画质与性价比排行榜）+ **飞书文档、Notion 与网文平台插件**，直接拉取剧本与设定集上画布 |
 
