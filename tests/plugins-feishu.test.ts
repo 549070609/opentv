@@ -9,11 +9,14 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { NATIVE_AGENT_TOOLS } from '../server/agents/runtime.ts';
 import { createServer } from '../server/index.ts';
 import { PluginError } from '../server/plugins/errors.ts';
 import {
+  checkLarkCliStatus,
   collectLarkCliCandidates,
   parseFeishuDocInput,
+  renderFeishuTableToMarkdown,
   validateFeishuMediaToken,
   type ExecFileLike,
   type FeishuPluginDeps,
@@ -127,15 +130,15 @@ async function startMockFeishuOpenApi(opts: {
           });
           return;
         }
-        if (token === 'WikSheetToken123456789') {
+        if (token === 'WikSlideToken123456789') {
           sendJson(200, {
             code: 0,
             data: {
               node: {
                 node_token: token,
-                obj_type: 'sheet',
-                obj_token: 'Sht123456789012345',
-                title: '排期表',
+                obj_type: 'slides',
+                obj_token: 'Sld123456789012345',
+                title: '宣发PPT',
               },
             },
           });
@@ -270,6 +273,50 @@ describe('OpenTV Document Plugins (Feishu Dual-Mode & Markdown Importer)', () =>
     assert.equal(larkOffice.docType, 'docx');
     assert.equal(larkOffice.brand, 'lark');
 
+    const baseDoc = parseFeishuDocInput(
+      'https://powerformer.feishu.cn/base/Bas12345678901234?table=tblShotList01&view=vewDefault01&ignored=--evil',
+    );
+    assert.equal(baseDoc.docType, 'base');
+    assert.equal(baseDoc.token, 'Bas12345678901234');
+    assert.equal(baseDoc.tableId, 'tblShotList01');
+    assert.equal(baseDoc.viewId, 'vewDefault01');
+    assert.equal(baseDoc.cliTarget, 'https://powerformer.feishu.cn/base/Bas12345678901234');
+    assert.equal(
+      baseDoc.canonicalUrl,
+      'https://powerformer.feishu.cn/base/Bas12345678901234?table=tblShotList01&view=vewDefault01',
+    );
+
+    const sheetDoc = parseFeishuDocInput(
+      'https://team.larksuite.com/spreadsheets/Sht12345678901234?sheet=0b1c2d',
+    );
+    assert.equal(sheetDoc.docType, 'sheets');
+    assert.equal(sheetDoc.brand, 'lark');
+    assert.equal(sheetDoc.token, 'Sht12345678901234');
+    assert.equal(sheetDoc.sheetId, '0b1c2d');
+    assert.equal(sheetDoc.cliTarget, 'https://team.larksuite.com/sheets/Sht12345678901234');
+
+    // Invalid table/sheet query params (including flag-like leading hyphens) are ignored instead of passed through
+    const badQueryBase = parseFeishuDocInput(
+      'https://powerformer.feishu.cn/base/Bas12345678901234?table=--bad-flag&view=../../etc',
+    );
+    assert.equal(badQueryBase.tableId, undefined);
+    assert.equal(badQueryBase.viewId, undefined);
+
+    const badQuerySheet = parseFeishuDocInput(
+      'https://powerformer.feishu.cn/sheets/Sht12345678901234?sheet=--dry-run',
+    );
+    assert.equal(badQuerySheet.sheetId, undefined);
+
+    // Wiki URLs preserve validated table/view/sheet query params while keeping cliTarget clean
+    const wikiWithParams = parseFeishuDocInput(
+      'https://powerformer.feishu.cn/wiki/WikNodeToken1234567890?table=tblShot01&view=vewMain01&sheet=sh01',
+    );
+    assert.equal(wikiWithParams.docType, 'wiki');
+    assert.equal(wikiWithParams.tableId, 'tblShot01');
+    assert.equal(wikiWithParams.viewId, 'vewMain01');
+    assert.equal(wikiWithParams.sheetId, 'sh01');
+    assert.equal(wikiWithParams.cliTarget, 'https://powerformer.feishu.cn/wiki/WikNodeToken1234567890');
+
     const rawToken = parseFeishuDocInput('Z1FjAbCdEfGhIjKlMnOpQr');
     assert.equal(rawToken.docType, 'unknown');
     assert.equal(rawToken.token, 'Z1FjAbCdEfGhIjKlMnOpQr');
@@ -286,8 +333,9 @@ describe('OpenTV Document Plugins (Feishu Dual-Mode & Markdown Importer)', () =>
       'https://169.254.169.254/latest/meta-data', // metadata SSRF
       'https://user:pass@powerformer.feishu.cn/docx/Abcdef12345678901234', // credentials in URL
       'https://powerformer.feishu.cn:8443/docx/Abcdef12345678901234', // custom port
-      'https://powerformer.feishu.cn/sheets/Sht12345678901234', // unsupported sheet
-      'https://powerformer.feishu.cn/base/Bas12345678901234', // unsupported bitable
+      'https://powerformer.feishu.cn/slides/Sld12345678901234', // unsupported slides
+      'https://powerformer.feishu.cn/mindnotes/Mnd12345678901234', // unsupported mindnotes
+      'https://powerformer.feishu.cn/drive/folder/Fld12345678901234', // unsupported drive
       'https://powerformer.feishu.cn/docx/../../etc/passwd', // path traversal
       '--doc=Abcdef12345678901234', // CLI flag injection
       'Abcdef12345678; rm -rf /', // command injection
@@ -691,15 +739,15 @@ title: Frontmatter 标题
       assert.ok(fallbackJson.document.markdown.includes('Raw Fallback'));
       mockApi.setBlocksFail(false);
 
-      // 6. Non-docx wiki node is rejected with 400
-      const sheetRes = await fetch(`${url}/api/plugins/feishu/fetch`, {
+      // 6. Unsupported wiki node (e.g. slides) is rejected with 400
+      const slideRes = await fetch(`${url}/api/plugins/feishu/fetch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          docUrl: 'https://acme.feishu.cn/wiki/WikSheetToken123456789',
+          docUrl: 'https://acme.feishu.cn/wiki/WikSlideToken123456789',
         }),
       });
-      assert.equal(sheetRes.status, 400);
+      assert.equal(slideRes.status, 400);
 
       // 7. Import via MCP tool `opentv_import_feishu_doc` into a new project
       const mcpRes = await fetch(`${url}/mcp`, {
@@ -1020,6 +1068,33 @@ title: Frontmatter 标题
               stderr: '',
             };
           }
+          if (args[0] === 'base' && args[1] === '+base-get') {
+            return { stdout: JSON.stringify({ ok: true, data: { name: '赛博长安分镜表' } }), stderr: '' };
+          }
+          if (args[0] === 'base' && args[1] === '+table-list') {
+            return {
+              stdout: JSON.stringify({
+                ok: true,
+                data: { tables: [{ table_id: 'tblStoryboard01', name: '第1集分镜' }] },
+              }),
+              stderr: '',
+            };
+          }
+          if (args[0] === 'base' && args[1] === '+record-list') {
+            return {
+              stdout: JSON.stringify({
+                ok: true,
+                data: {
+                  fields: ['镜号', '画面描述', '景别', '台词', '时长'],
+                  data: [
+                    ['S1', '朱雀大街暴雨全息灯笼闪烁', '远景推进', '今夜长安城不眠。', '5s'],
+                    ['S2', '剑客转身拔剑霓虹倒映刀锋', '特写', '来者何人？', '4s'],
+                  ],
+                },
+              }),
+              stderr: '',
+            };
+          }
           return { stdout: '{}', stderr: '' };
         },
         env: {},
@@ -1066,20 +1141,71 @@ title: Frontmatter 标题
       );
       assert.equal(rawButtonCount, 0, 'Expected 0 raw native <button> elements inside PluginsView');
 
-      // 2. Fetch Feishu preview in UI
+      // 2. Fetch Feishu Bitable storyboard table preview in Workbench
       await page.type(
         '[data-testid="feishu-doc-url-input"]',
-        'https://acme.feishu.cn/docx/SmokeDocToken12345678',
+        'https://acme.feishu.cn/base/SmokeBaseToken123456?table=tblStoryboard01',
       );
       await page.click('[data-testid="feishu-fetch-btn"]');
-      await page.waitForSelector('[data-testid="feishu-doc-preview"]', { timeout: 10_000 });
+      await page.waitForSelector('[data-testid="feishu-table-preview"]', { timeout: 10_000 });
       const previewTitle = await page.$eval(
         '[data-testid="feishu-preview-title"]',
         (el) => (el as HTMLInputElement).value,
       );
-      assert.equal(previewTitle, '飞书实测剧本：雨夜追光');
+      assert.equal(previewTitle, '赛博长安分镜表 · 第1集分镜');
 
-      // 3. Switch to Markdown tab, load sample script, disable entity extraction (fast), import -> opens canvas!
+      // 3. Open LibTV-style Plugin Detail Modal, check 0 raw buttons, click task example -> opens canvas with prefilled Feishu chip!
+      await page.click('[data-testid="plugin-action-feishu-use"]');
+      await page.waitForSelector('[data-testid="plugin-detail-modal"]', { timeout: 5_000 });
+      const modalRawBtns = await page.evaluate(
+        () => document.querySelectorAll('[data-testid="plugin-detail-modal"] button:not([data-odui-component])').length,
+      );
+      assert.equal(modalRawBtns, 0, 'Expected 0 raw native <button> elements inside PluginDetailModal');
+
+      await page.click('[data-testid="plugin-example-feishu-storyboard-table"]');
+      await page.waitForSelector('[data-testid="agent-plugin-chip-feishu-doc-importer"]', { timeout: 15_000 });
+      const agentCanvasPath = await page.evaluate(() => window.location.pathname);
+      assert.match(agentCanvasPath, /^\/projects\/[^/]+\/canvas\/[^/]+$/);
+      const prefilledPrompt = await page.$eval(
+        '[data-testid="agent-composer-textarea"]',
+        (el) => (el as HTMLTextAreaElement).value,
+      );
+      assert.ok(prefilledPrompt.length > 10, 'Task example should pre-fill composer prompt without auto-sending');
+
+      // 4. Remove Feishu chip, then re-attach via bottom-left "+" plugin menu
+      await page.click('[data-testid="agent-plugin-chip-remove-feishu-doc-importer"]');
+      const removedChip = await page.$('[data-testid="agent-plugin-chip-feishu-doc-importer"]');
+      assert.equal(removedChip, null);
+
+      await page.click('[data-testid="agent-plus-btn"]');
+      await page.waitForSelector('[data-testid="agent-plus-menu"]', { timeout: 5_000 });
+      await page.click('[data-testid="agent-plus-plugin-feishu"]');
+      await page.waitForSelector('[data-testid="agent-plugin-chip-feishu-doc-importer"]', { timeout: 5_000 });
+
+      // 5. Return to /plugins via "+" -> "Manage Plugins", click Use -> Use Now -> reuses the open project!
+      const openedCanvasProjectId = agentCanvasPath.split('/')[2];
+      await page.click('[data-testid="agent-plus-btn"]');
+      await page.waitForSelector('[data-testid="agent-plus-manage-plugins"]', { timeout: 5_000 });
+      await page.click('[data-testid="agent-plus-manage-plugins"]');
+      await page.waitForSelector('[data-testid="plugin-importer-workbench"]', { timeout: 10_000 });
+
+      await page.click('[data-testid="plugin-action-feishu-use"]');
+      await page.waitForSelector('[data-testid="plugin-detail-modal"]', { timeout: 5_000 });
+      await page.click('[data-testid="plugin-detail-use-now"]');
+      await page.waitForSelector('[data-testid="agent-plugin-chip-feishu-doc-importer"]', { timeout: 10_000 });
+      const reusedPath = await page.evaluate(() => window.location.pathname);
+      assert.equal(
+        reusedPath.split('/')[2],
+        openedCanvasProjectId,
+        'Using plugin from /plugins should reuse the currently open project tab',
+      );
+
+      // Go back to /plugins and import Markdown sample script -> creates canvas node
+      await page.click('[data-testid="agent-plus-btn"]');
+      await page.waitForSelector('[data-testid="agent-plus-manage-plugins"]', { timeout: 5_000 });
+      await page.click('[data-testid="agent-plus-manage-plugins"]');
+      await page.waitForSelector('[data-testid="plugin-importer-workbench"]', { timeout: 10_000 });
+
       await page.click('[data-testid="importer-tab-markdown"]');
       await page.waitForSelector('[data-testid="markdown-importer-panel"]', { timeout: 5_000 });
       await page.click('[data-testid="markdown-sample-btn"]');
@@ -1097,6 +1223,507 @@ title: Frontmatter 标题
     } finally {
       await browser.close();
       await handle.close();
+    }
+  });
+
+  it('supports P1 Bitable & Sheets read-only import (CLI + OpenAPI), 4-state CLI readiness, and P0 Native Agent Feishu tools', async () => {
+    // 1. 4-state lark-cli setup guidance detection
+    const notInstalled = await checkLarkCliStatus({
+      findLarkCli: async () => undefined,
+      env: {},
+    });
+    assert.equal(notInstalled.setupState, 'not_installed');
+    assert.equal(notInstalled.recommendedCommand, 'npx @larksuite/cli@latest install');
+
+    const notConfigured = await checkLarkCliStatus({
+      findLarkCli: async () => '/usr/local/bin/lark-cli',
+      execFile: async (_bin, args) => {
+        if (args[0] === '--version') return { stdout: '1.0.101', stderr: '' };
+        return {
+          stdout: JSON.stringify({
+            ok: false,
+            configured: false,
+            error: { message: 'App not configured; run lark-cli config init --new' },
+          }),
+          stderr: '',
+        };
+      },
+      env: {},
+    });
+    assert.equal(notConfigured.setupState, 'not_configured');
+    assert.equal(notConfigured.recommendedCommand, 'lark-cli config init --new');
+
+    const missingScope = await checkLarkCliStatus({
+      findLarkCli: async () => '/usr/local/bin/lark-cli',
+      execFile: async (_bin, args) => {
+        if (args[0] === '--version') return { stdout: '1.0.101', stderr: '' };
+        return {
+          stdout: JSON.stringify({
+            identities: {
+              user: {
+                available: true,
+                status: 'ready',
+                userName: 'Alice',
+                tokenStatus: 'valid',
+                scope: 'bitable:app:readonly sheets:spreadsheet:readonly',
+              },
+            },
+          }),
+          stderr: '',
+        };
+      },
+      env: {},
+    });
+    assert.equal(missingScope.setupState, 'missing_scope');
+    assert.equal(missingScope.recommendedCommand, 'lark-cli auth login --domain docs');
+    assert.equal(missingScope.hasDocReadScope, false);
+    assert.equal(missingScope.hasBaseReadScope, true);
+    assert.equal(missingScope.hasSheetsReadScope, true);
+
+    // 2. renderFeishuTableToMarkdown: rich cell normalization + storyboard & general GFM table modes
+    const storyboardMd = renderFeishuTableToMarkdown({
+      kind: 'base',
+      title: '测试分镜总表',
+      tableName: '第1集',
+      columns: ['镜号', '画面描述', '台词', '角色', '时长'],
+      rows: [
+        {
+          镜号: 'S1',
+          画面描述: [
+            { type: 'text', text: '雨夜天台，' },
+            { type: 'text', text: '霓虹闪烁' },
+          ],
+          台词: { value: '时间到了。' },
+          角色: [{ name: '林夜' }, { name: '苏岚' }],
+          时长: 6,
+        },
+        {
+          镜号: 'S2',
+          画面描述: '暗巷追逐镜头',
+          台词: '快跑！',
+          角色: ['林夜'],
+          时长: '4s',
+        },
+      ],
+    });
+    assert.equal(storyboardMd.shotsPreviewCount, 2);
+    assert.ok(!storyboardMd.markdown.includes('[object Object]'));
+    assert.ok(storyboardMd.markdown.includes('林夜, 苏岚'));
+    assert.ok(storyboardMd.markdown.includes('## 镜头 1 S1'));
+
+    const genericTableMd = renderFeishuTableToMarkdown({
+      kind: 'sheets',
+      title: '素材需求清单',
+      columns: ['素材名', '备注', '备注', '__proto__'],
+      rows: [
+        { 素材名: '赛博天台背景', 备注: '主景', '备注 (2)': 'P0', __proto__: { polluted: true } } as Record<string, unknown>,
+      ],
+    });
+    assert.equal(genericTableMd.shotsPreviewCount, 0);
+    assert.ok(genericTableMd.markdown.includes('| 素材名 | 备注 | 备注 (2) | __proto__ |'));
+    assert.equal(({} as Record<string, unknown>).polluted, undefined);
+
+    // 3. Mock OpenAPI server serving Bitable (/base/), Sheets (/sheets/ with bounded A1 range), and Wiki->Bitable
+    const openApiSheetValuePaths: string[] = [];
+    const apiServer = createHttpServer((req, res) => {
+      const url = new URL(req.url || '/', 'http://127.0.0.1');
+      if (url.pathname === '/open-apis/auth/v3/tenant_access_token/internal') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ code: 0, tenant_access_token: 't-table-token-123' }));
+        return;
+      }
+      if (url.pathname === '/open-apis/wiki/v2/spaces/get_node') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            code: 0,
+            data: {
+              node: {
+                obj_type: 'bitable',
+                obj_token: 'BasWikiTarget12345678',
+                title: 'Wiki内嵌分镜多维表',
+              },
+            },
+          }),
+        );
+        return;
+      }
+      if (url.pathname === '/open-apis/bitable/v1/apps/BasWikiTarget12345678') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ code: 0, data: { app: { name: 'Wiki内嵌分镜多维表' } } }));
+        return;
+      }
+      if (url.pathname === '/open-apis/bitable/v1/apps/BasWikiTarget12345678/tables') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ code: 0, data: { items: [{ table_id: 'tblMain01', name: '分镜表' }] } }));
+        return;
+      }
+      if (url.pathname === '/open-apis/bitable/v1/apps/BasWikiTarget12345678/tables/tblMain01/records') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            code: 0,
+            data: {
+              total: 2,
+              items: [
+                { record_id: 'rec1', fields: { 镜号: '1', 画面: '远景城市全景', 台词: '开场旁白' } },
+                { record_id: 'rec2', fields: { 镜号: '2', 画面: '主角特写抬头', 台词: '行动吧' } },
+              ],
+            },
+          }),
+        );
+        return;
+      }
+      if (url.pathname === '/open-apis/sheets/v3/spreadsheets/ShtOpenApi12345678') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ code: 0, data: { spreadsheet: { title: '短剧电子表格' } } }));
+        return;
+      }
+      if (url.pathname === '/open-apis/sheets/v3/spreadsheets/ShtOpenApi12345678/sheets/query') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            code: 0,
+            data: {
+              sheets: [
+                { sheet_id: 'shHidden', title: '隐藏草稿', hidden: true, resource_type: 'sheet' },
+                { sheet_id: 'shBitable', title: '内嵌多维表', hidden: false, resource_type: 'bitable' },
+                {
+                  sheet_id: 'sh01',
+                  title: '分镜Sheet',
+                  hidden: false,
+                  resource_type: 'sheet',
+                  grid_properties: { row_count: 500, column_count: 10 },
+                },
+              ],
+            },
+          }),
+        );
+        return;
+      }
+      if (url.pathname.startsWith('/open-apis/sheets/v2/spreadsheets/ShtOpenApi12345678/values/')) {
+        openApiSheetValuePaths.push(decodeURIComponent(url.pathname));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            code: 0,
+            data: {
+              valueRange: {
+                values: [
+                  ['Shot', 'Scene', 'Dialogue', 'Duration'],
+                  ['1', 'Cyber alley rain', 'It starts tonight.', '5s'],
+                  ['2', 'Rooftop neon glow', 'Move now.', '4s'],
+                ],
+              },
+            },
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end('{}');
+    });
+
+    await new Promise<void>((resolve) => apiServer.listen(0, '127.0.0.1', resolve));
+    const apiOrigin = `http://127.0.0.1:${(apiServer.address() as AddressInfo).port}`;
+
+    const tmpRoot = await makeTempDir('opentv-p0-p1-feishu-');
+    const cliInvocations: string[][] = [];
+    const handle = await createServer({
+      port: 0,
+      host: '127.0.0.1',
+      projectsDir: path.join(tmpRoot, 'projects'),
+      configPath: path.join(tmpRoot, 'config.json'),
+      templatesPath: path.join(tmpRoot, 'templates.json'),
+      enableWatcher: false,
+      feishuDeps: {
+        openApiOriginOverride: apiOrigin,
+        findLarkCli: async () => '/usr/local/bin/lark-cli',
+        execFile: async (_bin, args) => {
+          cliInvocations.push([...args]);
+          if (args[0] === '--version') return { stdout: '1.0.101', stderr: '' };
+          if (args[0] === 'auth') {
+            return {
+              stdout: JSON.stringify({
+                brand: 'feishu',
+                identities: {
+                  user: {
+                    available: true,
+                    status: 'ready',
+                    userName: 'Director Gao',
+                    tokenStatus: 'valid',
+                    scope: 'docx:document:readonly bitable:app:readonly sheets:spreadsheet:readonly',
+                  },
+                },
+              }),
+              stderr: '',
+            };
+          }
+          if (args[0] === 'docs' && args[1] === '+fetch') {
+            // Simulate non-docx wiki node failing on docs +fetch
+            return {
+              stdout: JSON.stringify({
+                ok: false,
+                error: { type: 'validation', message: 'wiki node is not a docx document' },
+              }),
+              stderr: '',
+            };
+          }
+          if (args[0] === 'wiki' && args[1] === '+node-get') {
+            return {
+              stdout: JSON.stringify({
+                ok: true,
+                data: {
+                  node: {
+                    obj_type: 'bitable',
+                    obj_token: 'BasCliWiki1234567890',
+                    title: 'Wiki多维分镜表',
+                  },
+                },
+              }),
+              stderr: '',
+            };
+          }
+          if (args[0] === 'base' && args[1] === '+base-get') {
+            return { stdout: JSON.stringify({ ok: true, data: { name: 'CLI分镜多维表' } }), stderr: '' };
+          }
+          if (args[0] === 'base' && args[1] === '+table-list') {
+            return {
+              stdout: JSON.stringify({
+                ok: true,
+                data: { tables: [{ table_id: 'tblShotCli01', name: '第1集' }] },
+              }),
+              stderr: '',
+            };
+          }
+          if (args[0] === 'base' && args[1] === '+record-list') {
+            return {
+              stdout: JSON.stringify({
+                ok: true,
+                data: {
+                  fields: ['镜号', '画面描述', '台词', '备注', '备注'],
+                  data: [
+                    ['S1', '霓虹高楼远景', '开场旁白', 'A', 'B'],
+                    ['S2', '主角转身特写', '出发', 'C', 'D'],
+                  ],
+                },
+              }),
+              stderr: '',
+            };
+          }
+          if (args[0] === 'sheets' && args[1] === '+workbook-info') {
+            return {
+              stdout: JSON.stringify({
+                ok: true,
+                data: {
+                  title: 'CLI电子表格',
+                  sheets: [
+                    { sheet_id: 'sHidden', sheet_name: '隐藏页', is_hidden: true, resource_type: 'sheet' },
+                    { sheet_id: 'sBitable', title: '内嵌表', is_hidden: false, resource_type: 'bitable' },
+                    { sheet_id: 's1', sheet_name: '主分镜', is_hidden: false, resource_type: 'sheet' },
+                  ],
+                },
+              }),
+              stderr: '',
+            };
+          }
+          if (args[0] === 'sheets' && args[1] === '+table-get') {
+            // Exact official lark-cli pandas-split schema: columns: string[], data: unknown[][]
+            return {
+              stdout: JSON.stringify({
+                ok: true,
+                data: {
+                  sheets: [
+                    {
+                      name: '主分镜',
+                      columns: ['镜号', '画面描述', '台词', '备注', '备注'],
+                      data: [
+                        ['1', '高塔霓虹远景', '第一句台词', '备注A', '备注B'],
+                        ['2', '人物推镜特写', '第二句台词', '备注C', '备注D'],
+                      ],
+                      truncated: true,
+                      truncation_warning: 'Reached preview cell cap',
+                    },
+                  ],
+                },
+              }),
+              stderr: '',
+            };
+          }
+          return { stdout: '{}', stderr: '' };
+        },
+        env: {
+          FEISHU_APP_ID: 'cli_table_app',
+          FEISHU_APP_SECRET: 'sec_table_secret_value_999',
+        },
+      },
+    });
+
+    try {
+      // Verify CLI Sheets fetch parses REAL `sheet.data` schema, skips is_hidden & bitable tabs, disambiguates duplicate cols, and surfaces truncation warnings
+      const cliSheet = await handle.pluginRegistry.fetchFeishuDoc({
+        docUrl: 'https://acme.feishu.cn/sheets/ShtCliDemo12345678',
+        mode: 'lark-cli',
+      });
+      assert.equal(cliSheet.docType, 'sheets');
+      assert.equal(cliSheet.mode, 'lark-cli');
+      assert.equal(cliSheet.shotsPreviewCount, 2);
+      assert.equal(cliSheet.tablePreview?.tableId, 's1');
+      assert.equal(cliSheet.tablePreview?.tableName, '主分镜');
+      assert.equal(cliSheet.tablePreview?.rowCount, 2);
+      assert.equal(cliSheet.tablePreview?.truncated, true);
+      assert.ok(cliSheet.warnings?.some((w) => w.includes('Reached preview cell cap')));
+      assert.ok(cliSheet.markdown.includes('备注 (2)'));
+      assert.ok(cliInvocations.some((a) => a[0] === 'sheets' && a[1] === '+workbook-info'));
+      assert.ok(cliInvocations.some((a) => a[0] === 'sheets' && a[1] === '+table-get' && a.includes('s1')));
+
+      // Verify Mode A CLI Wiki -> Bitable fallback via `wiki +node-get` + `base +record-list`
+      const cliWikiBase = await handle.pluginRegistry.fetchFeishuDoc({
+        docUrl: 'https://acme.feishu.cn/wiki/WikCliBase1234567890?table=tblShotCli01',
+        mode: 'lark-cli',
+      });
+      assert.equal(cliWikiBase.docType, 'base');
+      assert.equal(cliWikiBase.shotsPreviewCount, 2);
+      assert.equal(cliWikiBase.tablePreview?.tableId, 'tblShotCli01');
+      assert.ok(cliInvocations.some((a) => a[0] === 'wiki' && a[1] === '+node-get'));
+      assert.ok(cliInvocations.some((a) => a[0] === 'base' && a[1] === '+record-list'));
+
+      // Verify missing_scope causes checkFeishuReadiness to treat CLI as not ready (preferring OpenAPI when configured)
+      const missingScopeReadiness = await checkLarkCliStatus({
+        findLarkCli: async () => '/usr/local/bin/lark-cli',
+        execFile: async (_bin, args) => {
+          if (args[0] === '--version') return { stdout: '1.0.101', stderr: '' };
+          return {
+            stdout: JSON.stringify({
+              identities: { user: { available: true, status: 'ready', tokenStatus: 'valid', scope: 'im:message' } },
+            }),
+            stderr: '',
+          };
+        },
+        env: {},
+      });
+      assert.equal(missingScopeReadiness.setupState, 'missing_scope');
+      const noCredsRegistry = new PluginRegistry({
+        store: handle.store,
+        providers: new ProviderService(path.join(tmpRoot, 'missing-scope-config.json')),
+        feishuDeps: {
+          findLarkCli: async () => '/usr/local/bin/lark-cli',
+          execFile: async (_bin, args) => {
+            if (args[0] === '--version') return { stdout: '1.0.101', stderr: '' };
+            return {
+              stdout: JSON.stringify({
+                identities: { user: { available: true, status: 'ready', tokenStatus: 'valid', scope: 'im:message' } },
+              }),
+              stderr: '',
+            };
+          },
+          env: {},
+        },
+      });
+      const readinessMissing = await noCredsRegistry.checkFeishuStatus();
+      assert.equal(readinessMissing.ok, false);
+      assert.equal(readinessMissing.recommendedMode, 'none');
+
+      // Verify OpenAPI Wiki -> Bitable + OpenAPI Sheets bounded range & tab auto-selection
+      const wikiBase = await handle.pluginRegistry.fetchFeishuDoc({
+        docUrl: 'https://acme.feishu.cn/wiki/WikBitableNode123456',
+        mode: 'openapi',
+      });
+      assert.equal(wikiBase.docType, 'base');
+      assert.equal(wikiBase.shotsPreviewCount, 2);
+      assert.equal(wikiBase.tablePreview?.tableId, 'tblMain01');
+
+      const openApiSheet = await handle.pluginRegistry.fetchFeishuDoc({
+        docUrl: 'https://acme.feishu.cn/sheets/ShtOpenApi12345678',
+        mode: 'openapi',
+      });
+      assert.equal(openApiSheet.docType, 'sheets');
+      assert.equal(openApiSheet.shotsPreviewCount, 2);
+      assert.equal(openApiSheet.title, '短剧电子表格 · 分镜Sheet');
+      assert.equal(openApiSheet.tablePreview?.truncated, true);
+      assert.ok(
+        openApiSheetValuePaths.some((p) => p.includes('/values/sh01!A1:J140')),
+        `Expected bounded A1 range request, got: ${openApiSheetValuePaths.join(', ')}`,
+      );
+
+      // 4. P0 Native Agent tools: plan mode allows read-only status/fetch and blocks import; canvas-only & auto allow import!
+      const nativeToolNames = new Set(NATIVE_AGENT_TOOLS.map((t) => t.function.name));
+      for (const toolName of ['feishu_check_status', 'feishu_fetch_doc', 'feishu_import_to_canvas']) {
+        assert.ok(nativeToolNames.has(toolName), `Expected native agent tool ${toolName}`);
+      }
+
+      const { project, canvas } = await handle.store.createProject({ name: 'Agent Feishu Target' });
+      const planSession = await handle.agentRuntime.createSession(project.id, {
+        canvasId: canvas.id,
+        mode: 'plan',
+      });
+
+      const statusRes = (await handle.agentRuntime.executeNativeTool(
+        planSession,
+        'feishu_check_status',
+        {},
+      )) as { ok: boolean; larkCli: { setupState?: string } };
+      assert.equal(statusRes.ok, true);
+      assert.equal(statusRes.larkCli.setupState, 'ready');
+
+      const fetchRes = (await handle.agentRuntime.executeNativeTool(
+        planSession,
+        'feishu_fetch_doc',
+        { docUrl: 'https://acme.feishu.cn/sheets/ShtCliDemo12345678' },
+      )) as { ok: boolean; docType: string; shotsPreviewCount: number };
+      assert.equal(fetchRes.ok, true);
+      assert.equal(fetchRes.docType, 'sheets');
+      assert.equal(fetchRes.shotsPreviewCount, 2);
+
+      const blockedImport = (await handle.agentRuntime.executeNativeTool(
+        planSession,
+        'feishu_import_to_canvas',
+        { docUrl: 'https://acme.feishu.cn/sheets/ShtCliDemo12345678' },
+      )) as { error?: string };
+      assert.match(blockedImport.error ?? '', /plan/i);
+
+      // Verify canvas-only mode allows feishu_import_to_canvas while still blocking run_node
+      const canvasOnlySession = await handle.agentRuntime.createSession(project.id, {
+        canvasId: canvas.id,
+        mode: 'canvas-only',
+      });
+      const importRes = (await handle.agentRuntime.executeNativeTool(
+        canvasOnlySession,
+        'feishu_import_to_canvas',
+        {
+          docUrl: 'https://acme.feishu.cn/sheets/ShtCliDemo12345678',
+          nodeType: 'script',
+          extractEntities: false,
+        },
+      )) as { ok: boolean; canvasId: string; document: { shotCount: number }; node: { id: string } };
+      assert.equal(importRes.ok, true);
+      assert.equal(importRes.canvasId, canvas.id);
+      assert.equal(importRes.document.shotCount, 2);
+      const updatedCanvas = await handle.store.getCanvas(project.id, canvas.id);
+      assert.ok(updatedCanvas.nodes.some((n) => n.id === importRes.node.id && (n.data.scriptShots?.length ?? 0) === 2));
+
+      // Verify POST /agent/sessions/:sid/messages sanitizes & persists `plugins` on the user message
+      const { url } = await handle.listen(0, '127.0.0.1');
+      const msgRes = await fetch(
+        `${url}/api/projects/${encodeURIComponent(project.id)}/agent/sessions/${encodeURIComponent(canvasOnlySession.id)}/messages`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            content: '测试插件标签持久化',
+            agentId: 'nonexistent-local-agent',
+            plugins: ['feishu-doc-importer', 'unknown-plugin', 'feishu-doc-importer'],
+          }),
+        },
+      );
+      // Fails because agent binary isn't installed, AFTER persisting sanitized user message
+      assert.equal(msgRes.status, 500);
+      const savedSess = await handle.agentRuntime.getSession(project.id, canvasOnlySession.id);
+      const lastUser = savedSess?.messages.find((m) => m.role === 'user');
+      assert.deepEqual(lastUser?.plugins, ['feishu-doc-importer']);
+    } finally {
+      await handle.close();
+      await new Promise<void>((resolve) => apiServer.close(() => resolve()));
     }
   });
 });

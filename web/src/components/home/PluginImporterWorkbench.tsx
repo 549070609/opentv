@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   CloudDownload,
+  Copy,
   FileCode2,
   FileText,
   KeyRound,
   RefreshCw,
   Settings2,
   Sparkles,
+  Table2,
   Trash2,
   Upload,
   Wand2,
@@ -133,6 +136,7 @@ export function PluginImporterWorkbench({
   const [fetchedDoc, setFetchedDoc] = useState<FetchedDocumentResult | null>(null);
   const [feishuDraftTitle, setFeishuDraftTitle] = useState('');
   const [feishuDraftMarkdown, setFeishuDraftMarkdown] = useState('');
+  const [copiedCliCmd, setCopiedCliCmd] = useState(false);
 
   // Markdown import state
   const [mdTitle, setMdTitle] = useState('');
@@ -414,11 +418,27 @@ export function PluginImporterWorkbench({
     }
   };
 
-  const cliReady = Boolean(feishuStatus?.larkCli.installed && feishuStatus.larkCli.loggedIn);
+  const cliSetupState = feishuStatus?.larkCli.setupState;
+  const cliReady = Boolean(
+    feishuStatus?.larkCli.installed &&
+      feishuStatus.larkCli.loggedIn &&
+      cliSetupState !== 'missing_scope',
+  );
+  const cliRecommendedCmd = feishuStatus?.larkCli.recommendedCommand;
   const openApiConfigured = Boolean(feishuStatus?.openApi.configured || feishuConfig?.configured);
   const openApiVerified = feishuStatus?.openApi.verified;
   const activeError = activeTab === 'feishu' ? feishuError : mdError;
   const detectedImagesCount = fetchedDoc?.imageTokens?.length ?? 0;
+
+  const handleCopyCliCmd = async (cmd: string) => {
+    try {
+      await navigator.clipboard.writeText(cmd);
+      setCopiedCliCmd(true);
+      window.setTimeout(() => setCopiedCliCmd(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   return (
     <section
@@ -502,24 +522,63 @@ export function PluginImporterWorkbench({
                 >
                   {cliReady
                     ? t.plugins.statusReady
-                    : feishuStatus?.larkCli.installed
-                      ? t.plugins.statusNotSignedIn
-                      : t.plugins.statusNotInstalled}
+                    : cliSetupState === 'not_configured'
+                      ? t.plugins.statusNotConfigured
+                      : cliSetupState === 'missing_scope'
+                        ? t.plugins.statusMissingScope
+                        : feishuStatus?.larkCli.installed
+                          ? t.plugins.statusNotSignedIn
+                          : t.plugins.statusNotInstalled}
                 </span>
               </div>
               <div className="otv-subtle" style={{ fontSize: 11.5, lineHeight: 1.45 }}>
                 {cliReady
                   ? isZh
-                    ? `已登录${feishuStatus?.larkCli.userName ? `（${feishuStatus.larkCli.userName}）` : ''}${feishuStatus?.larkCli.version ? ` · v${feishuStatus.larkCli.version}` : ''}，支持零配置直读飞书文档。`
-                    : `Signed in${feishuStatus?.larkCli.userName ? ` (${feishuStatus.larkCli.userName})` : ''}${feishuStatus?.larkCli.version ? ` · v${feishuStatus.larkCli.version}` : ''}. Zero-config reading ready.`
-                  : feishuStatus?.larkCli.installed
+                    ? `已登录${feishuStatus?.larkCli.userName ? `（${feishuStatus.larkCli.userName}）` : ''}${feishuStatus?.larkCli.version ? ` · v${feishuStatus.larkCli.version}` : ''}，支持零配置直读飞书云文档、Wiki、多维表格与电子表格。`
+                    : `Signed in${feishuStatus?.larkCli.userName ? ` (${feishuStatus.larkCli.userName})` : ''}${feishuStatus?.larkCli.version ? ` · v${feishuStatus.larkCli.version}` : ''}. Zero-config Docs, Wiki, Bitable & Sheets ready.`
+                  : cliSetupState === 'not_configured'
                     ? isZh
-                      ? '已检测到 lark-cli，但尚未登录；请在终端运行 `lark-cli auth login --recommend`，或改用右侧 OpenAPI 凭据。'
-                      : 'lark-cli detected but not signed in. Run `lark-cli auth login --recommend` or configure OpenAPI credentials.'
-                    : isZh
-                      ? '未检测到本机 lark-cli；可运行 `npx @larksuite/cli@latest install` 一键安装，或配置飞书 OpenAPI / 切换 Markdown 导入。'
-                      : 'lark-cli not found in PATH. Run `npx @larksuite/cli@latest install`, configure OpenAPI credentials, or use the Markdown tab.'}
+                      ? '已检测到 lark-cli，但尚未初始化飞书应用；按需运行下方命令绑定应用后再登录。'
+                      : 'lark-cli detected without an app config. Run the command below to initialize, then sign in.'
+                    : cliSetupState === 'missing_scope'
+                      ? isZh
+                        ? '已登录 lark-cli，但缺少文档读取权限；运行下方命令补充授权后刷新。'
+                        : 'Signed in to lark-cli, but docs read scope is missing. Grant scope below and re-check.'
+                      : feishuStatus?.larkCli.installed
+                        ? isZh
+                          ? '已检测到 lark-cli，但尚未登录；按需运行下方命令完成浏览器 OAuth，或展开高级配置填 OpenAPI。'
+                          : 'lark-cli detected but not signed in. Run browser OAuth below or expand Advanced OpenAPI config.'
+                        : isZh
+                          ? '未检测到本机 lark-cli；运行下方命令安装官方 CLI，或展开高级配置 / 切换 Markdown 导入。'
+                          : 'lark-cli not found in PATH. Install official CLI below, expand Advanced OpenAPI config, or use Markdown.'}
               </div>
+              {cliRecommendedCmd && !cliReady && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 6,
+                    marginTop: 2,
+                    padding: '5px 8px',
+                    borderRadius: 'var(--otv-radius-xs)',
+                    background: 'var(--otv-inset)',
+                  }}
+                >
+                  <code style={{ fontSize: 11, color: 'var(--otv-text-1)', wordBreak: 'break-all' }}>
+                    {cliRecommendedCmd}
+                  </code>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    icon={copiedCliCmd ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
+                    onClick={() => void handleCopyCliCmd(cliRecommendedCmd)}
+                  >
+                    <span>{copiedCliCmd ? t.app.copied : t.app.copy}</span>
+                  </Button>
+                </div>
+              )}
             </div>
 
             <div
@@ -823,8 +882,57 @@ export function PluginImporterWorkbench({
                       {detectedImagesCount} {t.plugins.imagesUnit}
                     </span>
                   )}
+                  {(fetchedDoc.shotsPreviewCount ?? 0) > 0 && (
+                    <span className="otv-badge otv-badge-success">
+                      {fetchedDoc.shotsPreviewCount} {t.plugins.shotsDetectedUnit}
+                    </span>
+                  )}
                 </div>
               </div>
+
+              {fetchedDoc.tablePreview && (
+                <div
+                  style={{
+                    padding: '9px 11px',
+                    borderRadius: 'var(--otv-radius-xs)',
+                    background: 'var(--otv-inset)',
+                    border: '1px solid var(--otv-border-subtle)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                  data-testid="feishu-table-preview"
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12 }}>
+                    <Table2 size={13} className="otv-accent-text" aria-hidden="true" />
+                    <strong>
+                      {fetchedDoc.tablePreview.tableName ||
+                        (fetchedDoc.tablePreview.kind === 'base'
+                          ? isZh
+                            ? '多维表格数据表'
+                            : 'Bitable Table'
+                          : isZh
+                            ? '电子表格子表'
+                            : 'Worksheet')}
+                    </strong>
+                    <span className="otv-badge">
+                      {fetchedDoc.tablePreview.rowCount}
+                      {fetchedDoc.tablePreview.totalRows ? `/${fetchedDoc.tablePreview.totalRows}` : ''}{' '}
+                      {t.plugins.tableRowsUnit}
+                    </span>
+                    <span className="otv-subtle" style={{ fontSize: 11.5 }}>
+                      {isZh ? '已按行解析为可编辑分镜 / 表格 Markdown' : 'Parsed row-by-row into editable Markdown'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                    {fetchedDoc.tablePreview.columns.map((col) => (
+                      <span key={col} className="otv-badge" style={{ fontSize: 10.5 }}>
+                        {col}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {fetchedDoc.warnings && fetchedDoc.warnings.length > 0 && (
                 <div

@@ -13,16 +13,18 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import type {
+  AgentPluginId,
   FeishuCheckResult,
   FeishuPluginPublicConfig,
   PluginCatalogItem,
 } from '@shared/types';
 import { api } from '../../api/client';
-import { homeTabToPath } from '../../router/paths';
+import { buildWorkspacePath, homeTabToPath } from '../../router/paths';
 import { useAppStore, useI18n } from '../../store/useAppStore';
 import { trackUiClick } from '../../tracking/tracert';
+import { PluginDetailModal } from './PluginDetailModal';
 import { PluginImporterWorkbench, type ImporterTab } from './PluginImporterWorkbench';
 
 const BUILT_IN_SKILLS = [
@@ -57,6 +59,7 @@ const FALLBACK_PLUGINS: PluginCatalogItem[] = [
     id: 'local-folder-sync',
     status: 'active',
     category: 'workspace',
+    version: '1.0.0',
     titleZh: '本地文件夹双向同步 & 项目包',
     titleEn: 'Local Folder Sync & .opentv.zip',
     descZh: '挂载任意本地目录并通过 fs.watch 实时双向同步画布 JSON、素材与会话，支持单文件 .opentv.zip 打包迁移。',
@@ -67,21 +70,25 @@ const FALLBACK_PLUGINS: PluginCatalogItem[] = [
     id: 'feishu-doc-importer',
     status: 'active',
     category: 'document',
-    titleZh: '飞书文档剧本导入插件',
-    titleEn: 'Feishu / Lark Doc Script Importer',
-    descZh: '支持本机 lark-cli 零配置直读与飞书 OpenAPI 应用凭据双模式，粘贴 /docx/ 或 /wiki/ 链接即可预览正文、提取角色/场景设定集并一键生成画布节点。',
-    descEn: 'Dual-mode (local lark-cli or Feishu OpenAPI) reader for /docx/ & /wiki/ links — preview Markdown, extract story entities, and seed canvas script nodes in one click.',
-    capabilities: ['lark-cli', 'feishu-openapi', 'docx', 'wiki', 'entity-extract'],
+    version: '1.1.0',
+    skillName: 'feishu',
+    titleZh: '飞书',
+    titleEn: 'Feishu / Lark',
+    descZh: '读取飞书云文档、Wiki、多维表格（Base）与电子表格（Sheets）分镜表，支持画布 Agent 对话按需授权与一键导入剧本/分镜节点和角色设定集。',
+    descEn: 'Read Feishu / Lark Docs, Wiki, Bitable (/base/), and Spreadsheets (/sheets/) via local lark-cli or OpenAPI — use directly in Canvas Agent or structured importer.',
+    capabilities: ['lark-cli', 'feishu-openapi', 'docx', 'wiki', 'base', 'sheets', 'agent-plugin', 'entity-extract'],
   },
   {
     id: 'web-markdown-importer',
     status: 'active',
     category: 'document',
-    titleZh: '通用 Markdown 剧本导入',
+    version: '1.0.0',
+    skillName: 'markdown-script',
+    titleZh: 'Markdown 剧本导入',
     titleEn: 'Markdown & Script Importer',
-    descZh: '零凭据开箱即用：支持直接粘贴 Markdown 剧本或上传本地 .md/.txt 文件，自动解析标题与分镜结构、提取角色/场景实体并写入画布。',
+    descZh: '零凭据开箱即用：支持直接粘贴 Markdown 剧本、上传本地 .md/.txt 文件或挂载到画布 Agent，自动解析分镜结构与角色设定集。',
     descEn: 'Zero-config importer for pasted Markdown or local .md/.txt scripts — auto-extracts titles, shot sections, and story entities straight into a canvas.',
-    capabilities: ['markdown-paste', 'file-upload', 'shot-parse', 'entity-extract'],
+    capabilities: ['markdown-paste', 'file-upload', 'shot-parse', 'entity-extract', 'agent-plugin'],
   },
 ];
 
@@ -93,12 +100,15 @@ function iconForPlugin(id: string) {
 
 export function PluginsView() {
   const t = useI18n();
+  const navigate = useNavigate();
   const locale = useAppStore((s) => s.locale);
   const isZh = locale === 'zh-CN';
   const mcpConfig = useAppStore((s) => s.mcpConfig);
   const refreshAgents = useAppStore((s) => s.refreshAgents);
   const refreshMcpConfig = useAppStore((s) => s.refreshMcpConfig);
   const openModal = useAppStore((s) => s.openModal);
+  const launchPluginInAgent = useAppStore((s) => s.launchPluginInAgent);
+  const pushToast = useAppStore((s) => s.pushToast);
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [plugins, setPlugins] = useState<PluginCatalogItem[]>(FALLBACK_PLUGINS);
@@ -107,6 +117,7 @@ export function PluginsView() {
   const [checkingFeishu, setCheckingFeishu] = useState(false);
   const [activeTab, setActiveTab] = useState<ImporterTab>('feishu');
   const [showConfigPanel, setShowConfigPanel] = useState(false);
+  const [detailPluginId, setDetailPluginId] = useState<AgentPluginId | null>(null);
   const workbenchRef = useRef<HTMLDivElement | null>(null);
 
   const loadPlugins = useCallback(async (includeCheck = true) => {
@@ -161,6 +172,30 @@ export function PluginsView() {
       // ignore
     }
   };
+
+  const openPluginDetail = (pluginId: AgentPluginId) => {
+    setDetailPluginId(pluginId);
+    trackUiClick('plugins', 'open_plugin_detail', { plugin_id: pluginId });
+  };
+
+  const handleLaunchInAgent = async (pluginId: AgentPluginId, prompt?: string) => {
+    try {
+      const { projectId, canvasId } = await launchPluginInAgent({
+        pluginId,
+        prompt,
+      });
+      setDetailPluginId(null);
+      void navigate(buildWorkspacePath(projectId, 'canvas', canvasId));
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Failed to open canvas', 'error');
+    }
+  };
+
+  const detailPlugin = detailPluginId
+    ? plugins.find((p) => p.id === detailPluginId) ??
+      FALLBACK_PLUGINS.find((p) => p.id === detailPluginId) ??
+      null
+    : null;
 
   const toolCount = mcpConfig?.tools?.length ?? 29;
   const hostCount = mcpConfig?.clients?.length ?? 8;
@@ -303,6 +338,15 @@ export function PluginsView() {
                         type="button"
                         variant="primary"
                         size="md"
+                        onClick={() => openPluginDetail('feishu-doc-importer')}
+                        data-testid="plugin-action-feishu-use"
+                      >
+                        <span>{t.plugins.usePlugin}</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="md"
                         onClick={() => focusWorkbench('feishu', false)}
                         data-testid="plugin-action-feishu-import"
                       >
@@ -310,7 +354,7 @@ export function PluginsView() {
                       </Button>
                       <Button
                         type="button"
-                        variant="secondary"
+                        variant="ghost"
                         size="md"
                         icon={<Settings2 size={12} aria-hidden="true" />}
                         onClick={() => focusWorkbench('feishu', true)}
@@ -321,15 +365,26 @@ export function PluginsView() {
                     </>
                   )}
                   {isMarkdown && (
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="md"
-                      onClick={() => focusWorkbench('markdown', false)}
-                      data-testid="plugin-action-markdown-import"
-                    >
-                      <span>{t.plugins.openMarkdownImporter}</span>
-                    </Button>
+                    <>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="md"
+                        onClick={() => openPluginDetail('web-markdown-importer')}
+                        data-testid="plugin-action-markdown-use"
+                      >
+                        <span>{t.plugins.usePlugin}</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="md"
+                        onClick={() => focusWorkbench('markdown', false)}
+                        data-testid="plugin-action-markdown-import"
+                      >
+                        <span>{t.plugins.openMarkdownImporter}</span>
+                      </Button>
+                    </>
                   )}
                 </div>
               </div>
@@ -395,6 +450,18 @@ export function PluginsView() {
           })}
         </div>
       </section>
+
+      {detailPlugin && (
+        <PluginDetailModal
+          plugin={detailPlugin}
+          feishuStatus={feishuStatus}
+          checkingFeishu={checkingFeishu}
+          onClose={() => setDetailPluginId(null)}
+          onRefreshFeishuCheck={() => refreshFeishuCheck(false)}
+          onLaunchInAgent={handleLaunchInAgent}
+          onOpenWorkbench={(tab, openConfig) => focusWorkbench(tab, Boolean(openConfig))}
+        />
+      )}
     </div>
   );
 }

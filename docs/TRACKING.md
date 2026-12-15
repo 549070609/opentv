@@ -100,8 +100,11 @@
 | `account` | `signin_click` | — | 点击登录 OpenDesign Go |
 | `account` | `signout_click` | — | 点击退出登录 |
 | `plugins` | `open_importer` | `plugin_id`（`'feishu-doc-importer' \| 'web-markdown-importer'`） | `/plugins` 卡片点击进入飞书或 Markdown 剧本导入工作台 |
-| `plugins` | `fetch_feishu_doc` | `mode`（`'auto' \| 'lark-cli' \| 'openapi'`） | `/plugins` 点击拉取飞书文档预览（不上报链接、标题或正文） |
+| `plugins` | `open_plugin_detail` | `plugin_id`（`'feishu-doc-importer' \| 'web-markdown-importer'`） | `/plugins` 点击插件卡片「使用」打开插件详情弹窗 |
+| `plugins` | `use_plugin_in_agent` | `plugin_id`、`has_prompt`（boolean） | 从插件详情弹窗或首页快捷词启动画布 Agent 并预填插件标签（绝不上报提示词或文档链接） |
+| `plugins` | `fetch_feishu_doc` | `mode`（`'auto' \| 'lark-cli' \| 'openapi'`） | `/plugins` 点击拉取飞书文档/分镜表预览（不上报链接、标题或正文） |
 | `plugins` | `save_feishu_config` | `preferred_mode`、`api_base`、`configured`（boolean） | `/plugins` 保存飞书 OpenAPI 凭据配置（绝不上报 App ID / Secret） |
+| `agent_panel` | `toggle_plugin` | `plugin_id`、`action`（`'attach' \| 'remove'`） | 画布 Agent 输入框 `＋` 菜单挂载或移除插件标签 |
 
 ### 4.3 服务端与 MCP 终态事件私参
 

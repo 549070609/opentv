@@ -654,6 +654,51 @@ describe('OpenTV Tracert Tracking Integration Tests', () => {
       assert.equal(browserPageView.properties?.surface, 'web');
       assert.equal(browserPageView.context?.environment, 'test');
 
+      // Exercise new plugin detail / agent plugin click telemetry (zero PII, zero double-counting create_blank)
+      await page.click('[data-testid="plugin-action-feishu-use"]');
+      await page.waitForSelector('[data-testid="plugin-detail-modal"]', { timeout: 5_000 });
+      await page.click('[data-testid="plugin-detail-use-now"]');
+      await page.waitForSelector('[data-testid="agent-plugin-chip-feishu-doc-importer"]', { timeout: 10_000 });
+      await page.click('[data-testid="agent-plugin-chip-remove-feishu-doc-importer"]');
+
+      await waitForCondition(
+        () =>
+          collector.events.some(
+            (e) =>
+              e.event === 'element_clicked' &&
+              e.properties?.area === 'plugins' &&
+              e.properties?.element === 'open_plugin_detail',
+          ) &&
+          collector.events.some(
+            (e) =>
+              e.event === 'element_clicked' &&
+              e.properties?.area === 'plugins' &&
+              e.properties?.element === 'use_plugin_in_agent',
+          ) &&
+          collector.events.some(
+            (e) =>
+              e.event === 'element_clicked' &&
+              e.properties?.area === 'agent_panel' &&
+              e.properties?.element === 'toggle_plugin',
+          ),
+        10_000,
+      );
+      assert.equal(
+        collector.events.some(
+          (e) =>
+            e.event === 'element_clicked' &&
+            e.properties?.area === 'project_create' &&
+            e.properties?.element === 'create_blank',
+        ),
+        false,
+        'Launching plugin in agent should not double-count project_create:create_blank',
+      );
+      const toggleEvt = collector.events.find(
+        (e) => e.event === 'element_clicked' && e.properties?.element === 'toggle_plugin',
+      );
+      assert.equal(toggleEvt?.properties?.plugin_id, 'feishu-doc-importer');
+      assert.equal(toggleEvt?.properties?.action, 'remove');
+
       // Trigger a same-origin API call from the browser and verify X-Tracert-* session propagation
       const createFromBrowserStatus = await page.evaluate(async () => {
         const res = await fetch('/api/projects', {

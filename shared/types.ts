@@ -376,6 +376,8 @@ export interface AgentToolCall {
   error?: string;
 }
 
+export type AgentPluginId = 'feishu-doc-importer' | 'web-markdown-importer';
+
 export interface AgentMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
@@ -385,6 +387,7 @@ export interface AgentMessage {
   modelId?: string;
   mentions?: MentionItem[];
   attachments?: AssetRef[];
+  plugins?: AgentPluginId[];
   toolCalls?: AgentToolCall[];
   streaming?: boolean;
 }
@@ -513,6 +516,15 @@ export interface FeishuPluginPublicConfig {
   updatedAt?: string;
 }
 
+export type FeishuDocType = 'docx' | 'wiki' | 'base' | 'sheets' | 'unknown';
+
+export type FeishuCliSetupState =
+  | 'ready'
+  | 'not_installed'
+  | 'not_configured'
+  | 'not_logged_in'
+  | 'missing_scope';
+
 export interface FeishuLarkCliStatus {
   installed: boolean;
   version?: string;
@@ -520,8 +532,23 @@ export interface FeishuLarkCliStatus {
   identity: 'user' | 'bot' | 'none';
   brand?: string;
   userName?: string;
+  setupState?: FeishuCliSetupState;
+  recommendedCommand?: string;
   hasDocReadScope?: boolean;
+  hasBaseReadScope?: boolean;
+  hasSheetsReadScope?: boolean;
   message?: string;
+}
+
+export interface FeishuTablePreview {
+  kind: 'base' | 'sheets';
+  tableId?: string;
+  tableName?: string;
+  columns: string[];
+  rowCount: number;
+  totalRows?: number;
+  truncated?: boolean;
+  availableTables?: Array<{ id: string; name: string }>;
 }
 
 export interface FeishuOpenApiStatus {
@@ -548,6 +575,8 @@ export interface PluginCatalogItem {
   id: PluginId;
   status: PluginStatus;
   category: 'workspace' | 'document';
+  version?: string;
+  skillName?: string;
   titleZh: string;
   titleEn: string;
   descZh: string;
@@ -561,7 +590,7 @@ export interface FetchedDocumentResult {
   source: 'feishu' | 'markdown';
   mode: 'lark-cli' | 'openapi' | 'paste' | 'file';
   apiBase?: FeishuApiBase;
-  docType?: 'docx' | 'wiki' | 'unknown';
+  docType?: FeishuDocType;
   docToken?: string;
   sourceUrl?: string;
   title: string;
@@ -569,6 +598,8 @@ export interface FetchedDocumentResult {
   revisionId?: number;
   charCount: number;
   lineCount: number;
+  shotsPreviewCount?: number;
+  tablePreview?: FeishuTablePreview;
   imageTokens?: string[];
   warnings?: string[];
 }
@@ -608,7 +639,7 @@ export interface ImportDocumentToProjectResult {
     source: 'feishu' | 'markdown';
     mode: 'lark-cli' | 'openapi' | 'paste' | 'file';
     title: string;
-    docType?: 'docx' | 'wiki' | 'unknown';
+    docType?: FeishuDocType;
     docToken?: string;
     charCount: number;
     lineCount: number;

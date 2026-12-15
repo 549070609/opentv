@@ -252,6 +252,7 @@ export async function createServer(
     providers,
     executor,
     templateStore,
+    pluginRegistry,
     mcpUrl: `${currentBaseUrl}/mcp`,
   });
 
@@ -1696,6 +1697,7 @@ export async function createServer(
         value: string;
       }>;
       attachments?: AssetRef[];
+      plugins?: Array<'feishu-doc-importer' | 'web-markdown-importer'>;
       canvasId?: string;
     };
     const origin = resolveRequestOrigin(c.req.raw, currentBaseUrl);
@@ -1709,6 +1711,7 @@ export async function createServer(
         mode: body.mode,
         mentions: body.mentions,
         attachments: body.attachments,
+        plugins: body.plugins,
         canvasId: body.canvasId,
         mcpUrl: `${origin}/mcp`,
       });

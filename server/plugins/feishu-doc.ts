@@ -7,14 +7,21 @@ import type {
   FeishuApiBase,
   FeishuAuthMode,
   FeishuCheckResult,
+  FeishuCliSetupState,
+  FeishuDocType,
   FeishuLarkCliStatus,
   FeishuOpenApiStatus,
+  FeishuTablePreview,
   FetchedDocumentResult,
 } from '../../shared/types.ts';
 import { findExecutable, localPath, pathCandidates } from '../executables.ts';
 import { redactSecrets } from '../mcp/doctor.ts';
 import { PluginError } from './errors.ts';
-import { extractTitleFromMarkdown, MAX_MARKDOWN_CHARS } from './markdown-import.ts';
+import {
+  extractTitleFromMarkdown,
+  MAX_MARKDOWN_CHARS,
+  parseStructuredShotsFromMarkdown,
+} from './markdown-import.ts';
 
 const execFileAsync = promisify(execFileCallback);
 
@@ -22,6 +29,9 @@ const ALLOWED_FEISHU_DOMAINS = ['feishu.cn', 'larksuite.com', 'larkoffice.com'] 
 const STRICT_HOSTNAME_RE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
 const STRICT_DOC_TOKEN_RE = /^[A-Za-z0-9]{12,64}$/;
 const STRICT_MEDIA_TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{7,79}$/;
+const STRICT_TABLE_ID_RE = /^tbl[A-Za-z0-9_-]{3,64}$/;
+const STRICT_VIEW_ID_RE = /^vew[A-Za-z0-9_-]{3,64}$/;
+const STRICT_SHEET_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 const CLI_STATUS_TIMEOUT_MS = 10_000;
 const CLI_FETCH_TIMEOUT_MS = 30_000;
@@ -29,16 +39,21 @@ const CLI_MEDIA_TIMEOUT_MS = 30_000;
 const CLI_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
 const HTTP_TIMEOUT_MS = 20_000;
 const MAX_OPENAPI_PAGES = 10;
+export const MAX_FEISHU_TABLE_ROWS = 120;
+export const MAX_FEISHU_TABLE_COLS = 30;
 export const MAX_FEISHU_DOWNLOAD_IMAGES = 8;
 export const MAX_FEISHU_IMAGE_BYTES = 10 * 1024 * 1024;
 
 export interface ParsedFeishuDoc {
-  docType: 'docx' | 'wiki' | 'unknown';
+  docType: FeishuDocType;
   token: string;
   host?: string;
   brand: FeishuApiBase;
   canonicalUrl?: string;
   cliTarget: string;
+  tableId?: string;
+  viewId?: string;
+  sheetId?: string;
 }
 
 export type ExecFileLike = (
@@ -139,34 +154,65 @@ export function parseFeishuDocInput(rawInput: string): ParsedFeishuDoc {
     }
 
     const cleanPath = parsed.pathname.replace(/\/+$/, '');
-    const match = cleanPath.match(/^\/(docx|wiki)\/([A-Za-z0-9]{12,64})$/);
+    const match = cleanPath.match(/^\/(docx|wiki|base|sheets|spreadsheets)\/([A-Za-z0-9]{12,64})$/);
     if (!match) {
-      const unsupported = cleanPath.match(/^\/(sheets|base|slides|mindnotes|docs|file|drive)\b/i);
+      const unsupported = cleanPath.match(/^\/(slides|mindnotes|docs|file|drive)\b/i);
       if (unsupported) {
         throw new PluginError(
           'FEISHU_UNSUPPORTED_DOC_TYPE',
-          `Unsupported Feishu resource type "/${unsupported[1]}". Only cloud documents (/docx/... and /wiki/...) are supported.`,
+          `Unsupported Feishu resource type "/${unsupported[1]}". Supported types: /docx/, /wiki/, /base/, and /sheets/.`,
           400,
         );
       }
       throw new PluginError(
         'FEISHU_INVALID_URL',
-        'Invalid Feishu document path. Expected /docx/<token> or /wiki/<token>.',
+        'Invalid Feishu resource path. Expected /docx/<token>, /wiki/<token>, /base/<token>, or /sheets/<token>.',
         400,
       );
     }
 
-    const docType = match[1] as 'docx' | 'wiki';
+    const rawKind = match[1];
+    const docType: FeishuDocType = rawKind === 'spreadsheets' ? 'sheets' : (rawKind as FeishuDocType);
     const token = match[2];
     const host = parsed.hostname.toLowerCase();
-    const canonicalUrl = `https://${host}/${docType}/${token}`;
+
+    let tableId: string | undefined;
+    let viewId: string | undefined;
+    let sheetId: string | undefined;
+    if (docType === 'base' || docType === 'wiki') {
+      const rawTable = parsed.searchParams.get('table')?.trim();
+      if (rawTable && STRICT_TABLE_ID_RE.test(rawTable)) {
+        tableId = rawTable;
+      }
+      const rawView = parsed.searchParams.get('view')?.trim();
+      if (rawView && STRICT_VIEW_ID_RE.test(rawView)) {
+        viewId = rawView;
+      }
+    }
+    if (docType === 'sheets' || docType === 'wiki') {
+      const rawSheet = parsed.searchParams.get('sheet')?.trim();
+      if (rawSheet && STRICT_SHEET_ID_RE.test(rawSheet)) {
+        sheetId = rawSheet;
+      }
+    }
+
+    const canonicalBase = `https://${host}/${docType}/${token}`;
+    const canonicalQs = new URLSearchParams();
+    if (tableId) canonicalQs.set('table', tableId);
+    if (viewId) canonicalQs.set('view', viewId);
+    if (sheetId) canonicalQs.set('sheet', sheetId);
+    const canonicalUrl = canonicalQs.size > 0 ? `${canonicalBase}?${canonicalQs.toString()}` : canonicalBase;
+
     return {
       docType,
       token,
       host,
       brand,
       canonicalUrl,
-      cliTarget: canonicalUrl,
+      cliTarget: canonicalBase,
+      ...(tableId ? { tableId } : {}),
+      ...(viewId ? { viewId } : {}),
+      ...(sheetId ? { sheetId } : {}),
     };
   }
 
@@ -308,6 +354,7 @@ interface ParsedLarkCliError {
 function formatLarkCliErrorEnvelope(
   rawJsonText: string,
   extraSecrets: Record<string, string | undefined> = {},
+  domainHint: 'docs' | 'base' | 'sheets' = 'docs',
 ): ParsedLarkCliError | null {
   const trimmed = rawJsonText.trim();
   if (!trimmed.startsWith('{')) return null;
@@ -340,7 +387,7 @@ function formatLarkCliErrorEnvelope(
     if (hint) {
       parts.push(hint);
     } else if (missingScopes.length > 0) {
-      parts.push('Run `lark-cli auth login --domain docs` to grant document read permissions.');
+      parts.push(`Run \`lark-cli auth login --domain ${domainHint}\` to grant read permissions.`);
     }
 
     const isAuth =
@@ -363,13 +410,14 @@ function formatLarkCliErrorEnvelope(
 function extractErrorOutput(
   error: unknown,
   extraSecrets: Record<string, string | undefined> = {},
+  domainHint: 'docs' | 'base' | 'sheets' = 'docs',
 ): ParsedLarkCliError {
   if (error && typeof error === 'object') {
     const err = error as Error & { stderr?: string; stdout?: string; code?: string | number; killed?: boolean };
     if (err.killed) return { message: 'Command timed out', isAuth: false };
     for (const candidate of [err.stderr, err.stdout]) {
       if (typeof candidate === 'string' && candidate.trim()) {
-        const envelope = formatLarkCliErrorEnvelope(candidate, extraSecrets);
+        const envelope = formatLarkCliErrorEnvelope(candidate, extraSecrets, domainHint);
         if (envelope) return envelope;
       }
     }
@@ -397,6 +445,8 @@ export async function checkLarkCliStatus(
       installed: false,
       loggedIn: false,
       identity: 'none',
+      setupState: 'not_installed',
+      recommendedCommand: 'npx @larksuite/cli@latest install',
       message: 'lark-cli not found in PATH',
     };
   }
@@ -425,9 +475,15 @@ export async function checkLarkCliStatus(
       env: childEnv,
     });
     const rawParsed = JSON.parse(authRes.stdout) as {
+      ok?: boolean;
       data?: Record<string, unknown>;
+      appId?: string;
+      app_id?: string;
+      configured?: boolean;
       brand?: string;
       identity?: string;
+      message?: string;
+      error?: { message?: string; hint?: string };
       identities?: {
         user?: {
           status?: string;
@@ -465,28 +521,75 @@ export async function checkLarkCliStatus(
     const hasDocReadScope = scopeStr
       ? /docx:document:readonly|docs:document\.content:read/i.test(scopeStr)
       : undefined;
+    const hasBaseReadScope = scopeStr
+      ? /bitable:app:readonly|bitable:app\b|base:app:read|base:record:retrieve|base:record:read/i.test(scopeStr)
+      : undefined;
+    const hasSheetsReadScope = scopeStr
+      ? /sheets:spreadsheet:readonly|sheets:spreadsheet\b|sheets:spreadsheet\.meta:read/i.test(scopeStr)
+      : undefined;
+
+    const rawDiag = [
+      rawParsed.error?.message,
+      rawParsed.error?.hint,
+      parsed.message,
+      user?.message,
+      bot?.message,
+    ]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .join(' ');
+    const looksUnconfigured =
+      !loggedIn &&
+      (parsed.configured === false ||
+        /config init|not configured|no app|missing app|uninitialized/i.test(rawDiag));
+
+    let setupState: FeishuCliSetupState = 'ready';
+    let recommendedCommand: string | undefined;
+    if (looksUnconfigured) {
+      setupState = 'not_configured';
+      recommendedCommand = 'lark-cli config init --new';
+    } else if (!loggedIn) {
+      setupState = 'not_logged_in';
+      recommendedCommand = 'lark-cli auth login --recommend';
+    } else if (userReady && hasDocReadScope === false) {
+      setupState = 'missing_scope';
+      recommendedCommand = 'lark-cli auth login --domain docs';
+    }
 
     return {
       installed: true,
       ...(version ? { version } : {}),
       loggedIn,
       identity,
+      setupState,
+      ...(recommendedCommand ? { recommendedCommand } : {}),
       ...(parsed.brand ? { brand: String(parsed.brand) } : {}),
       ...(userReady && user?.userName ? { userName: String(user.userName) } : {}),
       ...(hasDocReadScope !== undefined ? { hasDocReadScope } : {}),
+      ...(hasBaseReadScope !== undefined ? { hasBaseReadScope } : {}),
+      ...(hasSheetsReadScope !== undefined ? { hasSheetsReadScope } : {}),
       message: loggedIn
         ? userReady
-          ? `User identity ready${user?.userName ? ` (${user.userName})` : ''}`
+          ? hasDocReadScope === false
+            ? 'Signed in, but missing docs read scope. Run `lark-cli auth login --domain docs`.'
+            : `User identity ready${user?.userName ? ` (${user.userName})` : ''}`
           : 'Bot identity ready'
-        : user?.message || bot?.message || 'Not signed in. Run `lark-cli auth login --recommend`.',
+        : looksUnconfigured
+          ? 'lark-cli app is not configured. Run `lark-cli config init --new`.'
+          : user?.message || bot?.message || 'Not signed in. Run `lark-cli auth login --recommend`.',
     };
   } catch (error) {
+    const errMessage = extractErrorOutput(error).message.slice(0, 240);
+    const looksUnconfigured = /config init|not configured|no app|missing app|uninitialized/i.test(errMessage);
     return {
       installed: true,
       ...(version ? { version } : {}),
       loggedIn: false,
       identity: 'none',
-      message: extractErrorOutput(error).message.slice(0, 240),
+      setupState: looksUnconfigured ? 'not_configured' : 'not_logged_in',
+      recommendedCommand: looksUnconfigured
+        ? 'lark-cli config init --new'
+        : 'lark-cli auth login --recommend',
+      message: errMessage,
     };
   }
 }
@@ -548,6 +651,767 @@ function normalizeLarkCliMarkdown(rawContent: string): { titleFromTag?: string; 
   };
 }
 
+function formatFeishuCellValue(raw: unknown, depth = 0): string {
+  if (raw === null || raw === undefined || depth > 4) return '';
+  if (typeof raw === 'string') {
+    return raw.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim();
+  }
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? String(raw) : '';
+  }
+  if (typeof raw === 'boolean') {
+    return raw ? 'true' : 'false';
+  }
+  if (Array.isArray(raw)) {
+    if (raw.length === 0) return '';
+    // Feishu Bitable rich-text segment array: [{ type: 'text', text: '...' }, ...]
+    const isRichTextSegments = raw.every(
+      (item) =>
+        item &&
+        typeof item === 'object' &&
+        !Array.isArray(item) &&
+        typeof (item as Record<string, unknown>).text === 'string' &&
+        'type' in (item as Record<string, unknown>),
+    );
+    if (isRichTextSegments) {
+      return raw
+        .map((item) => String((item as Record<string, unknown>).text ?? ''))
+        .join('')
+        .replace(/\r\n?/g, '\n')
+        .trim();
+    }
+    const parts = raw
+      .map((item) => formatFeishuCellValue(item, depth + 1))
+      .filter((s) => s.length > 0);
+    return parts.join(', ');
+  }
+  if (typeof raw === 'object') {
+    const rec = raw as Record<string, unknown>;
+    if ('value' in rec && rec.value !== undefined) {
+      return formatFeishuCellValue(rec.value, depth + 1);
+    }
+    for (const key of ['text', 'name', 'title', 'label', 'link', 'email']) {
+      if (typeof rec[key] === 'string' && rec[key].trim()) {
+        return formatFeishuCellValue(rec[key], depth + 1);
+      }
+    }
+    return '';
+  }
+  return '';
+}
+
+const STORYBOARD_COL_TITLE_RE =
+  /^(?:镜号|镜头号|镜头|分镜号|分镜|场次|编号|序号|标题|shot(?:\s*(?:id|no|num|#|name|title))?|scene(?:\s*(?:id|no|num|#|name|title))?|title|name|#)$/i;
+const STORYBOARD_COL_SCENE_RE =
+  /^(?:画面|画面描述|视觉|场景|场景描述|分镜描述|分镜内容|提示词|剧情|内容|visual(?:\s*prompt)?|scene(?:\s*desc(?:ription)?)?|prompt|description|action|storyboard)$/i;
+const STORYBOARD_COL_DIALOGUE_RE =
+  /^(?:台词|旁白|对白|配音|文案|解说|声音|dialogue|voiceover|narration|script|audio|copy)$/i;
+const STORYBOARD_COL_CAMERA_RE =
+  /^(?:景别|运镜|镜头语言|机位|角度|camera|framing|shot\s*size|movement)$/i;
+const STORYBOARD_COL_LIGHTING_RE =
+  /^(?:光影|灯光|氛围|风格|色调|lighting|mood|style|tone)$/i;
+const STORYBOARD_COL_DURATION_RE =
+  /^(?:时长|秒数|时间|duration|sec(?:onds)?|time)$/i;
+
+function escapeMarkdownTableCell(text: string): string {
+  return text.replace(/\|/g, '\\|').replace(/\n+/g, ' ').trim();
+}
+
+function dedupeColumnHeaders(rawCols: string[]): string[] {
+  const counts = new Map<string, number>();
+  const result: string[] = [];
+  for (let idx = 0; idx < rawCols.length; idx += 1) {
+    const base = String(rawCols[idx] ?? '').trim() || `列${idx + 1}`;
+    const seen = counts.get(base) ?? 0;
+    counts.set(base, seen + 1);
+    if (seen === 0) {
+      result.push(base);
+    } else {
+      let suffix = seen + 1;
+      let candidate = `${base} (${suffix})`;
+      while (counts.has(candidate)) {
+        suffix += 1;
+        candidate = `${base} (${suffix})`;
+      }
+      counts.set(candidate, 1);
+      result.push(candidate);
+    }
+  }
+  return result;
+}
+
+function createSafeRowObject(): Record<string, unknown> {
+  return Object.create(null) as Record<string, unknown>;
+}
+
+function columnNumberToA1(colNum: number): string {
+  let n = Math.max(1, Math.floor(colNum));
+  let out = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
+
+export function renderFeishuTableToMarkdown(input: {
+  kind: 'base' | 'sheets';
+  title: string;
+  tableName?: string;
+  tableId?: string;
+  columns: string[];
+  rows: Array<Record<string, unknown>>;
+  totalRows?: number;
+  upstreamTruncated?: boolean;
+  upstreamWarnings?: string[];
+  availableTables?: Array<{ id: string; name: string }>;
+}): {
+  title: string;
+  markdown: string;
+  tablePreview: FeishuTablePreview;
+  shotsPreviewCount: number;
+  warnings: string[];
+} {
+  const warnings: string[] = [...(input.upstreamWarnings ?? [])];
+  const rawCols = input.columns
+    .map((c) => String(c ?? '').trim())
+    .filter((c) => c.length > 0);
+  const dedupedCols = dedupeColumnHeaders(rawCols);
+  const columns = dedupedCols.slice(0, MAX_FEISHU_TABLE_COLS);
+  if (dedupedCols.length > MAX_FEISHU_TABLE_COLS) {
+    warnings.push(
+      `Table has ${dedupedCols.length} columns; truncated to the first ${MAX_FEISHU_TABLE_COLS} columns.`,
+    );
+  }
+
+  const normalizedRows: Array<Record<string, string>> = [];
+  for (const rawRow of input.rows) {
+    if (!rawRow || typeof rawRow !== 'object') continue;
+    const rowObj = Object.create(null) as Record<string, string>;
+    let hasValue = false;
+    for (const col of columns) {
+      const cell = Object.prototype.hasOwnProperty.call(rawRow, col) ? rawRow[col] : undefined;
+      const val = formatFeishuCellValue(cell);
+      if (val) hasValue = true;
+      rowObj[col] = val;
+    }
+    if (hasValue) {
+      normalizedRows.push(rowObj);
+    }
+  }
+
+  const totalNonEmpty = Math.max(normalizedRows.length, input.totalRows ?? normalizedRows.length);
+  const truncated =
+    Boolean(input.upstreamTruncated) ||
+    normalizedRows.length > MAX_FEISHU_TABLE_ROWS ||
+    totalNonEmpty > MAX_FEISHU_TABLE_ROWS;
+  const boundedRows = normalizedRows.slice(0, MAX_FEISHU_TABLE_ROWS);
+  if (normalizedRows.length > MAX_FEISHU_TABLE_ROWS || totalNonEmpty > MAX_FEISHU_TABLE_ROWS) {
+    warnings.push(
+      `Table has ${totalNonEmpty} rows; preview and import are bounded to the first ${MAX_FEISHU_TABLE_ROWS} rows.`,
+    );
+  }
+
+  if (boundedRows.length === 0 || columns.length === 0) {
+    throw new PluginError(
+      'FEISHU_EMPTY_DOCUMENT',
+      `The Feishu ${input.kind === 'base' ? 'Bitable' : 'Spreadsheet'} returned no readable rows.`,
+      422,
+    );
+  }
+
+  let titleCol: string | undefined;
+  let sceneCol: string | undefined;
+  let dialogueCol: string | undefined;
+  let cameraCol: string | undefined;
+  let lightingCol: string | undefined;
+  let durationCol: string | undefined;
+
+  for (const col of columns) {
+    if (!titleCol && STORYBOARD_COL_TITLE_RE.test(col)) {
+      titleCol = col;
+    } else if (!sceneCol && STORYBOARD_COL_SCENE_RE.test(col)) {
+      sceneCol = col;
+    } else if (!dialogueCol && STORYBOARD_COL_DIALOGUE_RE.test(col)) {
+      dialogueCol = col;
+    } else if (!cameraCol && STORYBOARD_COL_CAMERA_RE.test(col)) {
+      cameraCol = col;
+    } else if (!lightingCol && STORYBOARD_COL_LIGHTING_RE.test(col)) {
+      lightingCol = col;
+    } else if (!durationCol && STORYBOARD_COL_DURATION_RE.test(col)) {
+      durationCol = col;
+    }
+  }
+
+  const isStoryboardTable = Boolean(sceneCol || dialogueCol || cameraCol);
+  const cleanTitle = input.title.trim() || (input.kind === 'base' ? '飞书多维表格' : '飞书电子表格');
+  const cleanTableName = input.tableName?.trim();
+  const displayTitle =
+    cleanTableName && cleanTableName !== cleanTitle && !cleanTitle.includes(cleanTableName)
+      ? `${cleanTitle} · ${cleanTableName}`
+      : cleanTitle;
+  const kindLabel = input.kind === 'base' ? '飞书多维表格 (Bitable)' : '飞书电子表格 (Sheets)';
+
+  const lines: string[] = [
+    `# ${displayTitle}`,
+    '',
+    `> 来源：${kindLabel} · 共 ${boundedRows.length}${truncated ? `/${totalNonEmpty}` : ''} 行 · 字段：${columns.join(' / ')}`,
+    '',
+  ];
+
+  if (isStoryboardTable) {
+    const mappedCols = new Set(
+      [titleCol, sceneCol, dialogueCol, cameraCol, lightingCol, durationCol].filter(Boolean) as string[],
+    );
+    boundedRows.forEach((row, idx) => {
+      const shotNum = idx + 1;
+      const rawHeading = titleCol ? row[titleCol] : '';
+      const cleanHeading = rawHeading.replace(/\n+/g, ' ').trim();
+      const headingSuffix =
+        cleanHeading && !new RegExp(`^(?:镜头|分镜|shot|scene|#)?\\s*0*${shotNum}$`, 'i').test(cleanHeading)
+          ? ` ${cleanHeading.slice(0, 60)}`
+          : '';
+      lines.push(`## 镜头 ${shotNum}${headingSuffix}`);
+      if (sceneCol && row[sceneCol]) {
+        lines.push(`- 场景：${row[sceneCol].replace(/\n+/g, ' ')}`);
+      }
+      if (cameraCol && row[cameraCol]) {
+        lines.push(`- 景别：${row[cameraCol].replace(/\n+/g, ' ')}`);
+      }
+      if (lightingCol && row[lightingCol]) {
+        lines.push(`- 光影：${row[lightingCol].replace(/\n+/g, ' ')}`);
+      }
+      if (dialogueCol && row[dialogueCol]) {
+        lines.push(`- 台词：${row[dialogueCol].replace(/\n+/g, ' ')}`);
+      }
+      if (durationCol && row[durationCol]) {
+        lines.push(`- 时长：${row[durationCol].replace(/\n+/g, ' ')}`);
+      }
+      for (const col of columns) {
+        if (mappedCols.has(col)) continue;
+        if (row[col]) {
+          lines.push(`- ${col}：${row[col].replace(/\n+/g, ' ')}`);
+        }
+      }
+      lines.push('');
+    });
+  } else {
+    lines.push(`| ${columns.map(escapeMarkdownTableCell).join(' | ')} |`);
+    lines.push(`| ${columns.map(() => '---').join(' | ')} |`);
+    for (const row of boundedRows) {
+      lines.push(`| ${columns.map((col) => escapeMarkdownTableCell(row[col] ?? '')).join(' | ')} |`);
+    }
+    lines.push('');
+  }
+
+  const markdown = lines.join('\n').trim();
+  if (markdown.length > MAX_MARKDOWN_CHARS) {
+    throw new PluginError(
+      'PLUGIN_CONTENT_TOO_LARGE',
+      `Feishu table exceeds maximum supported length (${MAX_MARKDOWN_CHARS.toLocaleString()} characters).`,
+      413,
+    );
+  }
+
+  const shotsPreviewCount = parseStructuredShotsFromMarkdown(markdown).length;
+  return {
+    title: displayTitle.slice(0, 120),
+    markdown,
+    tablePreview: {
+      kind: input.kind,
+      ...(input.tableId ? { tableId: input.tableId } : {}),
+      ...(cleanTableName ? { tableName: cleanTableName } : {}),
+      columns,
+      rowCount: boundedRows.length,
+      ...(totalNonEmpty !== boundedRows.length ? { totalRows: totalNonEmpty } : {}),
+      ...(truncated ? { truncated: true } : {}),
+      ...(input.availableTables?.length ? { availableTables: input.availableTables.slice(0, 20) } : {}),
+    },
+    shotsPreviewCount,
+    warnings,
+  };
+}
+
+async function runLarkCliJsonCommand(
+  bin: string,
+  args: readonly string[],
+  deps: FeishuPluginDeps,
+  domainHint: 'docs' | 'base' | 'sheets',
+): Promise<Record<string, any>> {
+  const runExec = deps.execFile ?? defaultExecFile;
+  const childEnv = buildLarkCliEnv(deps);
+  let stdout = '';
+  try {
+    const res = await runExec(bin, args, {
+      timeout: CLI_FETCH_TIMEOUT_MS,
+      maxBuffer: CLI_MAX_BUFFER_BYTES,
+      windowsHide: true,
+      env: childEnv,
+    });
+    stdout = res.stdout;
+  } catch (error) {
+    const parsedErr = extractErrorOutput(error, {}, domainHint);
+    const isTimeout = /timed out|timeout/i.test(parsedErr.message);
+    throw new PluginError(
+      isTimeout
+        ? 'FEISHU_CLI_TIMEOUT'
+        : parsedErr.missingScopes?.length
+          ? 'FEISHU_CLI_MISSING_SCOPE'
+          : parsedErr.isAuth
+            ? 'FEISHU_CLI_AUTH_ERROR'
+            : 'FEISHU_CLI_FETCH_FAILED',
+      `lark-cli failed to read Feishu ${domainHint}: ${parsedErr.message}`,
+      isTimeout ? 504 : parsedErr.isAuth ? 401 : 502,
+    );
+  }
+
+  let payload: Record<string, any>;
+  try {
+    payload = JSON.parse(stdout) as Record<string, any>;
+  } catch {
+    throw new PluginError(
+      'FEISHU_CLI_INVALID_RESPONSE',
+      `lark-cli returned non-JSON output while reading Feishu ${domainHint}.`,
+      502,
+    );
+  }
+
+  if (payload.ok === false) {
+    const parsedEnvelope = formatLarkCliErrorEnvelope(stdout, {}, domainHint);
+    const errMsg =
+      parsedEnvelope?.message ||
+      redactFeishuMessage(
+        String(payload.error?.message || payload.message || payload.error || 'lark-cli returned an error'),
+      );
+    throw new PluginError(
+      parsedEnvelope?.missingScopes?.length
+        ? 'FEISHU_CLI_MISSING_SCOPE'
+        : parsedEnvelope?.isAuth
+          ? 'FEISHU_CLI_AUTH_ERROR'
+          : 'FEISHU_CLI_FETCH_FAILED',
+      `lark-cli error: ${errMsg}`,
+      parsedEnvelope?.isAuth ? 401 : 502,
+    );
+  }
+  return payload;
+}
+
+function extractBaseRecordsMatrix(data: Record<string, any>): {
+  columns: string[];
+  rows: Array<Record<string, unknown>>;
+  totalRows?: number;
+} {
+  const inner = (data.data && typeof data.data === 'object' ? data.data : data) as Record<string, any>;
+  const totalRows =
+    typeof inner.total === 'number'
+      ? inner.total
+      : typeof inner.records_count === 'number'
+        ? inner.records_count
+        : undefined;
+
+  // Shape 1: inline matrix `{ fields: string[], data: unknown[][] }` (lark-cli base +record-list --json)
+  if (Array.isArray(inner.fields) && Array.isArray(inner.data)) {
+    const rawColNames = inner.fields.map((f: unknown, idx: number) => {
+      if (typeof f === 'string') return f.trim() || `列${idx + 1}`;
+      if (f && typeof f === 'object') {
+        const rec = f as Record<string, unknown>;
+        return String(rec.name ?? rec.field_name ?? rec.field_id ?? `列${idx + 1}`).trim();
+      }
+      return `列${idx + 1}`;
+    });
+    const colNames = dedupeColumnHeaders(rawColNames);
+    const rows: Array<Record<string, unknown>> = [];
+    for (const rawRow of inner.data) {
+      if (Array.isArray(rawRow)) {
+        const obj = createSafeRowObject();
+        colNames.forEach((col, i) => {
+          obj[col] = rawRow[i];
+        });
+        rows.push(obj);
+      } else if (rawRow && typeof rawRow === 'object') {
+        const rec = rawRow as Record<string, unknown>;
+        const fieldsObj =
+          rec.fields && typeof rec.fields === 'object' && !Array.isArray(rec.fields)
+            ? (rec.fields as Record<string, unknown>)
+            : rec;
+        rows.push(fieldsObj);
+      }
+    }
+    return { columns: colNames, rows, totalRows };
+  }
+
+  // Shape 2: `{ items: [{ record_id, fields }] }` or `{ records: [...] }`
+  const rawItems = Array.isArray(inner.items)
+    ? inner.items
+    : Array.isArray(inner.records)
+      ? inner.records
+      : [];
+  const colOrder: string[] = [];
+  const seenCols = new Set<string>();
+  const rows: Array<Record<string, unknown>> = [];
+  for (const item of rawItems) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const fieldsObj =
+      rec.fields && typeof rec.fields === 'object' && !Array.isArray(rec.fields)
+        ? (rec.fields as Record<string, unknown>)
+        : rec;
+    for (const key of Object.keys(fieldsObj)) {
+      if (key === 'record_id' || key === 'id') continue;
+      if (!seenCols.has(key)) {
+        seenCols.add(key);
+        colOrder.push(key);
+      }
+    }
+    rows.push(fieldsObj);
+  }
+  return { columns: colOrder, rows, totalRows };
+}
+
+async function fetchFeishuBaseViaCli(
+  bin: string,
+  parsed: ParsedFeishuDoc,
+  deps: FeishuPluginDeps,
+  asIdentity?: 'user' | 'bot',
+): Promise<FetchedDocumentResult> {
+  const idArgs = asIdentity ? ['--as', asIdentity] : [];
+
+  let baseTitle: string | undefined;
+  try {
+    const baseMeta = await runLarkCliJsonCommand(
+      bin,
+      ['base', '+base-get', ...idArgs, '--base-token', parsed.token, '--json'],
+      deps,
+      'base',
+    );
+    const metaObj = (baseMeta.data?.base ?? baseMeta.data?.app ?? baseMeta.data ?? baseMeta) as Record<string, unknown>;
+    if (typeof metaObj.name === 'string' && metaObj.name.trim()) baseTitle = metaObj.name.trim();
+    else if (typeof metaObj.title === 'string' && metaObj.title.trim()) baseTitle = metaObj.title.trim();
+  } catch {
+    // Best-effort title lookup
+  }
+
+  const tablesPayload = await runLarkCliJsonCommand(
+    bin,
+    ['base', '+table-list', ...idArgs, '--base-token', parsed.token, '--json'],
+    deps,
+    'base',
+  );
+  const rawTables = Array.isArray(tablesPayload.data?.tables)
+    ? tablesPayload.data.tables
+    : Array.isArray(tablesPayload.data?.items)
+      ? tablesPayload.data.items
+      : Array.isArray(tablesPayload.tables)
+        ? tablesPayload.tables
+        : [];
+  const availableTables: Array<{ id: string; name: string }> = rawTables
+    .map((entry: unknown) => {
+      if (!entry || typeof entry !== 'object') return null;
+      const rec = entry as Record<string, unknown>;
+      const id = String(rec.table_id ?? rec.id ?? '').trim();
+      const name = String(rec.name ?? rec.title ?? id).trim();
+      return id ? { id, name: name || id } : null;
+    })
+    .filter((item: { id: string; name: string } | null): item is { id: string; name: string } => item !== null);
+
+  const selectedTable =
+    (parsed.tableId ? availableTables.find((t) => t.id === parsed.tableId) : undefined) ??
+    (parsed.tableId ? { id: parsed.tableId, name: parsed.tableId } : undefined) ??
+    availableTables[0];
+
+  if (!selectedTable) {
+    throw new PluginError(
+      'FEISHU_EMPTY_DOCUMENT',
+      'The Feishu Bitable contains no accessible tables.',
+      422,
+    );
+  }
+
+  const recordArgs = [
+    'base',
+    '+record-list',
+    ...idArgs,
+    '--base-token',
+    parsed.token,
+    '--table-id',
+    selectedTable.id,
+    ...(parsed.viewId ? ['--view-id', parsed.viewId] : []),
+    '--json',
+    '--limit',
+    String(Math.min(200, MAX_FEISHU_TABLE_ROWS + 1)),
+  ];
+  const recordsPayload = await runLarkCliJsonCommand(bin, recordArgs, deps, 'base');
+  const { columns, rows, totalRows } = extractBaseRecordsMatrix(recordsPayload);
+  const rendered = renderFeishuTableToMarkdown({
+    kind: 'base',
+    title: baseTitle || selectedTable.name || `飞书多维表格 ${parsed.token.slice(0, 8)}`,
+    tableName: selectedTable.name,
+    tableId: selectedTable.id,
+    columns,
+    rows,
+    totalRows,
+    availableTables,
+  });
+
+  return {
+    source: 'feishu',
+    mode: 'lark-cli',
+    apiBase: parsed.brand,
+    docType: 'base',
+    docToken: parsed.token,
+    ...(parsed.canonicalUrl ? { sourceUrl: parsed.canonicalUrl } : {}),
+    title: rendered.title,
+    markdown: rendered.markdown,
+    charCount: rendered.markdown.length,
+    lineCount: rendered.markdown.split('\n').length,
+    shotsPreviewCount: rendered.shotsPreviewCount,
+    tablePreview: rendered.tablePreview,
+    ...(rendered.warnings.length > 0 ? { warnings: rendered.warnings } : {}),
+  };
+}
+
+interface SheetTabMeta {
+  id: string;
+  name: string;
+  hidden?: boolean;
+  resourceType?: string;
+  rowCount?: number;
+  columnCount?: number;
+}
+
+function selectPreferredSheetTab(
+  availableTables: SheetTabMeta[],
+  requestedSheetId?: string,
+): SheetTabMeta | undefined {
+  if (requestedSheetId) {
+    return (
+      availableTables.find((s) => s.id === requestedSheetId) ?? {
+        id: requestedSheetId,
+        name: requestedSheetId,
+      }
+    );
+  }
+  const isGridSheet = (s: SheetTabMeta) => !s.resourceType || s.resourceType === 'sheet';
+  return (
+    availableTables.find((s) => !s.hidden && isGridSheet(s)) ??
+    availableTables.find((s) => isGridSheet(s)) ??
+    availableTables.find((s) => !s.hidden) ??
+    availableTables[0]
+  );
+}
+
+function extractSheetTableData(payload: Record<string, any>): {
+  columns: string[];
+  rows: Array<Record<string, unknown>>;
+  truncated?: boolean;
+  truncationWarning?: string;
+} {
+  const data = (payload.data && typeof payload.data === 'object' ? payload.data : payload) as Record<string, any>;
+  const sheet = Array.isArray(data.sheets) && data.sheets[0] ? (data.sheets[0] as Record<string, any>) : data;
+
+  const truncated = Boolean(sheet.truncated ?? data.truncated);
+  const rawWarn =
+    typeof sheet.truncation_warning === 'string' && sheet.truncation_warning.trim()
+      ? sheet.truncation_warning.trim()
+      : typeof data.truncation_warning === 'string' && data.truncation_warning.trim()
+        ? data.truncation_warning.trim()
+        : undefined;
+
+  const rawCols = Array.isArray(sheet.columns) ? sheet.columns : [];
+  const rawColNames: string[] = rawCols.map((col: unknown, idx: number) => {
+    if (typeof col === 'string') return col.trim() || `列${idx + 1}`;
+    if (col && typeof col === 'object') {
+      const rec = col as Record<string, unknown>;
+      return String(rec.name ?? rec.title ?? `列${idx + 1}`).trim();
+    }
+    return `列${idx + 1}`;
+  });
+  const colNames = dedupeColumnHeaders(rawColNames);
+
+  // Official `lark-cli sheets +table-get --json` returns pandas-split rows in `sheet.data` (unknown[][]);
+  // also accept `sheet.rows` and `sheet.values` as defensive fallbacks.
+  const rawRows = Array.isArray(sheet.data)
+    ? sheet.data
+    : Array.isArray(sheet.rows)
+      ? sheet.rows
+      : Array.isArray(sheet.values)
+        ? sheet.values
+        : [];
+
+  if (colNames.length > 0) {
+    const rows: Array<Record<string, unknown>> = [];
+    for (const r of rawRows) {
+      if (Array.isArray(r)) {
+        const obj = createSafeRowObject();
+        colNames.forEach((c, i) => {
+          obj[c] = r[i];
+        });
+        rows.push(obj);
+      } else if (r && typeof r === 'object') {
+        const obj = createSafeRowObject();
+        for (const [k, v] of Object.entries(r as Record<string, unknown>)) {
+          obj[k] = v;
+        }
+        rows.push(obj);
+      }
+    }
+    return {
+      columns: colNames,
+      rows,
+      ...(truncated ? { truncated: true } : {}),
+      ...(rawWarn ? { truncationWarning: rawWarn } : {}),
+    };
+  }
+
+  // Fallback when only 2D matrix `values` is returned: first non-empty row as header
+  const matrix = rawRows.filter((r: unknown): r is unknown[] => Array.isArray(r));
+  const headerIdx = matrix.findIndex((row) => row.some((cell) => formatFeishuCellValue(cell).length > 0));
+  if (headerIdx < 0) return { columns: [], rows: [] };
+  const headers = dedupeColumnHeaders(
+    matrix[headerIdx].map((cell, i) => formatFeishuCellValue(cell) || `列${i + 1}`),
+  );
+  const rows = matrix.slice(headerIdx + 1).map((row) => {
+    const obj = createSafeRowObject();
+    headers.forEach((h, i) => {
+      obj[h] = row[i];
+    });
+    return obj;
+  });
+  return {
+    columns: headers,
+    rows,
+    ...(truncated ? { truncated: true } : {}),
+    ...(rawWarn ? { truncationWarning: rawWarn } : {}),
+  };
+}
+
+async function fetchFeishuSheetsViaCli(
+  bin: string,
+  parsed: ParsedFeishuDoc,
+  deps: FeishuPluginDeps,
+  asIdentity?: 'user' | 'bot',
+  fallbackTitle?: string,
+): Promise<FetchedDocumentResult> {
+  const idArgs = asIdentity ? ['--as', asIdentity] : [];
+  const locatorArgs =
+    parsed.host && parsed.docType === 'sheets'
+      ? ['--url', parsed.cliTarget]
+      : ['--spreadsheet-token', parsed.token];
+
+  const wbPayload = await runLarkCliJsonCommand(
+    bin,
+    ['sheets', '+workbook-info', ...idArgs, ...locatorArgs, '--json'],
+    deps,
+    'sheets',
+  );
+  const wbData = (wbPayload.data && typeof wbPayload.data === 'object' ? wbPayload.data : wbPayload) as Record<string, any>;
+  const workbookTitle =
+    (typeof wbData.title === 'string' && wbData.title.trim()) ||
+    (typeof wbData.spreadsheet?.title === 'string' && wbData.spreadsheet.title.trim()) ||
+    fallbackTitle ||
+    undefined;
+  const rawSheets = Array.isArray(wbData.sheets) ? wbData.sheets : [];
+  const availableTables: SheetTabMeta[] = [];
+  for (const entry of rawSheets) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as Record<string, unknown>;
+    const id = String(rec.sheet_id ?? rec.sheetId ?? rec.id ?? '').trim();
+    if (!id) continue;
+    const name = String(rec.title ?? rec.sheet_name ?? rec.name ?? id).trim() || id;
+    const resourceType =
+      typeof rec.resource_type === 'string' && rec.resource_type.trim()
+        ? rec.resource_type.trim().toLowerCase()
+        : undefined;
+    availableTables.push({
+      id,
+      name,
+      hidden: Boolean(rec.is_hidden ?? rec.hidden),
+      ...(resourceType ? { resourceType } : {}),
+    });
+  }
+
+  const selectedSheet = selectPreferredSheetTab(availableTables, parsed.sheetId);
+
+  if (!selectedSheet) {
+    throw new PluginError(
+      'FEISHU_EMPTY_DOCUMENT',
+      'The Feishu Spreadsheet contains no accessible sheets.',
+      422,
+    );
+  }
+
+  const tablePayload = await runLarkCliJsonCommand(
+    bin,
+    [
+      'sheets',
+      '+table-get',
+      ...idArgs,
+      ...locatorArgs,
+      '--sheet-id',
+      selectedSheet.id,
+      '--max-chars',
+      '500000',
+      '--json',
+    ],
+    deps,
+    'sheets',
+  );
+  const { columns, rows, truncated, truncationWarning } = extractSheetTableData(tablePayload);
+  const rendered = renderFeishuTableToMarkdown({
+    kind: 'sheets',
+    title: workbookTitle || selectedSheet.name || `飞书电子表格 ${parsed.token.slice(0, 8)}`,
+    tableName: selectedSheet.name,
+    tableId: selectedSheet.id,
+    columns,
+    rows,
+    upstreamTruncated: truncated,
+    ...(truncationWarning ? { upstreamWarnings: [truncationWarning] } : {}),
+    availableTables: availableTables.map(({ id, name }) => ({ id, name })),
+  });
+
+  return {
+    source: 'feishu',
+    mode: 'lark-cli',
+    apiBase: parsed.brand,
+    docType: 'sheets',
+    docToken: parsed.token,
+    ...(parsed.canonicalUrl ? { sourceUrl: parsed.canonicalUrl } : {}),
+    title: rendered.title,
+    markdown: rendered.markdown,
+    charCount: rendered.markdown.length,
+    lineCount: rendered.markdown.split('\n').length,
+    shotsPreviewCount: rendered.shotsPreviewCount,
+    tablePreview: rendered.tablePreview,
+    ...(rendered.warnings.length > 0 ? { warnings: rendered.warnings } : {}),
+  };
+}
+
+async function tryResolveWikiNodeViaCli(
+  bin: string,
+  parsed: ParsedFeishuDoc,
+  deps: FeishuPluginDeps,
+  asIdentity?: 'user' | 'bot',
+): Promise<{ objType: string; objToken: string; title?: string } | null> {
+  const idArgs = asIdentity ? ['--as', asIdentity] : [];
+  try {
+    const res = await runLarkCliJsonCommand(
+      bin,
+      ['wiki', '+node-get', ...idArgs, '--node-token', parsed.token, '--json'],
+      deps,
+      'docs',
+    );
+    const node = (res.data?.node ?? res.data ?? res) as Record<string, unknown>;
+    const objType = typeof node.obj_type === 'string' ? node.obj_type.trim().toLowerCase() : '';
+    const objToken = typeof node.obj_token === 'string' ? node.obj_token.trim() : '';
+    const title = typeof node.title === 'string' && node.title.trim() ? node.title.trim() : undefined;
+    if (!objType || !STRICT_DOC_TOKEN_RE.test(objToken)) return null;
+    return { objType, objToken, title };
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchFeishuDocViaCli(
   parsed: ParsedFeishuDoc,
   deps: FeishuPluginDeps = {},
@@ -561,6 +1425,35 @@ export async function fetchFeishuDocViaCli(
       'lark-cli is not installed on this machine. Run `npx @larksuite/cli@latest install` or configure Feishu OpenAPI credentials.',
       400,
     );
+  }
+
+  if (parsed.docType === 'base') {
+    return fetchFeishuBaseViaCli(bin, parsed, deps, opts?.asIdentity);
+  }
+  if (parsed.docType === 'sheets') {
+    return fetchFeishuSheetsViaCli(bin, parsed, deps, opts?.asIdentity);
+  }
+
+  // If a /wiki/ URL explicitly carries ?table=/view=/sheet= params, resolve wiki node type first.
+  if (parsed.docType === 'wiki' && (parsed.tableId || parsed.viewId || parsed.sheetId)) {
+    const resolvedWiki = await tryResolveWikiNodeViaCli(bin, parsed, deps, opts?.asIdentity);
+    if (resolvedWiki?.objType === 'bitable') {
+      return fetchFeishuBaseViaCli(
+        bin,
+        { ...parsed, docType: 'base', token: resolvedWiki.objToken },
+        deps,
+        opts?.asIdentity,
+      );
+    }
+    if (resolvedWiki?.objType === 'sheet') {
+      return fetchFeishuSheetsViaCli(
+        bin,
+        { ...parsed, docType: 'sheets', token: resolvedWiki.objToken },
+        deps,
+        opts?.asIdentity,
+        resolvedWiki.title,
+      );
+    }
   }
 
   const runExec = deps.execFile ?? defaultExecFile;
@@ -577,6 +1470,7 @@ export async function fetchFeishuDocViaCli(
     'simple',
   ];
   let stdout = '';
+  let cliFetchError: PluginError | null = null;
   try {
     const res = await runExec(bin, fetchArgs, {
       timeout: CLI_FETCH_TIMEOUT_MS,
@@ -588,7 +1482,7 @@ export async function fetchFeishuDocViaCli(
   } catch (error) {
     const parsedErr = extractErrorOutput(error);
     const isTimeout = /timed out|timeout/i.test(parsedErr.message);
-    throw new PluginError(
+    cliFetchError = new PluginError(
       isTimeout
         ? 'FEISHU_CLI_TIMEOUT'
         : parsedErr.missingScopes?.length
@@ -599,6 +1493,34 @@ export async function fetchFeishuDocViaCli(
       `lark-cli failed to fetch document: ${parsedErr.message}`,
       isTimeout ? 504 : parsedErr.isAuth ? 401 : 502,
     );
+  }
+
+  if (cliFetchError) {
+    // When a /wiki/ node hosts a Bitable or Spreadsheet, `docs +fetch` fails; probe `wiki +node-get` and route cleanly.
+    if (
+      parsed.docType === 'wiki' &&
+      cliFetchError.code === 'FEISHU_CLI_FETCH_FAILED'
+    ) {
+      const resolvedWiki = await tryResolveWikiNodeViaCli(bin, parsed, deps, opts?.asIdentity);
+      if (resolvedWiki?.objType === 'bitable') {
+        return fetchFeishuBaseViaCli(
+          bin,
+          { ...parsed, docType: 'base', token: resolvedWiki.objToken },
+          deps,
+          opts?.asIdentity,
+        );
+      }
+      if (resolvedWiki?.objType === 'sheet') {
+        return fetchFeishuSheetsViaCli(
+          bin,
+          { ...parsed, docType: 'sheets', token: resolvedWiki.objToken },
+          deps,
+          opts?.asIdentity,
+          resolvedWiki.title,
+        );
+      }
+    }
+    throw cliFetchError;
   }
 
   let payload: Record<string, any>;
@@ -614,17 +1536,38 @@ export async function fetchFeishuDocViaCli(
 
   if (payload.ok === false) {
     const parsedEnvelope = formatLarkCliErrorEnvelope(stdout);
+    const errCode = parsedEnvelope?.missingScopes?.length
+      ? 'FEISHU_CLI_MISSING_SCOPE'
+      : parsedEnvelope?.isAuth
+        ? 'FEISHU_CLI_AUTH_ERROR'
+        : 'FEISHU_CLI_FETCH_FAILED';
+    if (parsed.docType === 'wiki' && errCode === 'FEISHU_CLI_FETCH_FAILED') {
+      const resolvedWiki = await tryResolveWikiNodeViaCli(bin, parsed, deps, opts?.asIdentity);
+      if (resolvedWiki?.objType === 'bitable') {
+        return fetchFeishuBaseViaCli(
+          bin,
+          { ...parsed, docType: 'base', token: resolvedWiki.objToken },
+          deps,
+          opts?.asIdentity,
+        );
+      }
+      if (resolvedWiki?.objType === 'sheet') {
+        return fetchFeishuSheetsViaCli(
+          bin,
+          { ...parsed, docType: 'sheets', token: resolvedWiki.objToken },
+          deps,
+          opts?.asIdentity,
+          resolvedWiki.title,
+        );
+      }
+    }
     const errMsg =
       parsedEnvelope?.message ||
       redactFeishuMessage(
         String(payload.error?.message || payload.message || payload.error || 'lark-cli returned an error'),
       );
     throw new PluginError(
-      parsedEnvelope?.missingScopes?.length
-        ? 'FEISHU_CLI_MISSING_SCOPE'
-        : parsedEnvelope?.isAuth
-          ? 'FEISHU_CLI_AUTH_ERROR'
-          : 'FEISHU_CLI_FETCH_FAILED',
+      errCode,
       `lark-cli error: ${errMsg}`,
       parsedEnvelope?.isAuth ? 401 : 502,
     );
@@ -685,6 +1628,7 @@ export async function fetchFeishuDocViaCli(
     ...(typeof doc.revision_id === 'number' ? { revisionId: doc.revision_id } : {}),
     charCount: markdown.length,
     lineCount: markdown.split('\n').length,
+    shotsPreviewCount: parseStructuredShotsFromMarkdown(markdown).length,
     ...(imageTokens.length > 0 ? { imageTokens } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
   };
@@ -928,6 +1872,212 @@ function renderDocxBlocksToMarkdown(blocks: Array<Record<string, any>>): {
   };
 }
 
+async function fetchFeishuBaseViaOpenApi(opts: {
+  fetchImpl: typeof fetch;
+  origin: string;
+  apiBase: FeishuApiBase;
+  authHeaders: Record<string, string>;
+  secrets: Record<string, string | undefined>;
+  appToken: string;
+  tableId?: string;
+  viewId?: string;
+  sourceUrl?: string;
+  fallbackTitle?: string;
+}): Promise<FetchedDocumentResult> {
+  const { fetchImpl, origin, apiBase, authHeaders, secrets, appToken } = opts;
+
+  let baseTitle = opts.fallbackTitle;
+  try {
+    const appJson = await fetchJsonStrict(
+      fetchImpl,
+      `${origin}/open-apis/bitable/v1/apps/${encodeURIComponent(appToken)}`,
+      { method: 'GET', headers: authHeaders },
+      secrets,
+    );
+    const name = appJson.data?.app?.name;
+    if (typeof name === 'string' && name.trim()) baseTitle = name.trim();
+  } catch {
+    // Best-effort base name lookup
+  }
+
+  const tablesJson = await fetchJsonStrict(
+    fetchImpl,
+    `${origin}/open-apis/bitable/v1/apps/${encodeURIComponent(appToken)}/tables?page_size=100`,
+    { method: 'GET', headers: authHeaders },
+    secrets,
+  );
+  const rawTables = Array.isArray(tablesJson.data?.items) ? tablesJson.data.items : [];
+  const availableTables: Array<{ id: string; name: string }> = rawTables
+    .map((entry: unknown) => {
+      if (!entry || typeof entry !== 'object') return null;
+      const rec = entry as Record<string, unknown>;
+      const id = String(rec.table_id ?? '').trim();
+      const name = String(rec.name ?? id).trim();
+      return id ? { id, name: name || id } : null;
+    })
+    .filter((item: { id: string; name: string } | null): item is { id: string; name: string } => item !== null);
+
+  const selectedTable =
+    (opts.tableId ? availableTables.find((t) => t.id === opts.tableId) : undefined) ??
+    (opts.tableId ? { id: opts.tableId, name: opts.tableId } : undefined) ??
+    availableTables[0];
+  if (!selectedTable) {
+    throw new PluginError('FEISHU_EMPTY_DOCUMENT', 'The Feishu Bitable contains no accessible tables.', 422);
+  }
+
+  const qs = new URLSearchParams({
+    page_size: String(Math.min(200, MAX_FEISHU_TABLE_ROWS + 1)),
+  });
+  if (opts.viewId) qs.set('view_id', opts.viewId);
+  const recordsJson = await fetchJsonStrict(
+    fetchImpl,
+    `${origin}/open-apis/bitable/v1/apps/${encodeURIComponent(appToken)}/tables/${encodeURIComponent(selectedTable.id)}/records?${qs.toString()}`,
+    { method: 'GET', headers: authHeaders },
+    secrets,
+  );
+  const { columns, rows, totalRows } = extractBaseRecordsMatrix(recordsJson);
+  const rendered = renderFeishuTableToMarkdown({
+    kind: 'base',
+    title: baseTitle || selectedTable.name || `飞书多维表格 ${appToken.slice(0, 8)}`,
+    tableName: selectedTable.name,
+    tableId: selectedTable.id,
+    columns,
+    rows,
+    totalRows,
+    availableTables,
+  });
+
+  return {
+    source: 'feishu',
+    mode: 'openapi',
+    apiBase,
+    docType: 'base',
+    docToken: appToken,
+    ...(opts.sourceUrl ? { sourceUrl: opts.sourceUrl } : {}),
+    title: rendered.title,
+    markdown: rendered.markdown,
+    charCount: rendered.markdown.length,
+    lineCount: rendered.markdown.split('\n').length,
+    shotsPreviewCount: rendered.shotsPreviewCount,
+    tablePreview: rendered.tablePreview,
+    ...(rendered.warnings.length > 0 ? { warnings: rendered.warnings } : {}),
+  };
+}
+
+async function fetchFeishuSheetsViaOpenApi(opts: {
+  fetchImpl: typeof fetch;
+  origin: string;
+  apiBase: FeishuApiBase;
+  authHeaders: Record<string, string>;
+  secrets: Record<string, string | undefined>;
+  spreadsheetToken: string;
+  sheetId?: string;
+  sourceUrl?: string;
+  fallbackTitle?: string;
+}): Promise<FetchedDocumentResult> {
+  const { fetchImpl, origin, apiBase, authHeaders, secrets, spreadsheetToken } = opts;
+
+  let workbookTitle = opts.fallbackTitle;
+  try {
+    const metaJson = await fetchJsonStrict(
+      fetchImpl,
+      `${origin}/open-apis/sheets/v3/spreadsheets/${encodeURIComponent(spreadsheetToken)}`,
+      { method: 'GET', headers: authHeaders },
+      secrets,
+    );
+    const t = metaJson.data?.spreadsheet?.title;
+    if (typeof t === 'string' && t.trim()) workbookTitle = t.trim();
+  } catch {
+    // Best-effort workbook title lookup
+  }
+
+  const sheetsJson = await fetchJsonStrict(
+    fetchImpl,
+    `${origin}/open-apis/sheets/v3/spreadsheets/${encodeURIComponent(spreadsheetToken)}/sheets/query`,
+    { method: 'GET', headers: authHeaders },
+    secrets,
+  );
+  const rawSheets = Array.isArray(sheetsJson.data?.sheets) ? sheetsJson.data.sheets : [];
+  const availableTables: SheetTabMeta[] = [];
+  for (const entry of rawSheets) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as Record<string, unknown>;
+    const id = String(rec.sheet_id ?? '').trim();
+    if (!id) continue;
+    const name = String(rec.title ?? rec.sheet_name ?? id).trim() || id;
+    const resourceType =
+      typeof rec.resource_type === 'string' && rec.resource_type.trim()
+        ? rec.resource_type.trim().toLowerCase()
+        : undefined;
+    const gp = rec.grid_properties && typeof rec.grid_properties === 'object'
+      ? (rec.grid_properties as Record<string, unknown>)
+      : undefined;
+    const rowCount = typeof gp?.row_count === 'number' && gp.row_count > 0 ? gp.row_count : undefined;
+    const columnCount = typeof gp?.column_count === 'number' && gp.column_count > 0 ? gp.column_count : undefined;
+    availableTables.push({
+      id,
+      name,
+      hidden: Boolean(rec.is_hidden ?? rec.hidden),
+      ...(resourceType ? { resourceType } : {}),
+      ...(rowCount ? { rowCount } : {}),
+      ...(columnCount ? { columnCount } : {}),
+    });
+  }
+
+  const selectedSheet = selectPreferredSheetTab(availableTables, opts.sheetId);
+  if (!selectedSheet) {
+    throw new PluginError('FEISHU_EMPTY_DOCUMENT', 'The Feishu Spreadsheet contains no accessible sheets.', 422);
+  }
+
+  // Bound the A1 range so huge spreadsheets do not exceed Feishu's 10MB cell payload limit.
+  const boundedCols = selectedSheet.columnCount
+    ? Math.min(selectedSheet.columnCount, MAX_FEISHU_TABLE_COLS + 1)
+    : MAX_FEISHU_TABLE_COLS + 1;
+  const boundedRows = selectedSheet.rowCount
+    ? Math.min(selectedSheet.rowCount, MAX_FEISHU_TABLE_ROWS + 20)
+    : MAX_FEISHU_TABLE_ROWS + 20;
+  const rangeExpr = `${selectedSheet.id}!A1:${columnNumberToA1(boundedCols)}${boundedRows}`;
+
+  const valuesJson = await fetchJsonStrict(
+    fetchImpl,
+    `${origin}/open-apis/sheets/v2/spreadsheets/${encodeURIComponent(spreadsheetToken)}/values/${encodeURIComponent(rangeExpr)}?valueRenderOption=ToString&dateTimeRenderOption=FormattedString`,
+    { method: 'GET', headers: authHeaders },
+    secrets,
+  );
+  const rawValues = Array.isArray(valuesJson.data?.valueRange?.values)
+    ? (valuesJson.data.valueRange.values as unknown[])
+    : [];
+  const { columns, rows } = extractSheetTableData({ values: rawValues });
+  const rowTruncatedByGrid =
+    typeof selectedSheet.rowCount === 'number' && selectedSheet.rowCount > boundedRows;
+  const rendered = renderFeishuTableToMarkdown({
+    kind: 'sheets',
+    title: workbookTitle || selectedSheet.name || `飞书电子表格 ${spreadsheetToken.slice(0, 8)}`,
+    tableName: selectedSheet.name,
+    tableId: selectedSheet.id,
+    columns,
+    rows,
+    ...(rowTruncatedByGrid ? { totalRows: selectedSheet.rowCount, upstreamTruncated: true } : {}),
+    availableTables: availableTables.map(({ id, name }) => ({ id, name })),
+  });
+
+  return {
+    source: 'feishu',
+    mode: 'openapi',
+    apiBase,
+    docType: 'sheets',
+    docToken: spreadsheetToken,
+    ...(opts.sourceUrl ? { sourceUrl: opts.sourceUrl } : {}),
+    title: rendered.title,
+    markdown: rendered.markdown,
+    charCount: rendered.markdown.length,
+    lineCount: rendered.markdown.split('\n').length,
+    shotsPreviewCount: rendered.shotsPreviewCount,
+    tablePreview: rendered.tablePreview,
+    ...(rendered.warnings.length > 0 ? { warnings: rendered.warnings } : {}),
+  };
+}
+
 export async function fetchFeishuDocViaOpenApi(
   parsed: ParsedFeishuDoc,
   creds: FeishuOpenApiCredentials,
@@ -957,6 +2107,32 @@ export async function fetchFeishuDocViaOpenApi(
     Accept: 'application/json',
   };
 
+  if (parsed.docType === 'base') {
+    return fetchFeishuBaseViaOpenApi({
+      fetchImpl,
+      origin,
+      apiBase,
+      authHeaders,
+      secrets,
+      appToken: parsed.token,
+      tableId: parsed.tableId,
+      viewId: parsed.viewId,
+      sourceUrl: parsed.canonicalUrl,
+    });
+  }
+  if (parsed.docType === 'sheets') {
+    return fetchFeishuSheetsViaOpenApi({
+      fetchImpl,
+      origin,
+      apiBase,
+      authHeaders,
+      secrets,
+      spreadsheetToken: parsed.token,
+      sheetId: parsed.sheetId,
+      sourceUrl: parsed.canonicalUrl,
+    });
+  }
+
   let documentId = parsed.token;
   let wikiTitle: string | undefined;
 
@@ -970,10 +2146,11 @@ export async function fetchFeishuDocViaOpenApi(
     const node = nodeJson.data?.node as Record<string, unknown> | undefined;
     const objType = typeof node?.obj_type === 'string' ? node.obj_type : '';
     const objToken = typeof node?.obj_token === 'string' ? node.obj_token.trim() : '';
-    if (objType !== 'docx') {
+    const nodeTitle = typeof node?.title === 'string' && node.title.trim() ? node.title.trim() : undefined;
+    if (objType !== 'docx' && objType !== 'bitable' && objType !== 'sheet') {
       throw new PluginError(
         'FEISHU_UNSUPPORTED_WIKI_NODE',
-        `Wiki node "${parsed.token}" points to "${objType || 'unknown'}", not a docx cloud document.`,
+        `Wiki node "${parsed.token}" points to "${objType || 'unknown'}", not a supported docx, bitable, or sheet resource.`,
         400,
       );
     }
@@ -984,10 +2161,35 @@ export async function fetchFeishuDocViaOpenApi(
         502,
       );
     }
-    documentId = objToken;
-    if (typeof node?.title === 'string' && node.title.trim()) {
-      wikiTitle = node.title.trim();
+    if (objType === 'bitable') {
+      return fetchFeishuBaseViaOpenApi({
+        fetchImpl,
+        origin,
+        apiBase,
+        authHeaders,
+        secrets,
+        appToken: objToken,
+        tableId: parsed.tableId,
+        viewId: parsed.viewId,
+        sourceUrl: parsed.canonicalUrl,
+        fallbackTitle: nodeTitle,
+      });
     }
+    if (objType === 'sheet') {
+      return fetchFeishuSheetsViaOpenApi({
+        fetchImpl,
+        origin,
+        apiBase,
+        authHeaders,
+        secrets,
+        spreadsheetToken: objToken,
+        sheetId: parsed.sheetId,
+        sourceUrl: parsed.canonicalUrl,
+        fallbackTitle: nodeTitle,
+      });
+    }
+    documentId = objToken;
+    wikiTitle = nodeTitle;
   }
 
   // Fetch document metadata (title & revision)
@@ -1088,6 +2290,7 @@ export async function fetchFeishuDocViaOpenApi(
     ...(revisionId !== undefined ? { revisionId } : {}),
     charCount: markdown.length,
     lineCount: markdown.split('\n').length,
+    shotsPreviewCount: parseStructuredShotsFromMarkdown(markdown).length,
     ...(imageTokens.length > 0 ? { imageTokens } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
   };
@@ -1112,7 +2315,8 @@ export async function checkFeishuReadiness(
         source: creds.source,
       };
 
-  const cliReady = larkCli.installed && larkCli.loggedIn;
+  const cliReady =
+    larkCli.installed && larkCli.loggedIn && larkCli.setupState !== 'missing_scope';
   const openApiReady = openApi.configured && openApi.verified !== false;
   let recommendedMode: 'lark-cli' | 'openapi' | 'none' = 'none';
   if (creds.preferredMode === 'openapi') {
@@ -1181,11 +2385,14 @@ export async function fetchFeishuDocument(
     return fetchFeishuDocViaOpenApi(parsed, creds, deps);
   }
 
+  const nextCmd = cliStatus.recommendedCommand || (cliStatus.installed ? 'lark-cli auth login --recommend' : 'npx @larksuite/cli@latest install');
   throw new PluginError(
     'FEISHU_NOT_READY',
-    cliStatus.installed
-      ? 'Local lark-cli is not signed in and Feishu OpenAPI credentials are not configured. Run `lark-cli auth login --recommend`, configure App ID/Secret, or paste Markdown directly.'
-      : 'Neither local lark-cli nor Feishu OpenAPI credentials are available. Run `npx @larksuite/cli@latest install`, configure App ID/Secret, or paste Markdown directly.',
+    cliStatus.setupState === 'not_configured'
+      ? `Local lark-cli app is not configured and Feishu OpenAPI credentials are not set. Run \`${nextCmd}\` (then \`lark-cli auth login --recommend\`), configure App ID/Secret, or paste Markdown directly.`
+      : cliStatus.installed
+        ? `Local lark-cli is not signed in and Feishu OpenAPI credentials are not configured. Run \`${nextCmd}\`, configure App ID/Secret, or paste Markdown directly.`
+        : `Neither local lark-cli nor Feishu OpenAPI credentials are available. Run \`${nextCmd}\`, configure App ID/Secret, or paste Markdown directly.`,
     400,
   );
 }

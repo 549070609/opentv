@@ -6,6 +6,7 @@ import type {
   FeishuApiBase,
   FeishuAuthMode,
   FeishuCheckResult,
+  FeishuDocType,
   FeishuPluginPublicConfig,
   FetchedDocumentResult,
   ImportDocumentToProjectInput,
@@ -40,6 +41,8 @@ export interface RegisteredPluginDefinition {
   id: PluginId;
   status: PluginStatus;
   category: 'workspace' | 'document';
+  version?: string;
+  skillName?: string;
   titleZh: string;
   titleEn: string;
   descZh: string;
@@ -60,6 +63,7 @@ const DEFAULT_PLUGINS: RegisteredPluginDefinition[] = [
     id: 'local-folder-sync',
     status: 'active',
     category: 'workspace',
+    version: '1.0.0',
     titleZh: '本地文件夹双向同步 & 项目包',
     titleEn: 'Local Folder Sync & .opentv.zip',
     descZh:
@@ -72,25 +76,29 @@ const DEFAULT_PLUGINS: RegisteredPluginDefinition[] = [
     id: 'feishu-doc-importer',
     status: 'active',
     category: 'document',
-    titleZh: '飞书文档剧本导入插件',
-    titleEn: 'Feishu / Lark Doc Script Importer',
+    version: '1.1.0',
+    skillName: 'feishu',
+    titleZh: '飞书',
+    titleEn: 'Feishu / Lark',
     descZh:
-      '支持本机 lark-cli 零配置直读与飞书 OpenAPI 应用凭据双模式，粘贴 /docx/ 或 /wiki/ 链接即可预览正文、提取角色/场景设定集并一键生成画布节点。',
+      '读取飞书云文档、Wiki、多维表格（Base）与电子表格（Sheets）分镜表，支持画布 Agent 对话按需授权与一键导入剧本/分镜节点和角色设定集。',
     descEn:
-      'Dual-mode (local lark-cli or Feishu OpenAPI) reader for /docx/ & /wiki/ links — preview Markdown, extract story entities, and seed canvas script nodes in one click.',
-    capabilities: ['lark-cli', 'feishu-openapi', 'docx', 'wiki', 'entity-extract', 'media-download'],
+      'Read Feishu / Lark Docs, Wiki, Bitable (/base/), and Spreadsheets (/sheets/) via local lark-cli or OpenAPI — use directly in Canvas Agent or structured importer.',
+    capabilities: ['lark-cli', 'feishu-openapi', 'docx', 'wiki', 'base', 'sheets', 'agent-plugin', 'entity-extract'],
   },
   {
     id: 'web-markdown-importer',
     status: 'active',
     category: 'document',
-    titleZh: '通用 Markdown 剧本导入',
+    version: '1.0.0',
+    skillName: 'markdown-script',
+    titleZh: 'Markdown 剧本导入',
     titleEn: 'Markdown & Script Importer',
     descZh:
-      '零凭据开箱即用：支持直接粘贴 Markdown 剧本或上传本地 .md/.txt 文件，自动解析标题与分镜结构、提取角色/场景实体并写入画布。',
+      '零凭据开箱即用：支持直接粘贴 Markdown 剧本、上传本地 .md/.txt 文件或挂载到画布 Agent，自动解析分镜结构与角色设定集。',
     descEn:
       'Zero-config importer for pasted Markdown or local .md/.txt scripts — auto-extracts titles, shot sections, and story entities straight into a canvas.',
-    capabilities: ['markdown-paste', 'file-upload', 'shot-parse', 'entity-extract'],
+    capabilities: ['markdown-paste', 'file-upload', 'shot-parse', 'entity-extract', 'agent-plugin'],
   },
 ];
 
@@ -348,7 +356,7 @@ export class PluginRegistry {
     let docTitle = input.title;
     let docMode: 'lark-cli' | 'openapi' | 'paste' | 'file' =
       input.source === 'markdown' ? (input.inputMode === 'file' ? 'file' : 'paste') : 'lark-cli';
-    let docType: 'docx' | 'wiki' | 'unknown' | undefined;
+    let docType: FeishuDocType | undefined;
     let docToken: string | undefined;
     let docApiBase: FeishuApiBase | undefined = input.feishuApiBase;
     let imageTokens: string[] = Array.isArray(input.imageTokens)

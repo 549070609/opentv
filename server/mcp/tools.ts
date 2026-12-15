@@ -2198,14 +2198,16 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
   },
   {
     name: 'opentv_import_feishu_doc',
-    title: 'Import Feishu / Lark Doc Script',
+    title: 'Import Feishu / Lark Doc or Storyboard Table',
     description:
-      'Fetch a Feishu / Lark cloud document (/docx/... or /wiki/... URL or document token) via local lark-cli or configured Feishu OpenAPI credentials, save the Markdown script asset, create a script/text node in a new or existing OpenTV project canvas, and optionally extract characters/scenes/props.',
+      'Fetch a Feishu / Lark cloud document (/docx/, /wiki/), Bitable (/base/), or Spreadsheet (/sheets/) via local lark-cli or configured Feishu OpenAPI credentials, save the Markdown script asset, create a script/text node in a new or existing OpenTV project canvas, and optionally extract characters/scenes/props.',
     inputShape: {
       docUrl: z
         .string()
         .min(1)
-        .describe('Feishu / Lark document URL (https://*.feishu.cn/docx/... or /wiki/...) or document token.'),
+        .describe(
+          'Feishu / Lark URL (https://*.feishu.cn/docx/..., /wiki/..., /base/..., /sheets/...) or document token.',
+        ),
       mode: z
         .enum(['auto', 'lark-cli', 'openapi'])
         .optional()

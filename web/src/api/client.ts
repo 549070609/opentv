@@ -1,6 +1,7 @@
 import type {
   AccountStatus,
   AgentExecutionMode,
+  AgentPluginId,
   AgentSession,
   AspectRatio,
   AssetItem,
@@ -573,6 +574,7 @@ export const api = {
       mode?: AgentExecutionMode;
       mentions?: MentionItem[];
       attachments?: AssetRef[];
+      plugins?: AgentPluginId[];
       selectedNodeIds?: string[];
       canvasId?: string;
     },
