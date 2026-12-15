@@ -18,6 +18,13 @@ export interface VoicePresetOption {
   labelEn: string;
 }
 
+export interface StoryTwistOption {
+  labelZh: string;
+  labelEn: string;
+  storyZh: string;
+  storyEn: string;
+}
+
 export interface TemplateRemixRecipe {
   needsSummaryZh: string;
   needsSummaryEn: string;
@@ -26,8 +33,7 @@ export interface TemplateRemixRecipe {
   previewCost: string;
   defaultStoryZh: string;
   defaultStoryEn: string;
-  storyTwistsZh: string[];
-  storyTwistsEn: string[];
+  storyTwists: StoryTwistOption[];
   defaultCharacterId: string;
   defaultStyleId: string;
   defaultVoiceId: string;
@@ -110,15 +116,25 @@ const RECIPE_BY_ID: Record<string, Partial<TemplateRemixRecipe>> = {
       '霓虹雨夜的旧城天台，侦探林夜撑伞接通匿名来电，听筒里传出失踪搭档的声音：“别回头，真相藏在你口袋里的芯片里。”',
     defaultStoryEn:
       'On a neon rain-slick rooftop, detective Lin Ye answers an anonymous call from his missing partner: "Do not turn around. The truth is on the chip in your coat."',
-    storyTwistsZh: [
-      '把来电者改成来自十年后的自己，警告今晚别上地铁',
-      '主角换成女黑客苏晚，雨夜潜入摩天楼偷回加密记忆体',
-      '改成都市情感反转：雨夜偶遇分手三年的前任竟是新任老板',
-    ],
-    storyTwistsEn: [
-      'Make the caller his future self warning him not to board the train',
-      'Swap the lead to hacker Su Wan infiltrating a rainy skyscraper',
-      'Turn it into an urban romance twist with an ex returning as CEO',
+    storyTwists: [
+      {
+        labelZh: '十年后的自己来电',
+        labelEn: 'Call from future self',
+        storyZh: '霓虹雨夜街头，主角接到一通来自十年后自己的加密电话，对方急切警告：今晚千万别上末班地铁。',
+        storyEn: 'On a rain-slick neon street, the lead answers an encrypted call from his future self warning him not to board the midnight train.',
+      },
+      {
+        labelZh: '女黑客雨夜潜入',
+        labelEn: 'Hacker rooftop heist',
+        storyZh: '银发女黑客苏晚撑伞立于摩天楼顶，耳机里倒计时响起，她纵身跃入雨幕偷回被盗的加密记忆体。',
+        storyEn: 'Silver-haired hacker Su Wan stands atop a rainy skyscraper as a countdown begins, leaping to recover a stolen memory core.',
+      },
+      {
+        labelZh: '前任竟是新老板',
+        labelEn: 'Ex returns as CEO',
+        storyZh: '暴雨夜的写字楼大堂，落魄离职的主角抬头撞见撑伞走来的新任总裁——竟然是三年前不告而别的前任。',
+        storyEn: 'In a stormy office lobby, a dismissed employee looks up to see the new CEO—the ex who vanished three years ago.',
+      },
     ],
     defaultCharacterId: 'char-linye-detective',
     defaultStyleId: 'style-cinematic-neon',
@@ -129,15 +145,25 @@ const RECIPE_BY_ID: Record<string, Partial<TemplateRemixRecipe>> = {
       '赛博长安夜幕降临，剑客沈清立于全息朱雀门下，青铜光纹佩剑出鞘，一剑震散漫天巡逻无人机。',
     defaultStoryEn:
       'Under the neon night of Cyber Chang-an, swordsman Shen Qing stands beneath the holographic Vermilion Gate and draws a bronze-glowing blade against swarming drones.',
-    storyTwistsZh: [
-      '把剑客换成女刺客，从全息酒楼飞檐跃下截击机甲车队',
-      '改成古风玄幻破境：少年在雷雨宗门大殿觉醒太古剑意',
-      '改成现代校园异能漫剧：放学后的天台突然裂开赛博传送门',
-    ],
-    storyTwistsEn: [
-      'Swap to a female assassin leaping from a holographic tavern roof',
-      'Shift to a xianxia breakthrough inside a storm-lit mountain sect',
-      'Reimagine as a modern campus anime portal opening at dusk',
+    storyTwists: [
+      {
+        labelZh: '女刺客截击机甲',
+        labelEn: 'Assassin vs convoy',
+        storyZh: '全息酒楼飞檐之上，黑衣女刺客凌空跃下，双刃划破霓虹雨幕，正面截击穿城而过的机甲车队。',
+        storyEn: 'From a holographic tavern roof, a masked assassin leaps through neon rain to intercept an armored mecha convoy.',
+      },
+      {
+        labelZh: '雷雨宗门觉醒',
+        labelEn: 'Storm sect awakening',
+        storyZh: '电闪雷鸣的古宗门大殿前，被废去修为的少年握紧残剑，刹那间太古剑意冲破云霄。',
+        storyEn: 'Before a storm-lit mountain sect hall, a fallen disciple grips a broken blade as ancient sword aura shatters the clouds.',
+      },
+      {
+        labelZh: '校园天台传送门',
+        labelEn: 'Campus portal',
+        storyZh: '放学后的黄昏天台，天空突然撕开一道金色赛博裂隙，平凡高中生被迫握住了从裂缝坠落的古剑。',
+        storyEn: 'At dusk on a school rooftop, a golden cyber rift tears open the sky and drops an ancient sword at a student’s feet.',
+      },
     ],
     defaultCharacterId: 'char-shenqing-sword',
     defaultStyleId: 'style-guofeng-cyber-comic',
@@ -148,15 +174,25 @@ const RECIPE_BY_ID: Record<string, Partial<TemplateRemixRecipe>> = {
       '云海悬崖之巅，白衣剑修孤身挡在护山大阵前，漫天赤雷压境，他抬手御剑破开云海、万剑归宗。',
     defaultStoryEn:
       'At the edge of a sea of clouds, a white-robed swordsman defends the mountain array against crimson lightning, summoning hundreds of spirit blades.',
-    storyTwistsZh: [
-      '改成女剑仙月下御剑，救下坠崖的凡人少年',
-      '改成双雄对决：魔尊破封降临，师兄弟联手结阵迎战',
-      '改成萌宠修仙反差：一只白猫化形御剑击退妖兽',
-    ],
-    storyTwistsEn: [
-      'Make it a female immortal rescuing a mortal under moonlight',
-      'Turn it into a dual-hero showdown against an awakened demon lord',
-      'Give it a playful twist: a white spirit cat summoning flying swords',
+    storyTwists: [
+      {
+        labelZh: '女剑仙月下救人',
+        labelEn: 'Moonlit rescue',
+        storyZh: '冷月悬空，白衣女剑仙踏剑破雾而来，在万丈悬崖边稳稳接住坠落的凡人少年。',
+        storyEn: 'Under a cold moon, a white-robed sword immortal pierces the mist to catch a falling mortal at the cliff edge.',
+      },
+      {
+        labelZh: '魔尊破封对决',
+        labelEn: 'Demon lord clash',
+        storyZh: '锁魔塔崩裂，黑焰蔽日，师兄弟背靠背结下剑阵，迎向踏空而来的上古魔尊。',
+        storyEn: 'As the seal tower shatters in dark flame, two sword siblings form a glowing array against the rising demon lord.',
+      },
+      {
+        labelZh: '白猫化形御剑',
+        labelEn: 'Spirit cat swordsman',
+        storyZh: '一只看似普通的白猫跃上青崖，灵光一闪化作青衣少年，反手唤出百道灵剑击退妖兽。',
+        storyEn: 'A tiny white cat leaps onto the cliff, transforms in a flash of spirit light, and summons a hundred glowing blades.',
+      },
     ],
     defaultCharacterId: 'char-shenqing-sword',
     defaultStyleId: 'style-guofeng-cyber-comic',
@@ -167,15 +203,25 @@ const RECIPE_BY_ID: Record<string, Partial<TemplateRemixRecipe>> = {
       '顶层会议室里，所有人都以为他只是来送外卖的穷小子；直到大屏亮起，新任集团最大股东的照片正是他本人。',
     defaultStoryEn:
       'In a penthouse boardroom, everyone mocks him as a broke courier—until the giant screen reveals he is the new majority shareholder.',
-    storyTwistsZh: [
-      '主角换成大女主：被退婚的实习生当场亮出海外投行合伙人身份',
-      '场景换成豪门晚宴：被泼红酒的设计师下一秒成为全场压轴大师',
-      '改成轻松职场喜剧：每天准点下班的新人竟然是匿名创始人',
-    ],
-    storyTwistsEn: [
-      'Swap to a female lead unveiling herself as the overseas VC partner',
-      'Move to a luxury gala where a mocked designer steals the finale',
-      'Light office comedy: the 6pm-sharp intern is the secret founder',
+    storyTwists: [
+      {
+        labelZh: '实习生亮底牌',
+        labelEn: 'Intern reveals identity',
+        storyZh: '被当众退婚的实习生面色平静，抬手签下收购协议，全场这才发现她是海外顶级投行合伙人。',
+        storyEn: 'Calmly signing a buyout contract in front of a stunned room, the mocked intern reveals she is the overseas VC partner.',
+      },
+      {
+        labelZh: '晚宴压轴反转',
+        labelEn: 'Gala finale twist',
+        storyZh: '豪门晚宴上被泼红酒的无名设计师转身换装登台，大屏揭晓她正是全场苦等三年的神秘大师。',
+        storyEn: 'After being humiliated at a luxury gala, an unknown designer takes the stage as the mystery master everyone awaited.',
+      },
+      {
+        labelZh: '准点下班创始人',
+        labelEn: 'Secret founder',
+        storyZh: '每天六点准点下班被主管训斥的新人，在年会抽奖大屏上亮出了公司匿名创始人的身份。',
+        storyEn: 'The rookie scolded for leaving at 6pm sharp is unveiled on the annual gala screen as the company’s anonymous founder.',
+      },
     ],
     defaultCharacterId: 'char-ceo-ceo',
     defaultStyleId: 'style-urban-glossy',
@@ -188,22 +234,32 @@ export function getTemplateRemixRecipe(item: FeaturedCanvasCase): TemplateRemixR
   const isComic = item.kind === 'comic-drama' || item.category === 'comic-drama';
 
   return {
-    needsSummaryZh: '1 句话新剧情 + 1 张主角图（可选）',
+    needsSummaryZh: '1 句话故事 + 1 张主角图（可选）',
     needsSummaryEn: '1-line story + 1 character photo (optional)',
-    deliverableSummaryZh: `${item.aspectRatio} 成片 · 先出分镜定妆图确认，支持单镜重抽`,
-    deliverableSummaryEn: `${item.aspectRatio} video · keyframe preview first, per-shot redraw`,
+    deliverableSummaryZh: `${item.aspectRatio} 成片 · 先出定妆图确认`,
+    deliverableSummaryEn: `${item.aspectRatio} video · keyframes first`,
     previewCost: '~$0.03',
     defaultStoryZh: override.defaultStoryZh ?? item.subtitleZh,
     defaultStoryEn: override.defaultStoryEn ?? item.subtitleEn,
-    storyTwistsZh: override.storyTwistsZh ?? [
-      '保留镜头节奏，把主角换成现代都市逆袭人物',
-      '改成古风悬疑反转：3 秒抛钩子 + 结尾惊天揭秘',
-      '改成轻喜剧反差萌风格，节奏更快更有网感',
-    ],
-    storyTwistsEn: override.storyTwistsEn ?? [
-      'Keep the pacing, swap the lead into a modern urban comeback',
-      'Shift to a suspense twist with a 3-second opening hook',
-      'Turn it into a punchy light-comedy short with faster beats',
+    storyTwists: override.storyTwists ?? [
+      {
+        labelZh: '都市逆袭反转',
+        labelEn: 'Urban comeback',
+        storyZh: '保留原镜头节奏，把主角换成被轻视后亮出真实身份的都市逆袭人物，3 秒抛钩子、结尾强反转。',
+        storyEn: 'Keep the pacing and swap the lead into a modern urban comeback with a 3-second hook and dramatic reveal.',
+      },
+      {
+        labelZh: '古风悬疑探案',
+        labelEn: 'Ancient mystery',
+        storyZh: '雨夜长安古巷，主角凭一枚神秘玉佩揭开十年前悬案真相，光影氛围拉满。',
+        storyEn: 'In a rain-drenched ancient alley, the protagonist uncovers a decade-old conspiracy from a jade token.',
+      },
+      {
+        labelZh: '轻喜剧反差萌',
+        labelEn: 'Light comedy twist',
+        storyZh: '高冷气场开场，下一秒画风突转成搞笑日常反差，节奏明快更有网感。',
+        storyEn: 'Open with intense cinematic aura, then snap into an unexpected lighthearted comedic twist.',
+      },
     ],
     defaultCharacterId:
       override.defaultCharacterId ?? (isComic ? 'char-shenqing-sword' : 'char-linye-detective'),

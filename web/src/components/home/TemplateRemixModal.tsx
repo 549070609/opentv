@@ -1,13 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
-  ChevronDown,
-  ChevronUp,
   ImagePlus,
   Layers,
   Sparkles,
   Trash2,
-  Wand2,
   X,
 } from 'lucide-react';
 import { Button } from 'open-design-ui/button';
@@ -23,6 +20,8 @@ import {
 import { useAppStore } from '../../store/useAppStore';
 import './template-remix-modal.css';
 
+type RemixStep = 'story' | 'character' | 'style';
+
 interface TemplateRemixModalProps {
   item: FeaturedCanvasCase | null;
   busy: boolean;
@@ -30,6 +29,8 @@ interface TemplateRemixModalProps {
   onSubmitRemix: (item: FeaturedCanvasCase, submission: TemplateRemixSubmission) => Promise<void>;
   onOpenCanvas: (item: FeaturedCanvasCase) => Promise<void>;
 }
+
+const STEP_ORDER: RemixStep[] = ['story', 'character', 'style'];
 
 export function TemplateRemixModal({
   item,
@@ -45,24 +46,24 @@ export function TemplateRemixModal({
 
   const recipe = useMemo(() => (item ? getTemplateRemixRecipe(item) : null), [item]);
 
+  const [step, setStep] = useState<RemixStep>('story');
   const [story, setStory] = useState('');
   const [characterPresetId, setCharacterPresetId] = useState('');
   const [stylePresetId, setStylePresetId] = useState('');
   const [voiceId, setVoiceId] = useState('Fenrir');
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [uploadPreviewUrl, setUploadPreviewUrl] = useState<string | null>(null);
-  const [showStyleOptions, setShowStyleOptions] = useState(false);
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (item && recipe) {
+      setStep('story');
       setStory(zh ? recipe.defaultStoryZh : recipe.defaultStoryEn);
       setCharacterPresetId(recipe.defaultCharacterId);
       setStylePresetId(recipe.defaultStyleId);
       setVoiceId(recipe.defaultVoiceId);
       setUploadedFile(null);
-      setShowStyleOptions(false);
       if (!dialog.open) dialog.showModal();
     } else if (dialog.open) {
       dialog.close();
@@ -84,9 +85,8 @@ export function TemplateRemixModal({
   }
 
   const title = zh ? item.titleZh : item.titleEn;
-  const twists = zh ? recipe.storyTwistsZh : recipe.storyTwistsEn;
-  const selectedStyle = STYLE_PRESETS.find((s) => s.id === stylePresetId);
-  const selectedVoice = VOICE_PRESETS.find((v) => v.id === voiceId);
+  const coverSrc = item.sample?.poster ?? item.coverImage;
+  const stepIndex = STEP_ORDER.indexOf(step);
   const storyReady = story.trim().length > 0;
   const characterReady = Boolean(uploadedFile || characterPresetId);
 
@@ -99,6 +99,14 @@ export function TemplateRemixModal({
       voiceId,
       uploadedFile,
     });
+  };
+
+  const goPrev = () => {
+    if (stepIndex > 0) setStep(STEP_ORDER[stepIndex - 1]);
+  };
+
+  const goNext = () => {
+    if (stepIndex < STEP_ORDER.length - 1) setStep(STEP_ORDER[stepIndex + 1]);
   };
 
   return (
@@ -117,12 +125,12 @@ export function TemplateRemixModal({
       <div className="otv-remix-shell">
         <header className="otv-remix-header">
           <div className="otv-remix-header-title">
-            <Sparkles size={16} aria-hidden="true" />
             <h2 id="remix-modal-title">
-              {zh ? `做同款 · ${title}` : `Remix · ${title}`}
+              {zh ? '做同款' : 'Remix Template'}
             </h2>
-            <span className="otv-badge">{item.aspectRatio}</span>
-            <span className="otv-badge otv-badge-gold">{item.estCost}</span>
+            <span className="otv-remix-header-meta">
+              {title} · {item.aspectRatio}
+            </span>
           </div>
           <IconButton
             type="button"
@@ -136,246 +144,253 @@ export function TemplateRemixModal({
         </header>
 
         <div className="otv-remix-body">
-          <aside className="otv-remix-aside">
-            <div className="otv-remix-media" style={{ background: item.posterGradient }}>
-              {item.sample ? (
-                <video
-                  src={item.sample.video}
-                  poster={item.sample.poster}
-                  controls
-                  playsInline
-                  muted
-                  preload="none"
+          <aside className="otv-remix-rail">
+            <div className="otv-remix-thumb" style={{ background: item.posterGradient }}>
+              {coverSrc && (
+                <img
+                  src={coverSrc}
+                  alt={title}
+                  style={{ objectPosition: item.coverPosition }}
                 />
-              ) : item.coverImage ? (
-                <img src={item.coverImage} alt={title} style={{ objectPosition: item.coverPosition }} />
-              ) : null}
+              )}
+              <span className="otv-remix-thumb-cost">{item.estCost}</span>
             </div>
 
-            <div className="otv-remix-summary">
-              <div className="otv-remix-summary-row">
-                <span className="otv-remix-summary-label">
-                  {zh ? '你需要准备' : 'What you provide'}
+            <nav className="otv-remix-steps" aria-label={zh ? '步骤' : 'Steps'}>
+              <div className="otv-remix-step-btn" data-done="true" data-locked="true">
+                <span className="otv-remix-step-indicator">
+                  <Check size={10} strokeWidth={2.6} />
                 </span>
-                <span className="otv-remix-summary-value">
-                  {zh ? recipe.needsSummaryZh : recipe.needsSummaryEn}
-                </span>
-              </div>
-              <div className="otv-remix-summary-row">
-                <span className="otv-remix-summary-label">
-                  {zh ? '你将得到' : 'What you get'}
-                </span>
-                <span className="otv-remix-summary-value">
-                  {zh ? recipe.deliverableSummaryZh : recipe.deliverableSummaryEn}
-                </span>
-              </div>
-            </div>
-
-            <ol className="otv-remix-steps">
-              <li className="otv-remix-step" data-done="true">
-                <span className="otv-remix-step-dot"><Check size={11} /></span>
-                <span>{zh ? '参考模板已锁定' : 'Reference locked'}</span>
-              </li>
-              <li className="otv-remix-step" data-done={storyReady ? 'true' : 'false'}>
-                <span className="otv-remix-step-dot">{storyReady ? <Check size={11} /> : '1'}</span>
-                <span>{zh ? '故事与台词' : 'Story & script'}</span>
-              </li>
-              <li className="otv-remix-step" data-done={characterReady ? 'true' : 'false'}>
-                <span className="otv-remix-step-dot">{characterReady ? <Check size={11} /> : '2'}</span>
-                <span>{zh ? '主角与参考图' : 'Character & reference'}</span>
-              </li>
-              <li className="otv-remix-step" data-done="true">
-                <span className="otv-remix-step-dot"><Check size={11} /></span>
-                <span>{zh ? '画风与配音（已配默认）' : 'Style & voice (preset)'}</span>
-              </li>
-            </ol>
-          </aside>
-
-          <div className="otv-remix-form">
-            <section className="otv-remix-slot">
-              <div className="otv-remix-slot-head">
-                <span className="otv-remix-slot-title">
-                  {zh ? '1. 改故事 / 台词' : '1. Story & Dialogue'}
-                </span>
-                <span className="otv-remix-slot-hint">
-                  {zh ? '写中文就行，AI 自动重写全部分镜' : 'Plain text—AI rewrites every shot cleanly'}
-                </span>
-              </div>
-              <textarea
-                className="otv-remix-textarea"
-                data-testid="remix-story-input"
-                value={story}
-                onChange={(e) => setStory(e.target.value)}
-                placeholder={zh ? '输入你想拍的新故事、反转或台词…' : 'Describe your story twist or dialogue…'}
-                rows={3}
-              />
-              <div className="otv-remix-twists">
-                {twists.map((twist, idx) => (
-                  <Button
-                    key={twist}
-                    type="button"
-                    variant="plain"
-                    className="otv-remix-chip"
-                    data-testid={`remix-twist-${idx}`}
-                    data-selected={story.trim() === twist ? 'true' : 'false'}
-                    onClick={() => setStory(twist)}
-                  >
-                    <Wand2 size={11} aria-hidden="true" />
-                    <span>{twist}</span>
-                  </Button>
-                ))}
-              </div>
-            </section>
-
-            <section className="otv-remix-slot">
-              <div className="otv-remix-slot-head">
-                <span className="otv-remix-slot-title">
-                  {zh ? '2. 换主角 / 传参考图（可选）' : '2. Character / Reference Image (Optional)'}
-                </span>
-                <span className="otv-remix-slot-hint">
-                  {zh ? '传 1 张图即可贯穿全剧不换脸' : '1 photo locks character identity across shots'}
-                </span>
+                <span>{zh ? '参考' : 'Reference'}</span>
               </div>
 
-              <div className="otv-remix-upload">
-                <div className="otv-remix-upload-preview">
-                  {uploadPreviewUrl ? (
-                    <img
-                      src={uploadPreviewUrl}
-                      alt={uploadedFile?.name ?? 'reference'}
-                      className="otv-remix-upload-thumb"
-                    />
-                  ) : (
-                    <ImagePlus size={18} aria-hidden="true" />
-                  )}
-                  <div className="otv-remix-upload-meta">
-                    <span className="otv-remix-upload-name">
-                      {uploadedFile
-                        ? uploadedFile.name
-                        : zh
-                          ? '上传主角照片 / 立绘 / 商品图（PNG / JPG / WebP）'
-                          : 'Upload a character photo, portrait, or product image'}
-                    </span>
-                    <span className="otv-remix-slot-hint">
-                      {uploadedFile
-                        ? zh
-                          ? '将自动存入项目资产库并锁定为主角锚点'
-                          : 'Saved to project assets and locked as character anchor'
-                        : zh
-                          ? '不传图也可直接从下方选一个内置主角预设'
-                          : 'Or pick one of the built-in character presets below'}
-                    </span>
-                  </div>
-                </div>
-                {uploadedFile ? (
-                  <IconButton
-                    type="button"
-                    variant="ghost"
-                    size="md"
-                    aria-label={zh ? '移除参考图' : 'Remove reference image'}
-                    icon={<Trash2 size={14} />}
-                    onClick={() => setUploadedFile(null)}
-                  />
-                ) : (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="md"
-                    data-testid="remix-upload-btn"
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    {zh ? '选择图片' : 'Choose image'}
-                  </Button>
-                )}
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  hidden
-                  onChange={(e) => {
-                    const file = e.currentTarget.files?.[0] ?? null;
-                    setUploadedFile(file);
-                    e.currentTarget.value = '';
-                  }}
-                />
-              </div>
-
-              <div className="otv-remix-preset-grid">
-                {CHARACTER_PRESETS.map((preset) => (
-                  <Button
-                    key={preset.id}
-                    type="button"
-                    variant="plain"
-                    className="otv-remix-chip"
-                    data-testid={`remix-char-${preset.id}`}
-                    data-selected={characterPresetId === preset.id ? 'true' : 'false'}
-                    onClick={() => setCharacterPresetId(preset.id)}
-                  >
-                    {zh ? preset.name : preset.nameEn}
-                  </Button>
-                ))}
-              </div>
-            </section>
-
-            <section className="otv-remix-slot">
               <Button
                 type="button"
                 variant="plain"
-                className="otv-remix-advanced-toggle"
-                data-testid="remix-style-toggle"
-                aria-expanded={showStyleOptions}
-                onClick={() => setShowStyleOptions((v) => !v)}
+                className="otv-remix-step-btn"
+                data-testid="remix-step-story"
+                data-active={step === 'story' ? 'true' : 'false'}
+                data-done={step !== 'story' && storyReady ? 'true' : 'false'}
+                onClick={() => setStep('story')}
               >
-                <span>
-                  {zh
-                    ? `3. 画风与配音：${selectedStyle?.name ?? '原模板画风'} · ${selectedVoice?.labelZh ?? voiceId}`
-                    : `3. Style & Voice: ${selectedStyle?.nameEn ?? 'Template default'} · ${selectedVoice?.labelEn ?? voiceId}`}
+                <span className="otv-remix-step-indicator">
+                  {step !== 'story' && storyReady ? <Check size={10} strokeWidth={2.6} /> : null}
                 </span>
-                {showStyleOptions ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                <span>{zh ? '故事' : 'Story'}</span>
               </Button>
 
-              {showStyleOptions && (
-                <div className="otv-remix-advanced-body">
-                  <div className="otv-remix-slot">
-                    <span className="otv-remix-slot-hint">
-                      {zh ? '画面风格（默认已配 1/10 价最优模型）' : 'Visual style (1/10-cost models pre-configured)'}
-                    </span>
-                    <div className="otv-remix-preset-grid">
-                      {STYLE_PRESETS.map((preset) => (
+              <Button
+                type="button"
+                variant="plain"
+                className="otv-remix-step-btn"
+                data-testid="remix-step-character"
+                data-active={step === 'character' ? 'true' : 'false'}
+                data-done={step === 'style' && characterReady ? 'true' : 'false'}
+                onClick={() => setStep('character')}
+              >
+                <span className="otv-remix-step-indicator">
+                  {step === 'style' && characterReady ? <Check size={10} strokeWidth={2.6} /> : null}
+                </span>
+                <span>{zh ? '主角' : 'Character'}</span>
+              </Button>
+
+              <Button
+                type="button"
+                variant="plain"
+                className="otv-remix-step-btn"
+                data-testid="remix-step-style"
+                data-active={step === 'style' ? 'true' : 'false'}
+                onClick={() => setStep('style')}
+              >
+                <span className="otv-remix-step-indicator" />
+                <span>{zh ? '画风' : 'Style'}</span>
+              </Button>
+            </nav>
+          </aside>
+
+          <main className="otv-remix-stage">
+            {step === 'story' && (
+              <>
+                <div className="otv-remix-stage-head">
+                  <h3>{zh ? '写一句新故事' : 'Write your story'}</h3>
+                  <p>{zh ? '直接改写，或点下方灵感一键换剧情' : 'Edit below or pick a quick twist'}</p>
+                </div>
+
+                <textarea
+                  className="otv-remix-textarea"
+                  data-testid="remix-story-input"
+                  value={story}
+                  onChange={(e) => setStory(e.target.value)}
+                  placeholder={zh ? '输入你想拍的新故事、反转或台词…' : 'Describe your story or dialogue…'}
+                  rows={4}
+                />
+
+                <div className="otv-remix-chips-wrap">
+                  <span className="otv-remix-field-label">{zh ? '一键换脑洞' : 'Quick twists'}</span>
+                  <div className="otv-remix-chips">
+                    {recipe.storyTwists.map((twist, idx) => {
+                      const nextStory = zh ? twist.storyZh : twist.storyEn;
+                      return (
+                        <Button
+                          key={twist.labelZh}
+                          type="button"
+                          variant="plain"
+                          className="otv-remix-chip"
+                          data-testid={`remix-twist-${idx}`}
+                          data-selected={story.trim() === nextStory ? 'true' : 'false'}
+                          onClick={() => setStory(nextStory)}
+                        >
+                          {zh ? twist.labelZh : twist.labelEn}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {step === 'character' && (
+              <>
+                <div className="otv-remix-stage-head">
+                  <h3>{zh ? '选一个主角' : 'Choose your character'}</h3>
+                  <p>{zh ? '传 1 张图即可全剧锁脸，或直接用内置角色' : 'Upload 1 photo to lock likeness, or pick a preset'}</p>
+                </div>
+
+                <div className="otv-remix-dropzone">
+                  {uploadedFile && uploadPreviewUrl ? (
+                    <div className="otv-remix-uploaded">
+                      <div className="otv-remix-uploaded-left">
+                        <img
+                          src={uploadPreviewUrl}
+                          alt={uploadedFile.name}
+                          className="otv-remix-uploaded-thumb"
+                        />
+                        <div>
+                          <div className="otv-remix-uploaded-name">{uploadedFile.name}</div>
+                          <div className="otv-remix-dropzone-sub">
+                            {zh ? '已锁定为全剧主角锚点' : 'Locked as character anchor'}
+                          </div>
+                        </div>
+                      </div>
+                      <IconButton
+                        type="button"
+                        variant="ghost"
+                        size="md"
+                        aria-label={zh ? '移除图片' : 'Remove image'}
+                        icon={<Trash2 size={15} />}
+                        onClick={() => setUploadedFile(null)}
+                      />
+                    </div>
+                  ) : (
+                    <>
+                      <div className="otv-remix-dropzone-icon">
+                        <ImagePlus size={20} aria-hidden="true" />
+                      </div>
+                      <div className="otv-remix-dropzone-title">
+                        {zh ? '上传主角图（可选）' : 'Upload character photo (optional)'}
+                      </div>
+                      <div className="otv-remix-dropzone-sub">
+                        {zh ? '支持 PNG、JPG、WebP' : 'PNG, JPG, or WebP'}
+                      </div>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="md"
+                        data-testid="remix-upload-btn"
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        {zh ? '选择图片' : 'Browse file'}
+                      </Button>
+                    </>
+                  )}
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    hidden
+                    onChange={(e) => {
+                      const file = e.currentTarget.files?.[0] ?? null;
+                      setUploadedFile(file);
+                      e.currentTarget.value = '';
+                    }}
+                  />
+                </div>
+
+                <div className="otv-remix-chips-wrap">
+                  <span className="otv-remix-field-label">{zh ? '内置角色' : 'Built-in characters'}</span>
+                  <div className="otv-remix-chips">
+                    {CHARACTER_PRESETS.map((preset) => {
+                      const shortName = (zh ? preset.name : preset.nameEn).split('·')[0].trim();
+                      return (
                         <Button
                           key={preset.id}
                           type="button"
                           variant="plain"
                           className="otv-remix-chip"
-                          data-selected={stylePresetId === preset.id ? 'true' : 'false'}
-                          onClick={() => setStylePresetId(preset.id)}
+                          data-testid={`remix-char-${preset.id}`}
+                          data-selected={characterPresetId === preset.id ? 'true' : 'false'}
+                          onClick={() => setCharacterPresetId(preset.id)}
                         >
-                          {zh ? preset.name : preset.nameEn}
+                          {shortName}
                         </Button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="otv-remix-slot">
-                    <span className="otv-remix-slot-hint">{zh ? '配音音色' : 'Voiceover'}</span>
-                    <div className="otv-remix-preset-grid">
-                      {VOICE_PRESETS.map((voice) => (
-                        <Button
-                          key={voice.id}
-                          type="button"
-                          variant="plain"
-                          className="otv-remix-chip"
-                          data-selected={voiceId === voice.id ? 'true' : 'false'}
-                          onClick={() => setVoiceId(voice.id)}
-                        >
-                          {zh ? voice.labelZh : voice.labelEn}
-                        </Button>
-                      ))}
-                    </div>
+                      );
+                    })}
                   </div>
                 </div>
-              )}
-            </section>
-          </div>
+              </>
+            )}
+
+            {step === 'style' && (
+              <>
+                <div className="otv-remix-stage-head">
+                  <h3>{zh ? '画风与配音' : 'Style & Voice'}</h3>
+                  <p>{zh ? '已默认匹配 1/10 价模型，先出定妆图确认' : '1/10-cost models pre-configured · keyframes first'}</p>
+                </div>
+
+                <div className="otv-remix-chips-wrap">
+                  <span className="otv-remix-field-label">{zh ? '画面风格' : 'Visual style'}</span>
+                  <div className="otv-remix-style-grid">
+                    {STYLE_PRESETS.map((preset) => (
+                      <Button
+                        key={preset.id}
+                        type="button"
+                        variant="plain"
+                        className="otv-remix-style-card"
+                        data-testid={`remix-style-${preset.id}`}
+                        data-selected={stylePresetId === preset.id ? 'true' : 'false'}
+                        onClick={() => setStylePresetId(preset.id)}
+                      >
+                        <span className="otv-remix-style-card-title">
+                          {zh ? preset.name : preset.nameEn}
+                        </span>
+                        <span className="otv-remix-style-card-tag">
+                          {preset.tags.slice(0, 2).join(' · ')}
+                        </span>
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="otv-remix-chips-wrap">
+                  <span className="otv-remix-field-label">{zh ? '配音音色' : 'Voiceover'}</span>
+                  <div className="otv-remix-chips">
+                    {VOICE_PRESETS.map((voice) => (
+                      <Button
+                        key={voice.id}
+                        type="button"
+                        variant="plain"
+                        className="otv-remix-chip"
+                        data-selected={voiceId === voice.id ? 'true' : 'false'}
+                        onClick={() => setVoiceId(voice.id)}
+                      >
+                        {zh ? voice.labelZh : voice.labelEn}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+          </main>
         </div>
 
         <footer className="otv-remix-footer">
@@ -388,23 +403,60 @@ export function TemplateRemixModal({
             icon={<Layers size={14} aria-hidden="true" />}
             onClick={() => void onOpenCanvas(item)}
           >
-            {zh ? '直接进画布编辑' : 'Open raw canvas'}
+            {zh ? '直接进画布' : 'Open canvas'}
           </Button>
+
           <div className="otv-remix-footer-actions">
-            <Button
-              type="button"
-              variant="primary"
-              size="lg"
-              disabled={busy || !storyReady}
-              loading={busy}
-              data-testid="remix-submit-btn"
-              icon={busy ? undefined : <Sparkles size={14} aria-hidden="true" />}
-              onClick={() => void handleSubmit()}
-            >
-              {zh
-                ? `一键做同款 · 先出定妆图 (${recipe.previewCost})`
-                : `Remix · Keyframes first (${recipe.previewCost})`}
-            </Button>
+            {stepIndex > 0 && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="lg"
+                disabled={busy}
+                onClick={goPrev}
+              >
+                {zh ? '返回' : 'Back'}
+              </Button>
+            )}
+
+            {step !== 'style' ? (
+              <>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="md"
+                  disabled={busy || !storyReady}
+                  onClick={() => void handleSubmit()}
+                >
+                  {zh ? '直接生成' : 'Generate now'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="lg"
+                  disabled={busy || (step === 'story' && !storyReady)}
+                  data-testid="remix-next-btn"
+                  onClick={goNext}
+                >
+                  {zh ? '继续' : 'Continue'}
+                </Button>
+              </>
+            ) : (
+              <Button
+                type="button"
+                variant="primary"
+                size="lg"
+                disabled={busy || !storyReady}
+                loading={busy}
+                data-testid="remix-submit-btn"
+                icon={busy ? undefined : <Sparkles size={14} aria-hidden="true" />}
+                onClick={() => void handleSubmit()}
+              >
+                {zh
+                  ? `一键做同款 · ${recipe.previewCost}`
+                  : `Remix now · ${recipe.previewCost}`}
+              </Button>
+            )}
           </div>
         </footer>
       </div>
