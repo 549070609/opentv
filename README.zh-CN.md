@@ -1,9 +1,9 @@
 <p align="center"><img src="docs/assets/readme/opentv-logo.svg" width="360" alt="OpenTV"></p>
 
-<p align="center"><strong>开源版 Higgsfield &amp; LibTV —— 工业级 AI Film、短剧与漫剧全流程生产管线 · 1/10 成本直出成片</strong></p>
+<p align="center"><strong>Higgsfield &amp; LibTV 开源替代 —— 成本直降 10 倍，打造百万播放爆款与 10 万美金 AI 短剧 / 漫剧</strong></p>
 
 <p align="center">
-  <img src="docs/assets/readme/opentv-hero.webp" width="100%" alt="OpenTV —— 开源版 LibTV & AI 影视工作站。用 BYOA 本地 Agent 与 1/10 成本多模态模型，在无限画布上一站式创作 9:16 短剧、漫剧与商业大片。">
+  <img src="docs/assets/readme/opentv-hero.webp" width="100%" alt="OpenTV —— Higgsfield & LibTV 开源替代与 AI 影视工作站。用 BYOA 本地 Agent 与 1/10 成本多模态模型，在无限画布上一站式创作 9:16 短剧、漫剧与商业大片。">
 </p>
 
 <p align="center">
@@ -30,17 +30,17 @@
 
 # 认识 OpenTV
 
-> **不止是单点生视频工具，而是一整条工业级 AI Film、短剧与漫剧生产管线。**
+> **制作成本降低 10 倍 —— 专为打造百万播放爆款与 10 万美金 AI Film、短剧与漫剧而生的本地优先工作站。**
 > 从一句话创意或小说原文直出可发行成片：剧本拆镜 → 角色/画风与音色锁定 → 无限画布多镜编排 → 1/10 成本渲染 → 口型同步与多轨 FFmpeg 字幕成片。
 
 | **1/10 成本**（`$0.015/s`） | **实测省 52.8%–76%** | **单集 `$1.50–$3.50`** | **631+ 实时模型** | **22 个原子 MCP 工具** | **100% 本地资产主权** |
 | :---: | :---: | :---: | :---: | :---: | :---: |
 | MiniMax H3 Dev 对比 `$0.125/s` 旗舰价 | 两部真机生成短剧/漫剧实测账单 | 60 秒竖屏短剧对比传统云端 `$15–$50+` | AtlasCloud + OpenDesign + BYOK（52 款精选） | 原生接入 Codex / Antigravity / Claude Code | 本地文件夹即工程 + `.opentv.zip` + FFmpeg SRT |
 
-**OpenTV**（`opendesign.tv`）是**开源、本地优先的 LibTV & Higgsfield 替代方案**——把 **GPT 6.3 Astra**、**Codex**、**Claude Code**、**DeepSeek** 或任意本地编程 Agent 变成一套完整的工业级 AI Film、短剧与漫剧生产工作站。
+**OpenTV**（`opendesign.tv`）是**开源、本地优先的 Higgsfield & LibTV 替代方案**——把 **GPT 6.3 Astra**、**Codex**、**Claude Code**、**DeepSeek** 或任意本地编程 Agent 变成一套完整的工业级 AI Film、短剧与漫剧生产工作站。
 
 - 🚀 **BYOA —— 用你自己的 Agent 执导整部作品。** 通过 **22 个原子 MCP 工具** 接入本地编程/推理 Agent，自动提取角色、搭出可复现的无限画布 DAG、用高级 LLM 节点处理剧本与素材，也随时支持单节点手动精调。
-- 💸 **BYOK + 1/10 成本视频经济性。** 告别云端平台 3×–10× 积分溢价：自由混搭 **MiniMax H3 Dev**（`$0.015/s`）、**HappyWan**（`$0.045/s`）、**MAGI-2**（`$0.080/s`）与 **Nano Banana 3**（`$0.017/张`），60 秒短剧成本从 `$15–$50+` 直降至 **`~$1.50–$3.50`**。
+- 💸 **BYOK + 1/10 成本多模态模型库。** 直连 631+ 原价多模态模型，自由混搭 **MiniMax H3 Dev**（`$0.015/s`）、**HappyWan**（`$0.045/s`）、**MAGI-2**（`$0.080/s`）与 **Nano Banana 3**（`$0.017/张`），60 秒短剧成本低至 **`~$1.50–$3.50`**。
 - 🎬 **无限画布 ↔ 故事板 + FFmpeg 成片交付。** 7 类专业节点、50 步撤销重做、A/B 同镜对比与 `v1/v2` 多版本历史；一键切换 **故事板模式**，支持 **角色与画风一致性锁**、多轨时间轴与内嵌 **SRT** 字幕导出。
 - 💻 **本地桌面端、双模网关与完整资产主权。** 项目全部落盘为本地目录，支持 `.opentv.zip` 迁移与 Electron 桌面端；可 **100% 免登录 BYOK** 运行，也可一键连接 **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_zh)** 多模态套餐。
 
@@ -189,9 +189,9 @@ npm run build && npm start   # 打开 http://127.0.0.1:41730（热更新开发�
 
 ## ✨ 为什么选择 OpenTV
 
-### 1. 开源版 LibTV 替代 —— 单节点精调 + Agent 自动搭画布
+### 1. Higgsfield & LibTV 开源替代 —— 单节点精调 + Agent 自动搭画布
 
-闭源视频工具把你锁在单一抽卡框和高溢价积分里。OpenTV 同时给你**单节点精准可控性**和 **Code-to-Everything 全自动 Agent 编排**：
+OpenTV 将**可视化单节点画布精调**与**本地 Agent 自动编排**结合在同一套工作流中：
 
 | 对比维度 | LibTV / Higgsfield / OpenArt | OpenTV（`opendesign.tv`） |
 | --- | --- | --- |
@@ -223,7 +223,7 @@ npm run build && npm start   # 打开 http://127.0.0.1:41730（热更新开发�
 
 ### 2. 1/10 成本多模态矩阵与 Video Arena（BYOK + OpenDesign Go）
 
-按镜头重要性混搭模型，不再为纯旗舰云端平台支付高额溢价：
+按镜头需求自由混搭不同档位模型，普通镜头走高性价比模型，关键镜头按需调用旗舰模型：
 
 | 平台 / 组合 | 代表模型 | 参考单秒价格 | 60 秒短剧（12×5s） |
 | --- | --- | --- | --- |

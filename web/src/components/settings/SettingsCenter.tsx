@@ -1114,8 +1114,8 @@ export function SettingsCenter() {
               <h2 className="otv-sc-page-title" style={{ marginTop: 4 }}>OpenTV Studio</h2>
               <p className="otv-sc-page-desc">
                 {isZh
-                  ? '开源本地无限画布 AI 影视创作工作室 — Claude Code for LibTV'
-                  : 'Open-source local infinite-canvas AI film & drama studio — Claude Code for LibTV'}
+                  ? '开源本地无限画布 AI 影视创作工作室 — Higgsfield & LibTV 开源替代'
+                  : 'Open-source local infinite-canvas AI film & drama studio — Open-source alternative to Higgsfield & LibTV'}
               </p>
               <span className="otv-sc-pill">v{health?.version ?? '0.1.0'}</span>
             </div>

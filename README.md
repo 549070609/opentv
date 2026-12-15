@@ -1,9 +1,9 @@
 <p align="center"><img src="docs/assets/readme/opentv-logo.svg" width="360" alt="OpenTV"></p>
 
-<p align="center"><strong>Open-Source Higgsfield &amp; LibTV — The Industrial AI Film, Short Drama &amp; Motion Comic Production Pipeline · 1/10 Cost, One Command to Final MP4</strong></p>
+<p align="center"><strong>Open-Source Alternative to Higgsfield &amp; LibTV — Cut AI Film, Short Drama &amp; Motion Comic Production Cost 10× to Ship 1M-View Viral Hits &amp; $100K Dramas</strong></p>
 
 <p align="center">
-  <img src="docs/assets/readme/opentv-hero.webp" width="100%" alt="OpenTV — The Open-Source LibTV & AI Film Studio. Create 9:16 short dramas, motion comics, and AI films on an infinite canvas with BYOA agents and 1/10-cost multimodal models.">
+  <img src="docs/assets/readme/opentv-hero.webp" width="100%" alt="OpenTV — Open-Source Alternative to Higgsfield & LibTV for AI Film, Short Dramas, and Motion Comics on an infinite canvas with BYOA agents and 1/10-cost multimodal models.">
 </p>
 
 <p align="center">
@@ -30,17 +30,17 @@
 
 # Introducing OpenTV
 
-> **Not just a clip generator — an end-to-end industrial AI Film, Short Drama & Motion Comic production pipeline.**
+> **10× lower production cost — built to ship 1M-view viral hits and $100K AI films, short dramas & motion comics.**
 > From a raw novel or one-line brief to a broadcast-ready MP4: script breakdown → character & voice lock → multi-shot infinite canvas → 1/10-cost rendering → lip-sync & multi-track FFmpeg master.
 
 | **1/10 Cost** (`$0.015/s`) | **52.8% – 76%** Saved | **$1.50 – $3.50 / Ep** | **631+** Live Models | **22** Atomic MCP Tools | **100%** Local-First |
 | :---: | :---: | :---: | :---: | :---: | :---: |
 | MiniMax H3 Dev vs `$0.125/s` Seedance 2.5 | Verified across live short drama & comic runs | 60s vertical drama vs `$15–$50+` cloud stacks | AtlasCloud + OpenDesign + BYOK (`52` curated) | Stdio + `/mcp` for Codex, Antigravity & Claude Code | Plain local folder + `.opentv.zip` + FFmpeg SRT |
 
-**OpenTV** (`opendesign.tv`) is the **open-source, local-first LibTV & Higgsfield alternative** — turning **GPT 6.3 Astra**, **Codex**, **Claude Code**, **DeepSeek**, or any local coding agent into a full industrial AI Film, short drama (短剧), and motion comic (漫剧) studio.
+**OpenTV** (`opendesign.tv`) is the **open-source, local-first alternative to Higgsfield & LibTV** — turning **GPT 6.3 Astra**, **Codex**, **Claude Code**, **DeepSeek**, or any local coding agent into a full industrial AI Film, short drama (短剧), and motion comic (漫剧) studio.
 
 - 🚀 **BYOA — Direct Entire Films with Your Own Agent.** Connect coding and reasoning agents over **22 MCP tools** to extract characters, wire repeatable infinite-canvas DAGs, run LLM nodes on scripts and media, or fine-tune any single node by hand.
-- 💸 **BYOK + 1/10-Cost Video Economics.** Skip 3×–10× cloud credit markups. Mix **MiniMax H3 Dev** (`$0.015/s`), **HappyWan** (`$0.045/s`), **MAGI-2** (`$0.080/s`), and **Nano Banana 3** (`$0.017/img`) — cutting 60s drama production from `$15–$50+` down to **`~$1.50–$3.50`**.
+- 💸 **BYOK + 1/10-Cost Multimodal Models.** Connect directly to 631+ models at raw provider pricing. Mix **MiniMax H3 Dev** (`$0.015/s`), **HappyWan** (`$0.045/s`), **MAGI-2** (`$0.080/s`), and **Nano Banana 3** (`$0.017/img`) — bringing a 60s drama down to **`~$1.50–$3.50`**.
 - 🎬 **Infinite Canvas ↔ Storyboard + FFmpeg Master.** Author 7 node types with 50-step Undo/Redo, A/B model branching, and `v1/v2` take history, then switch to **Storyboard Mode** for **Character & Style Consistency Lock**, multi-track timeline editing, and muxed **SRT** MP4 export.
 - 💻 **Local-First Desktop App & Dual-Mode Access.** Every project lives in a plain local folder with `.opentv.zip` portability and an Electron desktop app. Run **100% login-free with BYOK** or connect **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_en)** for unified multimodal plans.
 
@@ -189,9 +189,9 @@ Launch any template from **Featured Creations (`创作精选`)**, or click **Sav
 
 ## ✨ Why OpenTV
 
-### 1. Open-Source LibTV Alternative — Single-Node Control + Agent Auto-Canvas
+### 1. Open-Source Higgsfield & LibTV Alternative — Single-Node Control + Agent Auto-Canvas
 
-Closed video platforms trap you inside a single prompt box with opaque credits. OpenTV gives you both **visual single-node control** and **full Code-to-Everything agent automation**:
+OpenTV combines **visual single-node canvas control** with **local-first agent automation** across your own models and files:
 
 | Dimension | LibTV / Higgsfield / OpenArt | OpenTV (`opendesign.tv`) |
 | --- | --- | --- |
@@ -223,7 +223,7 @@ Instantiate tpl-ab-compare-h3-happywan on a wet neon alley keyframe, run minimax
 
 ### 2. 1/10-Cost Multimodal Stack & Video Arena (BYOK + OpenDesign Go)
 
-Route each shot to the right price/quality tier instead of overpaying for flagship-only markups:
+Mix models per shot across price and quality tiers — using fast draft models for bulk cuts and flagship models for hero scenes:
 
 | Stack / Platform | Representative Model | Indicative Rate | 60s Episode (12×5s) |
 | --- | --- | --- | --- |
