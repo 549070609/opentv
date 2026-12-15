@@ -87,3 +87,14 @@ export function tx(zh: string, en: string, args?: ReadonlyArray<unknown>, key?: 
   else out = lookup(current, key ?? en) ?? en;
   return args ? format(out, args) : out;
 }
+
+/**
+ * Label for a preset-like item. Official items go through `tx()`; user-created
+ * items (`source: 'user'`) keep the name the user typed and are never looked up
+ * in the ja / ko dictionaries.
+ */
+export function txLabel(item: { name: string; nameEn?: string; source?: string }): string {
+  const en = item.nameEn || item.name;
+  if (item.source === 'user') return current === 'zh-CN' ? item.name : en;
+  return tx(item.name, en);
+}

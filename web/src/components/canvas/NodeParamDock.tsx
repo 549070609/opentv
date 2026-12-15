@@ -78,7 +78,7 @@ import {
   PromptMentionEditor,
   type PromptMentionEditorHandle,
 } from './PromptMentionEditor';
-import { tx } from '@/i18n/runtime';
+import { tx, txLabel } from '@/i18n/runtime';
 
 type DockPopover =
   | null
@@ -1333,7 +1333,7 @@ export const NodeParamDock: React.FC<NodeParamDockProps> = ({
                               onClick={() => applyMaterialPreset(preset)}
                             >
                               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-2)', minWidth: 0 }}>
-                                <span style={{ fontWeight: 600 }}>{tx(preset.name, preset.nameEn)}</span>
+                                <span style={{ fontWeight: 600 }}>{txLabel(preset)}</span>
                                 <span className="otv-subtle" style={{ fontSize: 'var(--od-text-xs)' }}>{preset.description}</span>
                               </div>
                               {selected && <Check size={13} aria-hidden="true" style={{ flexShrink: 0 }} />}

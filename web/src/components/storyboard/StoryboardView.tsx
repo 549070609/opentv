@@ -28,7 +28,7 @@ import { api } from '@/api/client';
 import { buildWorkspacePath } from '@/router/paths';
 import { useAppStore } from '@/store/useAppStore';
 import { SelectDropdown } from '../common/SelectDropdown';
-import { tx } from '@/i18n/runtime';
+import { tx, txLabel } from '@/i18n/runtime';
 import '../canvas/workspace-panels.css';
 
 interface StoryboardRow {
@@ -533,7 +533,7 @@ export const StoryboardView: React.FC = () => {
                   { value: '', label: tx('选择锁定画风...', 'Lock Style...') },
                   ...stylePresets.map((s) => ({
                     value: s.id,
-                    label: tx(s.name, s.nameEn),
+                    label: txLabel(s),
                   })),
                 ]}
               />
@@ -556,7 +556,7 @@ export const StoryboardView: React.FC = () => {
                   { value: '', label: tx('选择锁定配色...', 'Lock Palette...') },
                   ...palettePresets.map((p) => ({
                     value: p.id,
-                    label: tx(p.name, p.nameEn),
+                    label: txLabel(p),
                   })),
                 ]}
               />

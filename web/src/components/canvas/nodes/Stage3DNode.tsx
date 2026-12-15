@@ -40,7 +40,7 @@ import {
 import { SelectDropdown } from '@/components/common/SelectDropdown';
 import { useAppStore } from '@/store/useAppStore';
 import { NodeFrame } from './NodeFrame';
-import { tx } from '@/i18n/runtime';
+import { tx, txLabel } from '@/i18n/runtime';
 
 const STAGE3D_STYLE_ID = 'otv-stage3d-node-styles';
 
@@ -1088,7 +1088,7 @@ export const Stage3DNode: React.FC<NodeProps> = ({ id, data, selected }) => {
         id: p.id,
         label: PRESET_SHORT_LABELS[p.id]
           ? tx(PRESET_SHORT_LABELS[p.id].zh, PRESET_SHORT_LABELS[p.id].en)
-          : tx(p.name, p.nameEn),
+          : txLabel(p),
       }));
     }
     return Object.entries(PRESET_SHORT_LABELS).map(([pid, labels]) => ({

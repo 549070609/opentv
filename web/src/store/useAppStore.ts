@@ -296,6 +296,17 @@ export function templateContentLocale(locale: Locale): 'zh-CN' | 'en-US' {
   return locale === 'zh-CN' ? 'zh-CN' : 'en-US';
 }
 
+/**
+ * Template catalog requests can race (bootstrap, manual refresh, locale switch,
+ * save/delete). Only the latest request may write, and only if its content
+ * language still matches the current locale.
+ */
+let templateRequestSeq = 0;
+
+function invalidateTemplateRequests(): void {
+  templateRequestSeq += 1;
+}
+
 const initialLocale = readStoredLocale();
 setRuntimeLocale(initialLocale);
 if (typeof document !== 'undefined') document.documentElement.lang = initialLocale;
@@ -589,6 +600,8 @@ export interface AppState {
   }) => Promise<AssetItem | undefined>;
 
   refreshTemplates: () => Promise<void>;
+  /** Fetch the template catalog for the current content language; stale responses are dropped. */
+  loadTemplates: (opts?: { refresh?: boolean }) => Promise<void>;
   saveTemplate: (input: {
     name: string;
     description?: string;
@@ -907,9 +920,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         api.listJobs().then((jobs) => {
           set({ jobs });
         }).catch(() => undefined),
-        api.listTemplates({ locale: templateContentLocale(get().locale) }).then((templates) => {
-          set({ templates });
-        }).catch(() => undefined),
+        get().loadTemplates().catch(() => undefined),
       ]);
 
       await Promise.allSettled([projectsPromise, fastPromise]);
@@ -951,17 +962,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ locale });
     syncTrackingLocale(locale);
     // Template names come localized from the server (zh / en only). Reload the
-    // catalog when its content language changes, ignoring stale responses.
-    const contentLocale = templateContentLocale(locale);
-    if (contentLocale !== previousContentLocale && get().templates.length > 0) {
-      void api
-        .listTemplates({ locale: contentLocale })
-        .then((templates) => {
-          if (templateContentLocale(get().locale) === contentLocale) set({ templates });
-        })
-        .catch(() => {
-          // keep the current catalog if the backend is unavailable
-        });
+    // catalog when its content language changes.
+    if (templateContentLocale(locale) !== previousContentLocale) {
+      get().loadTemplates().catch(() => {
+        // keep the current catalog if the backend is unavailable
+      });
     }
   },
 
@@ -2443,10 +2448,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().saveActiveCanvas();
   },
 
+  loadTemplates: async (opts) => {
+    invalidateTemplateRequests();
+    const seq = templateRequestSeq;
+    const contentLocale = templateContentLocale(get().locale);
+    const templates = await api.listTemplates({ locale: contentLocale, refresh: opts?.refresh });
+    if (seq === templateRequestSeq && templateContentLocale(get().locale) === contentLocale) {
+      set({ templates });
+    }
+  },
+
   refreshTemplates: async () => {
     try {
-      const templates = await api.listTemplates({ locale: templateContentLocale(get().locale), refresh: true });
-      set({ templates });
+      await get().loadTemplates({ refresh: true });
     } catch {
       // ignore if backend initializing
     }
@@ -2466,9 +2480,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         nodes: canvas.nodes,
         edges: canvas.edges,
       });
+      invalidateTemplateRequests();
       set((state) => ({
         templates: [created, ...state.templates.filter((t) => t.id !== created.id)],
       }));
+      get().loadTemplates().catch(() => undefined);
       get().pushToast(tx('已保存为画布模板', 'Saved as workflow template'), 'success');
       return created;
     } catch (err) {
@@ -2480,9 +2496,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   deleteTemplate: async (templateId) => {
     try {
       await api.deleteTemplate(templateId);
+      invalidateTemplateRequests();
       set((state) => ({
         templates: state.templates.filter((t) => t.id !== templateId),
       }));
+      get().loadTemplates().catch(() => undefined);
     } catch (err) {
       get().pushToast(err instanceof Error ? err.message : 'Failed to delete template', 'error');
     }

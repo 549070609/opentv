@@ -31,7 +31,7 @@ import {
 } from '@/components/canvas/GlbViewport';
 import { SelectDropdown } from '@/components/common/SelectDropdown';
 import { useAppStore } from '@/store/useAppStore';
-import { tx } from '@/i18n/runtime';
+import { tx, txLabel } from '@/i18n/runtime';
 
 export interface ScultaStudioModalProps {
   initialAssetPath?: string;
@@ -533,7 +533,7 @@ export const ScultaStudioModal: React.FC<ScultaStudioModalProps> = ({
                       title={preset.description}
                     >
                       <Sparkles size={11} aria-hidden="true" />
-                      <span>{tx(preset.name, preset.nameEn)}</span>
+                      <span>{txLabel(preset)}</span>
                     </Button>
                   );
                 })}

@@ -7,7 +7,7 @@ import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs'
 import { MATERIAL_CATEGORY_TABS, OFFICIAL_MATERIAL_PRESETS } from '@shared/material-presets';
 import type { MaterialCategory, MaterialPreset, NodeStylePresets } from '@shared/types';
 import { useAppStore } from '@/store/useAppStore';
-import { tx } from '@/i18n/runtime';
+import { tx, txLabel } from '@/i18n/runtime';
 
 export const MaterialSquareDrawer: React.FC = () => {
   const locale = useAppStore((s) => s.locale);
@@ -258,7 +258,7 @@ export const MaterialSquareDrawer: React.FC = () => {
               <div key={preset.id} className="otv-preset-card" onClick={() => applyPreset(preset)}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   <span style={{ fontSize: 12.5, fontWeight: 600 }}>
-                    {tx(preset.name, preset.nameEn)}
+                    {txLabel(preset)}
                   </span>
                   {preset.source === 'user' && (
                     <IconButton
