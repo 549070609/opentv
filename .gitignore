@@ -11,3 +11,5 @@ desktop/release/
 *.log
 .opentv-test-tmp*
 .e2e-artifacts/
+desktop/.media/
+desktop/.media-src/

@@ -1,11 +1,13 @@
-# Unsigned Linux x64 candidate
+# Desktop candidates
 
-From the repository root on Linux x64 with Node 24 and npm, run
+From the repository root on Linux x64 with Node 24, npm, Bash, GNU make,
+a C/C++ toolchain, pkg-config, curl, tar, gzip and xz, run
 
 ```sh
 npm ci
 npm --prefix desktop ci
 npm --prefix desktop run typecheck
+npm --prefix desktop run media
 npm --prefix desktop run pack:linux
 ```
 
@@ -19,7 +21,31 @@ loopback. The ESM server, MCP entry and their shared dependencies live
 in `resources/app-server` alongside the web build and skills. No system
 Node is needed to run the UI. The manual MCP **stdio** command uses Node. The managed launcher
 can fall back to Electron in Node mode while the installation is available. The optional
-OpenDesign account CLI and FFmpeg executables are not shipped.
+OpenDesign account CLI remains external.
+
+## Media tools
+
+Build natively for each target. The media step verifies SHA-256 before
+extracting FFmpeg 8.1.4, OpenH264 2.7.0 and zlib 1.4. It builds standalone
+LGPL 2.1+ FFmpeg programs with GPL, nonfree, version3, network protocols
+and external library autodetection disabled. OpenH264 replaces x264
+for H.264 output. The MP4 pipeline also uses native AAC and mov_text.
+Set MEDIA_JOBS for compiler parallelism (default 4). Build macOS with
+Xcode command-line tools and pkg-config. On Windows use MSYS2 UCRT64,
+GNU make, GCC, pkgconf and the archive utilities above. Build from
+a directory and temporary path without spaces. Installed paths can contain spaces.
+
+In resources/app-server/media see MEDIA.txt, SOURCES.txt, the license
+texts, and sources/ with corresponding build sources and build script.
+OpenTV uses FFmpeg under [LGPL 2.1+](https://ffmpeg.org/legal.html).
+Keep all notices and sources in distributed packages. Review H.264/AAC
+patent licensing before distribution. [Cisco's binary program](https://www.openh264.org/faq.html)
+does not cover our self-built OpenH264. Inventory the exact artifacts
+and provide source access alongside public downloads.
+
+Resolution order for each tool is an explicit FFMPEG_PATH or FFPROBE_PATH,
+then the packaged tool, then local installations. Restart after overriding.
+Use an override with libx264 or libopenh264 and amix normalize support.
 
 ## Headless verification
 
@@ -31,14 +57,17 @@ media status in Settings → Privacy, project API
 and canvas, then closes the window, checks the sidecar PID and repeats
 with the saved project after a full restart.
 
-On a host without FFmpeg in the standard locations, run twice
+Run twice. Each run exports an MP4 through the packaged stitch endpoint
+and probes H.264, AAC and timed text, with an empty PATH and no overrides.
 
 ```sh
 npm --prefix desktop run smoke:linux
 npm --prefix desktop run smoke:linux
 ```
 
-To check the installed state, supply both absolute paths
+On hosts without system FFmpeg, add `-- --missing` to test the warning and
+non-media operations after removing the tools from the temporary copy.
+To check overrides, supply both absolute paths
 
 ```sh
 FFMPEG_PATH=/path/to/ffmpeg FFPROBE_PATH=/path/to/ffprobe npm --prefix desktop run smoke:linux -- --media

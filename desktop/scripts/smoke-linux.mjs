@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { cp, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -13,8 +13,34 @@ const unpacked = fileURLToPath(new URL('../release/linux-unpacked/', import.meta
 const home = await mkdtemp(path.join(os.tmpdir(), 'opentv smoke-'));
 const executable = path.join(home, 'OpenTV', 'opentv');
 const projects = path.join(home, 'projects');
-const bin = path.join(home, 'bin');
-const media = process.argv.includes('--media');
+const mediaDir = path.join(home, 'OpenTV', 'resources', 'app-server', 'media');
+const media = !process.argv.includes('--missing');
+const override = process.argv.includes('--media');
+
+async function checkExport(origin, project, health) {
+  const clip = path.join(home, 'sample.mp4');
+  const audio = path.join(home, 'sample.wav');
+  const options = { env: { PATH: '', HOME: home }, encoding: 'utf8', timeout: 30000 };
+  const generate = (...args) => execFileSync(health.ffmpegPath,
+    ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', ...args], options);
+  generate('color=s=320x180:d=0.5:r=24', '-c:v', 'mpeg4', clip);
+  generate('sine=duration=1', audio);
+  const response = await fetch(`${origin}/api/projects/${project.id}/canvases/${project.activeCanvasId}/stitch`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      clipPaths: [clip, clip], audioPaths: [audio, audio],
+      subtitles: [{ startSec: 0, endSec: 0.8, text: 'Smoke' }],
+    }),
+    signal: AbortSignal.timeout(60000),
+  });
+  const result = await response.json();
+  assert.equal(result.job?.status, 'completed', result.error);
+  const output = path.join(project.rootDir, result.asset.relativePath);
+  const probe = execFileSync(health.ffprobePath, [
+    '-v', 'error', '-show_entries', 'stream=codec_name', '-of', 'json', output,
+  ], options);
+  assert.deepEqual(JSON.parse(probe).streams.map(s => s.codec_name), ['h264', 'aac', 'mov_text']);
+}
 
 async function until(check, label, timeout = 20000) {
   const deadline = Date.now() + timeout;
@@ -34,17 +60,16 @@ function findSidecar(pid) {
     if (args[1]?.endsWith('/app-server/server/index.mjs')) {
       assert.equal(args[0], executable);
       const env = readFileSync(`/proc/${id}/environ`, 'utf8').split('\0');
-      const dirs = env.find(s => s.startsWith('PATH=')).slice(5).split(':');
-      assert.ok(!dirs.some(dir => existsSync(path.join(dir, 'node'))), 'Node on sidecar PATH');
+      assert.ok(env.includes('PATH='), 'Expected empty sidecar PATH');
       return id;
     }
   }
 }
 
 async function launch(previous) {
-  const env = { HOME: home, PATH: bin, LANG: 'C.UTF-8', OPENTV_PROJECTS_DIR: projects };
+  const env = { HOME: home, PATH: '', LANG: 'C.UTF-8', OPENTV_PROJECTS_DIR: projects };
   if (process.env.LD_LIBRARY_PATH) env.LD_LIBRARY_PATH = process.env.LD_LIBRARY_PATH;
-  if (media) {
+  if (override) {
     for (const key of ['FFMPEG_PATH', 'FFPROBE_PATH']) {
       assert.ok(path.isAbsolute(process.env[key] ?? ''), `Set ${key} to an absolute path`);
       env[key] = process.env[key];
@@ -72,7 +97,10 @@ async function launch(previous) {
     assert.equal(health.ok, true);
     assert.equal(health.projectsDir, projects);
     assert.equal(health.ffmpegAvailable, media);
-    if (media) assert.equal(health.ffprobeAvailable, true);
+    if (media) {
+      assert.equal(health.ffmpegPath, env.FFMPEG_PATH ?? path.join(mediaDir, 'ffmpeg'));
+      assert.equal(health.ffprobePath, env.FFPROBE_PATH ?? path.join(mediaDir, 'ffprobe'));
+    }
     const pid = findSidecar(app.pid);
     assert.ok(pid, 'No bundled sidecar child');
     const runtimeFile = path.join(home, '.opentv', 'runtime.json');
@@ -116,6 +144,7 @@ async function launch(previous) {
     await page.goto(`${origin}/projects/${project.id}/canvas/${project.activeCanvasId}`);
     await page.waitForSelector('[data-testid="canvas-sub-bar"]', { visible: true });
     await page.waitForSelector('.react-flow', { visible: true });
+    if (media && !previous) await checkExport(origin, project, health);
     await page.evaluate(() => { void window.__OPENTV_DESKTOP__.windowClose(); });
     await until(() => app.exitCode !== null || app.signalCode, 'app exit', 8000);
     assert.deepEqual(await exit, [0, null]);
@@ -140,7 +169,7 @@ async function launch(previous) {
 try {
   // Relocate the install to catch accidental imports from checkout node_modules.
   await cp(unpacked, path.dirname(executable), { recursive: true });
-  await mkdir(bin);
+  if (!media) await rm(mediaDir, { recursive: true });
   const project = await launch();
   await launch(project);
 } finally {

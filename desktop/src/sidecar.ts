@@ -233,7 +233,7 @@ export class DesktopSidecarManager {
 
     const env: NodeJS.ProcessEnv = {
       ...process.env,
-      PATH: augmentDesktopPath(process.env.PATH || ''),
+      PATH: process.env.PATH === '' ? '' : augmentDesktopPath(process.env.PATH),
       ELECTRON_RUN_AS_NODE: '1',
       PORT: String(port),
       HOST: '127.0.0.1',

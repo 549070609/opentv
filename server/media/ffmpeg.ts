@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { REPO_ROOT } from '../paths.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -165,19 +166,16 @@ export async function resolveMediaBinaries(): Promise<{
   if (cachedBinaryPaths) {
     return cachedBinaryPaths;
   }
-  const ffmpeg = await resolveBinary(
-    process.env.FFMPEG_PATH,
-    ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'],
-    'ffmpeg',
-  );
-  const ffprobeSibling = ffmpeg
-    ? path.join(path.dirname(ffmpeg), 'ffprobe')
-    : undefined;
-  const ffprobe = await resolveBinary(
-    process.env.FFPROBE_PATH ?? (ffprobeSibling && existsSync(ffprobeSibling) ? ffprobeSibling : undefined),
-    ['/opt/homebrew/bin/ffprobe', '/usr/local/bin/ffprobe', '/usr/bin/ffprobe'],
-    'ffprobe',
-  );
+  const ext = process.platform === 'win32' ? '.exe' : '';
+  const candidates = (name: string, sibling?: string) => [
+    ...(import.meta.url.endsWith('.mjs') ? [path.join(REPO_ROOT, 'media', name + ext)] : []),
+    ...(sibling ? [sibling] : []),
+    ...['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'].map(dir => path.join(dir, name)),
+  ];
+  const ffmpeg = await resolveBinary(process.env.FFMPEG_PATH, candidates('ffmpeg'), 'ffmpeg');
+  const sibling = ffmpeg && path.join(path.dirname(ffmpeg), 'ffprobe' + ext);
+  const probes = candidates('ffprobe', sibling);
+  const ffprobe = await resolveBinary(process.env.FFPROBE_PATH, probes, 'ffprobe');
   cachedBinaryPaths = { ffmpeg, ffprobe };
   return cachedBinaryPaths;
 }
@@ -298,6 +296,15 @@ export async function stitchClips(options: StitchOptions): Promise<StitchResult>
   const height = options.height ?? 1920;
   const fps = options.fps ?? 24;
   const keepClipAudio = options.keepClipAudio ?? true;
+  // System overrides may use x264. The LGPL desktop tools use OpenH264,
+  // which accepts a bitrate instead of x264's preset and CRF options.
+  const { stdout } = await execFileAsync(ffmpeg, ['-hide_banner', '-encoders'], { timeout: 5000 });
+  if (!/\b(libx264|libopenh264)\b/.test(stdout)) {
+    throw new Error('FFmpeg needs libopenh264 or libx264 to export H.264 video');
+  }
+  const videoArgs = /\blibx264\b/.test(stdout)
+    ? ['-c:v', 'libx264', '-preset', 'fast', '-crf', '20']
+    : ['-c:v', 'libopenh264', '-b:v', String(Math.max(500000, Math.round(width * height * fps * 0.15)))];
 
   await mkdir(path.dirname(options.outputPath), { recursive: true });
   const tempDir = await mkdtemp(path.join(os.tmpdir(), `opentv-stitch-${randomUUID()}-`));
@@ -331,12 +338,7 @@ export async function stitchClips(options: StitchOptions): Promise<StitchResult>
           'anullsrc=channel_layout=stereo:sample_rate=44100',
           '-vf',
           vf,
-          '-c:v',
-          'libx264',
-          '-preset',
-          'fast',
-          '-crf',
-          '20',
+          ...videoArgs,
           '-pix_fmt',
           'yuv420p',
           '-c:a',
@@ -401,12 +403,7 @@ export async function stitchClips(options: StitchOptions): Promise<StitchResult>
       }
 
       args.push(
-        '-c:v',
-        'libx264',
-        '-preset',
-        'fast',
-        '-crf',
-        '20',
+        ...videoArgs,
         '-pix_fmt',
         'yuv420p',
         '-c:a',
