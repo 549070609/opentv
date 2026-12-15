@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { mcpArgs } from '../paths.ts';
 import type { ProjectStore } from '../projects/store.ts';
 import type { TemplateStore } from '../projects/templates.ts';
 import type { ProviderService } from '../providers/store.ts';
 import type { WorkflowExecutor } from '../workflows/executor.ts';
 import { DEFAULT_MCP_TOOL_TIMEOUT_SEC, resolveExternalNodeRuntime } from './hosts.ts';
 import { resolveOpenTvHome } from './runtime-state.ts';
+import { extractRequestTrackingContext, type OpenTvTracker } from '../tracking.ts';
 import {
   callOpenTvMcpTool,
   listMcpResourceCatalog,
@@ -61,10 +63,10 @@ export function getClientConfigs(
 ): McpClientConfigsResult {
   const normalizedBase = baseUrl.replace(/\/+$/, '');
   const endpoint = `${normalizedBase}/mcp`;
-  const mcpEntry = path.join(repoDir, 'mcp', 'index.ts');
+  const args = mcpArgs(repoDir);
   const managedLauncherPath = path.join(resolveOpenTvHome(), 'run-mcp.mjs');
   const externalNode = resolveExternalNodeRuntime();
-  const stdioCommand = `node --experimental-strip-types ${mcpEntry}`;
+  const stdioCommand = `node ${args.map(arg => arg.startsWith('--') ? arg : `"${arg}"`).join(' ')}`;
   const codexEnvBlock = externalNode.env
     ? `\n\n[mcp_servers.opentv.env]\n${Object.entries(externalNode.env)
         .map(([k, v]) => `${JSON.stringify(k)} = ${JSON.stringify(v)}`)
@@ -635,6 +637,7 @@ export async function handleMcpHttp(
     providers: ProviderService;
     templateStore?: TemplateStore;
     agentRuntime?: unknown;
+    tracker?: OpenTvTracker;
   },
 ): Promise<Response> {
   const originCheck = validateLoopbackRequest(req);
@@ -800,6 +803,9 @@ export async function handleMcpHttp(
     providers: serverDeps.providers,
     templateStore: serverDeps.templateStore,
     state: session ? session.state : fallbackState,
+    ...(serverDeps.tracker ? { tracker: serverDeps.tracker } : {}),
+    transport: 'http',
+    trackingContext: extractRequestTrackingContext(req, 'external_mcp'),
   };
 
   const responses: Array<Record<string, unknown>> = [];

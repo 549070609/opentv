@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { lstat, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { REPO_ROOT } from '../paths.ts';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { toJsonSchemaCompat } from '@modelcontextprotocol/sdk/server/zod-json-schema-compat.js';
 import { z } from 'zod';
@@ -41,16 +41,13 @@ import {
   ProviderService,
 } from '../providers/store.ts';
 import { WorkflowExecutor } from '../workflows/executor.ts';
+import type { OpenTvTracker, RequestTrackingContext } from '../tracking.ts';
 import { redactSecrets } from './doctor.ts';
 import { DEFAULT_MCP_TOOL_TIMEOUT_SEC } from './hosts.ts';
 import { readRuntimeState, resolveOpenTvHome } from './runtime-state.ts';
 
 export const OPENTV_MCP_INSTRUCTIONS =
   'OpenTV Headless MCP server for local-first AI short dramas, motion comics, and infinite-canvas video workflows (28 tools, 4 resources). Call opentv_doctor to inspect local readiness, read opentv://skills/director when orchestrating multi-shot pipelines, import local files in one step with opentv_import_asset, track jobs with opentv_get_job/opentv_list_jobs, and verify outputs with opentv_inspect_media.';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
 
 export interface McpSessionState {
   currentProjectId?: string;
@@ -63,12 +60,17 @@ export interface McpDeps {
   executor: WorkflowExecutor;
   templateStore?: TemplateStore;
   state?: McpSessionState;
+  tracker?: OpenTvTracker;
+  transport?: 'http' | 'stdio';
+  trackingContext?: RequestTrackingContext;
 }
 
 export function createDefaultMcpDeps(options: {
   projectsRoot?: string;
   configPath?: string;
   templatesPath?: string;
+  tracker?: OpenTvTracker;
+  transport?: 'http' | 'stdio';
 } = {}): McpDeps {
   const projectStore = new ProjectStore(options.projectsRoot);
   const providers = options.configPath
@@ -85,6 +87,8 @@ export function createDefaultMcpDeps(options: {
     executor,
     templateStore,
     state: {},
+    ...(options.tracker ? { tracker: options.tracker } : {}),
+    ...(options.transport ? { transport: options.transport } : {}),
   };
 }
 
@@ -2292,8 +2296,18 @@ export async function callOpenTvMcpTool(
   rawArgs: unknown,
   deps: McpDeps,
 ): Promise<McpToolResultPayload> {
+  const startedAt = Date.now();
+  const transport = deps.transport ?? 'stdio';
   const tool = OPENTV_MCP_TOOL_MAP.get(name);
   if (!tool) {
+    deps.tracker?.trackToolCallFinished({
+      toolName: name,
+      transport,
+      durationMs: Date.now() - startedAt,
+      outcome: 'failure',
+      error: 'Unknown MCP tool',
+      ctx: deps.trackingContext,
+    });
     return {
       isError: true,
       content: [{ type: 'text', text: `Unknown MCP tool: ${name}` }],
@@ -2305,6 +2319,13 @@ export async function callOpenTvMcpTool(
       rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {},
     );
     const result = await tool.handler(parsed, deps);
+    deps.tracker?.trackToolCallFinished({
+      toolName: name,
+      transport,
+      durationMs: Date.now() - startedAt,
+      outcome: 'success',
+      ctx: deps.trackingContext,
+    });
     return {
       content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
       structuredContent: result,
@@ -2312,6 +2333,14 @@ export async function callOpenTvMcpTool(
   } catch (error) {
     const rawMessage = error instanceof Error ? error.message : String(error);
     const message = redactSecrets(rawMessage);
+    deps.tracker?.trackToolCallFinished({
+      toolName: name,
+      transport,
+      durationMs: Date.now() - startedAt,
+      outcome: 'failure',
+      error,
+      ctx: deps.trackingContext,
+    });
     if (error instanceof CanvasRevisionConflictError) {
       const payload = {
         error: message,

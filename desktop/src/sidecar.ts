@@ -218,7 +218,8 @@ export class DesktopSidecarManager {
       await this.stop();
     }
 
-    const serverEntry = path.join(this.appRoot, 'server', 'index.ts');
+    const compiled = path.join(this.appRoot, 'server', 'index.mjs');
+    const serverEntry = existsSync(compiled) ? compiled : path.join(this.appRoot, 'server', 'index.ts');
     if (!existsSync(serverEntry)) {
       throw new Error(`OpenTV server entry not found at ${serverEntry}`);
     }
@@ -232,7 +233,7 @@ export class DesktopSidecarManager {
 
     const env: NodeJS.ProcessEnv = {
       ...process.env,
-      PATH: augmentDesktopPath(process.env.PATH || ''),
+      PATH: process.env.PATH === '' ? '' : augmentDesktopPath(process.env.PATH),
       ELECTRON_RUN_AS_NODE: '1',
       PORT: String(port),
       HOST: '127.0.0.1',
@@ -243,10 +244,11 @@ export class DesktopSidecarManager {
     };
 
     const nodeBin = resolveSidecarRuntimeBinary({ env });
-    const child = spawn(nodeBin, ['--experimental-strip-types', serverEntry], {
+    const args = serverEntry === compiled ? [compiled] : ['--experimental-strip-types', serverEntry];
+    const child = spawn(nodeBin, args, {
       cwd: this.appRoot,
       env,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
       windowsHide: true,
     });
     this.child = child;
@@ -258,6 +260,11 @@ export class DesktopSidecarManager {
       process.stderr.write(`[opentv-sidecar:err] ${chunk.toString('utf8')}`);
     });
 
+    let spawnError: Error | undefined;
+    child.on('error', error => {
+      spawnError = error;
+      if (this.child === child && !child.pid) this.child = null;
+    });
     child.on('exit', () => {
       if (!this.stopping) {
         this.exitedUnexpectedly = true;
@@ -270,11 +277,11 @@ export class DesktopSidecarManager {
     try {
       await waitForServerHealth(origin, {
         timeoutMs: 45_000,
-        isAlive: () => child.exitCode === null,
+        isAlive: () => !spawnError && child.exitCode === null && child.signalCode === null,
       });
     } catch (error) {
       await this.stop();
-      throw error;
+      throw spawnError ?? error;
     }
 
     return { appUrl: origin, apiOrigin: origin, managed: true };
@@ -289,6 +296,7 @@ export class DesktopSidecarManager {
     this.stopping = true;
     await new Promise<void>(resolve => {
       let settled = false;
+      let killTimer: ReturnType<typeof setTimeout> | undefined;
       const done = () => {
         if (settled) return;
         settled = true;
@@ -297,13 +305,26 @@ export class DesktopSidecarManager {
         resolve();
       };
       child.once('exit', done);
-      try {
-        child.kill('SIGTERM');
-      } catch {
-        done();
-        return;
+      // Windows SIGTERM terminates immediately. Ask the server to flush
+      // its state first, keeping the existing deadline for a stuck child.
+      const terminate = () => {
+        if (settled) return;
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          // The process may already be exiting.
+        }
+      };
+      if (child.connected) {
+        try {
+          child.send('opentv:shutdown', error => { if (error) terminate(); });
+        } catch {
+          terminate();
+        }
+      } else {
+        terminate();
       }
-      const killTimer = setTimeout(() => {
+      killTimer = setTimeout(() => {
         try {
           child.kill('SIGKILL');
         } catch {

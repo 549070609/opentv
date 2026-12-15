@@ -4,16 +4,14 @@ import { accessSync, constants, existsSync, statSync } from 'node:fs';
 import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { mcpArgs, REPO_ROOT } from '../paths.ts';
 import { promisify } from 'node:util';
 import type { StdioMcpTransportConfig } from './doctor.ts';
 import { DEFAULT_OPENTV_PORT, resolveOpenTvHome } from './runtime-state.ts';
 
 const execFileAsync = promisify(execFile);
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-export const OPENTV_REPO_ROOT = path.resolve(__dirname, '..', '..');
+export const OPENTV_REPO_ROOT = REPO_ROOT;
 
 export const MCP_SERVER_NAME = 'opentv';
 export const DEFAULT_MCP_TOOL_TIMEOUT_SEC = 1200;
@@ -227,7 +225,6 @@ export function buildManagedLauncherSource(options: {
   projectsDir: string;
 }): string {
   const repoRoot = path.resolve(options.repoRoot);
-  const mcpEntry = path.resolve(repoRoot, 'mcp', 'index.ts');
   const projectsDir = path.resolve(options.projectsDir);
   return [
     '#!/usr/bin/env node',
@@ -236,7 +233,7 @@ export function buildManagedLauncherSource(options: {
     "import { spawn } from 'node:child_process';",
     '',
     `const REPO_ROOT = ${JSON.stringify(repoRoot)};`,
-    `const MCP_ENTRY = ${JSON.stringify(mcpEntry)};`,
+    `const MCP_ARGS = ${JSON.stringify(mcpArgs(repoRoot))};`,
     `const DEFAULT_PROJECTS_DIR = ${JSON.stringify(projectsDir)};`,
     '',
     'const env = {',
@@ -244,7 +241,7 @@ export function buildManagedLauncherSource(options: {
     '  OPENTV_PROJECTS_DIR: process.env.OPENTV_PROJECTS_DIR || DEFAULT_PROJECTS_DIR,',
     '};',
     '',
-    "const child = spawn(process.execPath, ['--experimental-strip-types', MCP_ENTRY], {",
+    "const child = spawn(process.execPath, MCP_ARGS, {",
     '  cwd: REPO_ROOT,',
     "  stdio: 'inherit',",
     '  env,',
@@ -363,6 +360,7 @@ export function isOwnedEntry(
     launcherPath,
     endpoint,
     path.join(repoRoot, 'mcp', 'index.ts'),
+    path.join(repoRoot, 'mcp', 'index.mjs'),
     `127.0.0.1:${DEFAULT_OPENTV_PORT}/mcp`,
     saved?.launcherPath,
     saved?.endpoint,

@@ -426,6 +426,11 @@
   background: var(--otv-cta-bg);
 }
 
+.otv-sc-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .otv-sc-switch-thumb {
   display: block;
   width: 18px;

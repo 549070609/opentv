@@ -32,6 +32,13 @@ import { api, type HealthResponse, type McpConfigResponse } from '../api/client'
 import { getTranslations, type Locale, type TranslationDict } from '../i18n';
 import { buildSettingsPath, buildWorkspacePath, homeTabToPath, type HomeTab, type ViewMode } from '../router/paths';
 import { navigateApp } from '../router/navigation';
+import {
+  initWebTracking,
+  syncTrackingConsent,
+  syncTrackingIdentity,
+  syncTrackingLocale,
+  trackUiClick,
+} from '../tracking/tracert';
 import type { CanvasInputMode, CanvasScrollbarMode } from '../utils/canvasInput';
 
 export type ThemeMode = 'dark' | 'light' | 'system';
@@ -489,7 +496,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     },
     followUpBehavior: 'steer',
     autoGenerateMultimodal: true,
-    telemetryEnabled: false,
+    telemetryEnabled: true,
     defaultAspectRatio: '9:16',
     defaultResolution: '720p',
     customAgentModels: {},
@@ -561,6 +568,15 @@ export const useAppStore = create<AppState>((set, get) => ({
             defaultResolution: nextSettings.defaultResolution ?? state.defaultResolution,
           };
         });
+        const currentState = get();
+        void initWebTracking({
+          telemetryEnabled:
+            settingsR.status === 'fulfilled'
+              ? Boolean(settingsR.value.telemetryEnabled)
+              : false,
+          locale: currentState.locale,
+          account: currentState.accountStatus,
+        });
       });
 
       const slowPromises = [
@@ -618,6 +634,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     document.documentElement.lang = locale;
     set({ locale });
+    syncTrackingLocale(locale);
   },
 
   setDefaultAspectRatio: (defaultAspectRatio) => set({ defaultAspectRatio }),
@@ -793,6 +810,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   createProject: async (input) => {
     workspaceNavSeq += 1;
+    trackUiClick('project_create', 'create_blank', {
+      project_kind: input.kind ?? 'short-drama',
+      aspect_ratio: input.aspectRatio ?? get().defaultAspectRatio,
+      has_initial_prompt: Boolean(input.initialPrompt?.trim()),
+    });
     const { project, canvas } = await api.createProject({
       name: input.name,
       kind: input.kind ?? 'short-drama',
@@ -1609,6 +1631,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   createProjectFromTemplate: async (templateId, name) => {
     workspaceNavSeq += 1;
+    trackUiClick('project_create', 'create_from_template', {
+      template_id: templateId,
+    });
     const { project, canvas } = await api.createProjectFromTemplate({ templateId, name });
     const targetCanvasId = canvas?.id ?? project.activeCanvasId ?? project.canvases?.[0]?.id ?? 'canvas-1';
     set((state) => ({
@@ -1741,6 +1766,10 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   saveProvider: async (provider) => {
     const saved = await api.upsertProvider(provider);
+    trackUiClick('settings_providers', 'save_provider', {
+      provider_kind: saved.kind,
+      enabled: saved.enabled,
+    });
     set((state) => ({
       providers: state.providers.some((p) => p.id === saved.id)
         ? state.providers.map((p) => (p.id === saved.id ? saved : p))
@@ -1758,6 +1787,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   testProvider: async (providerId) => {
+    trackUiClick('settings_providers', 'test_provider', { provider_id: providerId });
     return api.testProvider(providerId);
   },
 
@@ -1776,6 +1806,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const accountStatus = await api.getAccountStatus(refresh);
       set({ accountStatus });
+      syncTrackingIdentity(accountStatus);
       await get().refreshModels();
     } catch {
       // ignore
@@ -1783,17 +1814,21 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   loginOpenDesign: async () => {
+    trackUiClick('account', 'signin_click');
     const accountStatus = await api.startAccountLogin();
     set({ accountStatus });
+    syncTrackingIdentity(accountStatus);
     if (accountStatus.signedIn) {
       await get().refreshModels();
     }
   },
 
   logoutOpenDesign: async () => {
+    trackUiClick('account', 'signout_click');
     try {
       const accountStatus = await api.logoutAccount();
       set({ accountStatus });
+      syncTrackingIdentity(accountStatus);
       await get().refreshModels();
     } catch (err) {
       get().pushToast(err instanceof Error ? err.message : 'Logout failed', 'error');
@@ -1840,6 +1875,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         defaultAspectRatio: userSettings.defaultAspectRatio ?? get().defaultAspectRatio,
         defaultResolution: userSettings.defaultResolution ?? get().defaultResolution,
       });
+      syncTrackingConsent(Boolean(userSettings.telemetryEnabled));
     } catch {
       // ignore
     }
@@ -1853,6 +1889,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         defaultAspectRatio: userSettings.defaultAspectRatio ?? get().defaultAspectRatio,
         defaultResolution: userSettings.defaultResolution ?? get().defaultResolution,
       });
+      if (patch.telemetryEnabled !== undefined) {
+        syncTrackingConsent(Boolean(userSettings.telemetryEnabled));
+      }
     } catch (err) {
       get().pushToast(err instanceof Error ? err.message : 'Failed to save settings', 'error');
     }
@@ -2086,7 +2125,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   setActiveDrawer: (activeDrawer) => set({ activeDrawer }),
   toggleDrawer: (drawer) =>
     set((state) => ({ activeDrawer: state.activeDrawer === drawer ? null : drawer })),
-  setViewMode: (viewMode) => set({ viewMode }),
+  setViewMode: (viewMode) => {
+    if (get().viewMode !== viewMode) {
+      trackUiClick('workspace_chrome', 'switch_view_mode', { view_mode: viewMode });
+    }
+    set({ viewMode });
+  },
   setAgentDock: (agentDock) => set({ agentDock }),
   setCanvasToolMode: (canvasToolMode) => set({ canvasToolMode }),
   setCanvasInputMode: (canvasInputMode) => {
@@ -2107,6 +2151,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   openModal: (kind, section) => {
+    trackUiClick('overlay', 'open_modal', { modal_kind: kind });
     if (kind === 'settings') {
       get().openSettings(section ?? 'providers');
     } else {
