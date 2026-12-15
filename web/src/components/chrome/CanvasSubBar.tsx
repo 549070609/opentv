@@ -18,14 +18,18 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
+import { useNavigate } from 'react-router';
+import { buildWorkspacePath } from '../../router/paths';
 import { useAppStore, useI18n } from '../../store/useAppStore';
 import { useDismissable } from '../../utils/useDismissable';
 
 export function CanvasSubBar() {
   const t = useI18n();
+  const navigate = useNavigate();
   const locale = useAppStore((s) => s.locale);
   const project = useAppStore((s) => s.getActiveProject());
   const activeCanvasId = useAppStore((s) => s.activeCanvasId);
+  const viewMode = useAppStore((s) => s.viewMode);
   const syncState = useAppStore((s) => s.syncState);
   const jobs = useAppStore((s) => s.jobs);
   const accountStatus = useAppStore((s) => s.accountStatus);
@@ -34,7 +38,6 @@ export function CanvasSubBar() {
   const canRedo = useAppStore((s) => s.canRedo);
 
   const updateProject = useAppStore((s) => s.updateProject);
-  const openCanvas = useAppStore((s) => s.openCanvas);
   const createCanvas = useAppStore((s) => s.createCanvas);
   const deleteCanvas = useAppStore((s) => s.deleteCanvas);
   const undo = useAppStore((s) => s.undo);
@@ -150,7 +153,7 @@ export function CanvasSubBar() {
                 key={c.id}
                 type="button"
                 className={`otv-canvas-tab ${isActive ? 'active' : ''}`}
-                onClick={() => void openCanvas(project.id, c.id)}
+                onClick={() => void navigate(buildWorkspacePath(project.id, viewMode, c.id))}
               >
                 <span>{c.name}</span>
                 {typeof c.nodeCount === 'number' && (
@@ -166,7 +169,12 @@ export function CanvasSubBar() {
         <button
           type="button"
           className="otv-icon-btn"
-          onClick={() => void createCanvas(project.id)}
+          onClick={async () => {
+            const created = await createCanvas(project.id);
+            if (created) {
+              void navigate(buildWorkspacePath(project.id, viewMode, created.id));
+            }
+          }}
           title={t.workspace.addCanvas}
           data-testid="add-canvas-btn"
         >
@@ -204,7 +212,7 @@ export function CanvasSubBar() {
                     style={{ flex: 1 }}
                     onClick={() => {
                       setOpenMenu(null);
-                      void openCanvas(project.id, c.id);
+                      void navigate(buildWorkspacePath(project.id, viewMode, c.id));
                     }}
                   >
                     <span className="otv-tab-label">{c.name}</span>
@@ -213,9 +221,14 @@ export function CanvasSubBar() {
                     <button
                       type="button"
                       className="otv-icon-btn"
-                      onClick={() => {
+                      onClick={async () => {
                         setOpenMenu(null);
-                        void deleteCanvas(project.id, c.id);
+                        const nextCid = await deleteCanvas(project.id, c.id);
+                        if (c.id === activeCanvasId && nextCid) {
+                          void navigate(buildWorkspacePath(project.id, viewMode, nextCid), {
+                            replace: true,
+                          });
+                        }
                       }}
                       title={t.app.delete}
                     >
@@ -228,9 +241,12 @@ export function CanvasSubBar() {
               <button
                 type="button"
                 className="otv-nav-item"
-                onClick={() => {
+                onClick={async () => {
                   setOpenMenu(null);
-                  void createCanvas(project.id);
+                  const created = await createCanvas(project.id);
+                  if (created) {
+                    void navigate(buildWorkspacePath(project.id, viewMode, created.id));
+                  }
                 }}
               >
                 <Plus size={14} />

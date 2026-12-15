@@ -8,17 +8,19 @@ import {
   RefreshCw,
   Search,
 } from 'lucide-react';
+import { useNavigate } from 'react-router';
 import { api } from '../../api/client';
+import { buildWorkspacePath } from '../../router/paths';
 import { useAppStore, useI18n } from '../../store/useAppStore';
 
 const WAVE_HEIGHTS = [12, 22, 16, 30, 20, 34, 18, 28, 14, 26, 20, 32, 16, 24, 12];
 
 export function AssetsView() {
   const t = useI18n();
+  const navigate = useNavigate();
   const locale = useAppStore((s) => s.locale);
   const allAssets = useAppStore((s) => s.allAssets);
   const refreshAllAssets = useAppStore((s) => s.refreshAllAssets);
-  const openProject = useAppStore((s) => s.openProject);
 
   const [kindFilter, setKindFilter] = useState<'all' | 'image' | 'video' | 'audio' | 'script'>('all');
   const [query, setQuery] = useState('');
@@ -183,7 +185,9 @@ export function AssetsView() {
                     <button
                       type="button"
                       className="otv-link-action"
-                      onClick={() => void openProject(asset.projectId)}
+                      onClick={() =>
+                        void navigate(buildWorkspacePath(asset.projectId, 'canvas', asset.canvasId))
+                      }
                     >
                       <span>{locale === 'zh-CN' ? '打开项目' : 'Open'}</span>
                       <ArrowUpRight size={12} />

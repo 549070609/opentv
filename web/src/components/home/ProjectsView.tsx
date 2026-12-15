@@ -9,7 +9,9 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { useNavigate } from 'react-router';
 import { api } from '../../api/client';
+import { buildWorkspacePath } from '../../router/paths';
 import { useAppStore, useI18n } from '../../store/useAppStore';
 
 function formatCompactPath(rootDir: string): string {
@@ -20,11 +22,11 @@ function formatCompactPath(rootDir: string): string {
 
 export function ProjectsView() {
   const t = useI18n();
+  const navigate = useNavigate();
   const locale = useAppStore((s) => s.locale);
   const projects = useAppStore((s) => s.projects);
   const projectsLoaded = useAppStore((s) => s.projectsLoaded);
   const createProject = useAppStore((s) => s.createProject);
-  const openProject = useAppStore((s) => s.openProject);
   const deleteProject = useAppStore((s) => s.deleteProject);
   const importProjectZip = useAppStore((s) => s.importProjectZip);
   const openModal = useAppStore((s) => s.openModal);
@@ -79,7 +81,12 @@ export function ProjectsView() {
               e.currentTarget.value = '';
               if (!f) return;
               try {
-                await importProjectZip(f);
+                const imported = await importProjectZip(f);
+                const cid =
+                  useAppStore.getState().activeCanvasId ??
+                  imported.activeCanvasId ??
+                  imported.canvases?.[0]?.id;
+                void navigate(buildWorkspacePath(imported.id, 'canvas', cid));
               } catch (err) {
                 pushToast(err instanceof Error ? err.message : 'Import failed', 'error');
               }
@@ -88,13 +95,18 @@ export function ProjectsView() {
           <button
             type="button"
             className="otv-btn otv-btn-primary"
-            onClick={() =>
-              void createProject({
+            onClick={async () => {
+              const created = await createProject({
                 name: locale === 'zh-CN' ? `新建项目 ${projects.length + 1}` : `Project ${projects.length + 1}`,
                 kind: 'short-drama',
                 aspectRatio: '9:16',
-              })
-            }
+              });
+              const cid =
+                useAppStore.getState().activeCanvasId ??
+                created.activeCanvasId ??
+                created.canvases?.[0]?.id;
+              void navigate(buildWorkspacePath(created.id, 'canvas', cid));
+            }}
           >
             <Plus size={14} />
             <span>{t.app.newProject}</span>
@@ -160,11 +172,17 @@ export function ProjectsView() {
                 className="otv-card otv-card-interactive"
                 role="button"
                 tabIndex={0}
-                onClick={() => void openProject(p.id)}
+                onClick={() =>
+                  void navigate(
+                    buildWorkspacePath(p.id, 'canvas', p.activeCanvasId ?? p.canvases?.[0]?.id),
+                  )
+                }
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    void openProject(p.id);
+                    void navigate(
+                      buildWorkspacePath(p.id, 'canvas', p.activeCanvasId ?? p.canvases?.[0]?.id),
+                    );
                   }
                 }}
               >

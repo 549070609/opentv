@@ -13,7 +13,9 @@ import {
   SlidersHorizontal,
   Workflow,
 } from 'lucide-react';
-import { useAppStore } from '@/store/useAppStore';
+import { useNavigate } from 'react-router';
+import { buildWorkspacePath } from '@/router/paths';
+import { useAppStore, type ViewMode } from '@/store/useAppStore';
 import type { CanvasInputMode } from '@/utils/canvasInput';
 
 interface CanvasBottomBarProps {
@@ -29,7 +31,10 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
   onFitView,
   onAutoLayout,
 }) => {
+  const navigate = useNavigate();
   const locale = useAppStore((s) => s.locale);
+  const activeProjectId = useAppStore((s) => s.activeProjectId);
+  const activeCanvasId = useAppStore((s) => s.activeCanvasId);
   const canvasToolMode = useAppStore((s) => s.canvasToolMode);
   const setCanvasToolMode = useAppStore((s) => s.setCanvasToolMode);
   const canvasInputMode = useAppStore((s) => s.canvasInputMode);
@@ -42,6 +47,14 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
   const [inputMenuOpen, setInputMenuOpen] = useState(false);
+
+  const handleSwitchViewMode = (mode: ViewMode) => {
+    setViewMenuOpen(false);
+    setViewMode(mode);
+    if (activeProjectId) {
+      void navigate(buildWorkspacePath(activeProjectId, mode, activeCanvasId));
+    }
+  };
 
   const isZh = locale === 'zh-CN';
   const nodeCount = canvas?.nodes.length ?? 0;
@@ -153,10 +166,7 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
             <button
               type="button"
               className={`otv-mention-item ${viewMode === 'canvas' ? 'active' : ''}`}
-              onClick={() => {
-                setViewMode('canvas');
-                setViewMenuOpen(false);
-              }}
+              onClick={() => handleSwitchViewMode('canvas')}
             >
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <Workflow size={14} />
@@ -167,10 +177,7 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
             <button
               type="button"
               className={`otv-mention-item ${viewMode === 'storyboard' ? 'active' : ''}`}
-              onClick={() => {
-                setViewMode('storyboard');
-                setViewMenuOpen(false);
-              }}
+              onClick={() => handleSwitchViewMode('storyboard')}
             >
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <Clapperboard size={14} />

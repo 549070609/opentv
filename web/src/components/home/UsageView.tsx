@@ -1,14 +1,16 @@
 import { useEffect } from 'react';
 import { BarChart3, Coins, Layers, RefreshCw, Sparkles, TrendingDown } from 'lucide-react';
+import { useNavigate } from 'react-router';
+import { buildWorkspacePath } from '../../router/paths';
 import { useAppStore, useI18n } from '../../store/useAppStore';
 
 export function UsageView() {
   const t = useI18n();
+  const navigate = useNavigate();
   const locale = useAppStore((s) => s.locale);
   const usageAnalytics = useAppStore((s) => s.usageAnalytics);
   const projects = useAppStore((s) => s.projects);
   const refreshUsageAnalytics = useAppStore((s) => s.refreshUsageAnalytics);
-  const openProject = useAppStore((s) => s.openProject);
 
   useEffect(() => {
     void refreshUsageAnalytics();
@@ -144,7 +146,16 @@ export function UsageView() {
                     background: 'var(--otv-surface-2)',
                     cursor: 'pointer',
                   }}
-                  onClick={() => void openProject(row.projectId)}
+                  onClick={() => {
+                    const proj = projects.find((p) => p.id === row.projectId);
+                    void navigate(
+                      buildWorkspacePath(
+                        row.projectId,
+                        'canvas',
+                        proj?.activeCanvasId ?? proj?.canvases?.[0]?.id,
+                      ),
+                    );
+                  }}
                 >
                   <div style={{ minWidth: 0 }}>
                     <div

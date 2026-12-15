@@ -1424,3 +1424,75 @@ a {
   padding: 0 9px;
   font-size: 11.5px;
 }
+
+/* Route Suspense & Error States */
+@keyframes otv-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.otv-spin {
+  animation: otv-spin 900ms linear infinite;
+  flex-shrink: 0;
+}
+
+.otv-route-loading {
+  flex: 1 1 auto;
+  min-height: 220px;
+  height: 100%;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 32px 16px;
+  color: var(--otv-text-2);
+}
+
+.otv-route-panel-loading {
+  width: var(--otv-agent-w);
+  flex-shrink: 0;
+  border-left: 1px solid var(--otv-border-subtle);
+  background: var(--otv-surface-1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px;
+  color: var(--otv-text-2);
+}
+
+.otv-route-loading-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-radius: var(--otv-radius-md);
+  background: var(--otv-surface-1);
+  border: 1px solid var(--otv-border);
+  box-shadow: var(--otv-shadow-md);
+  color: var(--otv-text-1);
+  font-size: 13px;
+}
+
+.otv-route-error,
+.otv-workspace-state {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 16px;
+}
+
+.otv-route-error-card {
+  width: 100%;
+  max-width: 480px;
+  gap: 12px;
+  border: 1px solid var(--otv-border);
+}
