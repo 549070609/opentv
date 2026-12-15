@@ -81,7 +81,7 @@ import {
   needsProviderSetupForWorkflow,
 } from '../utils/providerReadiness';
 import type { ProviderSetupPendingAction } from '../components/modals/ProviderSetupModal';
-import { getRuntimeLocale, isLocale, normalizeLocale, setRuntimeLocale, tx } from '@/i18n/runtime';
+import { getRuntimeLocale, isLocale, loadLocale, normalizeLocale, setRuntimeLocale, tx } from '@/i18n/runtime';
 
 export type { ThemeMode };
 export type { HomeTab, ViewMode };
@@ -322,6 +322,7 @@ function invalidateTemplateRequests(): void {
   templateRequestSeq += 1;
 }
 
+let localeRequestSeq = 0;
 const initialLocale = readStoredLocale();
 setRuntimeLocale(initialLocale);
 if (typeof document !== 'undefined') document.documentElement.lang = initialLocale;
@@ -971,18 +972,28 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch {
       // ignore
     }
-    const previousContentLocale = templateContentLocale(get().locale);
-    document.documentElement.lang = locale;
-    setRuntimeLocale(locale);
-    set({ locale });
-    syncTrackingLocale(locale);
-    // Template names come localized from the server (zh / en only). Reload the
-    // catalog when its content language changes.
-    if (templateContentLocale(locale) !== previousContentLocale) {
-      get().loadTemplates().catch(() => {
-        // keep the current catalog if the backend is unavailable
+    // Load the translation pack before applying, so a switch never renders a
+    // half-translated frame. Only the latest request wins when clicks overlap.
+    const seq = ++localeRequestSeq;
+    void loadLocale(locale)
+      .catch(() => {
+        // pack failed to load: copy falls back to English for this locale
+      })
+      .then(() => {
+        if (seq !== localeRequestSeq) return;
+        const previousContentLocale = templateContentLocale(get().locale);
+        document.documentElement.lang = locale;
+        setRuntimeLocale(locale);
+        set({ locale });
+        syncTrackingLocale(locale);
+        // Template names come localized from the server (zh / en only). Reload
+        // the catalog when its content language changes.
+        if (templateContentLocale(locale) !== previousContentLocale) {
+          get().loadTemplates().catch(() => {
+            // keep the current catalog if the backend is unavailable
+          });
+        }
       });
-    }
   },
 
   setDefaultAspectRatio: (defaultAspectRatio) => set({ defaultAspectRatio }),

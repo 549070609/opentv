@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { resolveThemeMode } from 'open-design-ui/dark-mode';
 import { useAppStore } from '../store/useAppStore';
-import { normalizeLocale, tx } from '@/i18n/runtime';
+import { getRuntimeLocale, normalizeLocale, tx } from '@/i18n/runtime';
 
 function upsertMeta(attrName: 'name' | 'property', key: string, content: string): void {
   if (typeof document === 'undefined') return;
@@ -89,10 +89,10 @@ export function useDocumentMeta(): void {
       typeof window !== 'undefined' && /^https?:\/\//i.test(window.location.origin) && !window.location.hostname.startsWith('127.') && window.location.hostname !== 'localhost'
         ? window.location.origin
         : 'https://opendesign.tv';
-    const ogImageUrl = `${origin}/${tx('og-image.png', 'og-image-en.png')}`;
+    const ogImageUrl = `${origin}/${getRuntimeLocale() === 'zh-CN' ? 'og-image.png' : 'og-image-en.png'}`;
 
     document.title = title;
-    document.documentElement.setAttribute('lang', tx('zh-CN', 'en'));
+    document.documentElement.setAttribute('lang', getRuntimeLocale());
 
     const syncThemeColor = () => {
       const resolvedTheme = resolveThemeMode(theme);
@@ -118,7 +118,7 @@ export function useDocumentMeta(): void {
     upsertMeta('name', 'keywords', keywords);
     upsertMeta('property', 'og:title', title);
     upsertMeta('property', 'og:description', description);
-    upsertMeta('property', 'og:locale', tx('zh_CN', 'en_US'));
+    upsertMeta('property', 'og:locale', getRuntimeLocale().replace('-', '_'));
     upsertMeta('property', 'og:image', ogImageUrl);
     upsertMeta('property', 'og:image:secure_url', ogImageUrl);
     upsertMeta(

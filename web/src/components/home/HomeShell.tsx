@@ -32,7 +32,8 @@ import { homeTabToPath, pathToHomeTab } from '../../router/paths';
 import { useAppStore, useI18n, type HomeTab } from '../../store/useAppStore';
 import { isHostChromeMode } from '../../utils/hostChrome';
 import { LazyBoundary } from '../common/RouteBoundary';
-import { SUPPORTED_LOCALES, tx } from '@/i18n/runtime';
+import { isLocale, SUPPORTED_LOCALES, tx } from '@/i18n/runtime';
+import { SelectDropdown } from '../common/SelectDropdown';
 
 function SidebarUsage({ signedIn }: { signedIn: boolean }) {
   const t = useI18n();
@@ -140,7 +141,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                 data-testid={`nav-${item.id}`}
               >
                 <Icon size={15} strokeWidth={1.7} />
-                <span>{item.label}</span>
+                <span title={item.label}>{item.label}</span>
               </NavLink>
             );
           })}
@@ -156,7 +157,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                 data-testid={`nav-${item.id}`}
               >
                 <Icon size={15} strokeWidth={1.7} />
-                <span>{item.label}</span>
+                <span title={item.label}>{item.label}</span>
               </NavLink>
             );
           })}
@@ -260,27 +261,23 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                 />
               </div>
 
-              <div className="otv-user-pref-row otv-user-pref-row--stacked">
+              <div className="otv-user-pref-row">
                 <span className="otv-user-pref-title">
                   <Languages size={14} aria-hidden="true" />
                   <span>{t.app.language}</span>
                 </span>
-                <div className="otv-locale-segment" role="group" aria-label={t.app.language}>
-                  {SUPPORTED_LOCALES.map((option) => (
-                    <Button
-                      key={option.value}
-                      type="button"
-                      variant="plain"
-                      className={`otv-locale-segment-btn ${locale === option.value ? 'active' : ''}`}
-                      onClick={() => setLocale(option.value)}
-                      data-testid={`locale-${option.value.slice(0, 2)}-btn`}
-                      aria-pressed={locale === option.value}
-                      title={option.label}
-                    >
-                      {option.short}
-                    </Button>
-                  ))}
-                </div>
+                <SelectDropdown
+                  size="sm"
+                  placement="bottom-end"
+                  style={{ minWidth: 132 }}
+                  value={locale}
+                  ariaLabel={t.app.language}
+                  testId="locale-select"
+                  onValueChange={(val) => {
+                    if (isLocale(val)) setLocale(val);
+                  }}
+                  options={SUPPORTED_LOCALES.map(({ value, label }) => ({ value, label }))}
+                />
               </div>
 
               <Divider hairline="subtle" />
@@ -389,7 +386,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                     onClick={() => void navigate(homeTabToPath(item.id))}
                   >
                     <Icon size={13} aria-hidden="true" />
-                    <span>{item.label}</span>
+                    <span title={item.label}>{item.label}</span>
                   </Button>
                 );
               })}

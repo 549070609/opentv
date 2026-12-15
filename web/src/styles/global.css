@@ -1073,6 +1073,16 @@ select optgroup {
   padding-inline: var(--od-space-10);
 }
 
+.otv-nav-item > svg {
+  flex-shrink: 0;
+}
+
+.otv-nav-item > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .otv-nav-item.otv-sidebar-user {
   grid-area: 1 / 1 / -1 / -1;
   display: grid;
@@ -3109,56 +3119,6 @@ svg.otv-subtle {
   color: var(--od-strong);
 }
 
-.otv-user-pref-row--stacked {
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: flex-start;
-  gap: var(--od-space-6);
-  height: auto;
-  padding-block: var(--od-space-6);
-}
 
-.otv-user-pref-row--stacked .otv-locale-segment {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
 
-.otv-user-pref-row--stacked .otv-locale-segment-btn {
-  min-width: 0;
-  padding: 0 var(--od-space-4);
-  white-space: nowrap;
-}
 
-.otv-locale-segment {
-  display: inline-flex;
-  align-items: center;
-  padding: var(--od-space-2);
-  border-radius: var(--otv-radius-pill);
-  background: var(--od-bg);
-  border: 1px solid var(--otv-border-subtle);
-  gap: var(--od-space-2);
-  flex-shrink: 0;
-}
-
-.otv-locale-segment-btn {
-  height: 24px;
-  min-width: 34px;
-  padding: 0 var(--od-space-8);
-  border-radius: var(--otv-radius-pill);
-  font-size: var(--od-text-xs);
-  font-weight: 500;
-  line-height: 1;
-  color: var(--otv-text-2);
-  background: transparent;
-  transition: background-color 120ms ease, color 120ms ease;
-}
-
-.otv-locale-segment-btn:hover {
-  color: var(--od-strong);
-}
-
-.otv-locale-segment-btn.active {
-  background: var(--otv-surface-2);
-  color: var(--od-strong);
-  font-weight: 600;
-}
