@@ -20,8 +20,9 @@ import type { ModelCatalogWarning, ModelModality, ProviderConfig, ProviderKind }
 import { useAppStore } from '../../store/useAppStore';
 import { LocalH3Card } from './LocalH3Card';
 import { SelectDropdown } from '../common/SelectDropdown';
-import { tx } from '@/i18n/runtime';
+import { formatUsd, formatWorkspaceScope } from '../../utils/accountBilling';
 
+import { tx } from '@/i18n/runtime';
 type ModalityFilter = 'all' | ModelModality;
 
 const PROVIDER_MONOGRAM: Record<string, string> = {
@@ -456,7 +457,22 @@ export function ModelProvidersSection() {
                     <p className="otv-sc-detail-sub">
                       {activeProvider.kind === 'opendesign-account'
                         ? accountStatus?.signedIn
-                          ? `${accountStatus.email || accountStatus.displayName || 'OpenDesign'} · ${tx('你的账号', 'Your account')}`
+                          ? (() => {
+                              const scope = formatWorkspaceScope(accountStatus, isZh);
+                              const scopeText = scope.isTeam
+                                ? tx('团队工作区「{0}」', 'Team workspace “{0}”', [scope.displayName])
+                                : scope.kindLabel;
+                              const balText = accountStatus.billing
+                                ? tx('余额 {0}', 'Balance {0}', [formatUsd(accountStatus.billing.balanceUsd)])
+                                : undefined;
+                              return [
+                                accountStatus.email || accountStatus.displayName || 'OpenDesign',
+                                scopeText,
+                                balText,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ');
+                            })()
                           : tx('登录 OpenDesign 账号后自动解锁全套文本、图片、视频与音频模型', 'Sign in with OpenDesign to use all text, image, video, and audio models automatically')
                         : activeProvider.notes || activeProvider.baseUrl || activeProvider.id}
                     </p>

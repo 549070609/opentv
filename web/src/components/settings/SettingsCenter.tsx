@@ -38,6 +38,12 @@ import {
   subscribeTrackingStatus,
 } from '../../tracking/tracert';
 import type { CanvasInputMode, CanvasScrollbarMode } from '../../utils/canvasInput';
+import {
+  formatPlanTierLabel,
+  formatUsd,
+  formatWorkspaceOptionLabel,
+  formatWorkspaceScope,
+} from '../../utils/accountBilling';
 import { AttributedOutboundLink } from '../common/AttributedOutboundLink';
 import { SelectDropdown } from '../common/SelectDropdown';
 import { UsageView } from '../home/UsageView';
@@ -167,6 +173,7 @@ export function SettingsCenter() {
   const setCanvasInputMode = useAppStore((s) => s.setCanvasInputMode);
   const setCanvasScrollbarMode = useAppStore((s) => s.setCanvasScrollbarMode);
   const refreshAccount = useAppStore((s) => s.refreshAccount);
+  const selectOpenDesignWorkspace = useAppStore((s) => s.selectOpenDesignWorkspace);
   const loginOpenDesign = useAppStore((s) => s.loginOpenDesign);
   const logoutOpenDesign = useAppStore((s) => s.logoutOpenDesign);
   const updateUserSettings = useAppStore((s) => s.updateUserSettings);
@@ -265,13 +272,23 @@ export function SettingsCenter() {
       const accountAvatarInitial = accountStatus?.signedIn
         ? (accountStatus.displayName || accountStatus.email || 'O').slice(0, 1).toUpperCase()
         : 'L';
+      const scope = formatWorkspaceScope(accountStatus, isZh);
+      const planLabel = formatPlanTierLabel(accountStatus?.plan ?? accountStatus?.billing?.planTier, isZh);
+      const billing = accountStatus?.billing;
+      const workspaces = accountStatus?.workspaces ?? [];
+      const activeWorkspaceId =
+        accountStatus?.workspaceId ??
+        accountStatus?.activeWorkspace?.workspaceId ??
+        workspaces[0]?.workspaceId ??
+        '';
+
       return (
         <div className="otv-sc-page">
           <div className="otv-sc-page-inner">
             <div className="otv-sc-page-header">
               <h1 className="otv-sc-page-title">{tx('账号', 'Account')}</h1>
               <p className="otv-sc-page-desc">
-                {tx('登录 OpenDesign 账号后，可一键使用所有内置 Agent 与多模态模型；不登录也可完全使用本地 BYOK 供应商。', 'Sign in with OpenDesign to unlock cloud Agents and multimodal models automatically, or stay local with your own API keys.')}
+                {tx('登录 OpenDesign 账号后，可一键使用所有内置 Agent 与多模态模型，并同步个人或团队工作区余额；不登录也可完全使用本地 BYOK 供应商。', 'Sign in with OpenDesign to unlock cloud Agents, multimodal models, and personal or team workspace balances, or stay local with your own API keys.')}
               </p>
             </div>
 
@@ -302,11 +319,18 @@ export function SettingsCenter() {
                           ? tx('已连接', 'Connected')
                           : tx('本地 BYOK 模式', 'Local BYOK')}
                       </span>
-                      {accountStatus?.plan && <span className="otv-sc-pill">{accountStatus.plan}</span>}
+                      {planLabel && <span className="otv-sc-pill">{planLabel}</span>}
                     </div>
                     <div className="otv-sc-row-desc">
                       {accountStatus?.signedIn
-                        ? `${accountStatus.email ?? ''} · vela CLI ${accountStatus.connectorVersion ?? ''}`
+                        ? [
+                            accountStatus.email,
+                            accountStatus.connectorVersion
+                              ? `vela CLI ${accountStatus.connectorVersion}`
+                              : undefined,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')
                         : tx('使用 OpenDesign 浏览器授权（无需手动复制 API Key）', 'Authorize in your browser via OpenDesign OAuth without managing API keys.')}
                     </div>
                   </div>
@@ -318,11 +342,22 @@ export function SettingsCenter() {
                     variant="secondary"
                     size="sm"
                     loading={accountBusy}
+                    data-testid="account-refresh-btn"
                     icon={accountBusy ? undefined : <RefreshCw size={13} aria-hidden="true" />}
                     onClick={async () => {
                       setAccountBusy(true);
-                      await refreshAccount(true);
+                      const updated = await refreshAccount(true);
                       setAccountBusy(false);
+                      if (updated?.signedIn) {
+                        const nextScope = formatWorkspaceScope(updated, isZh);
+                        const balText = updated.billing
+                          ? ` · ${formatUsd(updated.billing.balanceUsd)}`
+                          : '';
+                        pushToast(
+                          tx('已同步：{0}{1}', 'Synced: {0}{1}', [nextScope.displayName, balText]),
+                          'success',
+                        );
+                      }
                     }}
                   >
                     <span>{tx('刷新', 'Refresh')}</span>
@@ -353,6 +388,133 @@ export function SettingsCenter() {
                   )}
                 </div>
               </div>
+
+              {accountStatus?.signedIn && (
+                <div className="otv-sc-row" data-testid="account-workspace-row">
+                  <div className="otv-sc-row-info">
+                    <div className="otv-sc-detail-title-row">
+                      <span className="otv-sc-row-label">
+                        {tx('计费工作区', 'Billing workspace')}
+                      </span>
+                      <span
+                        className={scope.isTeam ? 'otv-sc-pill otv-sc-pill--accent' : 'otv-sc-pill'}
+                        data-testid="account-workspace-badge"
+                      >
+                        {scope.isTeam
+                          ? tx('团队 · {0}', 'Team · {0}', [scope.displayName])
+                          : scope.kindLabel}
+                      </span>
+                    </div>
+                    <div className="otv-sc-row-desc">
+                      {scope.isTeam
+                        ? tx('当前所有 OpenDesign 生成与模型权限均归属团队工作区「{0}」，独立于个人空间余额。', 'OpenDesign generations and model access are billed to team workspace “{0}”, separate from personal balance.', [scope.displayName])
+                        : workspaces.some((w) => w.workspaceType === 'team')
+                          ? tx('当前使用个人空间余额；若已在 OpenDesign 网页端切换到团队工作区，可在此直接选择并同步余额与模型。', 'Currently using your personal workspace. Switch to any team workspace here to sync its balance and models.')
+                          : tx('当前使用个人空间余额；如新加入团队工作区，可点击上方「刷新」同步列表。', 'Currently using your personal workspace. Click Refresh after joining a team workspace.')}
+                    </div>
+                  </div>
+                  <div className="otv-sc-row-actions">
+                    {workspaces.length > 0 ? (
+                      <SelectDropdown
+                        size="lg"
+                        placement="bottom-end"
+                        disabled={accountBusy}
+                        style={{ minWidth: 210, maxWidth: 270 }}
+                        value={activeWorkspaceId}
+                        testId="account-workspace-select"
+                        ariaLabel={tx('切换计费工作区', 'Switch billing workspace')}
+                        onValueChange={async (nextWorkspaceId) => {
+                          if (!nextWorkspaceId || nextWorkspaceId === activeWorkspaceId) return;
+                          setAccountBusy(true);
+                          const updated = await selectOpenDesignWorkspace(nextWorkspaceId);
+                          setAccountBusy(false);
+                          if (updated) {
+                            const nextScope = formatWorkspaceScope(updated, isZh);
+                            const balText = updated.billing
+                              ? ` (${formatUsd(updated.billing.balanceUsd)})`
+                              : '';
+                            pushToast(
+                              tx('已切换至{0}「{1}」{2}', 'Switched to {0}: {1}{2}', [nextScope.kindLabel, nextScope.displayName, balText]),
+                              'success',
+                            );
+                          }
+                        }}
+                        options={workspaces.map((ws) => ({
+                          value: ws.workspaceId,
+                          label: formatWorkspaceOptionLabel(ws, isZh),
+                        }))}
+                      />
+                    ) : (
+                      <span className="otv-sc-pill">{scope.displayName}</span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {accountStatus?.signedIn && (
+                <div className="otv-sc-row" data-testid="account-balance-row">
+                  <div className="otv-sc-row-info">
+                    <div className="otv-sc-detail-title-row">
+                      <span className="otv-sc-row-label">
+                        {tx('云端可用余额', 'Cloud available balance')}
+                      </span>
+                      <span className="otv-sc-pill">
+                        {scope.isTeam
+                          ? tx('{0} 余额', '{0} wallet', [scope.displayName])
+                          : tx('个人空间余额', 'Personal wallet')}
+                      </span>
+                    </div>
+                    <div className="otv-sc-row-desc">
+                      {billing ? (
+                        [
+                          billing.subscriptionCreditsUsd !== undefined
+                            ? tx('套餐额度 {0}', 'Subscription {0}', [formatUsd(billing.subscriptionCreditsUsd)])
+                            : undefined,
+                          billing.rechargeCreditsUsd !== undefined
+                            ? tx('非订阅/充值额度 {0}', 'Non-subscription {0}', [formatUsd(billing.rechargeCreditsUsd)])
+                            : undefined,
+                          billing.planStatus
+                            ? tx('状态：{0}', 'Status: {0}', [billing.planStatus])
+                            : undefined,
+                          tx('与画布本地项目估算花费独立统计', 'Separate from local project estimates'),
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')
+                      ) : accountStatus.billingSyncWarning ? (
+                        tx('暂时无法同步云端余额，请检查网络后点击「刷新」重试', 'Could not sync cloud balance. Check connectivity and click Refresh.')
+                      ) : (
+                        tx('点击上方「刷新」同步当前工作区云端余额与套餐信息', 'Click Refresh above to sync live workspace balance and plan.')
+                      )}
+                    </div>
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'flex-end',
+                      gap: 'var(--od-space-2)',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <span
+                      data-testid="account-cloud-balance"
+                      style={{
+                        fontSize: 'var(--od-text-section)',
+                        fontWeight: 600,
+                        fontVariantNumeric: 'tabular-nums',
+                        color: 'var(--otv-text-1)',
+                      }}
+                    >
+                      {billing ? formatUsd(billing.balanceUsd) : '—'}
+                    </span>
+                    <span className="otv-sc-row-desc">
+                      {scope.isTeam
+                        ? tx('团队 · {0}', 'Team · {0}', [scope.displayName])
+                        : tx('OpenDesign 云端余额', 'OpenDesign cloud balance')}
+                    </span>
+                  </div>
+                </div>
+              )}
 
               <div className="otv-sc-row">
                 <div className="otv-sc-row-info">
@@ -404,6 +566,17 @@ export function SettingsCenter() {
     }
 
     if (section === 'usage') {
+      const scope = formatWorkspaceScope(accountStatus, isZh);
+      const planLabel = formatPlanTierLabel(accountStatus?.plan ?? accountStatus?.billing?.planTier, isZh);
+      const usageHeadline = accountStatus?.signedIn
+        ? `${planLabel ? `OpenDesign ${planLabel}` : 'OpenDesign Cloud'} · ${scope.displayName}`
+        : tx('OpenTV 开源社区版', 'OpenTV Open Source');
+      const usageSubdesc = accountStatus?.signedIn
+        ? accountStatus.billing
+          ? tx('当前计费工作区：{0}「{1}」· 云端可用余额 {2}（下方本地项目估算花费独立统计）。', 'Active billing scope: {0} “{1}” · Cloud balance {2} (tracked separately from local project estimates below).', [scope.kindLabel, scope.displayName, formatUsd(accountStatus.billing.balanceUsd)])
+          : tx('已连接 {0}（{1}），点击下方刷新同步最新云端余额。', 'Connected as {0} ({1}). Refresh below to sync cloud balance.', [accountStatus.email ?? 'OpenDesign', scope.kindLabel])
+        : tx('本地无限画布、MCP 与 BYOK 永久免费；升级 OpenDesign 会员可享 365 天无限额度与高速队列。', 'Local canvas, MCP, and BYOK are free forever. Upgrade to OpenDesign for unlimited flagship quotas.');
+
       return (
         <div className="otv-sc-page">
           <div className="otv-sc-page-inner otv-sc-page-inner--wide">
@@ -412,19 +585,17 @@ export function SettingsCenter() {
                 {tx('订阅与用量', 'Subscription & usage')}
               </h1>
               <p className="otv-sc-page-desc">
-                {tx('对比 1/10 成本模型（MiniMax H3 / HappyWan / Kling / Magi-2）与 Seedance 2.5 的实时费用。', 'Track real-time multimodal spend and compare 1/10th-cost models against Seedance 2.5.')}
+                {tx('查看 OpenDesign 云端工作区余额与本地项目估算花费，对比 1/10 成本模型与 Seedance 2.5 的费用。', 'Inspect OpenDesign cloud workspace balance alongside estimated local spend and 1/10th-cost model savings.')}
               </p>
             </div>
 
             <div className="otv-sc-card">
               <div className="otv-sc-row">
                 <div className="otv-sc-row-info">
-                  <div className="otv-sc-row-label">
-                    {accountStatus?.plan || (tx('OpenTV 开源社区版', 'OpenTV Open Source'))}
+                  <div className="otv-sc-row-label" data-testid="settings-usage-plan-label">
+                    {usageHeadline}
                   </div>
-                  <div className="otv-sc-row-desc">
-                    {tx('本地无限画布、MCP 与 BYOK 永久免费；升级 OpenDesign 会员可享 365 天无限额度与高速队列。', 'Local canvas, MCP, and BYOK are free forever. Upgrade to OpenDesign for unlimited flagship quotas.')}
-                  </div>
+                  <div className="otv-sc-row-desc">{usageSubdesc}</div>
                 </div>
                 <div className="otv-sc-row-actions">
                   <Button
