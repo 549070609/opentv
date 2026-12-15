@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { mcpArgs } from '../paths.ts';
 import type { ProjectStore } from '../projects/store.ts';
 import type { TemplateStore } from '../projects/templates.ts';
 import type { ProviderService } from '../providers/store.ts';
@@ -48,10 +49,11 @@ export function getClientConfigs(
 ): McpClientConfigsResult {
   const normalizedBase = baseUrl.replace(/\/+$/, '');
   const endpoint = `${normalizedBase}/mcp`;
-  const mcpEntry = path.join(repoDir, 'mcp', 'index.ts');
+  const args = mcpArgs(repoDir);
   const managedLauncherPath = path.join(resolveOpenTvHome(), 'run-mcp.mjs');
   const externalNode = resolveExternalNodeRuntime();
-  const stdioCommand = `node --experimental-strip-types ${mcpEntry}`;
+  const stdioCommand = `node ${args.map(arg => arg.startsWith('--') ? arg : `"${arg}"`).join(' ')}`;
+  const envLine = externalNode.env ? '\n# env = { ELECTRON_RUN_AS_NODE = "1" }' : '';
 
   const clients: McpClientSnippet[] = [
     {
@@ -81,7 +83,7 @@ export function getClientConfigs(
       format: 'toml',
       pathHint: '~/.codex/config.toml',
       setupCommand: 'npm run setup -- --host codex',
-      configText: `[mcp_servers.opentv]\nurl = ${JSON.stringify(endpoint)}\ntool_timeout_sec = ${DEFAULT_MCP_TOOL_TIMEOUT_SEC}\n\n# Or managed local stdio launcher (survives desktop restarts):\n# [mcp_servers.opentv]\n# command = ${JSON.stringify(externalNode.command)}\n# args = ${JSON.stringify([managedLauncherPath])}\n# tool_timeout_sec = ${DEFAULT_MCP_TOOL_TIMEOUT_SEC}`,
+      configText: `[mcp_servers.opentv]\nurl = ${JSON.stringify(endpoint)}\ntool_timeout_sec = ${DEFAULT_MCP_TOOL_TIMEOUT_SEC}\n\n# Or managed local stdio launcher (survives desktop restarts):\n# [mcp_servers.opentv]\n# command = ${JSON.stringify(externalNode.command)}\n# args = ${JSON.stringify([managedLauncherPath])}${envLine}\n# tool_timeout_sec = ${DEFAULT_MCP_TOOL_TIMEOUT_SEC}`,
     },
     {
       id: 'antigravity',

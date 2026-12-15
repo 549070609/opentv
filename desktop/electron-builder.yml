@@ -12,18 +12,12 @@ files:
   - package.json
 
 extraResources:
-  - from: ../server
-    to: app-server/server
-  - from: ../shared
-    to: app-server/shared
-  - from: ../mcp
-    to: app-server/mcp
+  - from: .stage
+    to: app-server
   - from: ../skills
     to: app-server/skills
   - from: ../web/dist
     to: app-server/web/dist
-  - from: ../package.json
-    to: app-server/package.json
   - from: ../LICENSE
     to: app-server/LICENSE
   - from: ../NOTICE
@@ -74,6 +68,8 @@ nsis:
   shortcutName: OpenTV
 
 linux:
+  executableName: opentv
+  syncDesktopName: true
   icon: build/icon.png
   category: Video
   maintainer: OpenTV <maintainers@opentv.dev>

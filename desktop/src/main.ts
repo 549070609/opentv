@@ -21,7 +21,7 @@ app.setName('OpenTV');
 function resolveAppRoot(): string {
   const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
   const packagedRoot = resourcesPath ? path.join(resourcesPath, 'app-server') : '';
-  if (packagedRoot && existsSync(path.join(packagedRoot, 'server', 'index.ts'))) {
+  if (app.isPackaged && packagedRoot) {
     return packagedRoot;
   }
   return path.resolve(srcDir, '..', '..');
@@ -251,10 +251,14 @@ function installMenu(): void {
 }
 
 async function openMainWindow(): Promise<void> {
-  const preloadPath = path.join(srcDir, 'preload.ts');
+  const preloadPath = path.join(srcDir, 'preload.cjs');
   const started = await sidecar.start();
 
   const win = new BrowserWindow(buildWindowOptions(preloadPath));
+  const uiOrigin = new URL(started.appUrl).origin;
+  win.webContents.on('will-navigate', event => {
+    if (new URL(event.url).origin !== uiOrigin) event.preventDefault();
+  });
   mainWindow = win;
   void win.webContents.setVisualZoomLevelLimits(1, 1);
 
@@ -322,4 +326,7 @@ void app.whenReady().then(async () => {
   registerIpc();
   installMenu();
   await openMainWindow();
+}).catch(error => {
+  dialog.showErrorBox('OpenTV', String(error));
+  app.quit();
 });

@@ -1003,11 +1003,27 @@ export function SettingsCenter() {
                     {health?.projectsDir || '~/.opentv/projects'}
                   </div>
                 </div>
-                <span className="otv-sc-pill otv-sc-pill--success">
-                  <Cpu size={11} />
-                  <span>{health?.ffmpegAvailable ? 'FFmpeg Ready' : 'FFmpeg Missing'}</span>
-                </span>
               </div>
+              {health && (
+                <div className="otv-sc-row">
+                  <div className="otv-sc-row-info">
+                    <div className="otv-sc-row-label">{isZh ? '视频导出' : 'Video export'}</div>
+                    {!health.ffmpegAvailable && (
+                      <div className="otv-sc-row-desc">
+                        {isZh
+                          ? '请安装 FFmpeg 并重启应用。仍可创建和编辑项目。'
+                          : 'Install FFmpeg and restart the app. You can still create and edit projects.'}
+                      </div>
+                    )}
+                  </div>
+                  <span className={`otv-sc-pill otv-sc-pill--${health.ffmpegAvailable ? 'success' : 'warning'}`}>
+                    <Cpu size={11} />
+                    <span>{health.ffmpegAvailable
+                      ? (isZh ? 'FFmpeg 已就绪' : 'FFmpeg Ready')
+                      : (isZh ? '缺少 FFmpeg' : 'FFmpeg missing')}</span>
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         </div>
