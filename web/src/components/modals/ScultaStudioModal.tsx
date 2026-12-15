@@ -763,7 +763,7 @@ export const ScultaStudioModal: React.FC<ScultaStudioModalProps> = ({
                         flexShrink: 0,
                       }}
                     />
-                    <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 'var(--od-space-3)' }}>
+                    <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 'var(--od-space-3, var(--otv-compact-gap))' }}>
                       <div
                         style={{
                           fontSize: 'var(--od-text-sm)',

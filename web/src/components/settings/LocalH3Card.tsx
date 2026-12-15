@@ -231,7 +231,7 @@ export function LocalH3Card() {
         <div style={{ flex: '1 1 280px', minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-8)', flexWrap: 'wrap' }}>
             <Cpu size={15} className="otv-accent-text" />
-            <strong style={{ fontSize: 'var(--od-text-base)' }}>
+            <strong style={{ fontSize: 'var(--od-text-base, var(--otv-body-size))' }}>
               {isZh ? '本地免费部署 MiniMax H3' : 'Local MiniMax H3 (Free)'}
             </strong>
             {report && (
@@ -283,7 +283,7 @@ export function LocalH3Card() {
               </span>
             )}
           </div>
-          <div className="otv-muted" style={{ fontSize: 'var(--od-text-sm)', marginTop: 'var(--od-space-3)', overflowWrap: 'anywhere' }}>
+          <div className="otv-muted" style={{ fontSize: 'var(--od-text-sm)', marginTop: 'var(--od-space-3, var(--otv-compact-gap))', overflowWrap: 'anywhere' }}>
             {loading && !report
               ? isZh
                 ? '正在检测本机显卡、内存与本地推理服务...'

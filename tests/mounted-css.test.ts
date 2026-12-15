@@ -39,6 +39,7 @@ test('product CSS handles document roots and rejects ambiguous root semantics', 
 test('product CSS drops preflight, registrations and animation declarations without changing icon color', () => {
   const css = transform(`
     @layer base { button { color: red } }
+    @layer properties { @supports (display: flex) { *, ::before { --tw-x: 0 } } }
     @font-face { font-family: Sample; src: url(sample.woff2) }
     @property --test { syntax: "*"; inherits: false }
     @-webkit-keyframes spin { to { transform: rotate(360deg) } }
@@ -62,6 +63,8 @@ test('actual product, design system, stage and React Flow styles stay inside the
     if (file.endsWith('/tokens.css')) {
       assert.ok(css.includes('data-odui-component'));
       assert.ok(css.includes(scope + ' .inline-flex'));
+      assert.ok(css.includes('--otv-compact-gap'));
+      assert.doesNotMatch(css, /@(?:import|view-transition)|@layer\s+(?:properties|od)/);
       assert.ok(css.includes('var(--od-card, var(--od-panel))'));
     }
     assert.doesNotMatch(css, /@(?:font-face|property|(?:-webkit-)?keyframes)/i);

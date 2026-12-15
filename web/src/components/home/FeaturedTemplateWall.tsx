@@ -109,7 +109,7 @@ export function FeaturedTemplateWall({
           nodeCount: tpl.nodeCount ?? tpl.nodes.length,
           estCost: tpl.estCost ?? '~$0.25',
           posterGradient: tpl.posterGradient ?? 'var(--otv-elevated)',
-          posterAccent: tpl.posterAccent ?? 'var(--od-brand-primary)',
+          posterAccent: tpl.posterAccent ?? 'var(--od-brand-primary, var(--otv-brand-primary))',
           posterTagZh: tpl.posterTag ?? tpl.tags[0] ?? '模板',
           posterTagEn: tpl.i18n?.['en-US']?.posterTag ?? tpl.posterTag ?? 'TEMPLATE',
           coverImage: tpl.coverImageUrl ?? local?.coverImage,

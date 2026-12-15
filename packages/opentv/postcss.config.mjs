@@ -63,10 +63,16 @@ function addUiStyles(root, result) {
   const ui = postcss.parse(readFileSync(file, 'utf8'), { from: file });
   const layers = ui.nodes.filter(node => node.type === 'atrule' && node.name === 'layer' &&
     ['theme', 'base', 'utilities'].includes(node.params) && node.nodes);
+  if (layers.length !== 3) throw root.error('Expected OpenDesign UI theme, base and utilities');
   for (const layer of layers) layer.params = '';
   root.prepend(...layers);
   // The mounted entry inserts a theme root, then a viewport followed by a portal container.
   root.append(postcss.parse(`
+    :root {
+      --otv-compact-gap: calc(var(--od-space-6) / 2);
+      --otv-body-size: var(--od-text-body);
+      --otv-brand-primary: var(--od-brand);
+    }
     :is(:has(> [data-opentv-portals]), :has(+ [data-opentv-portals])) {
       width: 100%; height: 100%; min-height: 0;
     }
@@ -122,7 +128,7 @@ const mountedCss = {
         return;
       }
       decl.value = decl.value.replace(/var\((--od-[\w-]+)\)/g, (value, token) => {
-        if (token === '--od-space-22') return 'var(--od-space-22, 22px)';
+        if (token === '--od-space-22') return 'var(--od-space-22, calc(var(--od-space-20) + var(--od-space-2)))';
         return fallbacks[token] ? `var(${token}, var(${fallbacks[token]}))` : value;
       });
     });

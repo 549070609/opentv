@@ -1,6 +1,13 @@
 import * as sdk from '@powerformer/tracert';
 import type { EventDraft } from '@powerformer/tracert';
-import { buildUtmContextAttribution, buildUtmEventProperties, type UtmAttributionSnapshot, OPENTV_PRODUCT, sanitizeTrackingProperties, type BrowserTrackingRuntimeConfig } from '@shared/tracking-config';
+import {
+  buildUtmContextAttribution,
+  buildUtmEventProperties,
+  OPENTV_PRODUCT,
+  sanitizeTrackingProperties,
+  type BrowserTrackingRuntimeConfig,
+  type UtmAttributionSnapshot,
+} from '@shared/tracking-config';
 import type { ClientSurface } from './tracert';
 
 // Keep the SDK and its plugins behind the same consent-gated import.
