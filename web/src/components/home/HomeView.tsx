@@ -11,6 +11,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { Button } from 'open-design-ui/button';
+import { IconButton } from 'open-design-ui/icon-button';
 import { useNavigate } from 'react-router';
 import { buildWorkspacePath } from '../../router/paths';
 import { useAppStore, useI18n } from '../../store/useAppStore';
@@ -157,64 +159,65 @@ export function HomeView() {
             <span style={{ fontSize: 13, fontWeight: 500, wordBreak: 'break-word' }}>{t.home.announcement}</span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>
-            <button
+            <Button
               type="button"
-              className="otv-announcement-cta"
+              variant="primary"
+              size="md"
               onClick={() => openModal('pricing')}
             >
               <span>{t.home.viewModels}</span>
-              <ArrowRight size={13} />
-            </button>
-            <button
+              <ArrowRight size={13} aria-hidden="true" />
+            </Button>
+            <IconButton
               type="button"
-              className="otv-icon-btn"
-              style={{ color: 'var(--otv-banner-text)', width: 26, height: 26 }}
+              variant="ghost"
+              size="sm"
               onClick={dismissAnnouncement}
               aria-label="Dismiss banner"
-            >
-              <X size={14} />
-            </button>
+              icon={<X size={14} aria-hidden="true" />}
+            />
           </div>
         </div>
       )}
 
       {/* LibTV-style 3:1 Asymmetric Dotted-Matrix Hero Cards */}
       <div className="otv-action-grid-2">
-        <button
+        <Button
           type="button"
+          variant="plain"
           className="otv-hero-card"
           onClick={() => void handleNewCanvas()}
           disabled={creating}
           data-testid="new-canvas-card"
         >
           <span className="otv-hero-plus-tile">
-            <Plus size={22} strokeWidth={2.2} />
+            <Plus size={22} strokeWidth={2.2} aria-hidden="true" />
           </span>
           <div style={{ fontSize: 14, fontWeight: 600 }}>{t.home.newCanvasTitle}</div>
-        </button>
+        </Button>
 
         <div className="otv-hero-card" style={{ cursor: 'default' }}>
-          <FolderOpen size={36} strokeWidth={1.4} className="otv-subtle" />
+          <FolderOpen size={36} strokeWidth={1.4} className="otv-subtle" aria-hidden="true" />
           <div style={{ fontSize: 14, fontWeight: 600 }}>{t.home.importLocalTitle}</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
-            <button
+            <Button
               type="button"
-              className="otv-btn"
-              style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
+              variant="secondary"
+              size="md"
+              icon={<FolderOpen size={12} aria-hidden="true" />}
               onClick={() => openModal('link-folder')}
               data-testid="link-folder-btn"
             >
-              <FolderOpen size={12} />
               <span>{t.home.linkFolder}</span>
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="otv-btn"
-              style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
+              variant="secondary"
+              size="md"
               onClick={() => zipInputRef.current?.click()}
             >
               <span>ZIP</span>
-            </button>
+            </Button>
             <input
               ref={zipInputRef}
               type="file"
@@ -233,15 +236,16 @@ export function HomeView() {
       <section className="otv-composer-card">
         <div className="otv-composer-inner">
           <div className="otv-composer-pill-bar">
-            <button
+            <IconButton
               type="button"
-              className="otv-icon-btn"
-              style={{ width: 28, height: 28, borderRadius: 'var(--otv-radius-pill)' }}
+              variant="ghost"
+              size="md"
+              className="rounded-full"
               title={t.home.linkFolder}
+              aria-label={t.home.linkFolder}
+              icon={<Plus size={16} strokeWidth={1.8} aria-hidden="true" />}
               onClick={() => openModal('link-folder')}
-            >
-              <Plus size={16} strokeWidth={1.8} />
-            </button>
+            />
 
             <textarea
               rows={1}
@@ -259,24 +263,24 @@ export function HomeView() {
               data-testid="home-composer-input"
             />
 
-            <button
+            <IconButton
               type="button"
+              variant="plain"
               className="otv-composer-send-circle"
               disabled={creating || !prompt.trim()}
               onClick={() => void handleComposerLaunch()}
               title={t.home.composerLaunch}
               aria-label={t.home.composerLaunch}
+              icon={<ArrowUp size={16} strokeWidth={2.2} aria-hidden="true" />}
               data-testid="home-composer-launch"
-            >
-              <ArrowUp size={16} strokeWidth={2.2} />
-            </button>
+            />
           </div>
 
           <div className="otv-composer-pills">
             {quickPills.map((pill) => (
-              <button key={pill.label} type="button" className="otv-pill" onClick={pill.onClick}>
+              <Button key={pill.label} type="button" variant="plain" className="otv-pill" onClick={pill.onClick}>
                 <span>{pill.label}</span>
-              </button>
+              </Button>
             ))}
           </div>
 
@@ -339,9 +343,9 @@ export function HomeView() {
               />
             </div>
             {projects.length > 8 && (
-              <button type="button" className="otv-btn" onClick={() => void navigate('/projects')}>
+              <Button type="button" variant="secondary" size="lg" onClick={() => void navigate('/projects')}>
                 <span>{t.home.allProjects}</span>
-              </button>
+              </Button>
             )}
           </div>
         </div>
@@ -395,25 +399,25 @@ export function HomeView() {
                   >
                     {p.aspectRatio}
                   </span>
-                  <button
+                  <IconButton
                     type="button"
-                    className="otv-icon-btn otv-project-thumb-overlay"
+                    variant="secondary"
+                    size="sm"
+                    className="otv-project-thumb-overlay"
                     style={{
                       position: 'absolute',
                       top: 6,
                       right: 6,
-                      width: 26,
-                      height: 26,
-                      background: 'var(--otv-surface-1)',
+                      background: 'var(--otv-elevated)',
                     }}
                     onClick={(e) => {
                       e.stopPropagation();
                       void deleteProject(p.id);
                     }}
                     title={t.app.delete}
-                  >
-                    <Trash2 size={13} />
-                  </button>
+                    aria-label={t.app.delete}
+                    icon={<Trash2 size={13} aria-hidden="true" />}
+                  />
                 </div>
                 <div className="otv-project-body">
                   <div

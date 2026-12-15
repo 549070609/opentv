@@ -1,5 +1,7 @@
 import React, { Component, Suspense, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, Home, Loader2, RefreshCw, X } from 'lucide-react';
+import { Button } from 'open-design-ui/button';
+import { IconButton } from 'open-design-ui/icon-button';
 import { useAppStore } from '../../store/useAppStore';
 
 export type BoundaryVariant = 'page' | 'panel' | 'modal';
@@ -135,14 +137,14 @@ export class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, Route
             </strong>
           </div>
           {onClose && (
-            <button
+            <IconButton
               type="button"
-              className="otv-icon-btn"
+              variant="ghost"
+              size="md"
               onClick={this.handleClose}
               aria-label={isZh ? '关闭' : 'Close'}
-            >
-              <X size={15} />
-            </button>
+              icon={<X size={15} aria-hidden="true" />}
+            />
           )}
         </div>
         <p className="otv-muted" style={{ margin: 0, fontSize: 12.5 }}>
@@ -154,30 +156,30 @@ export class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, Route
         </p>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           {chunkError ? (
-            <button type="button" className="otv-btn otv-btn-primary" onClick={this.handleReload}>
-              <RefreshCw size={13} />
+            <Button type="button" variant="primary" size="lg" onClick={this.handleReload}>
+              <RefreshCw size={13} aria-hidden="true" />
               <span>{isZh ? '刷新页面' : 'Reload Page'}</span>
-            </button>
+            </Button>
           ) : (
             <>
-              <button type="button" className="otv-btn otv-btn-primary" onClick={this.handleRetry}>
-                <RefreshCw size={13} />
+              <Button type="button" variant="primary" size="lg" onClick={this.handleRetry}>
+                <RefreshCw size={13} aria-hidden="true" />
                 <span>{isZh ? '重试' : 'Retry'}</span>
-              </button>
-              <button type="button" className="otv-btn" onClick={this.handleReload}>
+              </Button>
+              <Button type="button" variant="secondary" size="lg" onClick={this.handleReload}>
                 <span>{isZh ? '刷新页面' : 'Reload Page'}</span>
-              </button>
+              </Button>
             </>
           )}
           {onClose ? (
-            <button type="button" className="otv-btn otv-btn-ghost" onClick={this.handleClose}>
+            <Button type="button" variant="ghost" size="lg" onClick={this.handleClose}>
               <span>{isZh ? '关闭' : 'Close'}</span>
-            </button>
+            </Button>
           ) : (
-            <button type="button" className="otv-btn otv-btn-ghost" onClick={this.handleGoHome}>
-              <Home size={13} />
+            <Button type="button" variant="ghost" size="lg" onClick={this.handleGoHome}>
+              <Home size={13} aria-hidden="true" />
               <span>{isZh ? '返回首页' : 'Back to Home'}</span>
-            </button>
+            </Button>
           )}
         </div>
       </div>

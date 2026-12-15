@@ -1,4 +1,5 @@
 import { Compass, FolderKanban, Home } from 'lucide-react';
+import { buttonClasses, buttonSizes } from 'open-design-ui/button';
 import { Link, useLocation } from 'react-router';
 import { useAppStore } from '../store/useAppStore';
 
@@ -25,12 +26,21 @@ export function NotFoundPage() {
         </p>
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
-        <Link to="/" className="otv-btn otv-btn-primary" data-testid="not-found-home-link">
-          <Home size={14} />
+        <Link
+          to="/"
+          data-odui-component="button"
+          className={buttonClasses('primary', buttonSizes.lg)}
+          data-testid="not-found-home-link"
+        >
+          <Home size={14} aria-hidden="true" />
           <span>{isZh ? '返回首页' : 'Back to Home'}</span>
         </Link>
-        <Link to="/projects" className="otv-btn">
-          <FolderKanban size={14} />
+        <Link
+          to="/projects"
+          data-odui-component="button"
+          className={buttonClasses('secondary', buttonSizes.lg)}
+        >
+          <FolderKanban size={14} aria-hidden="true" />
           <span>{isZh ? '全部项目' : 'All Projects'}</span>
         </Link>
       </div>

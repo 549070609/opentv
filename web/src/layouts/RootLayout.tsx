@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { X } from 'lucide-react';
+import { IconButton } from 'open-design-ui/icon-button';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import { subscribeEvents } from '../api/sse';
 import { ProjectTabBar } from '../components/chrome/ProjectTabBar';
@@ -15,6 +16,7 @@ export function RootLayout() {
   const navigate = useNavigate();
 
   const route = useAppStore((s) => s.route);
+  const locale = useAppStore((s) => s.locale);
   const modal = useAppStore((s) => s.modal);
   const toasts = useAppStore((s) => s.toasts);
   const bootstrap = useAppStore((s) => s.bootstrap);
@@ -102,14 +104,14 @@ export function RootLayout() {
           {toasts.map((toast) => (
             <div key={toast.id} className="otv-toast">
               <span>{toast.message}</span>
-              <button
+              <IconButton
                 type="button"
-                className="otv-icon-btn"
-                style={{ width: 22, height: 22 }}
+                variant="ghost"
+                size="sm"
+                aria-label={locale === 'zh-CN' ? '关闭提示' : 'Dismiss notification'}
+                icon={<X size={12} aria-hidden="true" />}
                 onClick={() => dismissToast(toast.id)}
-              >
-                <X size={12} />
-              </button>
+              />
             </div>
           ))}
         </div>

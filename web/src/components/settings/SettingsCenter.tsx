@@ -22,6 +22,7 @@ import {
   SlidersHorizontal,
   User,
 } from 'lucide-react';
+import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
 import type { AspectRatio, ModelModality } from '@shared/types';
 import { api } from '../../api/client';
 import { useAppStore, type SettingsSection, type ThemeMode } from '../../store/useAppStore';
@@ -271,40 +272,43 @@ export function SettingsCenter() {
                 </div>
 
                 <div className="otv-sc-row-actions">
-                  <button
+                  <Button
                     type="button"
-                    className="otv-sc-btn"
-                    disabled={accountBusy}
+                    variant="secondary"
+                    size="lg"
+                    loading={accountBusy}
+                    icon={accountBusy ? undefined : <RefreshCw size={13} aria-hidden="true" />}
                     onClick={async () => {
                       setAccountBusy(true);
                       await refreshAccount(true);
                       setAccountBusy(false);
                     }}
                   >
-                    <RefreshCw size={13} />
                     <span>{isZh ? '刷新' : 'Refresh'}</span>
-                  </button>
+                  </Button>
                   {accountStatus?.signedIn ? (
-                    <button
+                    <Button
                       type="button"
-                      className="otv-sc-btn"
+                      variant="secondary"
+                      size="lg"
                       disabled={accountBusy}
+                      icon={<LogOut size={13} aria-hidden="true" />}
                       onClick={() => void logoutOpenDesign()}
                     >
-                      <LogOut size={13} />
                       <span>{isZh ? '退出登录' : 'Sign out'}</span>
-                    </button>
+                    </Button>
                   ) : (
-                    <button
+                    <Button
                       type="button"
-                      className="otv-sc-btn otv-sc-btn--primary"
-                      disabled={accountBusy}
+                      variant="primary"
+                      size="lg"
+                      loading={accountBusy}
                       data-testid="opendesign-login"
+                      icon={accountBusy ? undefined : <LogIn size={13} aria-hidden="true" />}
                       onClick={() => void handleAccountLogin()}
                     >
-                      <LogIn size={13} />
                       <span>{isZh ? '登录 OpenDesign' : 'Sign in'}</span>
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>
@@ -318,13 +322,14 @@ export function SettingsCenter() {
                       : 'Manage OpenDesign cloud models alongside your own AtlasCloud, fal.ai, and OpenRouter keys.'}
                   </div>
                 </div>
-                <button
+                <Button
                   type="button"
-                  className="otv-sc-btn"
+                  variant="secondary"
+                  size="lg"
                   onClick={() => setSettingsSection('providers')}
                 >
                   <span>{isZh ? '前往配置' : 'Open providers'}</span>
-                </button>
+                </Button>
               </div>
             </div>
           </div>
@@ -359,13 +364,14 @@ export function SettingsCenter() {
                       : 'Local canvas, MCP, and BYOK are free forever. Upgrade to OpenDesign for unlimited flagship quotas.'}
                   </div>
                 </div>
-                <button
+                <Button
                   type="button"
-                  className="otv-sc-btn otv-sc-btn--primary"
+                  variant="primary"
+                  size="lg"
                   onClick={() => openModal('pricing')}
                 >
                   <span>{isZh ? '查看会员方案' : 'View plans'}</span>
-                </button>
+                </Button>
               </div>
             </div>
 
@@ -436,13 +442,14 @@ export function SettingsCenter() {
                       : 'Preferred Agent when creating new projects or running natural-language drama builds.'}
                   </p>
                 </div>
-                <button
+                <Button
                   type="button"
-                  className="otv-sc-btn"
+                  variant="secondary"
+                  size="lg"
                   onClick={() => setSettingsSection('local')}
                 >
                   <span>{isZh ? '管理 Agent' : 'Manage Agents'}</span>
-                </button>
+                </Button>
               </div>
               <div className="otv-sc-row">
                 <div className="otv-sc-row-info">
@@ -484,13 +491,14 @@ export function SettingsCenter() {
                       : 'Pre-selected on newly created nodes. You can still override per node at any time.'}
                   </p>
                 </div>
-                <button
+                <Button
                   type="button"
-                  className="otv-sc-btn"
+                  variant="secondary"
+                  size="lg"
                   onClick={() => setSettingsSection('providers')}
                 >
                   <span>{isZh ? '浏览全部模型' : 'Browse providers'}</span>
-                </button>
+                </Button>
               </div>
 
               {modalityRows.map((row) => {
@@ -557,14 +565,15 @@ export function SettingsCenter() {
                     {mcpConfig?.endpoint ?? 'http://127.0.0.1:41730/mcp'}
                   </div>
                 </div>
-                <button
+                <Button
                   type="button"
-                  className="otv-sc-btn"
+                  variant="secondary"
+                  size="lg"
+                  icon={copiedId === 'endpoint' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
                   onClick={() => copyText(mcpConfig?.endpoint ?? 'http://127.0.0.1:41730/mcp', 'endpoint')}
                 >
-                  {copiedId === 'endpoint' ? <Check size={13} /> : <Copy size={13} />}
                   <span>{isZh ? '复制' : 'Copy'}</span>
-                </button>
+                </Button>
               </div>
               <div className="otv-sc-row">
                 <div className="otv-sc-row-info">
@@ -573,14 +582,15 @@ export function SettingsCenter() {
                     {mcpConfig?.stdioCommand ?? 'npm run mcp'}
                   </div>
                 </div>
-                <button
+                <Button
                   type="button"
-                  className="otv-sc-btn"
+                  variant="secondary"
+                  size="lg"
+                  icon={copiedId === 'stdio' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
                   onClick={() => copyText(mcpConfig?.stdioCommand ?? 'npm run mcp', 'stdio')}
                 >
-                  {copiedId === 'stdio' ? <Check size={13} /> : <Copy size={13} />}
                   <span>{isZh ? '复制' : 'Copy'}</span>
-                </button>
+                </Button>
               </div>
             </div>
 
@@ -594,28 +604,30 @@ export function SettingsCenter() {
                     </p>
                   </div>
                   {selectedClient && (
-                    <button
+                    <Button
                       type="button"
-                      className="otv-sc-btn"
+                      variant="secondary"
+                      size="lg"
+                      icon={copiedId === selectedClient.id ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
                       onClick={() => copyText(selectedClient.configText, selectedClient.id)}
                     >
-                      {copiedId === selectedClient.id ? <Check size={13} /> : <Copy size={13} />}
                       <span>{isZh ? '复制配置' : 'Copy snippet'}</span>
-                    </button>
+                    </Button>
                   )}
                 </div>
                 <div className="otv-sc-card-pad">
                   <div className="otv-sc-seg" style={{ alignSelf: 'flex-start' }}>
                     {clients.map((c) => (
-                      <button
+                      <Button
                         key={c.id}
                         type="button"
+                        variant="plain"
                         className="otv-sc-seg-btn"
                         data-active={selectedClient?.id === c.id ? 'true' : 'false'}
                         onClick={() => setActiveMcpClient(c.id)}
                       >
                         {c.name}
-                      </button>
+                      </Button>
                     ))}
                   </div>
                   {selectedClient && <pre className="otv-sc-code">{selectedClient.configText}</pre>}
@@ -694,13 +706,14 @@ export function SettingsCenter() {
                       : 'Connect your preferred local Agent to this workspace.'}
                   </div>
                 </div>
-                <button
+                <Button
                   type="button"
-                  className="otv-sc-btn"
+                  variant="secondary"
+                  size="lg"
                   onClick={() => setSettingsSection('local')}
                 >
                   <span>{isZh ? '配置连接' : 'Set up connection'}</span>
-                </button>
+                </Button>
               </div>
             </div>
 
@@ -744,10 +757,12 @@ export function SettingsCenter() {
                       : 'Automatically generate AI images, video, and audio in tasks. Turn off to confirm before each generation.'}
                   </div>
                 </div>
-                <button
+                <Button
                   type="button"
+                  variant="plain"
                   role="switch"
                   aria-checked={userSettings.autoGenerateMultimodal ?? true}
+                  aria-label={isZh ? '自动生成多模态素材' : 'Auto-generate multimodal assets'}
                   className="otv-sc-switch"
                   onClick={() =>
                     void updateUserSettings({
@@ -756,7 +771,7 @@ export function SettingsCenter() {
                   }
                 >
                   <span className="otv-sc-switch-thumb" />
-                </button>
+                </Button>
               </div>
             </div>
 
@@ -889,9 +904,10 @@ export function SettingsCenter() {
                 {themeOptions.map((opt) => {
                   const active = theme === opt.id;
                   return (
-                    <button
+                    <Button
                       key={opt.id}
                       type="button"
+                      variant="plain"
                       className="otv-sc-theme-card"
                       data-active={active ? 'true' : 'false'}
                       data-testid={`settings-theme-${opt.id}`}
@@ -924,9 +940,9 @@ export function SettingsCenter() {
                       </div>
                       <div className="otv-sc-theme-card-foot">
                         <span>{isZh ? opt.labelZh : opt.labelEn}</span>
-                        {active && <Check size={14} />}
+                        {active && <Check size={14} aria-hidden="true" />}
                       </div>
-                    </button>
+                    </Button>
                   );
                 })}
               </div>
@@ -982,10 +998,12 @@ export function SettingsCenter() {
                           : 'Share anonymous feature usage to help improve OpenTV. Your projects, prompts, keys, and media are never sent.'}
                   </div>
                 </div>
-                <button
+                <Button
                   type="button"
+                  variant="plain"
                   role="switch"
                   aria-checked={telemetryChecked}
+                  aria-label={isZh ? '帮助改进 OpenTV' : 'Help us improve'}
                   disabled={telemetryLocked}
                   data-testid="telemetry-toggle"
                   className="otv-sc-switch"
@@ -995,7 +1013,7 @@ export function SettingsCenter() {
                   }}
                 >
                   <span className="otv-sc-switch-thumb" />
-                </button>
+                </Button>
               </div>
             </div>
 
@@ -1012,10 +1030,10 @@ export function SettingsCenter() {
                 <a
                   href={api.getDiagnosticsExportUrl()}
                   download="opentv-diagnostics.zip"
-                  className="otv-sc-btn"
-                  style={{ textDecoration: 'none' }}
+                  data-odui-component="button"
+                  className={buttonClasses('secondary', buttonSizes.lg)}
                 >
-                  <Download size={13} />
+                  <Download size={13} aria-hidden="true" />
                   <span>{isZh ? '导出诊断 ZIP' : 'Export diagnostic ZIP'}</span>
                 </a>
               </div>
@@ -1108,10 +1126,10 @@ export function SettingsCenter() {
                 <a
                   href={api.getDiagnosticsExportUrl()}
                   download="opentv-diagnostics.zip"
-                  className="otv-sc-btn"
-                  style={{ textDecoration: 'none' }}
+                  data-odui-component="button"
+                  className={buttonClasses('secondary', buttonSizes.lg)}
                 >
-                  <Download size={13} />
+                  <Download size={13} aria-hidden="true" />
                   <span>{isZh ? '导出 ZIP' : 'Export ZIP'}</span>
                 </a>
               </div>
@@ -1182,16 +1200,18 @@ export function SettingsCenter() {
     <div className="otv-sc" data-testid="settings-modal">
       {/* Left Settings Navigation Rail */}
       <aside className="otv-sc-nav" aria-label={isZh ? '设置导航' : 'Settings navigation'}>
-        <button
+        <Button
           type="button"
-          className="otv-sc-back"
+          variant="ghost"
+          size="lg"
+          style={{ alignSelf: 'flex-start' }}
+          icon={<ArrowLeft size={14} aria-hidden="true" />}
           data-testid="settings-go-back"
           aria-label={isZh ? '返回' : 'Go back'}
           onClick={closeSettings}
         >
-          <ArrowLeft size={14} />
           <span>{isZh ? '返回' : 'Go back'}</span>
-        </button>
+        </Button>
 
         <div className="otv-sc-search-wrap">
           <Search size={13} />
@@ -1209,17 +1229,18 @@ export function SettingsCenter() {
             {group.items.map((item) => {
               const Icon = item.icon;
               return (
-                <button
+                <Button
                   key={item.id}
                   type="button"
+                  variant="plain"
                   className="otv-sc-nav-item"
                   data-active={section === item.id ? 'true' : 'false'}
                   data-testid={item.testId ?? `settings-nav-${item.id}`}
                   onClick={() => setSettingsSection(item.id)}
                 >
-                  <Icon size={14} style={{ flexShrink: 0 }} />
+                  <Icon size={14} style={{ flexShrink: 0 }} aria-hidden="true" />
                   <span>{isZh ? item.labelZh : item.labelEn}</span>
-                </button>
+                </Button>
               );
             })}
           </div>

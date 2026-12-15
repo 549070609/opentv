@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Sparkles,
 } from 'lucide-react';
+import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
 import { Link } from 'react-router';
 import { homeTabToPath } from '../../router/paths';
 import { useAppStore, useI18n } from '../../store/useAppStore';
@@ -104,25 +105,27 @@ export function PluginsView() {
           <div className="otv-page-subtitle">{t.plugins.subtitle}</div>
         </div>
         <div style={{ display: 'flex', gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>
-          <button
+          <Button
             type="button"
-            className="otv-btn"
+            variant="secondary"
+            size="lg"
+            icon={<RefreshCw size={14} aria-hidden="true" />}
             onClick={() => {
               void refreshAgents();
               void refreshMcpConfig();
             }}
           >
-            <RefreshCw size={14} />
             <span>{t.app.refresh}</span>
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className="otv-btn otv-btn-primary"
+            variant="primary"
+            size="lg"
+            icon={<Bot size={14} aria-hidden="true" />}
             onClick={() => openModal('settings', 'agents')}
           >
-            <Bot size={14} />
             <span>{t.settings.creativeAgent}</span>
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -142,9 +145,14 @@ export function PluginsView() {
               </div>
             </div>
           </div>
-          <Link to={homeTabToPath('mcp')} className="otv-btn otv-btn-primary" data-testid="goto-mcp-hub">
+          <Link
+            to={homeTabToPath('mcp')}
+            data-odui-component="button"
+            className={buttonClasses('primary', buttonSizes.lg)}
+            data-testid="goto-mcp-hub"
+          >
             <span>{isZh ? '前往 MCP 页面' : 'Open MCP Hub'}</span>
-            <ArrowRight size={14} />
+            <ArrowRight size={14} aria-hidden="true" />
           </Link>
         </div>
       </section>
@@ -198,15 +206,15 @@ export function PluginsView() {
                 </div>
                 <div className="otv-form-row" style={{ marginTop: 2 }}>
                   <code style={{ fontSize: 11, color: 'var(--otv-text-subtle)' }}>{uri}</code>
-                  <button
+                  <Button
                     type="button"
-                    className="otv-btn"
-                    style={{ padding: '2px 8px', fontSize: 11 }}
+                    variant="secondary"
+                    size="sm"
+                    icon={copiedId === uri ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
                     onClick={() => void copyText(uri, uri)}
                   >
-                    {copiedId === uri ? <Check size={12} /> : <Copy size={12} />}
                     <span>{copiedId === uri ? t.app.copied : t.app.copy}</span>
-                  </button>
+                  </Button>
                 </div>
               </div>
             );

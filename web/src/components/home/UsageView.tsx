@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { BarChart3, Coins, Layers, RefreshCw, Sparkles, TrendingDown } from 'lucide-react';
+import { Button } from 'open-design-ui/button';
 import { useNavigate } from 'react-router';
 import { buildWorkspacePath } from '../../router/paths';
 import { useAppStore, useI18n } from '../../store/useAppStore';
@@ -44,10 +45,15 @@ export function UsageView() {
             {t.usage.subtitle}
           </div>
         </div>
-        <button type="button" className="otv-btn" onClick={() => void refreshUsageAnalytics()}>
-          <RefreshCw size={14} />
+        <Button
+          type="button"
+          variant="secondary"
+          size="lg"
+          icon={<RefreshCw size={14} aria-hidden="true" />}
+          onClick={() => void refreshUsageAnalytics()}
+        >
           <span>{t.app.refresh}</span>
-        </button>
+        </Button>
       </div>
 
       {/* KPI Summary Cards */}

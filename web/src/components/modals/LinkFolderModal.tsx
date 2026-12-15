@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { FolderOpen, X } from 'lucide-react';
+import { Button } from 'open-design-ui/button';
+import { IconButton } from 'open-design-ui/icon-button';
 import { useNavigate } from 'react-router';
 import { buildWorkspacePath } from '../../router/paths';
 import { useAppStore, useI18n } from '../../store/useAppStore';
@@ -61,9 +63,14 @@ export function LinkFolderModal() {
             <FolderOpen size={16} />
             <h2 className="otv-modal-title">{t.modals.linkFolderTitle}</h2>
           </div>
-          <button type="button" className="otv-icon-btn" onClick={closeModal}>
-            <X size={16} />
-          </button>
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="md"
+            aria-label={locale === 'zh-CN' ? '关闭' : 'Close'}
+            icon={<X size={16} aria-hidden="true" />}
+            onClick={closeModal}
+          />
         </div>
 
         <form onSubmit={(e) => void handleSubmit(e)}>
@@ -82,9 +89,9 @@ export function LinkFolderModal() {
                   required
                 />
                 {typeof window.opentvDesktop?.selectFolder === 'function' && (
-                  <button type="button" className="otv-btn" onClick={() => void handleBrowse()}>
+                  <Button type="button" variant="secondary" size="lg" onClick={() => void handleBrowse()}>
                     {locale === 'zh-CN' ? '选择...' : 'Browse...'}
-                  </button>
+                  </Button>
                 )}
               </div>
             </div>
@@ -103,16 +110,18 @@ export function LinkFolderModal() {
           </div>
 
           <div className="otv-modal-footer">
-            <button type="button" className="otv-btn" onClick={closeModal}>
+            <Button type="button" variant="secondary" size="lg" onClick={closeModal}>
               {t.app.cancel}
-            </button>
-            <button
+            </Button>
+            <Button
               type="submit"
-              className="otv-btn otv-btn-primary"
-              disabled={loading || !rootDir.trim()}
+              variant="primary"
+              size="lg"
+              loading={loading}
+              disabled={!rootDir.trim()}
             >
               {loading ? t.app.loading : t.app.confirm}
-            </button>
+            </Button>
           </div>
         </form>
       </div>

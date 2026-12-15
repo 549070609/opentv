@@ -13,6 +13,8 @@ import {
   Sun,
   X,
 } from 'lucide-react';
+import { Button } from 'open-design-ui/button';
+import { IconButton } from 'open-design-ui/icon-button';
 import { useLocation, useNavigate } from 'react-router';
 import { buildWorkspacePath, parseWorkspacePath } from '../../router/paths';
 import { useAppStore, useI18n } from '../../store/useAppStore';
@@ -99,22 +101,16 @@ export function ProjectTabBar() {
       data-testid="project-tab-bar"
     >
       <div className="otv-row1-left">
-        <button
+        <IconButton
           type="button"
-          className={`otv-icon-btn ${isHomeActive ? 'active' : ''}`}
-          style={{
-            width: 30,
-            height: 28,
-            background: isHomeActive ? 'var(--otv-surface-2)' : 'transparent',
-            color: isHomeActive ? 'var(--otv-text-1)' : 'var(--otv-text-2)',
-          }}
+          variant={isHomeActive ? 'secondary' : 'ghost'}
+          size="md"
           onClick={() => void navigate('/')}
           title={t.app.home}
           aria-label={t.app.home}
+          icon={<Home size={14} strokeWidth={1.7} aria-hidden="true" />}
           data-testid="tab-home-btn"
-        >
-          <Home size={14} strokeWidth={1.7} />
-        </button>
+        />
 
         <span className="otv-row1-sep" aria-hidden="true" />
 
@@ -133,10 +129,11 @@ export function ProjectTabBar() {
                 style={{ cursor: 'pointer' }}
                 title={proj.name}
               >
-                <GitBranch size={12} strokeWidth={1.7} />
+                <GitBranch size={12} strokeWidth={1.7} aria-hidden="true" />
                 <span className="otv-tab-label">{proj.name}</span>
-                <button
+                <Button
                   type="button"
+                  variant="plain"
                   className="otv-tab-close"
                   aria-label={`Close ${proj.name}`}
                   onClick={(e) => {
@@ -144,41 +141,39 @@ export function ProjectTabBar() {
                     handleCloseTab(pid);
                   }}
                 >
-                  <X size={11} />
-                </button>
+                  <X size={11} aria-hidden="true" />
+                </Button>
               </div>
             );
           })}
         </div>
 
-        <button
+        <IconButton
           type="button"
-          className="otv-icon-btn"
-          style={{ width: 28, height: 28 }}
+          variant="ghost"
+          size="md"
           disabled={creating}
           onClick={() => void handleQuickNew()}
           title={t.app.newProject}
           aria-label={t.app.newProject}
+          icon={<Plus size={14} strokeWidth={1.8} aria-hidden="true" />}
           data-testid="tab-add-project-btn"
-        >
-          <Plus size={14} strokeWidth={1.8} />
-        </button>
+        />
       </div>
 
       <div className="otv-row1-right">
         <div ref={switcherRef} style={{ position: 'relative', flexShrink: 0 }}>
-          <button
+          <IconButton
             type="button"
-            className="otv-icon-btn"
-            style={{ width: 28, height: 28 }}
+            variant="ghost"
+            size="md"
             onClick={() => setShowSwitcher((v) => !v)}
             title={t.app.projectSwitcher}
             aria-label={t.app.projectSwitcher}
             aria-expanded={showSwitcher}
+            icon={<ChevronDown size={14} strokeWidth={1.7} aria-hidden="true" />}
             data-testid="tab-switcher-btn"
-          >
-            <ChevronDown size={14} strokeWidth={1.7} />
-          </button>
+          />
 
           {showSwitcher && (
             <div
@@ -193,26 +188,28 @@ export function ProjectTabBar() {
                 gap: 4,
               }}
             >
-              <button
+              <Button
                 type="button"
+                variant="plain"
                 className="otv-nav-item"
                 disabled={creating}
                 onClick={() => void handleQuickNew()}
               >
-                <Plus size={14} />
+                <Plus size={14} aria-hidden="true" />
                 <span>{t.app.newProject}</span>
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
+                variant="plain"
                 className="otv-nav-item"
                 onClick={() => {
                   setShowSwitcher(false);
                   openModal('link-folder');
                 }}
               >
-                <FolderOpen size={14} />
+                <FolderOpen size={14} aria-hidden="true" />
                 <span>{t.home.linkFolder}</span>
-              </button>
+              </Button>
               {projects.length > 0 && (
                 <>
                   <div className="otv-divider" style={{ margin: '4px 0' }} />
@@ -220,77 +217,84 @@ export function ProjectTabBar() {
                     {t.home.recentProjects}
                   </div>
                   {projects.slice(0, 8).map((p) => (
-                    <button
+                    <Button
                       key={p.id}
                       type="button"
+                      variant="plain"
                       className="otv-nav-item"
                       onClick={() => {
                         setShowSwitcher(false);
                         navigateToProject(p.id);
                       }}
                     >
-                      <GitBranch size={13} />
+                      <GitBranch size={13} aria-hidden="true" />
                       <span className="otv-tab-label">{p.name}</span>
-                    </button>
+                    </Button>
                   ))}
                 </>
               )}
             </div>
           )}
         </div>
-        <button
+        <Button
           type="button"
-          className="otv-btn otv-btn-ghost"
-          style={{ height: 28, padding: '0 8px' }}
+          variant="ghost"
+          size="md"
           onClick={() => setLocale(locale === 'zh-CN' ? 'en-US' : 'zh-CN')}
           title={t.app.language}
+          icon={<Languages size={13} strokeWidth={1.7} aria-hidden="true" />}
           data-testid="locale-toggle-btn"
         >
-          <Languages size={13} strokeWidth={1.7} />
           <span>{locale === 'zh-CN' ? '中文' : 'EN'}</span>
-        </button>
+        </Button>
 
-        <button
+        <IconButton
           type="button"
-          className="otv-icon-btn"
-          style={{ width: 28, height: 28 }}
+          variant="ghost"
+          size="md"
           onClick={toggleTheme}
           title={theme === 'dark' ? t.app.lightMode : t.app.darkMode}
+          aria-label={theme === 'dark' ? t.app.lightMode : t.app.darkMode}
+          icon={
+            theme === 'dark' ? (
+              <Sun size={14} strokeWidth={1.7} aria-hidden="true" />
+            ) : (
+              <Moon size={14} strokeWidth={1.7} aria-hidden="true" />
+            )
+          }
           data-testid="theme-toggle-btn"
-        >
-          {theme === 'dark' ? <Sun size={14} strokeWidth={1.7} /> : <Moon size={14} strokeWidth={1.7} />}
-        </button>
+        />
 
-        <button
+        <IconButton
           type="button"
-          className="otv-icon-btn"
-          style={{ width: 28, height: 28 }}
+          variant="ghost"
+          size="md"
           onClick={() => openModal('shortcuts')}
           title={t.app.shortcuts}
-        >
-          <Keyboard size={14} strokeWidth={1.7} />
-        </button>
+          aria-label={t.app.shortcuts}
+          icon={<Keyboard size={14} strokeWidth={1.7} aria-hidden="true" />}
+        />
 
-        <button
+        <Button
           type="button"
-          className="otv-btn otv-btn-ghost"
-          style={{ height: 28, padding: '0 8px' }}
+          variant="ghost"
+          size="md"
           onClick={() => openModal('settings', 'feedback')}
+          icon={<MessageSquare size={13} strokeWidth={1.7} aria-hidden="true" />}
         >
-          <MessageSquare size={13} strokeWidth={1.7} />
           <span>{t.app.feedback}</span>
-        </button>
+        </Button>
 
-        <button
+        <IconButton
           type="button"
-          className="otv-icon-btn"
-          style={{ width: 28, height: 28 }}
+          variant="ghost"
+          size="md"
           onClick={() => openModal('settings', 'models')}
           title={t.app.settings}
+          aria-label={t.app.settings}
+          icon={<Settings size={14} strokeWidth={1.7} aria-hidden="true" />}
           data-testid="header-settings-btn"
-        >
-          <Settings size={14} strokeWidth={1.7} />
-        </button>
+        />
       </div>
     </header>
   );

@@ -17,6 +17,8 @@ import {
   Terminal,
   Wrench,
 } from 'lucide-react';
+import { Button } from 'open-design-ui/button';
+import { cn } from 'open-design-ui/cn';
 import {
   api,
   type McpCheckResponse,
@@ -287,14 +289,15 @@ export function McpView() {
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>
-          <button
+          <Button
             type="button"
-            className="otv-btn otv-btn-primary"
-            disabled={checkingMcp}
+            variant="primary"
+            size="lg"
+            loading={checkingMcp}
+            icon={checkingMcp ? undefined : <ShieldCheck size={14} aria-hidden="true" />}
             onClick={() => void runMcpSelfCheck()}
             data-testid="mcp-self-check-btn"
           >
-            {checkingMcp ? <Loader2 size={14} className="otv-spin" /> : <ShieldCheck size={14} />}
             <span>
               {isZh
                 ? checkingMcp
@@ -304,26 +307,28 @@ export function McpView() {
                   ? 'Checking...'
                   : 'Verify MCP'}
             </span>
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className="otv-btn"
+            variant="secondary"
+            size="lg"
+            icon={<RefreshCw size={14} aria-hidden="true" />}
             onClick={() => {
               void refreshAgents();
               void refreshMcpConfig();
             }}
           >
-            <RefreshCw size={14} />
             <span>{t.app.refresh}</span>
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className="otv-btn"
+            variant="secondary"
+            size="lg"
+            icon={<Bot size={14} aria-hidden="true" />}
             onClick={() => openModal('settings', 'agents')}
           >
-            <Bot size={14} />
             <span>{t.settings.creativeAgent}</span>
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -458,14 +463,15 @@ export function McpView() {
           <div style={{ fontWeight: 600, fontSize: 13 }}>{t.plugins.mcpEndpoint}</div>
           <div className="otv-kv-copy">
             <code title={endpointUrl}>{endpointUrl}</code>
-            <button
+            <Button
               type="button"
-              className="otv-btn"
+              variant="secondary"
+              size="lg"
+              icon={copiedId === 'endpoint' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
               onClick={() => void copyText('endpoint', endpointUrl)}
             >
-              {copiedId === 'endpoint' ? <Check size={13} /> : <Copy size={13} />}
               <span>{copiedId === 'endpoint' ? t.app.copied : t.app.copy}</span>
-            </button>
+            </Button>
           </div>
         </div>
 
@@ -473,14 +479,15 @@ export function McpView() {
           <div style={{ fontWeight: 600, fontSize: 13 }}>{t.plugins.stdioCommand}</div>
           <div className="otv-kv-copy">
             <code title={stdioCmd}>{stdioCmd}</code>
-            <button
+            <Button
               type="button"
-              className="otv-btn"
+              variant="secondary"
+              size="lg"
+              icon={copiedId === 'stdio' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
               onClick={() => void copyText('stdio', stdioCmd)}
             >
-              {copiedId === 'stdio' ? <Check size={13} /> : <Copy size={13} />}
               <span>{copiedId === 'stdio' ? t.app.copied : t.app.copy}</span>
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -506,33 +513,33 @@ export function McpView() {
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <div className="otv-seg-tabs" role="group" aria-label="MCP Transport">
-                <button
+                <Button
                   type="button"
-                  className={`otv-seg-tab ${setupTransport === 'stdio' ? 'active' : ''}`}
+                  variant="plain"
+                  className={cn('otv-seg-tab', setupTransport === 'stdio' && 'active')}
                   onClick={() => setSetupTransport('stdio')}
                 >
                   {isZh ? '受管 Stdio' : 'Managed Stdio'}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
-                  className={`otv-seg-tab ${setupTransport === 'http' ? 'active' : ''}`}
+                  variant="plain"
+                  className={cn('otv-seg-tab', setupTransport === 'http' && 'active')}
                   onClick={() => setSetupTransport('http')}
                 >
                   HTTP (:{endpointPort})
-                </button>
+                </Button>
               </div>
-              <button
+              <Button
                 type="button"
-                className="otv-btn otv-btn-primary"
+                variant="primary"
+                size="lg"
+                loading={installingHostId === activeClient.id}
                 disabled={installingHostId !== null}
+                icon={installingHostId === activeClient.id ? undefined : <Download size={13} aria-hidden="true" />}
                 onClick={() => void installToHost(activeClient)}
                 data-testid="mcp-install-host-btn"
               >
-                {installingHostId === activeClient.id ? (
-                  <Loader2 size={13} className="otv-spin" />
-                ) : (
-                  <Download size={13} />
-                )}
                 <span>
                   {isZh
                     ? installingHostId === activeClient.id
@@ -546,44 +553,47 @@ export function McpView() {
                         ? 'Prepare Launcher'
                         : 'One-Click Install'}
                 </span>
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
-                className="otv-btn"
+                variant="secondary"
+                size="lg"
+                icon={copiedId === activeClient.id ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
                 onClick={() => void copyText(activeClient.id, activeConfigText)}
               >
-                {copiedId === activeClient.id ? <Check size={13} /> : <Copy size={13} />}
                 <span>{copiedId === activeClient.id ? t.app.copied : t.plugins.copyConfig}</span>
-              </button>
+              </Button>
             </div>
           </div>
 
           <div className="otv-seg-tabs" role="tablist" aria-label="MCP Clients" style={{ flexWrap: 'wrap' }}>
             {clients.map((client) => (
-              <button
+              <Button
                 key={client.id}
                 type="button"
+                variant="plain"
                 role="tab"
                 aria-selected={client.id === activeClient.id}
-                className={`otv-seg-tab ${client.id === activeClient.id ? 'active' : ''}`}
+                className={cn('otv-seg-tab', client.id === activeClient.id && 'active')}
                 onClick={() => setActiveClientId(client.id)}
               >
                 {client.name}
-              </button>
+              </Button>
             ))}
           </div>
 
           {activeSetupCommand && (
             <div className="otv-kv-copy">
               <code title={activeSetupCommand}>{activeSetupCommand}</code>
-              <button
+              <Button
                 type="button"
-                className="otv-btn"
+                variant="secondary"
+                size="lg"
+                icon={copiedId === `cmd-${activeClient.id}` ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
                 onClick={() => void copyText(`cmd-${activeClient.id}`, activeSetupCommand)}
               >
-                {copiedId === `cmd-${activeClient.id}` ? <Check size={13} /> : <Copy size={13} />}
                 <span>{copiedId === `cmd-${activeClient.id}` ? t.app.copied : isZh ? '复制命令' : 'Copy CLI'}</span>
-              </button>
+              </Button>
             </div>
           )}
 
@@ -651,16 +661,17 @@ export function McpView() {
 
         <div className="otv-seg-tabs" role="tablist" aria-label="MCP Tool Categories" style={{ flexWrap: 'wrap' }}>
           {(Object.keys(CATEGORY_LABELS) as ToolFilterCategory[]).map((cat) => (
-            <button
+            <Button
               key={cat}
               type="button"
+              variant="plain"
               role="tab"
               aria-selected={toolCategory === cat}
-              className={`otv-seg-tab ${toolCategory === cat ? 'active' : ''}`}
+              className={cn('otv-seg-tab', toolCategory === cat && 'active')}
               onClick={() => setToolCategory(cat)}
             >
               {isZh ? CATEGORY_LABELS[cat].zh : CATEGORY_LABELS[cat].en} ({categoryCounts[cat]})
-            </button>
+            </Button>
           ))}
         </div>
 
@@ -764,15 +775,15 @@ export function McpView() {
               >
                 <div className="otv-form-row">
                   <code style={{ fontSize: 12, fontWeight: 600 }}>{res.uri}</code>
-                  <button
+                  <Button
                     type="button"
-                    className="otv-btn"
-                    style={{ padding: '2px 8px', fontSize: 11 }}
+                    variant="secondary"
+                    size="sm"
+                    icon={copiedId === res.uri ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
                     onClick={() => void copyText(res.uri, res.uri)}
                   >
-                    {copiedId === res.uri ? <Check size={12} /> : <Copy size={12} />}
                     <span>{copiedId === res.uri ? t.app.copied : t.app.copy}</span>
-                  </button>
+                  </Button>
                 </div>
                 {res.description && (
                   <div className="otv-subtle" style={{ fontSize: 11.5, lineHeight: 1.45 }}>

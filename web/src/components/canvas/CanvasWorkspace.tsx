@@ -17,6 +17,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { Film, FolderOpen, Image as ImageIcon, Music, Play } from 'lucide-react';
+import { Button } from 'open-design-ui/button';
 import type { CanvasEdge, CanvasNode, CanvasNodeData, NodeType } from '@shared/types';
 import { useAppStore } from '@/store/useAppStore';
 import { LIBTV_NODE_MENU } from '../drawers/AddNodeDrawer';
@@ -524,9 +525,9 @@ const CanvasInner: React.FC = () => {
             </div>
 
             <div className="otv-empty-cards-4">
-              <button type="button" className="otv-empty-card" onClick={() => openModal('link-folder')}>
+              <Button type="button" variant="plain" className="otv-empty-card" onClick={() => openModal('link-folder')}>
                 <span className="otv-menu-node-icon">
-                  <FolderOpen size={17} />
+                  <FolderOpen size={17} aria-hidden="true" />
                 </span>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                   <span style={{ fontSize: 13, fontWeight: 600 }}>
@@ -536,15 +537,16 @@ const CanvasInner: React.FC = () => {
                     {isZh ? '同步本地素材与脚本' : 'Sync local media & scripts'}
                   </span>
                 </div>
-              </button>
+              </Button>
 
-              <button
+              <Button
                 type="button"
+                variant="plain"
                 className="otv-empty-card"
                 onClick={() => addNode('image', { position: { x: 240, y: 140 } })}
               >
                 <span className="otv-menu-node-icon">
-                  <ImageIcon size={17} />
+                  <ImageIcon size={17} aria-hidden="true" />
                 </span>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                   <span style={{ fontSize: 13, fontWeight: 600 }}>{isZh ? '生成图片' : 'Generate Image'}</span>
@@ -552,15 +554,16 @@ const CanvasInner: React.FC = () => {
                     Nano Banana 3 · GPT Image
                   </span>
                 </div>
-              </button>
+              </Button>
 
-              <button
+              <Button
                 type="button"
+                variant="plain"
                 className="otv-empty-card"
                 onClick={() => addNode('video', { position: { x: 240, y: 140 } })}
               >
                 <span className="otv-menu-node-icon">
-                  <Film size={17} />
+                  <Film size={17} aria-hidden="true" />
                 </span>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                   <span style={{ fontSize: 13, fontWeight: 600 }}>{isZh ? '生成视频' : 'Generate Video'}</span>
@@ -568,15 +571,16 @@ const CanvasInner: React.FC = () => {
                     MiniMax H3 $0.015/s · HappyWan
                   </span>
                 </div>
-              </button>
+              </Button>
 
-              <button
+              <Button
                 type="button"
+                variant="plain"
                 className="otv-empty-card"
                 onClick={() => addNode('audio', { position: { x: 240, y: 140 } })}
               >
                 <span className="otv-menu-node-icon">
-                  <Music size={17} />
+                  <Music size={17} aria-hidden="true" />
                 </span>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                   <span style={{ fontSize: 13, fontWeight: 600 }}>{isZh ? '生成音频' : 'Generate Audio'}</span>
@@ -584,7 +588,7 @@ const CanvasInner: React.FC = () => {
                     TTS · SFX · BGM
                   </span>
                 </div>
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -606,9 +610,10 @@ const CanvasInner: React.FC = () => {
             {isZh ? '在此位置创建节点' : 'Add Node Here'}
           </div>
           {LIBTV_NODE_MENU.map((item) => (
-            <button
+            <Button
               key={item.type}
               type="button"
+              variant="plain"
               className="otv-mention-item"
               onClick={() => {
                 addNode(item.type, { position: { x: spawnPicker.flowX, y: spawnPicker.flowY } });
@@ -624,7 +629,7 @@ const CanvasInner: React.FC = () => {
                   NEW
                 </span>
               )}
-            </button>
+            </Button>
           ))}
         </div>
       )}
@@ -645,7 +650,7 @@ const CanvasInner: React.FC = () => {
       {/* Bottom-Left Floating Toolbar */}
       <CanvasBottomBar
         zoomPercent={Math.round(viewport.zoom * 100)}
-        onSetZoom={(z) => void reactFlow.zoomTo(z, { duration: 200 })}
+        onSetZoom={(z, immediate) => void reactFlow.zoomTo(z, { duration: immediate ? 0 : 200 })}
         onFitView={() => void reactFlow.fitView({ padding: 0.2, duration: 250 })}
         onAutoLayout={handleAutoLayout}
       />
