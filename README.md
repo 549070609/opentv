@@ -30,7 +30,7 @@
 
 # Introducing OpenTV
 
-OpenTV (`opendesign.tv`) is the **open-source, local-first alternative to Higgsfield & LibTV** — turning **GPT 6.3 Astra**, **Codex**, **Claude Code**, **DeepSeek**, or any of your 22 local coding agents into a full-stack AI Film, short drama (短剧), and motion comic (漫剧) studio. Go from a raw novel or one-line brief to **1M-view viral shorts** and **$100K serialized dramas** at **1/10 the production cost**.
+**OpenTV** is the **open-source, local-first alternative to Higgsfield & LibTV** — turning **GPT 6.3 Astra**, **Codex**, **Claude Code**, **DeepSeek**, or any of your 22 local coding agents into a full-stack AI Film, short drama (短剧), and motion comic (漫剧) studio. Go from a raw novel or one-line brief to **1M-view viral shorts** and **$100K serialized dramas** at **1/10 the production cost**.
 
 - 🚀 **Direct Full Dramas, 3D Blocking & AI Films with Your Agent (BYOA).** Drive script breakdown, character casting, 8-node infinite-canvas DAGs (including pure-Rust **Sculta 3D** white-box `stage3d` blocking), local asset imports, video generation, lip-sync, and FFmpeg mastering straight from **Codex**, **Claude Code**, **DeepSeek (DSH)**, **Antigravity**, **WorkBuddy**, or **GPT 6.3 Astra** over **32 Headless MCP tools** (zero OAuth QR, zero local concurrency caps, 1200s long-render timeout).
 - 🎬 **One-Click Remix & Re-Style Any Drama Workflow.** Start from built-in **Short Drama, Motion Comic, AI Presenter Lip-Sync & Video Arena templates** (expanding toward **100+ viral drama & ad templates**) — keep proven shot pacing while swapping cast, worlds, voices, and visual styles in minutes.
@@ -222,7 +222,7 @@ OpenTV separates **repeatable production graphs and locked entity sheets** from 
 - **Single-node precision + headless 32-tool MCP automation**: Let your coding agent build 3D white-box sets, scaffold 12-shot episodes, and run parallel DAG branches with zero cloud single-concurrency queues (`429`), then tweak any single shot directly in the floating Parameter Dock.
 - **Built-in `cc-switch`-style Agent Model Switching (`server/agent-models/`)**: Sign in with **OpenDesign Go** once to unlock 1/10-cost multimodal models on the canvas and atomically sync frontier LLM configs into **Codex CLI, Claude Code, Antigravity, Hermes & OpenCode** right from **Settings** — or run **100% login-free BYOK**.
 
-| Dimension | Closed Video SaaS (LibTV / Higgsfield / OpenArt) | OpenTV (`opendesign.tv`) |
+| Dimension | Closed Video SaaS (LibTV / Higgsfield / OpenArt) | OpenTV |
 | --- | --- | --- |
 | **Agent Architecture** | Closed built-in chat only | **BYOA + 32 Headless MCP** — GPT 6.3 Astra, Codex, Claude Code, native **DSH** plugin &amp; WorkBuddy |
 | **Concurrency &amp; Batching** | Strict cloud single-job queues (`HTTP 429`) | **Uncapped local scheduling** + BYOK multi-provider routing &amp; `canvasRevision` locks |
