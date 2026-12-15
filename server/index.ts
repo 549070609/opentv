@@ -32,7 +32,7 @@ import {
   discoverLocalAgents,
   saveCustomAgent,
 } from './agents/discovery.ts';
-import { AgentRuntime } from './agents/runtime.ts';
+import { AgentRuntime, TurnInProgressError } from './agents/runtime.ts';
 import { emitEvent, eventBus } from './events.ts';
 import { checkHttpMcpEndpoint, checkStdioMcpTransport } from './mcp/doctor.ts';
 import { McpSetupError, resolveExternalNodeRuntime, setupMcpHost } from './mcp/hosts.ts';
@@ -1827,6 +1827,20 @@ export async function createServer(
     return c.json({ ok });
   });
 
+  app.post('/api/projects/:id/agent/sessions/:sid/abort', (c) => {
+    const ok = agentRuntime.abort(c.req.param('id'), c.req.param('sid'));
+    return c.json({ ok }, ok ? 200 : 404);
+  });
+
+  app.post('/api/projects/:id/agent/sessions/:sid/confirm', async (c) => {
+    const body = await c.req.json<{ requestId?: unknown; approved?: unknown }>().catch(() => null);
+    if (typeof body?.requestId !== 'string' || typeof body.approved !== 'boolean') {
+      return c.json({ error: 'Expected requestId and approved' }, 400);
+    }
+    const ok = agentRuntime.confirm(c.req.param('id'), c.req.param('sid'), body.requestId, body.approved);
+    return c.json({ ok }, ok ? 200 : 404);
+  });
+
   app.post('/api/projects/:id/agent/sessions/:sid/messages', async (c) => {
     const projectId = c.req.param('id');
     const sessionId = c.req.param('sid');
@@ -1847,8 +1861,16 @@ export async function createServer(
     const origin = resolveRequestOrigin(c.req.raw, currentBaseUrl);
     const startedAt = Date.now();
     const ctx = extractRequestTrackingContext(c.req.raw);
+    const finished = (outcome: 'success' | 'failure', error?: unknown) => {
+      tracker.trackTurnFinished({
+        agentId: body.agentId, mode: body.mode, durationMs: Date.now() - startedAt, outcome, error, ctx,
+      });
+    };
+    const wait = c.req.query('wait') === '1';
+    let turn;
     try {
-      const session = await agentRuntime.sendMessage(projectId, sessionId, {
+      turn = await agentRuntime.startMessage(projectId, sessionId, {
+        signal: wait ? c.req.raw.signal : undefined,
         content: body.content,
         agentId: body.agentId,
         modelId: body.modelId,
@@ -1858,25 +1880,14 @@ export async function createServer(
         canvasId: body.canvasId,
         mcpUrl: `${origin}/mcp`,
       });
-      tracker.trackTurnFinished({
-        agentId: body.agentId,
-        mode: body.mode,
-        durationMs: Date.now() - startedAt,
-        outcome: 'success',
-        ctx,
-      });
-      return c.json({ session });
     } catch (error) {
-      tracker.trackTurnFinished({
-        agentId: body.agentId,
-        mode: body.mode,
-        durationMs: Date.now() - startedAt,
-        outcome: 'failure',
-        error,
-        ctx,
-      });
+      finished('failure', error);
+      if (error instanceof TurnInProgressError) return c.json({ error: error.message }, 409);
       throw error;
     }
+    void turn.completion.then(() => finished('success'), (error) => finished('failure', error));
+    if (wait) return c.json({ session: await turn.completion });
+    return c.json({ sessionId: turn.sessionId, messageId: turn.messageId }, 202);
   });
 
   app.get('/api/mcp/config', (c) => {
@@ -2113,6 +2124,7 @@ export async function createServer(
 
   const close = async (): Promise<void> => {
     watcher.closeAll();
+    await agentRuntime.close();
     if (shouldWriteRuntimeState) {
       await clearRuntimeStateIfOwned(process.pid, runtimeStatePath).catch(() => undefined);
     }

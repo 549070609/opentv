@@ -36,6 +36,15 @@ import {
 import { WorkflowExecutor } from '../workflows/executor.ts';
 import { discoverLocalAgents, resolveCliBinary, resolveDiscoveredAgentBinary } from './discovery.ts';
 import { buildDshHeadlessArgs, parseDshOutputLine } from './dsh-recovery.ts';
+import type { ToolConfirmRequest } from './pi-contract.ts';
+
+interface ActiveTurn {
+  finished: Promise<void>;
+  controller: AbortController;
+  pending: Map<string, (approved: boolean) => void>;
+}
+
+export class TurnInProgressError extends Error {}
 
 export const NATIVE_AGENT_ID = 'opentv-native';
 
@@ -700,6 +709,9 @@ export class AgentRuntime {
   readonly templateStore: TemplateStore;
   private executor?: WorkflowExecutor;
   private defaultMcpUrl: string;
+  private turns = new Map<string, ActiveTurn>();
+  private deleting = new Set<string>();
+  private closing = false;
 
   constructor(deps: AgentRuntimeDeps) {
     this.projectStore = deps.projectStore;
@@ -777,7 +789,8 @@ export class AgentRuntime {
       canvasId: opts.canvasId ?? project.activeCanvasId,
       title: opts.title?.trim() || '新创作会话',
       agentId: opts.agentId?.trim() || NATIVE_AGENT_ID,
-      modelId: opts.modelId?.trim() || DEFAULT_MODEL_BY_MODALITY.text,
+      modelId: opts.modelId?.trim() || (process.env.OPENTV_PI_AGENT !== '0' &&
+        (!opts.agentId || opts.agentId === NATIVE_AGENT_ID) ? '' : DEFAULT_MODEL_BY_MODALITY.text),
       mode: opts.mode ?? 'auto',
       messages: [],
       createdAt: now,
@@ -788,13 +801,31 @@ export class AgentRuntime {
     return session;
   }
 
+  async close(): Promise<void> {
+    this.closing = true;
+    const turns = [...this.turns.values()];
+    for (const turn of turns) turn.controller.abort();
+    await Promise.all(turns.map((turn) => turn.finished));
+  }
+
   async deleteSession(projectId: string, sessionId: string): Promise<boolean> {
+    const key = this.turnKey(projectId, sessionId);
+    if (this.deleting.has(key)) return false;
+    this.deleting.add(key);
     try {
+      // Drain both initial and terminal writes before unlinking the session file.
+      const turn = this.turns.get(key);
+      if (turn) {
+        turn.controller.abort();
+        await turn.finished;
+      }
       const file = await this.sessionFilePath(projectId, sessionId);
       await rm(file, { force: false });
       return true;
     } catch {
       return false;
+    } finally {
+      this.deleting.delete(key);
     }
   }
 
@@ -822,7 +853,6 @@ export class AgentRuntime {
     const project = await this.projectStore.getProject(projectId);
     const canvas = await this.projectStore.getCanvas(projectId, canvasId).catch(() => null);
     const assets = await this.projectStore.listProjectAssets(projectId).catch(() => []);
-    const models = await this.providers.listModels().catch(() => []);
 
     const collectedMentions: MentionItem[] = [...explicitMentions];
     const seenKeys = new Set(collectedMentions.map((m) => `${m.kind}:${m.id}`));
@@ -840,6 +870,10 @@ export class AgentRuntime {
       }
     }
 
+    // Plain chat should never probe unrelated media providers.
+    const models = collectedMentions.some((item) => item.kind === 'model')
+      ? await this.providers.listModels().catch(() => [])
+      : [];
     for (const item of collectedMentions) {
       if (item.kind === 'model') {
         const resolvedId = resolveModelAlias(item.id);
@@ -898,11 +932,83 @@ export class AgentRuntime {
     return { contextLines, textModelOverride, preferredMediaModels };
   }
 
+  private turnKey(projectId: string, sessionId: string) {
+    return JSON.stringify([projectId, sanitizeId(sessionId)]);
+  }
+
+  abort(projectId: string, sessionId: string): boolean {
+    const turn = this.turns.get(this.turnKey(projectId, sessionId));
+    turn?.controller.abort();
+    return Boolean(turn);
+  }
+
+  confirm(projectId: string, sessionId: string, requestId: string, approved: boolean): boolean {
+    const answer = this.turns.get(this.turnKey(projectId, sessionId))?.pending.get(requestId);
+    answer?.(approved);
+    return Boolean(answer);
+  }
+
+  private requestConfirmation(
+    session: AgentSession, turn: ActiveTurn, signal: AbortSignal, request: ToolConfirmRequest,
+  ): Promise<boolean> {
+    if (signal.aborted) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const requestId = randomUUID();
+      const deny = () => answer(false);
+      const timeout = setTimeout(deny, 120_000).unref();
+      const answer = (approved: boolean) => {
+        clearTimeout(timeout);
+        signal.removeEventListener('abort', deny);
+        turn.pending.delete(requestId);
+        resolve(approved);
+      };
+      turn.pending.set(requestId, answer);
+      signal.addEventListener('abort', deny, { once: true });
+      const { projectId, id: sessionId } = session;
+      emitEvent({
+        type: 'agent:confirm', projectId, sessionId, canvasId: session.canvasId,
+        payload: { projectId, sessionId, requestId, ...request },
+      });
+    });
+  }
+
   async sendMessage(
     projectId: string,
     sessionId: string,
     input: SendAgentMessageInput,
   ): Promise<AgentSession> {
+    return (await this.startMessage(projectId, sessionId, input)).completion;
+  }
+
+  async startMessage(projectId: string, sessionId: string, input: SendAgentMessageInput) {
+    const key = this.turnKey(projectId, sessionId);
+    if (this.closing || this.deleting.has(key) || this.turns.has(key)) {
+      throw new TurnInProgressError('Agent session is busy or closing');
+    }
+    const finished = Promise.withResolvers<void>();
+    const turn: ActiveTurn = {
+      controller: new AbortController(), pending: new Map(), finished: finished.promise,
+    };
+    this.turns.set(key, turn);
+    const signal = input.signal
+      ? AbortSignal.any([input.signal, turn.controller.signal])
+      : turn.controller.signal;
+    const release = () => {
+      for (const answer of turn.pending.values()) answer(false);
+      this.turns.delete(key);
+      finished.resolve();
+    };
+    try {
+      const { session, assistantMsg } = await this.prepareMessage(projectId, sessionId, input);
+      const completion = this.runTurn(session, assistantMsg, { ...input, signal }, turn).finally(release);
+      return { sessionId: session.id, messageId: assistantMsg.id, completion };
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+
+  private async prepareMessage(projectId: string, sessionId: string, input: SendAgentMessageInput) {
     let session = await this.getSession(projectId, sessionId);
     if (!session) {
       session = await this.createSession(projectId, {
@@ -915,7 +1021,7 @@ export class AgentRuntime {
     }
 
     if (input.agentId) session.agentId = input.agentId;
-    if (input.modelId) session.modelId = input.modelId;
+    if (input.modelId !== undefined) session.modelId = input.modelId.trim();
     if (input.mode) session.mode = input.mode;
     if (input.canvasId) session.canvasId = input.canvasId;
 
@@ -943,9 +1049,16 @@ export class AgentRuntime {
     if (session.messages.length === 2 && session.title === '新创作会话') {
       session.title = input.content.trim().slice(0, 32) || '新创作会话';
     }
-    session = await this.saveSession(session);
+    return { session: await this.saveSession(session), assistantMsg };
+  }
 
+  private async runTurn(
+    session: AgentSession, assistantMsg: AgentMessage,
+    input: SendAgentMessageInput & { signal: AbortSignal }, turn: ActiveTurn,
+  ): Promise<AgentSession> {
+    const { projectId } = session;
     try {
+      input.signal.throwIfAborted();
       const resolved = await this.resolveMentions(
         projectId,
         session.canvasId,
@@ -954,8 +1067,30 @@ export class AgentRuntime {
         input.attachments,
       );
 
+      input.signal.throwIfAborted();
       if (session.agentId === NATIVE_AGENT_ID || !session.agentId) {
-        await this.runNativeTurn(session, assistantMsg, resolved, input.signal);
+        if (process.env.OPENTV_PI_AGENT === '0') {
+          await this.runNativeTurn(session, assistantMsg, resolved, input.signal);
+        } else {
+          const { runPiTurn } = await import('./pi-embedded.ts');
+          const { project, systemPrompt } = await this.creationPrompt(session, resolved);
+          const executor = this.executor ??= new WorkflowExecutor(
+            this.projectStore, createWorkflowProviderAdapter(this.providers),
+          );
+          await runPiTurn({
+            session, assistantMsg, systemPrompt, cwd: project.rootDir,
+            requested: resolved.textModelOverride || session.modelId,
+            deps: {
+              projectStore: this.projectStore, providers: this.providers, executor,
+              templateStore: this.templateStore,
+              state: { currentProjectId: projectId, currentCanvasId: session.canvasId },
+            },
+            context: {
+              projectId, canvasId: session.canvasId, mode: session.mode, signal: input.signal,
+              confirm: (request) => this.requestConfirmation(session, turn, input.signal, request),
+            },
+          });
+        }
       } else {
         await this.runLocalCliTurn(
           session,
@@ -966,6 +1101,7 @@ export class AgentRuntime {
         );
       }
 
+      input.signal.throwIfAborted();
       assistantMsg.streaming = false;
       session = await this.saveSession(session);
 
@@ -978,7 +1114,8 @@ export class AgentRuntime {
       });
       return session;
     } catch (error) {
-      const errMsg = error instanceof Error ? error.message : String(error);
+      const failure = error as { code?: string; details?: unknown } | undefined;
+      const errMsg = input.signal.aborted ? '已中止。' : error instanceof Error ? error.message : String(error);
       assistantMsg.streaming = false;
       assistantMsg.content = assistantMsg.content
         ? `${assistantMsg.content}\n\n[Error] ${errMsg}`
@@ -990,7 +1127,11 @@ export class AgentRuntime {
         projectId: session.projectId,
         canvasId: session.canvasId,
         sessionId: session.id,
-        payload: { messageId: assistantMsg.id, error: errMsg },
+        payload: {
+          messageId: assistantMsg.id, error: errMsg,
+          code: input.signal.aborted ? 'aborted' : failure?.code,
+          details: failure?.details,
+        },
       });
       throw error;
     }
@@ -1518,17 +1659,9 @@ export class AgentRuntime {
     }
   }
 
-  private async runNativeTurn(
-    session: AgentSession,
-    assistantMsg: AgentMessage,
-    resolved: ResolvedMentions,
-    signal?: AbortSignal,
-  ): Promise<void> {
+  private async creationPrompt(session: AgentSession, resolved: ResolvedMentions) {
     const project = await this.projectStore.getProject(session.projectId);
     const canvas = await this.projectStore.getCanvas(session.projectId, session.canvasId);
-    const targetModel = resolved.textModelOverride || session.modelId || DEFAULT_MODEL_BY_MODALITY.text;
-    assistantMsg.modelId = targetModel;
-
     const systemPrompt = [
       'You are OpenTV Studio Agent, an AI film/short-drama/motion-comic director and workflow architect.',
       `Active Project: "${project.name}" (id=${project.id}, kind=${project.kind}, aspectRatio=${project.aspectRatio}, rootDir=${project.rootDir}).`,
@@ -1543,6 +1676,19 @@ export class AgentRuntime {
     ]
       .filter(Boolean)
       .join('\n\n');
+
+    return { project, systemPrompt };
+  }
+
+  private async runNativeTurn(
+    session: AgentSession,
+    assistantMsg: AgentMessage,
+    resolved: ResolvedMentions,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const { systemPrompt } = await this.creationPrompt(session, resolved);
+    const targetModel = resolved.textModelOverride || session.modelId || DEFAULT_MODEL_BY_MODALITY.text;
+    assistantMsg.modelId = targetModel;
 
     const history: ChatMessage[] = [{ role: 'system', content: systemPrompt }];
     const recent = session.messages.slice(-16, -1);
@@ -1728,6 +1874,7 @@ export class AgentRuntime {
     };
 
     try {
+      signal?.throwIfAborted();
       await new Promise<void>((resolve, reject) => {
         const child = spawn(bin, args, {
           cwd: project.rootDir,

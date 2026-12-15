@@ -1,0 +1,269 @@
+import path from 'node:path';
+import { InMemoryCredentialStore } from '@earendil-works/pi-ai';
+import {
+  createAgentSession, createExtensionRuntime, ModelRuntime, SessionManager, SettingsManager,
+  type ResourceLoader, type ToolDefinition, type ToolCallEvent,
+} from '@earendil-works/pi-coding-agent';
+import { safeRechargeUrl } from '../../shared/link-billing.ts';
+import type { AgentMessage, AgentSession, AgentToolCall } from '../../shared/types.ts';
+import { emitEvent } from '../events.ts';
+import { resolveOpenTvHome } from '../mcp/runtime-state.ts';
+import { OPENTV_MCP_RESOURCES, OPENTV_MCP_TOOL_MAP, type McpDeps } from '../mcp/tools.ts';
+import type { OpenTvAgentTool, OpenTvToolContext } from './pi-contract.ts';
+import { AgentTurnError, selectAgentModel } from './pi-models.ts';
+import { createOpenTvAgentTools } from './pi-tools.ts';
+
+interface PiTurn {
+  session: AgentSession;
+  assistantMsg: AgentMessage;
+  deps: McpDeps;
+  cwd: string;
+  systemPrompt: string;
+  requested: string;
+  context: OpenTvToolContext & { signal: AbortSignal };
+}
+
+const planTools = new Set([
+  'opentv_doctor', 'opentv_list_canvases', 'opentv_get_canvas', 'opentv_get_node',
+  'opentv_list_models', 'opentv_list_assets', 'opentv_inspect_media', 'opentv_list_templates',
+  'opentv_get_job', 'opentv_list_jobs', 'opentv_local_h3_status',
+]);
+const blockedCanvasTools = new Set([
+  'opentv_run_node', 'opentv_run_workflow', 'opentv_stitch_video', 'opentv_cancel_job',
+  'opentv_export_project', 'opentv_build_3d_sculta', 'opentv_render_3d_views', 'opentv_extract_entities',
+]);
+
+function modeAllows(mode: OpenTvToolContext['mode'], name: string, input?: Record<string, unknown>): boolean {
+  if (mode === 'plan') return planTools.has(name);
+  if (mode === 'canvas-only') {
+    // Stage edits are allowed, but building a scene from a preset runs Sculta.
+    if (name === 'opentv_stage_update' && input?.presetId && !input.glbRelativePath) return false;
+    return !blockedCanvasTools.has(name);
+  }
+  return mode === 'auto';
+}
+
+// A closed resource set. Never ask the default loader to scan the user's home or the project.
+function resources(prompt: string, tools: OpenTvAgentTool[], ctx: OpenTvToolContext): ResourceLoader {
+  const path = '<inline:opentv>';
+  const beforeTool = async (raw: unknown) => {
+    const { toolName, input } = raw as ToolCallEvent;
+    const tool = tools.find((item) => item.name === toolName);
+    if (!tool || !modeAllows(ctx.mode, toolName, input) || ctx.signal?.aborted) {
+      return { block: true, reason: 'Unavailable tool' };
+    }
+    if (!tool.needsConfirm) return;
+    const title = OPENTV_MCP_TOOL_MAP.get(toolName)?.title ?? toolName;
+    const approved = await ctx.confirm({
+      toolName, title: '确认执行「' + title + '」？',
+      detail: '此操作可能产生费用或修改已有内容。' + tool.description,
+    });
+    if (!approved) return { block: true, reason: 'User declined the operation. Do not retry.' };
+  };
+  const extensions: ReturnType<ResourceLoader['getExtensions']> = {
+    runtime: createExtensionRuntime(), errors: [],
+    extensions: [{
+      path, resolvedPath: path,
+      sourceInfo: { path, source: 'inline', scope: 'temporary', origin: 'top-level' },
+      tools: new Map(), messageRenderers: new Map(), commands: new Map(), flags: new Map(), shortcuts: new Map(),
+      handlers: new Map([['tool_call', [beforeTool]]]),
+    }],
+  };
+  return {
+    getExtensions: () => extensions,
+    getSkills: () => ({ skills: [], diagnostics: [] }),
+    getPrompts: () => ({ prompts: [], diagnostics: [] }),
+    getThemes: () => ({ themes: [], diagnostics: [] }),
+    getAgentsFiles: () => ({ agentsFiles: [] }),
+    getSystemPrompt: () => prompt,
+    getSystemPromptSource: () => undefined,
+    getAppendSystemPrompt: () => [],
+    getAppendSystemPromptSources: () => [],
+    extendResources() {},
+    async reload() {},
+  };
+}
+
+function customTool(tool: OpenTvAgentTool, { context, deps }: PiTurn): ToolDefinition {
+  return {
+    name: tool.name, label: tool.name, description: tool.description,
+    parameters: tool.parameters as ToolDefinition['parameters'],
+    executionMode: tool.readOnly ? 'parallel' : 'sequential',
+    async execute(_id, args, signal, update) {
+      // The adapter owns the project write queue, including writes still draining after abort.
+      const combined = signal ? AbortSignal.any([context.signal, signal]) : context.signal;
+      combined.throwIfAborted();
+      const result = await tool.execute(args, { ...context, signal: combined }, (text) => {
+        update?.({ content: [{ type: 'text', text }], details: {} });
+      });
+      if (result.canvasChanged) {
+        const { projectId, canvasId } = context;
+        const canvas = await deps.projectStore.getCanvas(projectId, canvasId);
+        emitEvent({ type: 'canvas:updated', projectId, canvasId: canvas.id, payload: { canvas } });
+      }
+      if (result.isError) {
+        throw new Error(result.content.find((item) => item.type === 'text')?.text || 'Tool failed');
+      }
+      return { content: result.content, details: {} };
+    },
+  };
+}
+
+function history(turn: PiTurn, provider: string, model: string) {
+  // Keep the existing 16-message window. The last pair is the current prompt and its placeholder.
+  const manager = SessionManager.inMemory(turn.cwd);
+  let started = false;
+  for (const msg of turn.session.messages.slice(-16, -2)) {
+    const parsed = Date.parse(msg.createdAt);
+    const timestamp = Number.isFinite(parsed) ? parsed : Date.now();
+    if (msg.role === 'user') {
+      started = true;
+      manager.appendMessage({ role: 'user', content: msg.content, timestamp });
+    } else if (started && msg.role === 'assistant' && (msg.content || msg.toolCalls?.length)) {
+      const text = msg.content || '[Tool calls only]';
+      manager.appendMessage({
+        role: 'assistant', content: [{ type: 'text', text }], timestamp,
+        api: 'openai-completions', provider, model: msg.modelId || model, stopReason: 'stop',
+        usage: {
+          input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+      });
+    }
+  }
+  return manager;
+}
+
+async function responseError(response: Response): Promise<AgentTurnError> {
+  if (response.status === 402) {
+    const body = await response.clone().json().catch(() => null);
+    const { reset_at, recharge_url } = body?.error?.details ?? {};
+    return new AgentTurnError('insufficient_balance', '余额不足或套餐额度已用完。', {
+      resetAt: typeof reset_at === 'string' || typeof reset_at === 'number' ? reset_at : undefined,
+      rechargeUrl: safeRechargeUrl(recharge_url, '') || undefined,
+    });
+  }
+  if (response.status === 429 || response.status === 503) {
+    return new AgentTurnError('rate_limited', '模型请求过于频繁，请稍后再试。');
+  }
+  return new AgentTurnError('model_unavailable', '模型请求失败 (HTTP ' + response.status + ')。');
+}
+
+function summary(result: { content?: Array<{ type: string; text?: string }> }): string {
+  return result?.content?.filter((part) => part.type === 'text').map((part) => part.text).join('\n').slice(0, 400) ?? '';
+}
+
+export async function runPiTurn(turn: PiTurn): Promise<void> {
+  try {
+    await executeTurn(turn);
+  } catch (error) {
+    // Provider exceptions may contain request data. Only expose our own bounded errors.
+    if (error instanceof AgentTurnError) throw error;
+    if (turn.context.signal.aborted) throw new AgentTurnError('aborted', '已中止。');
+    throw new AgentTurnError('model_unavailable', '无法完成模型请求。');
+  }
+}
+
+async function executeTurn(turn: PiTurn): Promise<void> {
+  const { context, deps, assistantMsg, session, cwd } = turn;
+  const { signal, projectId, canvasId } = context;
+  const sessionId = session.id;
+  const messageId = assistantMsg.id;
+  const fields = { projectId, sessionId, canvasId };
+  signal.throwIfAborted();
+  const { source, model: info } = await selectAgentModel(deps.providers, turn.requested, signal);
+  const [baseUrl, key] = await Promise.all([source.baseUrl(), source.apiKey()]);
+  signal.throwIfAborted();
+  if (!baseUrl || !key) throw new AgentTurnError('not_signed_in', '缺少模型服务凭据。');
+  const runtime = await ModelRuntime.create({
+    credentials: new InMemoryCredentialStore(), modelsPath: null, allowModelNetwork: false,
+    refreshOnCreate: false, signal,
+  });
+  runtime.registerProvider(source.id, {
+    baseUrl, api: 'openai-completions', authHeader: true,
+    models: [{
+      id: info.id, name: info.name, reasoning: info.reasoning, input: info.input,
+      contextWindow: info.contextWindow ?? 32768, maxTokens: info.maxTokens ?? 4096,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      compat: { supportsStore: false, supportsDeveloperRole: false },
+    }],
+  });
+  await runtime.setRuntimeApiKey(source.id, key);
+  const model = runtime.getModel(source.id, info.id);
+  if (!model) throw new AgentTurnError('model_unavailable', '模型不可用。');
+  assistantMsg.modelId = model.id;
+  let failure: AgentTurnError | undefined;
+  // Pi formats provider errors as text. Capture structured billing fields before that conversion.
+  const stream = runtime.streamSimple.bind(runtime);
+  runtime.streamSimple = (model, messages, options) => stream(model, messages, {
+    ...options,
+    async fetch(input, init) {
+      const response = await fetch(input, { ...init, redirect: 'error' });
+      if (!response.ok) failure = await responseError(response);
+      return response;
+    },
+  });
+
+  const tools = createOpenTvAgentTools(deps).filter((tool) => modeAllows(context.mode, tool.name));
+  const director = OPENTV_MCP_RESOURCES.find((item) => item.name === 'opentv-director')!;
+  const prompt = turn.systemPrompt + '\n\n' + await director.read(deps);
+  const { session: pi } = await createAgentSession({
+    cwd, agentDir: path.join(resolveOpenTvHome(), 'pi-agent'), modelRuntime: runtime, model, noTools: 'builtin',
+    customTools: tools.map((tool) => customTool(tool, turn)),
+    resourceLoader: resources(prompt, tools, context),
+    settingsManager: SettingsManager.inMemory({
+      retry: { enabled: false, provider: { maxRetries: 0 } }, compaction: { enabled: false },
+    }),
+    sessionManager: history(turn, source.id, model.id),
+  });
+  const abort = () => { void pi.abort(); };
+  let settled = false;
+  const unsubscribe = pi.subscribe((event) => {
+    if (event.type === 'message_update') {
+      const update = event.assistantMessageEvent;
+      if (update.type !== 'text_delta' && update.type !== 'thinking_delta') return;
+      if (update.type === 'text_delta') assistantMsg.content += update.delta;
+      emitEvent({
+        ...fields, type: update.type === 'text_delta' ? 'agent:delta' : 'agent:thinking',
+        payload: { projectId, sessionId, messageId, delta: update.delta },
+      });
+    } else if (event.type === 'message_end' && event.message.role === 'assistant' &&
+        event.message.stopReason === 'error') {
+      failure ??= new AgentTurnError('model_unavailable', '模型请求失败。');
+    } else if (event.type === 'tool_execution_start' || event.type === 'tool_execution_update' ||
+        event.type === 'tool_execution_end') {
+      const calls = assistantMsg.toolCalls ??= [];
+      let call: AgentToolCall | undefined = calls.find((item) => item.id === event.toolCallId);
+      if (!call) {
+        call = {
+          id: event.toolCallId, name: event.toolName, status: 'running',
+          arguments: event.type === 'tool_execution_end' ? {} : event.args,
+        };
+        calls.push(call);
+      }
+      if (event.type === 'tool_execution_update') call.resultSummary = summary(event.partialResult);
+      if (event.type === 'tool_execution_end') {
+        call.status = event.isError ? 'error' : 'completed';
+        if (event.isError) call.error = summary(event.result);
+        else call.resultSummary = summary(event.result);
+      }
+      emitEvent({ ...fields, type: 'agent:tool', payload: { messageId, toolCall: { ...call } } });
+    } else if (event.type === 'agent_settled') {
+      settled = true;
+    }
+  });
+  try {
+    await pi.bindExtensions({});
+    signal.throwIfAborted();
+    signal.addEventListener('abort', abort, { once: true });
+    await pi.prompt(session.messages.at(-2)!.content, { expandPromptTemplates: false });
+    await pi.waitForIdle();
+    signal.throwIfAborted();
+    if (failure) throw failure;
+    if (!settled) throw new AgentTurnError('model_unavailable', '会话意外结束。');
+  } finally {
+    signal.removeEventListener('abort', abort);
+    unsubscribe();
+    pi.dispose();
+  }
+}
