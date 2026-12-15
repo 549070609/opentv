@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowRight,
   Check,
   CheckCircle2,
@@ -20,8 +19,10 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { Alert } from 'open-design-ui/alert';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import { useNavigate } from 'react-router';
 import {
   isSkillTextFilePath,
@@ -35,6 +36,9 @@ import {
 import { api } from '../../api/client';
 import { homeTabToPath } from '../../router/paths';
 import { useAppStore, useI18n } from '../../store/useAppStore';
+import { SelectDropdown } from '../common/SelectDropdown';
+import { SkillMarkdownView } from '../common/SkillMarkdownView';
+import './skills-view.css';
 
 type CategoryFilter = 'all' | SkillCategory;
 type MediaFilter = 'all' | SkillMediaType;
@@ -403,13 +407,36 @@ export function SkillsView() {
 
   const srcBadge = sourceBadgeMeta(skillSource?.mode, isZh);
   const enabledCount = skills.filter((s) => s.enabled).length;
+  const hostTargetOptions = (
+    skillInstallTargets.length > 0
+      ? skillInstallTargets
+      : [
+          {
+            id: 'agents',
+            labelZh: '通用 Agent 技能目录 (~/.agents/skills)',
+            labelEn: 'Shared Agent Skills (~/.agents/skills)',
+            skillsDirectory: '~/.agents/skills',
+            hostsLabel: 'Codex · Agy · Cursor',
+          },
+          {
+            id: 'claude',
+            labelZh: 'Claude Code 技能目录 (~/.claude/skills)',
+            labelEn: 'Claude Code Skills (~/.claude/skills)',
+            skillsDirectory: '~/.claude/skills',
+            hostsLabel: 'Claude Code',
+          },
+        ]
+  ).map((target) => ({
+    value: target.id,
+    label: isZh ? target.labelZh : target.labelEn,
+  }));
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }} data-testid="skills-view">
+    <div className="otv-skills-page" data-testid="skills-view">
       {/* Page Header */}
       <div className="otv-page-header">
-        <div style={{ minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div className="otv-skill-modal-head-col">
+          <div className="otv-skills-header-title-row">
             <h1 className="otv-page-title">{t.skills.title}</h1>
             <span className={`otv-badge ${srcBadge.cls}`} data-testid="skills-source-badge">
               {srcBadge.label}
@@ -423,38 +450,16 @@ export function SkillsView() {
           <div className="otv-page-subtitle">{t.skills.subtitle}</div>
         </div>
 
-        <div style={{ display: 'flex', gap: 8, flexShrink: 0, flexWrap: 'wrap', alignItems: 'center' }}>
-          <select
-            className="otv-select"
+        <div className="otv-skills-header-actions">
+          <SelectDropdown
+            size="lg"
+            className="otv-skills-host-select"
             value={installHost}
-            onChange={(e) => setInstallHost(e.target.value)}
-            aria-label={isZh ? '选择本机 Agent 安装目录' : 'Local Agent target'}
-            style={{ height: 32, fontSize: 12 }}
-          >
-            {(skillInstallTargets.length > 0
-              ? skillInstallTargets
-              : [
-                  {
-                    id: 'agents',
-                    labelZh: '~/.agents/skills (Codex / Agy / Cursor)',
-                    labelEn: '~/.agents/skills (Codex / Agy / Cursor)',
-                    skillsDirectory: '~/.agents/skills',
-                    hostsLabel: 'Codex · Agy · Cursor',
-                  },
-                  {
-                    id: 'claude',
-                    labelZh: '~/.claude/skills (Claude Code)',
-                    labelEn: '~/.claude/skills (Claude Code)',
-                    skillsDirectory: '~/.claude/skills',
-                    hostsLabel: 'Claude Code',
-                  },
-                ]
-            ).map((target) => (
-              <option key={target.id} value={target.id}>
-                {isZh ? target.labelZh : target.labelEn}
-              </option>
-            ))}
-          </select>
+            onValueChange={setInstallHost}
+            ariaLabel={isZh ? '选择本机 Agent 安装目录' : 'Local Agent target'}
+            options={hostTargetOptions}
+            testId="skills-host-select"
+          />
 
           <Button
             type="button"
@@ -493,25 +498,13 @@ export function SkillsView() {
 
       {/* Offline / Stale Warning Banner if applicable */}
       {skillSource?.warning && (
-        <div
-          className="otv-card otv-card-pad"
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 10,
-            background: 'var(--otv-warning-soft)',
-            borderColor: 'var(--otv-border)',
-          }}
-        >
-          <AlertTriangle size={15} style={{ color: 'var(--otv-warning)', flexShrink: 0 }} />
-          <div style={{ fontSize: 12, color: 'var(--otv-text-1)' }}>{skillSource.warning}</div>
-        </div>
+        <Alert variant="warning" className="w-full" description={skillSource.warning} />
       )}
 
       {/* Summary Strip */}
-      <section className="otv-card otv-card-pad" style={{ gap: 10 }}>
-        <div className="otv-form-row" style={{ flexWrap: 'wrap', gap: 10 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+      <section className="otv-card otv-card-pad">
+        <div className="otv-skills-status-bar">
+          <div className="otv-skills-status-left">
             <span className="otv-badge otv-badge-accent">
               <Sparkles size={11} />
               <span>
@@ -520,7 +513,7 @@ export function SkillsView() {
                   : `${skills.length} Native Skills · ${enabledCount} Active in MCP`}
               </span>
             </span>
-            <span className="otv-subtle" style={{ fontSize: 12 }}>
+            <span className="otv-subtle otv-skills-status-note">
               {isZh
                 ? '每个技能均声明输入/输出契约与费用边界，支持在首页或画布 Agent 中输入 / 随时挂载。'
                 : 'Every skill declares I/O contracts and spend boundaries, invokable via / in Home or Canvas Agent.'}
@@ -538,45 +531,35 @@ export function SkillsView() {
       </section>
 
       {/* Filter & Search Bar */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div className="otv-skills-filters">
         <div className="otv-filter-bar">
-          <div className="otv-filter-pills" role="tablist" aria-label={isZh ? '技能赛道分类' : 'Skill Categories'}>
-            <Button
-              type="button"
-              role="tab"
-              aria-selected={category === 'all'}
-              variant="plain"
-              className={`otv-pill ${category === 'all' ? 'active' : ''}`}
-              onClick={() => {
-                setCategory('all');
-                trackSkillMarketplaceAction('filter_category', { category: 'all' });
-              }}
-              data-testid="skills-cat-all"
-            >
-              <span>{t.skills.allCategories}</span>
-              <span className="otv-pill-count">{categoryCounts.all ?? 0}</span>
-            </Button>
-            {categories.map((cat) => (
-              <Button
-                key={cat.id}
-                type="button"
-                role="tab"
-                aria-selected={category === cat.id}
-                variant="plain"
-                className={`otv-pill ${category === cat.id ? 'active' : ''}`}
-                onClick={() => {
-                  setCategory(cat.id);
-                  trackSkillMarketplaceAction('filter_category', { category: cat.id });
-                }}
-                data-testid={`skills-cat-${cat.id}`}
-              >
-                <span>{isZh ? cat.labelZh : cat.labelEn}</span>
-                <span className="otv-pill-count">{categoryCounts[cat.id] ?? 0}</span>
-              </Button>
-            ))}
-          </div>
+          <Tabs
+            variant="pill"
+            size="sm"
+            value={category}
+            onValueChange={(value) => {
+              const next = value as CategoryFilter;
+              setCategory(next);
+              trackSkillMarketplaceAction('filter_category', { category: next });
+            }}
+            className="otv-od-tabs-scroll"
+          >
+            <TabsList aria-label={isZh ? '技能赛道分类' : 'Skill Categories'}>
+              <TabsIndicator />
+              <TabsTrigger value="all" data-testid="skills-cat-all">
+                <span>{t.skills.allCategories}</span>
+                <span className="otv-pill-count">{categoryCounts.all ?? 0}</span>
+              </TabsTrigger>
+              {categories.map((cat) => (
+                <TabsTrigger key={cat.id} value={cat.id} data-testid={`skills-cat-${cat.id}`}>
+                  <span>{isZh ? cat.labelZh : cat.labelEn}</span>
+                  <span className="otv-pill-count">{categoryCounts[cat.id] ?? 0}</span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
 
-          <div className="otv-search-wrap" style={{ width: 290, maxWidth: '100%' }}>
+          <div className="otv-search-wrap otv-skills-search">
             <Search size={14} className="otv-subtle" />
             <input
               type="text"
@@ -598,39 +581,39 @@ export function SkillsView() {
           </div>
         </div>
 
-        <div className="otv-seg-tabs" role="group" aria-label={isZh ? '交付媒体类型筛选' : 'Media Type Filter'}>
-          {MEDIA_FILTERS.map((mf) => (
-            <Button
-              key={mf.id}
-              type="button"
-              variant="plain"
-              className={`otv-seg-tab ${mediaFilter === mf.id ? 'active' : ''}`}
-              onClick={() => setMediaFilter(mf.id)}
-            >
-              <span>{isZh ? mf.zh : mf.en}</span>
-            </Button>
-          ))}
-        </div>
+        <Tabs
+          variant="pill"
+          size="sm"
+          value={mediaFilter}
+          onValueChange={(value) => setMediaFilter(value as MediaFilter)}
+          className="otv-od-tabs-scroll otv-skills-media-tabs"
+        >
+          <TabsList aria-label={isZh ? '交付媒体类型筛选' : 'Media Type Filter'}>
+            <TabsIndicator />
+            {MEDIA_FILTERS.map((mf) => (
+              <TabsTrigger key={mf.id} value={mf.id} data-testid={`skills-media-${mf.id}`}>
+                <span>{isZh ? mf.zh : mf.en}</span>
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
       </div>
 
       {/* Skills Grid */}
       {!skillsLoaded && skills.length === 0 ? (
         <div className="otv-grid-3" aria-busy="true">
           {[0, 1, 2, 3, 4, 5].map((idx) => (
-            <div key={idx} className="otv-card otv-card-pad" style={{ gap: 10 }}>
-              <div className="otv-project-skeleton-line" style={{ width: '68%', height: 14 }} />
-              <div className="otv-project-skeleton-line" style={{ width: '100%', height: 11 }} />
-              <div className="otv-project-skeleton-line" style={{ width: '82%', height: 11 }} />
+            <div key={idx} className="otv-card otv-card-pad otv-skills-skeleton-card">
+              <div className="otv-project-skeleton-line otv-skills-skeleton-title" />
+              <div className="otv-project-skeleton-line otv-skills-skeleton-line-full" />
+              <div className="otv-project-skeleton-line otv-skills-skeleton-line-mid" />
             </div>
           ))}
         </div>
       ) : filteredSkills.length === 0 ? (
-        <div
-          className="otv-card otv-card-pad"
-          style={{ alignItems: 'center', padding: '42px 20px', textAlign: 'center', gap: 10 }}
-        >
+        <div className="otv-card otv-card-pad otv-skills-empty">
           <Layers size={28} className="otv-subtle" />
-          <div className="otv-muted" style={{ fontSize: 13 }}>
+          <div className="otv-muted otv-skills-empty-text">
             {t.skills.empty}
           </div>
           {(category !== 'all' || mediaFilter !== 'all' || search.trim()) && (
@@ -660,11 +643,7 @@ export function SkillsView() {
             return (
               <article
                 key={skill.id}
-                className="otv-card otv-card-interactive"
-                style={{
-                  justifyContent: 'space-between',
-                  opacity: skill.enabled ? 1 : 0.68,
-                }}
+                className={`otv-card otv-card-interactive otv-skill-card ${skill.enabled ? '' : 'otv-skill-card-disabled'}`}
                 onClick={() => void openSkillDetail(skill)}
                 data-testid={`skill-card-${skill.id}`}
               >
@@ -684,14 +663,14 @@ export function SkillsView() {
                   ) : (
                     <div className="otv-skill-cover-fallback">
                       <Sparkles size={22} />
-                      <span style={{ fontSize: 11.5, fontWeight: 500 }}>
+                      <span className="otv-skill-fallback-label">
                         {catMeta ? (isZh ? catMeta.labelZh : catMeta.labelEn) : skill.category}
                       </span>
                     </div>
                   )}
                   <div className="otv-skill-cover-scrim" />
                   <div className="otv-skill-cover-top">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                    <div className="otv-skill-tag-list">
                       <span className="otv-skill-cover-chip otv-skill-cover-chip-accent">
                         {mediaLabel(skill.mediaType, isZh)}
                       </span>
@@ -707,94 +686,48 @@ export function SkillsView() {
                     <span className="otv-skill-cover-chip">
                       {catMeta ? (isZh ? catMeta.labelZh : catMeta.labelEn) : skill.category}
                     </span>
-                    <code className="otv-skill-cover-chip" style={{ fontFamily: 'var(--otv-font-mono)' }}>
+                    <code className="otv-skill-cover-chip otv-skill-cover-mono">
                       {skill.slashCommand}
                     </code>
                   </div>
                 </div>
 
                 {/* Card Content Body */}
-                <div
-                  className="otv-card-pad"
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                    flex: '1 1 auto',
-                  }}
-                >
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div className="otv-card-pad otv-skill-card-body">
+                  <div className="otv-skill-card-main">
                     {/* Title & Summary */}
                     <div>
-                      <div style={{ fontWeight: 600, fontSize: 14, color: 'var(--otv-text-1)' }}>
+                      <div className="otv-skill-card-title">
                         {isZh ? skill.titleZh : skill.titleEn}
                       </div>
-                      <div
-                        className="otv-muted"
-                        style={{
-                          fontSize: 12,
-                          lineHeight: 1.55,
-                          marginTop: 4,
-                          display: '-webkit-box',
-                          WebkitLineClamp: 2,
-                          WebkitBoxOrient: 'vertical',
-                          overflow: 'hidden',
-                        }}
-                      >
+                      <div className="otv-muted otv-skill-card-summary">
                         {isZh ? skill.summaryZh : skill.summaryEn}
                       </div>
                     </div>
 
                     {/* Contract Mini-Summary */}
-                    <div
-                      style={{
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 4,
-                        padding: '8px 10px',
-                        borderRadius: 'var(--otv-radius-sm)',
-                        background: 'var(--otv-inset)',
-                        fontSize: 11.5,
-                      }}
-                    >
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
-                        <span className="otv-subtle" style={{ flexShrink: 0, fontWeight: 600 }}>
+                    <div className="otv-skill-contract-box">
+                      <div className="otv-skill-contract-row">
+                        <span className="otv-subtle otv-skill-contract-label">
                           {isZh ? '输入' : 'In'}:
                         </span>
-                        <span
-                          className="otv-muted"
-                          style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                        >
+                        <span className="otv-muted otv-skill-contract-value">
                           {(isZh ? skill.requiredInputsZh : skill.requiredInputsEn)[0]}
                         </span>
                       </div>
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
-                        <span className="otv-subtle" style={{ flexShrink: 0, fontWeight: 600 }}>
+                      <div className="otv-skill-contract-row">
+                        <span className="otv-subtle otv-skill-contract-label">
                           {isZh ? '交付' : 'Out'}:
                         </span>
-                        <span
-                          className="otv-muted"
-                          style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                        >
+                        <span className="otv-muted otv-skill-contract-value">
                           {(isZh ? skill.expectedDeliverablesZh : skill.expectedDeliverablesEn)[0]}
                         </span>
                       </div>
                     </div>
 
                     {/* Meta Row */}
-                    <div
-                      className="otv-subtle"
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 8,
-                        fontSize: 11,
-                        flexWrap: 'wrap',
-                      }}
-                    >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <div className="otv-subtle otv-skill-meta-row">
+                      <span className="otv-skill-meta-tools">
                         <Wrench size={11} />
                         <span>
                           {skill.mcpTools.length} MCP · {docFileCount}{' '}
@@ -809,8 +742,7 @@ export function SkillsView() {
 
                   {/* Footer Actions */}
                   <div
-                    className="otv-form-row"
-                    style={{ paddingTop: 8, borderTop: '1px solid var(--otv-border-subtle)', gap: 6, flexWrap: 'wrap' }}
+                    className="otv-form-row otv-skill-card-footer"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <Button
@@ -824,7 +756,7 @@ export function SkillsView() {
                       <span>{t.skills.previewSource}</span>
                     </Button>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <div className="otv-skill-card-footer-right">
                       <Button
                         type="button"
                         variant={isInstalled ? 'ghost' : 'secondary'}
@@ -871,11 +803,10 @@ export function SkillsView() {
           data-testid="skill-detail-modal"
         >
           <div
-            className="otv-modal"
+            className="otv-modal otv-skill-detail-modal"
             role="dialog"
             aria-modal="true"
             aria-labelledby="skill-detail-dialog-title"
-            style={{ width: 'min(920px, 94vw)', maxHeight: '88vh' }}
             onClick={(e) => e.stopPropagation()}
           >
             {detailLoading && !detailSkill ? (
@@ -887,9 +818,9 @@ export function SkillsView() {
               detailSkill && (
                 <>
                   <div className="otv-modal-header">
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <h2 id="skill-detail-dialog-title" className="otv-modal-title" style={{ margin: 0 }}>
+                    <div className="otv-skill-modal-head-col">
+                      <div className="otv-skill-modal-title-row">
+                        <h2 id="skill-detail-dialog-title" className="otv-modal-title otv-skill-modal-title">
                           {isZh ? detailSkill.titleZh : detailSkill.titleEn}
                         </h2>
                         <code className="otv-badge">{detailSkill.slashCommand}</code>
@@ -897,7 +828,7 @@ export function SkillsView() {
                           {boundaryMeta(detailSkill.executionBoundary, isZh).label}
                         </span>
                       </div>
-                      <div className="otv-subtle" style={{ fontSize: 12 }}>
+                      <div className="otv-subtle otv-skill-modal-sub">
                         {isZh ? detailSkill.summaryZh : detailSkill.summaryEn}
                       </div>
                     </div>
@@ -912,285 +843,272 @@ export function SkillsView() {
                     />
                   </div>
 
-                  <div className="otv-modal-body" style={{ overflowY: 'auto' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                    {/* Hero Cover Artwork */}
-                    {detailSkill.coverUrl && !failedCovers[detailSkill.id] && (
-                      <div className="otv-skill-detail-hero" data-testid="skill-detail-cover">
-                        <img
-                          src={detailSkill.coverUrl}
-                          alt={isZh ? detailSkill.titleZh : detailSkill.titleEn}
-                          onError={() =>
-                            setFailedCovers((prev) =>
-                              prev[detailSkill.id] ? prev : { ...prev, [detailSkill.id]: true },
-                            )
-                          }
-                        />
-                        <div className="otv-skill-cover-scrim" />
-                        <div className="otv-skill-cover-bottom">
-                          <span className="otv-skill-cover-chip otv-skill-cover-chip-accent">
-                            {mediaLabel(detailSkill.mediaType, isZh)}
-                          </span>
-                          {detailSkill.aspectRatios.length > 0 && (
-                            <span className="otv-skill-cover-chip">
-                              {detailSkill.aspectRatios.join(' · ')}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Execution Boundary & Cost Callout */}
-                    <div
-                      className="otv-card otv-card-pad"
-                      style={{
-                        gap: 6,
-                        background: detailSkill.triggersGenerationCost
-                          ? 'var(--otv-gold-soft)'
-                          : 'var(--otv-success-soft)',
-                      }}
-                    >
-                      <div className="otv-form-row" style={{ flexWrap: 'wrap' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 12.5 }}>
-                          <ShieldCheck size={14} />
-                          <span>
-                            {isZh ? '执行边界与费用说明' : 'Execution & Cost Boundary'}
-                          </span>
-                        </div>
-                        {detailSkill.estimatedCostHint && (
-                          <span className="otv-badge">{detailSkill.estimatedCostHint}</span>
-                        )}
-                      </div>
-                      <div className="otv-muted" style={{ fontSize: 12, lineHeight: 1.5 }}>
-                        {boundaryMeta(detailSkill.executionBoundary, isZh).desc}
-                      </div>
-                    </div>
-
-                    {/* I/O Contract Grid */}
-                    <div className="otv-grid-3">
-                      <div className="otv-card otv-card-pad" style={{ gap: 6 }}>
-                        <div style={{ fontWeight: 600, fontSize: 12.5 }}>
-                          {isZh ? '适用场景' : 'Applicable Scenarios'}
-                        </div>
-                        <ul style={{ margin: 0, paddingLeft: 16, fontSize: 12, color: 'var(--otv-text-2)', lineHeight: 1.55 }}>
-                          {(isZh ? detailSkill.applicableScenariosZh : detailSkill.applicableScenariosEn).map(
-                            (item, idx) => (
-                              <li key={idx}>{item}</li>
-                            ),
-                          )}
-                        </ul>
-                      </div>
-                      <div className="otv-card otv-card-pad" style={{ gap: 6 }}>
-                        <div style={{ fontWeight: 600, fontSize: 12.5 }}>
-                          {isZh ? '需要你提供' : 'Required Inputs'}
-                        </div>
-                        <ul style={{ margin: 0, paddingLeft: 16, fontSize: 12, color: 'var(--otv-text-2)', lineHeight: 1.55 }}>
-                          {(isZh ? detailSkill.requiredInputsZh : detailSkill.requiredInputsEn).map((item, idx) => (
-                            <li key={idx}>{item}</li>
-                          ))}
-                        </ul>
-                      </div>
-                      <div className="otv-card otv-card-pad" style={{ gap: 6 }}>
-                        <div style={{ fontWeight: 600, fontSize: 12.5 }}>
-                          {isZh ? '你将获得' : 'Expected Deliverables'}
-                        </div>
-                        <ul style={{ margin: 0, paddingLeft: 16, fontSize: 12, color: 'var(--otv-text-2)', lineHeight: 1.55 }}>
-                          {(isZh ? detailSkill.expectedDeliverablesZh : detailSkill.expectedDeliverablesEn).map(
-                            (item, idx) => (
-                              <li key={idx}>{item}</li>
-                            ),
-                          )}
-                        </ul>
-                      </div>
-                    </div>
-
-                    {/* MCP Resource URI, Bound Tools & Models */}
-                    <div className="otv-grid-2">
-                      <div className="otv-card otv-card-pad" style={{ gap: 8 }}>
-                        <div className="otv-form-row">
-                          <strong style={{ fontSize: 12.5 }}>
-                            {isZh ? 'MCP 资源地址与启停状态' : 'MCP Resource & Availability'}
-                          </strong>
-                          <Button
-                            type="button"
-                            variant={detailSkill.enabled ? 'secondary' : 'primary'}
-                            size="sm"
-                            loading={togglingId === detailSkill.id}
-                            onClick={() => void handleToggleEnabled(detailSkill)}
-                            data-testid="skill-detail-toggle-btn"
-                          >
-                            <span>
-                              {detailSkill.enabled
-                                ? isZh
-                                  ? '已启用（点击停用）'
-                                  : 'Enabled (Disable)'
-                                : isZh
-                                  ? '已停用（点击启用）'
-                                  : 'Disabled (Enable)'}
-                            </span>
-                          </Button>
-                        </div>
-                        <div className="otv-kv-copy">
-                          <code>{detailSkill.resourceUri}</code>
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            icon={
-                              copiedKey === detailSkill.resourceUri ? (
-                                <Check size={12} aria-hidden="true" />
-                              ) : (
-                                <Copy size={12} aria-hidden="true" />
+                  <div className="otv-modal-body otv-skill-modal-scroll">
+                    <div className="otv-skill-modal-stack">
+                      {/* Hero Cover Artwork */}
+                      {detailSkill.coverUrl && !failedCovers[detailSkill.id] && (
+                        <div className="otv-skill-detail-hero" data-testid="skill-detail-cover">
+                          <img
+                            src={detailSkill.coverUrl}
+                            alt={isZh ? detailSkill.titleZh : detailSkill.titleEn}
+                            onError={() =>
+                              setFailedCovers((prev) =>
+                                prev[detailSkill.id] ? prev : { ...prev, [detailSkill.id]: true },
                               )
                             }
-                            onClick={() => void copyText(detailSkill.resourceUri, detailSkill.resourceUri)}
-                          >
-                            <span>{copiedKey === detailSkill.resourceUri ? t.app.copied : t.app.copy}</span>
-                          </Button>
+                          />
+                          <div className="otv-skill-cover-scrim" />
+                          <div className="otv-skill-cover-bottom">
+                            <span className="otv-skill-cover-chip otv-skill-cover-chip-accent">
+                              {mediaLabel(detailSkill.mediaType, isZh)}
+                            </span>
+                            {detailSkill.aspectRatios.length > 0 && (
+                              <span className="otv-skill-cover-chip">
+                                {detailSkill.aspectRatios.join(' · ')}
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                          {detailSkill.mcpTools.map((tool) => (
-                            <code key={tool} className="otv-badge" style={{ fontSize: 10.5 }}>
-                              {tool}
-                            </code>
-                          ))}
+                      )}
+
+                      {/* Execution Boundary & Cost Callout */}
+                      <div
+                        className={`otv-card otv-card-pad otv-skill-boundary-box ${
+                          detailSkill.triggersGenerationCost
+                            ? 'otv-skill-boundary-box-cost'
+                            : 'otv-skill-boundary-box-free'
+                        }`}
+                      >
+                        <div className="otv-form-row otv-skill-boundary-head">
+                          <div className="otv-skill-boundary-title">
+                            <ShieldCheck size={14} />
+                            <span>
+                              {isZh ? '执行边界与费用说明' : 'Execution & Cost Boundary'}
+                            </span>
+                          </div>
+                          {detailSkill.estimatedCostHint && (
+                            <span className="otv-badge">{detailSkill.estimatedCostHint}</span>
+                          )}
+                        </div>
+                        <div className="otv-muted otv-skill-boundary-desc">
+                          {boundaryMeta(detailSkill.executionBoundary, isZh).desc}
                         </div>
                       </div>
 
-                      <div className="otv-card otv-card-pad" style={{ gap: 8 }}>
-                        <strong style={{ fontSize: 12.5 }}>
-                          {isZh ? '绑定模型与本机安装状态' : 'Recommended Models & Local Install'}
-                        </strong>
-                        {detailSkill.recommendedModels.length > 0 ? (
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                            {detailSkill.recommendedModels.map((modelId) => (
-                              <code key={modelId} className="otv-badge otv-badge-cyan" style={{ fontSize: 10.5 }}>
-                                {modelId}
+                      {/* I/O Contract Grid */}
+                      <div className="otv-grid-3">
+                        <div className="otv-card otv-card-pad otv-skill-io-card">
+                          <div className="otv-skill-section-heading">
+                            {isZh ? '适用场景' : 'Applicable Scenarios'}
+                          </div>
+                          <ul className="otv-skill-io-list">
+                            {(isZh ? detailSkill.applicableScenariosZh : detailSkill.applicableScenariosEn).map(
+                              (item, idx) => (
+                                <li key={idx}>{item}</li>
+                              ),
+                            )}
+                          </ul>
+                        </div>
+                        <div className="otv-card otv-card-pad otv-skill-io-card">
+                          <div className="otv-skill-section-heading">
+                            {isZh ? '需要你提供' : 'Required Inputs'}
+                          </div>
+                          <ul className="otv-skill-io-list">
+                            {(isZh ? detailSkill.requiredInputsZh : detailSkill.requiredInputsEn).map((item, idx) => (
+                              <li key={idx}>{item}</li>
+                            ))}
+                          </ul>
+                        </div>
+                        <div className="otv-card otv-card-pad otv-skill-io-card">
+                          <div className="otv-skill-section-heading">
+                            {isZh ? '你将获得' : 'Expected Deliverables'}
+                          </div>
+                          <ul className="otv-skill-io-list">
+                            {(isZh ? detailSkill.expectedDeliverablesZh : detailSkill.expectedDeliverablesEn).map(
+                              (item, idx) => (
+                                <li key={idx}>{item}</li>
+                              ),
+                            )}
+                          </ul>
+                        </div>
+                      </div>
+
+                      {/* MCP Resource URI, Bound Tools & Models */}
+                      <div className="otv-grid-2">
+                        <div className="otv-card otv-card-pad otv-skill-meta-card">
+                          <div className="otv-form-row">
+                            <strong className="otv-skill-section-heading">
+                              {isZh ? 'MCP 资源地址与启停状态' : 'MCP Resource & Availability'}
+                            </strong>
+                            <Button
+                              type="button"
+                              variant={detailSkill.enabled ? 'secondary' : 'primary'}
+                              size="sm"
+                              loading={togglingId === detailSkill.id}
+                              onClick={() => void handleToggleEnabled(detailSkill)}
+                              data-testid="skill-detail-toggle-btn"
+                            >
+                              <span>
+                                {detailSkill.enabled
+                                  ? isZh
+                                    ? '已启用（点击停用）'
+                                    : 'Enabled (Disable)'
+                                  : isZh
+                                    ? '已停用（点击启用）'
+                                    : 'Disabled (Enable)'}
+                              </span>
+                            </Button>
+                          </div>
+                          <div className="otv-kv-copy">
+                            <code>{detailSkill.resourceUri}</code>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              icon={
+                                copiedKey === detailSkill.resourceUri ? (
+                                  <Check size={12} aria-hidden="true" />
+                                ) : (
+                                  <Copy size={12} aria-hidden="true" />
+                                )
+                              }
+                              onClick={() => void copyText(detailSkill.resourceUri, detailSkill.resourceUri)}
+                            >
+                              <span>{copiedKey === detailSkill.resourceUri ? t.app.copied : t.app.copy}</span>
+                            </Button>
+                          </div>
+                          <div className="otv-skill-tag-list">
+                            {detailSkill.mcpTools.map((tool) => (
+                              <code key={tool} className="otv-badge otv-skill-code-badge">
+                                {tool}
                               </code>
                             ))}
                           </div>
-                        ) : (
-                          <div className="otv-subtle" style={{ fontSize: 12 }}>
-                            {isZh ? '本技能不直接调用付费生成模型。' : 'No paid generation models required.'}
+                        </div>
+
+                        <div className="otv-card otv-card-pad otv-skill-meta-card">
+                          <strong className="otv-skill-section-heading">
+                            {isZh ? '绑定模型与本机安装状态' : 'Recommended Models & Local Install'}
+                          </strong>
+                          {detailSkill.recommendedModels.length > 0 ? (
+                            <div className="otv-skill-tag-list">
+                              {detailSkill.recommendedModels.map((modelId) => (
+                                <code key={modelId} className="otv-badge otv-badge-cyan otv-skill-code-badge">
+                                  {modelId}
+                                </code>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="otv-subtle otv-skill-modal-sub">
+                              {isZh ? '本技能不直接调用付费生成模型。' : 'No paid generation models required.'}
+                            </div>
+                          )}
+                          <div className="otv-subtle otv-skill-hint-text">
+                            {detailSkill.installedHosts.length > 0
+                              ? isZh
+                                ? `已安装到本机目录：${detailSkill.installedHosts.join(', ')}`
+                                : `Installed locally for: ${detailSkill.installedHosts.join(', ')}`
+                              : isZh
+                                ? '尚未安装到本机外部 Agent 技能目录'
+                                : 'Not installed in local external Agent skill directories yet'}
                           </div>
-                        )}
-                        <div className="otv-subtle" style={{ fontSize: 11.5 }}>
-                          {detailSkill.installedHosts.length > 0
-                            ? isZh
-                              ? `已安装到本机目录：${detailSkill.installedHosts.join(', ')}`
-                              : `Installed locally for: ${detailSkill.installedHosts.join(', ')}`
-                            : isZh
-                              ? '尚未安装到本机外部 Agent 技能目录'
-                              : 'Not installed in local external Agent skill directories yet'}
                         </div>
                       </div>
-                    </div>
 
-                    {/* Multi-File Package Viewer (SKILL.md + references/*.md) */}
-                    <div className="otv-card otv-card-pad" style={{ gap: 10 }}>
-                      <div className="otv-form-row" style={{ flexWrap: 'wrap', gap: 8 }}>
-                        <div className="otv-seg-tabs" role="tablist">
-                          {detailSkill.files
-                            .filter((fileMeta) => isSkillTextFilePath(fileMeta.path))
-                            .map((fileMeta) => (
-                            <Button
-                              key={fileMeta.path}
-                              type="button"
-                              role="tab"
-                              aria-selected={activeFilePath === fileMeta.path}
-                              variant="plain"
-                              className={`otv-seg-tab ${activeFilePath === fileMeta.path ? 'active' : ''}`}
-                              onClick={() => void selectSkillFile(detailSkill.id, fileMeta.path)}
-                              data-testid={`skill-file-tab-${fileMeta.path}`}
-                            >
-                              <span>{fileMeta.path}</span>
-                              <span className="otv-subtle" style={{ fontSize: 10.5 }}>
-                                {(fileMeta.bytes / 1024).toFixed(1)} KB
-                              </span>
-                            </Button>
-                          ))}
-                        </div>
-
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <div className="otv-seg-tabs">
-                            <Button
-                              type="button"
-                              variant="plain"
-                              className={`otv-seg-tab ${fileViewMode === 'preview' ? 'active' : ''}`}
-                              onClick={() => setFileViewMode('preview')}
-                            >
-                              <Eye size={12} aria-hidden="true" />
-                              <span>{isZh ? '阅读视图' : 'Preview'}</span>
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="plain"
-                              className={`otv-seg-tab ${fileViewMode === 'raw' ? 'active' : ''}`}
-                              onClick={() => setFileViewMode('raw')}
-                            >
-                              <Code2 size={12} aria-hidden="true" />
-                              <span>{isZh ? '源码' : 'Raw'}</span>
-                            </Button>
-                          </div>
-
-                          <Button
-                            type="button"
-                            variant="secondary"
+                      {/* Multi-File Package Viewer (SKILL.md + references/*.md) */}
+                      <div className="otv-card otv-card-pad otv-skill-source-card">
+                        <div className="otv-form-row otv-skill-source-toolbar">
+                          <Tabs
+                            variant="pill"
                             size="sm"
-                            icon={
-                              copiedKey === `src:${activeFilePath}` ? (
-                                <Check size={12} aria-hidden="true" />
-                              ) : (
-                                <Copy size={12} aria-hidden="true" />
-                              )
-                            }
-                            onClick={() => void copyText(`src:${activeFilePath}`, activeFileContent)}
+                            value={activeFilePath}
+                            onValueChange={(nextPath) => void selectSkillFile(detailSkill.id, nextPath)}
+                            className="otv-od-tabs-scroll"
                           >
-                            <span>{copiedKey === `src:${activeFilePath}` ? t.app.copied : t.app.copy}</span>
-                          </Button>
-                        </div>
-                      </div>
+                            <TabsList aria-label={isZh ? '技能包文件列表' : 'Skill package files'}>
+                              <TabsIndicator />
+                              {detailSkill.files
+                                .filter((fileMeta) => isSkillTextFilePath(fileMeta.path))
+                                .map((fileMeta) => (
+                                  <TabsTrigger
+                                    key={fileMeta.path}
+                                    value={fileMeta.path}
+                                    data-testid={`skill-file-tab-${fileMeta.path}`}
+                                  >
+                                    <span>{fileMeta.path}</span>
+                                    <span className="otv-subtle otv-skill-file-size">
+                                      {(fileMeta.bytes / 1024).toFixed(1)} KB
+                                    </span>
+                                  </TabsTrigger>
+                                ))}
+                            </TabsList>
+                          </Tabs>
 
-                      {(() => {
-                        const activeMeta = detailSkill.files.find((f) => f.path === activeFilePath);
-                        return activeMeta ? (
-                          <div className="otv-subtle" style={{ fontSize: 11, fontFamily: 'var(--otv-font-mono)' }}>
-                            SHA-256: {activeMeta.sha256} · {activeMeta.bytes} B
+                          <div className="otv-skill-source-controls">
+                            <Tabs
+                              variant="pill"
+                              size="sm"
+                              value={fileViewMode}
+                              onValueChange={(mode) => setFileViewMode(mode as 'preview' | 'raw')}
+                            >
+                              <TabsList aria-label={isZh ? '源码视图模式' : 'Source view mode'}>
+                                <TabsIndicator />
+                                <TabsTrigger value="preview" data-testid="skill-view-mode-preview">
+                                  <Eye size={12} aria-hidden="true" />
+                                  <span>{isZh ? '阅读视图' : 'Preview'}</span>
+                                </TabsTrigger>
+                                <TabsTrigger value="raw" data-testid="skill-view-mode-raw">
+                                  <Code2 size={12} aria-hidden="true" />
+                                  <span>{isZh ? '源码' : 'Raw'}</span>
+                                </TabsTrigger>
+                              </TabsList>
+                            </Tabs>
+
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              icon={
+                                copiedKey === `src:${activeFilePath}` ? (
+                                  <Check size={12} aria-hidden="true" />
+                                ) : (
+                                  <Copy size={12} aria-hidden="true" />
+                                )
+                              }
+                              onClick={() => void copyText(`src:${activeFilePath}`, activeFileContent)}
+                            >
+                              <span>{copiedKey === `src:${activeFilePath}` ? t.app.copied : t.app.copy}</span>
+                            </Button>
                           </div>
-                        ) : null;
-                      })()}
-
-                      {fileViewMode === 'raw' ? (
-                        <pre
-                          className="otv-code-block"
-                          style={{ maxHeight: 340, overflowY: 'auto', whiteSpace: 'pre-wrap' }}
-                          data-testid="skill-source-code"
-                        >
-                          {activeFileContent}
-                        </pre>
-                      ) : (
-                        <div
-                          style={{
-                            maxHeight: 340,
-                            overflowY: 'auto',
-                            padding: '12px 14px',
-                            borderRadius: 'var(--otv-radius-sm)',
-                            background: 'var(--otv-inset)',
-                            fontSize: 12.5,
-                            lineHeight: 1.65,
-                            whiteSpace: 'pre-wrap',
-                            color: 'var(--otv-text-1)',
-                          }}
-                          data-testid="skill-source-preview"
-                        >
-                          {activeFileContent}
                         </div>
-                      )}
-                    </div>
+
+                        {(() => {
+                          const activeMeta = detailSkill.files.find((f) => f.path === activeFilePath);
+                          return activeMeta ? (
+                            <div className="otv-subtle otv-skill-digest-row">
+                              SHA-256: {activeMeta.sha256} · {activeMeta.bytes} B
+                            </div>
+                          ) : null;
+                        })()}
+
+                        {fileViewMode === 'raw' ? (
+                          <pre
+                            className="otv-code-block otv-skill-source-pre"
+                            data-testid="skill-source-code"
+                          >
+                            {activeFileContent}
+                          </pre>
+                        ) : (
+                          <SkillMarkdownView
+                            content={activeFileContent}
+                            filePath={activeFilePath}
+                          />
+                        )}
+                      </div>
                     </div>
                   </div>
 
-                  <div className="otv-modal-footer" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                  <div className="otv-modal-footer otv-skill-modal-footer">
                     <div>
                       {detailSkill.origin === 'custom' && (
                         <Button
@@ -1205,7 +1123,7 @@ export function SkillsView() {
                       )}
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <div className="otv-skill-modal-footer-actions">
                       <Button
                         type="button"
                         variant="secondary"
@@ -1250,16 +1168,16 @@ export function SkillsView() {
           data-testid="skill-import-modal"
         >
           <div
-            className="otv-modal otv-modal-sm"
+            className="otv-modal otv-modal-sm otv-skill-import-modal"
             role="dialog"
             aria-modal="true"
             aria-labelledby="skill-import-dialog-title"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="otv-modal-header">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div className="otv-skill-modal-title-row">
                 <FolderPlus size={16} />
-                <h2 id="skill-import-dialog-title" className="otv-modal-title">
+                <h2 id="skill-import-dialog-title" className="otv-modal-title otv-skill-modal-title">
                   {t.skills.importLocal}
                 </h2>
               </div>
@@ -1274,21 +1192,20 @@ export function SkillsView() {
             </div>
 
             <form onSubmit={(e) => void handleImportSubmit(e)}>
-              <div className="otv-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div className="otv-subtle" style={{ fontSize: 12, lineHeight: 1.5 }}>
+              <div className="otv-modal-body otv-skill-import-body">
+                <div className="otv-subtle otv-skill-import-lead">
                   {isZh
-                    ? '选择包含 SKILL.md（及可选 references/*.md）的本地文件夹，自动校验路径安全并导入到 OpenTV 技能市场与 MCP 资源中。'
-                    : 'Select a local directory containing SKILL.md (and optional references/*.md). Files are validated for path safety and exposed in Marketplace & MCP.'}
+                    ? '选择包含 SKILL.md（及可选 references/*.md、cover.webp）的本地文件夹，自动校验路径安全并导入到 OpenTV 技能市场与 MCP 资源中。'
+                    : 'Select a local directory containing SKILL.md (and optional references/*.md or cover.webp). Files are validated for path safety and exposed in Marketplace & MCP.'}
                 </div>
 
                 <div className="otv-form-stack">
-                  <label className="otv-muted" style={{ fontSize: 12 }}>
+                  <label className="otv-muted otv-skill-import-label">
                     {isZh ? '本地 Skill 文件夹绝对路径' : 'Absolute Skill Directory Path'}
                   </label>
-                  <div style={{ display: 'flex', gap: 8 }}>
+                  <div className="otv-skill-import-row">
                     <input
-                      className="otv-input"
-                      style={{ flex: 1 }}
+                      className="otv-input otv-skill-import-input"
                       value={importDir}
                       onChange={(e) => setImportDir(e.target.value)}
                       placeholder="/Users/you/my-skills/custom-storyboard"
@@ -1314,24 +1231,24 @@ export function SkillsView() {
                 </div>
 
                 <div className="otv-form-stack">
-                  <label className="otv-muted" style={{ fontSize: 12 }}>
+                  <label className="otv-muted otv-skill-import-label">
                     {isZh ? '归属分类' : 'Category'}
                   </label>
-                  <select
-                    className="otv-select"
+                  <SelectDropdown
+                    size="lg"
+                    className="otv-skill-import-select"
                     value={importCategory}
-                    onChange={(e) => setImportCategory(e.target.value as SkillCategory)}
-                  >
-                    {categories.map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {isZh ? cat.labelZh : cat.labelEn}
-                      </option>
-                    ))}
-                  </select>
+                    onValueChange={(value) => setImportCategory(value as SkillCategory)}
+                    ariaLabel={isZh ? '归属分类' : 'Category'}
+                    options={categories.map((cat) => ({
+                      value: cat.id,
+                      label: isZh ? cat.labelZh : cat.labelEn,
+                    }))}
+                  />
                 </div>
 
                 <div className="otv-form-stack">
-                  <label className="otv-muted" style={{ fontSize: 12 }}>
+                  <label className="otv-muted otv-skill-import-label">
                     {isZh ? '自定义 Skill ID（可选）' : 'Custom Skill Slug (optional)'}
                   </label>
                   <input

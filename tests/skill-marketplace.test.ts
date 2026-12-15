@@ -764,18 +764,41 @@ describe('OpenTV Skill Marketplace MVP Tests', () => {
       await page.type('[data-testid="skills-search-input"]', 'shot-designer');
       await page.waitForSelector('[data-testid="skill-card-cinematic-shot-designer"]', { timeout: 5_000 });
 
-      // 3. Open Detail Modal, verify hero cover renders, binary cover is excluded from source tabs, and switch to references/camera-grammar.md
+      // 3. Open Detail Modal, verify hero cover & rendered Markdown (frontmatter + headings + lists + table), and switch to references/camera-grammar.md
       await page.click('[data-testid="skill-detail-btn-cinematic-shot-designer"]');
       await page.waitForSelector('[data-testid="skill-detail-modal"]', { timeout: 10_000 });
       await page.waitForSelector('[data-testid="skill-detail-cover"] img', { timeout: 5_000 });
       const coverTabCount = await page.$$eval('[data-testid="skill-file-tab-assets/cover.webp"]', (els) => els.length);
       assert.equal(coverTabCount, 0, 'Binary cover image should not appear in text source file tabs');
+      const mdCheck = await page.evaluate(() => {
+        const preview = document.querySelector('[data-testid="skill-source-preview"]');
+        return {
+          hasFrontmatter: Boolean(preview?.querySelector('[data-testid="skill-md-frontmatter"]')),
+          h1Count: preview?.querySelectorAll('h1').length ?? 0,
+          h2Count: preview?.querySelectorAll('h2').length ?? 0,
+          listCount: preview?.querySelectorAll('ul, ol').length ?? 0,
+          hasRawHashPrefix: (preview?.textContent || '').includes('## 1.'),
+        };
+      });
+      assert.equal(mdCheck.hasFrontmatter, true, 'Expected structured YAML frontmatter card in preview mode');
+      assert.ok(mdCheck.h1Count >= 1 && mdCheck.h2Count >= 2, `Expected rendered headings, got ${JSON.stringify(mdCheck)}`);
+      assert.ok(mdCheck.listCount >= 1, 'Expected rendered Markdown lists');
+      assert.equal(mdCheck.hasRawHashPrefix, false, 'Rendered Markdown should not show raw ## heading tokens');
+
       await page.waitForSelector('[data-testid="skill-file-tab-references/camera-grammar.md"]', { timeout: 5_000 });
       await page.click('[data-testid="skill-file-tab-references/camera-grammar.md"]');
       await page.waitForFunction(
-        () => (document.querySelector('[data-testid="skill-source-preview"]')?.textContent || '').includes('Shot Scale'),
+        () =>
+          (document.querySelector('[data-testid="skill-source-preview"]')?.textContent || '').includes('Shot Scale') &&
+          (document.querySelectorAll('[data-testid="skill-source-preview"] table').length ?? 0) >= 1,
         { timeout: 5_000 },
       );
+
+      // Verify toggling to Raw mode displays verbatim Markdown source
+      await page.click('[data-testid="skill-view-mode-raw"]');
+      await page.waitForSelector('[data-testid="skill-source-code"]', { timeout: 5_000 });
+      const rawText = await page.$eval('[data-testid="skill-source-code"]', (el) => el.textContent || '');
+      assert.ok(rawText.includes('# '), 'Raw view should preserve literal Markdown source');
 
       // 4. Click "Mount in Studio Chat" -> navigates to Home with mounted skill chip!
       await page.click('[data-testid="skill-detail-use-btn"]');

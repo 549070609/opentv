@@ -311,7 +311,7 @@ export function HomeView() {
       <section className="otv-composer-card">
         <div ref={composerBoxRef} className="otv-composer-inner" style={{ position: 'relative' }}>
           {mountedSkills.length > 0 && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <div className="otv-slash-chips-row">
               {mountedSkills.map((sk) => (
                 <span key={sk.id} className="otv-badge otv-badge-gold" data-testid={`home-mounted-skill-${sk.id}`}>
                   <Sparkles size={11} />
@@ -334,23 +334,10 @@ export function HomeView() {
 
           {slashOpen && filteredSlashSkills.length > 0 && (
             <div
-              className="otv-popover"
-              style={{
-                position: 'absolute',
-                left: 0,
-                right: 0,
-                top: '100%',
-                marginTop: 6,
-                maxHeight: 280,
-                overflowY: 'auto',
-                zIndex: 40,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 4,
-              }}
+              className="otv-popover otv-slash-popover-home"
               data-testid="home-slash-popover"
             >
-              <div className="otv-subtle" style={{ fontSize: 11, fontWeight: 600, padding: '4px 8px' }}>
+              <div className="otv-subtle otv-slash-popover-title">
                 {isZh ? '输入 / 唤起 OpenTV 技能市场（支持挂载多个技能）' : 'Type / to mount OpenTV Skills'}
               </div>
               {filteredSlashSkills.map((skill) => (
@@ -359,36 +346,24 @@ export function HomeView() {
                   type="button"
                   variant="plain"
                   className="otv-mention-item"
-                  style={{
-                    width: '100%',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                    padding: '8px 10px',
-                    borderRadius: 'var(--otv-radius-xs)',
-                    textAlign: 'left',
-                    fontSize: 12,
-                  }}
                   onClick={() => handlePickHomeSkill(skill.id)}
                   data-testid={`home-slash-skill-${skill.id}`}
                 >
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: '1 1 auto', textAlign: 'left' }}>
-                    <span style={{ fontWeight: 600 }}>
+                  <div className="otv-slash-item-body">
+                    <span className="font-semibold">
                       {skill.slashCommand}{' '}
-                      <span className="otv-muted" style={{ fontWeight: 500 }}>
+                      <span className="otv-muted font-medium">
                         {isZh ? skill.titleZh : skill.titleEn}
                       </span>
                     </span>
-                    <span className="otv-subtle" style={{ fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <span className="otv-subtle otv-slash-item-summary">
                       {isZh ? skill.summaryZh : skill.summaryEn}
                     </span>
                   </div>
                   <span
-                    className={`otv-badge ${
+                    className={`otv-badge otv-slash-item-badge ${
                       skill.triggersGenerationCost ? 'otv-badge-gold' : 'otv-badge-success'
                     }`}
-                    style={{ flexShrink: 0 }}
                   >
                     {skill.triggersGenerationCost ? (isZh ? '确认后生成' : 'Confirm Spend') : isZh ? '0 消耗' : '$0'}
                   </span>

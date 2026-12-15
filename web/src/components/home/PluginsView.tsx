@@ -149,15 +149,15 @@ export function PluginsView() {
 
       {/* Dedicated Skill Marketplace & MCP Hub Cross-Link Banners */}
       <div className="otv-grid-2">
-        <section className="otv-card otv-card-pad" style={{ gap: 12 }}>
-          <div className="otv-form-row" style={{ flexWrap: 'wrap', gap: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+        <section className="otv-card otv-card-pad otv-plugin-banner-card">
+          <div className="otv-form-row otv-plugin-banner-row">
+            <div className="otv-plugin-banner-lead">
               <Layers size={18} className="otv-accent-text" />
               <div>
-                <div style={{ fontWeight: 600, fontSize: 14 }}>
+                <div className="otv-plugin-banner-title">
                   {isZh ? 'OpenTV 技能市场 (Skill Marketplace)' : 'OpenTV Skill Marketplace'}
                 </div>
-                <div className="otv-subtle" style={{ fontSize: 12, marginTop: 2 }}>
+                <div className="otv-subtle otv-plugin-banner-desc">
                   {isZh
                     ? `含 ${skillCount} 个覆盖 7 大赛道的原创 Skill 包，支持源码预览、费用边界标识、本地导入与一键安装到 Agent。`
                     : `Browse ${skillCount} original playbooks across 7 creative tracks with source preview, spend guards, local import, and 1-click Agent install.`}
@@ -176,15 +176,15 @@ export function PluginsView() {
           </div>
         </section>
 
-        <section className="otv-card otv-card-pad" style={{ gap: 12 }}>
-          <div className="otv-form-row" style={{ flexWrap: 'wrap', gap: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+        <section className="otv-card otv-card-pad otv-plugin-banner-card">
+          <div className="otv-form-row otv-plugin-banner-row">
+            <div className="otv-plugin-banner-lead">
               <Plug size={18} className="otv-accent-text" />
               <div>
-                <div style={{ fontWeight: 600, fontSize: 14 }}>
+                <div className="otv-plugin-banner-title">
                   {isZh ? 'MCP 无头接入中心已独立升级' : 'Dedicated Headless MCP Hub'}
                 </div>
-                <div className="otv-subtle" style={{ fontSize: 12, marginTop: 2 }}>
+                <div className="otv-subtle otv-plugin-banner-desc">
                   {isZh
                     ? `含 ${toolCount} 个 Headless MCP 工具全景、${hostCount} 个外部 Agent 宿主一键写入与实时握手自检。`
                     : `Explore all ${toolCount} headless MCP tools, ${hostCount} agent host configs, and real-time handshake checks.`}
@@ -234,9 +234,9 @@ export function PluginsView() {
       </section>
 
       {/* Built-in & Featured Skills */}
-      <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <section className="otv-plugin-banner-card" style={{ display: 'flex', flexDirection: 'column' }}>
         <div className="otv-form-row">
-          <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>{t.plugins.builtInSkills}</h2>
+          <h2 className="otv-plugin-banner-title" style={{ margin: 0 }}>{t.plugins.builtInSkills}</h2>
           <Link
             to={homeTabToPath('skills')}
             className="otv-link-action"
@@ -249,7 +249,7 @@ export function PluginsView() {
           {featuredSkills.map((skill) => {
             const uri = skill.resourceUri;
             return (
-              <div key={skill.id} className="otv-card" style={{ justifyContent: 'space-between' }}>
+              <div key={skill.id} className="otv-card otv-plugin-featured-card">
                 {skill.coverUrl && (
                   <div className="otv-skill-cover">
                     <img
@@ -267,21 +267,21 @@ export function PluginsView() {
                     </div>
                   </div>
                 )}
-                <div className="otv-card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div className="otv-card-pad otv-plugin-featured-body">
                   <div className="otv-form-row">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                      <Sparkles size={15} className="otv-accent-text" style={{ flexShrink: 0 }} />
-                      <strong style={{ fontSize: 13 }}>{isZh ? skill.titleZh : skill.titleEn}</strong>
+                    <div className="otv-plugin-featured-title-row">
+                      <Sparkles size={15} className="otv-accent-text shrink-0" />
+                      <strong className="otv-plugin-featured-title">{isZh ? skill.titleZh : skill.titleEn}</strong>
                     </div>
                     {!skill.coverUrl && (
                       <code className="otv-badge otv-badge-accent">{skill.slashCommand}</code>
                     )}
                   </div>
-                  <div className="otv-muted" style={{ fontSize: 12, lineHeight: 1.55 }}>
+                  <div className="otv-muted otv-plugin-featured-desc">
                     {isZh ? skill.summaryZh : skill.summaryEn}
                   </div>
-                  <div className="otv-form-row" style={{ marginTop: 2 }}>
-                    <code style={{ fontSize: 11, color: 'var(--otv-text-3)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  <div className="otv-form-row otv-plugin-featured-footer">
+                    <code className="otv-plugin-featured-uri">
                       {uri}
                     </code>
                     <Button

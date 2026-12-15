@@ -575,11 +575,11 @@ export const AgentPanel: React.FC = () => {
             msg.role === 'user' ? (
               <div key={msg.id} className="otv-msg-user">
                 {msg.skillIds && msg.skillIds.length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6 }}>
+                  <div className="otv-msg-skill-chips">
                     {msg.skillIds.map((sid) => {
                       const matched = skills.find((s) => s.id === sid);
                       return (
-                        <span key={sid} className="otv-badge otv-badge-accent" style={{ fontSize: 10.5 }}>
+                        <span key={sid} className="otv-badge otv-badge-accent otv-msg-skill-chip">
                           {matched?.slashCommand ?? `/${sid}`}
                         </span>
                       );
@@ -699,25 +699,21 @@ export const AgentPanel: React.FC = () => {
                 onClick={() => pickSlashSkill(skill.id)}
                 data-testid={`agent-slash-skill-${skill.id}`}
               >
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0, flex: '1 1 auto', textAlign: 'left' }}>
-                  <span style={{ fontWeight: 600 }}>
+                <div className="otv-slash-item-body">
+                  <span className="font-semibold">
                     {skill.slashCommand}{' '}
-                    <span className="otv-muted" style={{ fontWeight: 500 }}>
+                    <span className="otv-muted font-medium">
                       {isZh ? skill.titleZh : skill.titleEn}
                     </span>
                   </span>
-                  <span
-                    className="otv-subtle"
-                    style={{ fontSize: 10.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                  >
+                  <span className="otv-subtle otv-slash-item-summary">
                     {isZh ? skill.summaryZh : skill.summaryEn}
                   </span>
                 </div>
                 <span
-                  className={`otv-badge ${
+                  className={`otv-badge otv-slash-item-badge ${
                     skill.triggersGenerationCost ? 'otv-badge-gold' : 'otv-badge-success'
                   }`}
-                  style={{ flexShrink: 0 }}
                 >
                   {skill.triggersGenerationCost ? (isZh ? '确认生成' : 'Confirm') : isZh ? '0消耗' : '$0'}
                 </span>
@@ -737,8 +733,8 @@ export const AgentPanel: React.FC = () => {
                     textareaRef.current?.focus();
                   }}
                 >
-                  <span style={{ fontWeight: 600 }}>{sc.cmd}</span>
-                  <span className="otv-subtle" style={{ fontSize: 11 }}>
+                  <span className="font-semibold">{sc.cmd}</span>
+                  <span className="otv-subtle otv-slash-item-summary">
                     {isZh ? sc.labelZh : sc.labelEn}
                   </span>
                 </Button>
