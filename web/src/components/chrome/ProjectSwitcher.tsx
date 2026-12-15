@@ -13,6 +13,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { useNavigate } from 'react-router';
 import { buildWorkspacePath } from '../../router/paths';
 import { useAppStore, useI18n } from '../../store/useAppStore';
+import { tx } from '@/i18n/runtime';
 
 function useProjectActionState() {
   const navigate = useNavigate();
@@ -37,14 +38,14 @@ function useProjectActionState() {
     try {
       const num = projects.length + 1;
       const created = await createProject({
-        name: locale === 'zh-CN' ? `新建项目 ${num}` : `Project ${num}`,
+        name: tx('新建项目 {0}', 'Project {0}', [num]),
         kind: 'short-drama',
         aspectRatio: '9:16',
       });
       const cid = useAppStore.getState().activeCanvasId ?? created.activeCanvasId ?? created.canvases?.[0]?.id;
       void navigate(buildWorkspacePath(created.id, 'canvas', cid));
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : (locale === 'zh-CN' ? '新建项目失败' : 'Failed to create project'), 'error');
+      pushToast(err instanceof Error ? err.message : (tx('新建项目失败', 'Failed to create project')), 'error');
     } finally {
       setCreating(false);
     }

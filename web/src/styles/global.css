@@ -3109,6 +3109,26 @@ svg.otv-subtle {
   color: var(--od-strong);
 }
 
+.otv-user-pref-row--stacked {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: var(--od-space-6);
+  height: auto;
+  padding-block: var(--od-space-6);
+}
+
+.otv-user-pref-row--stacked .otv-locale-segment {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.otv-user-pref-row--stacked .otv-locale-segment-btn {
+  min-width: 0;
+  padding: 0 var(--od-space-4);
+  white-space: nowrap;
+}
+
 .otv-locale-segment {
   display: inline-flex;
   align-items: center;

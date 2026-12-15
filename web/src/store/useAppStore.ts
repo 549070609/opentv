@@ -81,6 +81,7 @@ import {
   needsProviderSetupForWorkflow,
 } from '../utils/providerReadiness';
 import type { ProviderSetupPendingAction } from '../components/modals/ProviderSetupModal';
+import { getRuntimeLocale, isLocale, normalizeLocale, setRuntimeLocale, tx } from '@/i18n/runtime';
 
 export type { ThemeMode };
 export type { HomeTab, ViewMode };
@@ -174,13 +175,13 @@ function billingNotice(billing: LinkBilling, zh: boolean) {
   const tier = billing.code === 'tier_limit_exceeded';
   const reset = billing.resetAt && new Date(billing.resetAt);
   const resetLabel = reset && Number.isFinite(reset.getTime())
-    ? reset.toLocaleString(zh ? 'zh-CN' : 'en-US') : '';
+    ? reset.toLocaleString(getRuntimeLocale()) : '';
   return createElement('span', null,
-    tier ? (zh ? '已达到 OpenDesign 套餐限额。' : 'OpenDesign plan limit reached. ')
-      : (zh ? 'OpenDesign 余额或套餐额度不足。' : 'Insufficient OpenDesign credits or plan allowance. '),
-    resetLabel && (zh ? `套餐额度将于 ${resetLabel} 重置。` : `Plan allowance resets at ${resetLabel}. `),
+    tier ? (tx('已达到 OpenDesign 套餐限额。', 'OpenDesign plan limit reached. '))
+      : (tx('OpenDesign 余额或套餐额度不足。', 'Insufficient OpenDesign credits or plan allowance. ')),
+    resetLabel && (tx('套餐额度将于 {0} 重置。', 'Plan allowance resets at {0}. ', [resetLabel])),
     createElement('a', { href: safeRechargeUrl(billing.rechargeUrl), target: '_blank', rel: 'noopener noreferrer' },
-      zh ? '充值或升级套餐' : 'Top up or upgrade'),
+      tx('充值或升级套餐', 'Top up or upgrade')),
   );
 }
 
@@ -264,12 +265,40 @@ function readStoredTheme(): ThemeMode {
 function readStoredLocale(): Locale {
   try {
     const v = localStorage.getItem(STORAGE_LOCALE);
-    if (v === 'en-US' || v === 'zh-CN') return v;
+    if (isLocale(v)) return v;
+  } catch {
+    // ignore
+  }
+  try {
+    const languages = typeof navigator === 'undefined'
+      ? []
+      : (navigator.languages?.length ? navigator.languages : [navigator.language]);
+    for (const tag of languages) {
+      const matched = normalizeLocale(tag);
+      if (matched) return matched;
+    }
   } catch {
     // ignore
   }
   return 'zh-CN';
 }
+
+/**
+ * Shared node validation only ships zh / en copy. Non-Chinese locales get the
+ * English message, which `tx()` then maps to ja / ko when a translation exists.
+ */
+function validationLocale(locale: Locale): 'zh-CN' | 'en-US' {
+  return locale === 'zh-CN' ? 'zh-CN' : 'en-US';
+}
+
+/** Template content (Prism / repo) is authored in zh + en only for now. */
+export function templateContentLocale(locale: Locale): 'zh-CN' | 'en-US' {
+  return locale === 'zh-CN' ? 'zh-CN' : 'en-US';
+}
+
+const initialLocale = readStoredLocale();
+setRuntimeLocale(initialLocale);
+if (typeof document !== 'undefined') document.documentElement.lang = initialLocale;
 
 function readStoredPresets(): MaterialPreset[] {
   try {
@@ -324,27 +353,7 @@ function canvasKey(projectId: string, canvasId: string): string {
 function makeDefaultNodeData(nodeType: NodeType, aspectRatio: AspectRatio, state: AppState): CanvasNodeData {
   const { locale, models, providers, accountStatus, userSettings } = state;
   const isZh = locale === 'zh-CN';
-  const labels: Record<NodeType, string> = isZh
-    ? {
-        text: '文本节点',
-        script: '剧本分镜',
-        image: '图片节点',
-        video: '视频节点',
-        director: 'AI 导演台',
-        editor: '视频剪辑器',
-        audio: '音频配音',
-        stage3d: '3D 虚拟片场',
-      }
-    : {
-        text: 'Text Node',
-        script: 'Script Shots',
-        image: 'Image Node',
-        video: 'Video Node',
-        director: 'AI Director',
-        editor: 'FFmpeg Editor',
-        audio: 'Audio & TTS',
-        stage3d: '3D Director Stage',
-      };
+  const labels: Record<NodeType, string> = { text: tx('文本节点', 'Text Node'), script: tx('剧本分镜', 'Script Shots'), image: tx('图片节点', 'Image Node'), video: tx('视频节点', 'Video Node'), director: tx('AI 导演台', 'AI Director'), editor: tx('视频剪辑器', 'FFmpeg Editor'), audio: tx('音频配音', 'Audio & TTS'), stage3d: tx('3D 虚拟片场', '3D Director Stage') };
 
   const base: CanvasNodeData = {
     label: labels[nodeType],
@@ -756,7 +765,7 @@ applyThemeToDom(initialTheme);
 
 export const useAppStore = create<AppState>((set, get) => ({
   theme: initialTheme,
-  locale: readStoredLocale(),
+  locale: initialLocale,
   bootstrapped: false,
   projectsLoaded: false,
   health: null,
@@ -898,7 +907,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         api.listJobs().then((jobs) => {
           set({ jobs });
         }).catch(() => undefined),
-        api.listTemplates({ locale: get().locale }).then((templates) => {
+        api.listTemplates({ locale: templateContentLocale(get().locale) }).then((templates) => {
           set({ templates });
         }).catch(() => undefined),
       ]);
@@ -937,6 +946,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       // ignore
     }
     document.documentElement.lang = locale;
+    setRuntimeLocale(locale);
     set({ locale });
     syncTrackingLocale(locale);
   },
@@ -1562,7 +1572,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         sourceHandle: check?.resolvedSourceHandle ?? opts.sourceHandle ?? null,
         targetHandle: resolvedTargetHandle,
       });
-      const reason = locale === 'zh-CN' ? '新增上游参考输入' : 'Upstream input connected';
+      const reason = tx('新增上游参考输入', 'Upstream input connected');
       const nowIso = new Date().toISOString();
       nextNodes = nextNodes.map((n) =>
         n.id === opts.connectToId && n.data.status === 'completed'
@@ -1621,7 +1631,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       existingNode.data.mode !== dataPatch.mode;
 
     const nowIso = new Date().toISOString();
-    const selfReason = locale === 'zh-CN' ? '参数已修改，需重新生成' : 'Parameters updated, refresh needed';
+    const selfReason = tx('参数已修改，需重新生成', 'Parameters updated, refresh needed');
     const shouldMarkSelfStale =
       persist &&
       isInputEdit &&
@@ -1662,7 +1672,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         nextNodes,
         nextEdges,
         [nodeId],
-        locale === 'zh-CN' ? `上游「${sourceLabel}」已修改` : `Upstream "${sourceLabel}" updated`,
+        tx('上游「{0}」已修改', 'Upstream "{0}" updated', [sourceLabel]),
         nowIso,
       );
       nextNodes = marked.nodes;
@@ -1680,9 +1690,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }));
     if (removedIncompatible > 0) {
       get().pushToast(
-        locale === 'zh-CN'
-          ? `切换模式后已自动移除 ${removedIncompatible} 条不兼容连线`
-          : `Removed ${removedIncompatible} incompatible connection(s) for new mode`,
+        tx('切换模式后已自动移除 {0} 条不兼容连线', 'Removed {0} incompatible connection(s) for new mode', [removedIncompatible]),
         'info',
       );
     }
@@ -1719,12 +1727,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     );
     const reason =
       hasNodeHit && removedEdges.length > 0
-        ? locale === 'zh-CN'
-          ? '上游节点或连线已移除'
-          : 'Upstream node or connection removed'
-        : locale === 'zh-CN'
-          ? '上游连线已断开'
-          : 'Upstream connection removed';
+        ? tx('上游节点或连线已移除', 'Upstream node or connection removed')
+        : tx('上游连线已断开', 'Upstream connection removed');
 
     let nextNodes = current.nodes
       .filter((n) => !removeNodeSet.has(n.id))
@@ -1806,7 +1810,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const offsetX = anchorFlowPos ? anchorFlowPos.x - minX : 48;
     const offsetY = anchorFlowPos ? anchorFlowPos.y - minY : 48;
     const idMap = new Map<string, string>();
-    const suffix = locale === 'zh-CN' ? ' (副本)' : ' (Copy)';
+    const suffix = tx(' (副本)', ' (Copy)');
 
     const pastedNodes: CanvasNode[] = clipboard.nodes.map((src, idx) => {
       const nextId = `node-${src.type}-${Date.now().toString(36)}-${idx}-${Math.random().toString(36).slice(2, 5)}`;
@@ -1970,8 +1974,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     );
     if (plan.status === 'invalid') {
       get().pushToast(
-        (locale === 'zh-CN' ? plan.check.reasonZh : plan.check.reasonEn) ??
-          (locale === 'zh-CN' ? '端口类型不兼容，无法连接' : 'Incompatible port types'),
+        (plan.check.reasonEn ? tx(plan.check.reasonZh ?? plan.check.reasonEn, plan.check.reasonEn) : undefined) ??
+          (tx('端口类型不兼容，无法连接', 'Incompatible port types')),
         'warning',
       );
       return;
@@ -1995,9 +1999,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const nextEdges = [...baseEdges, newEdge];
 
     const reason =
-      locale === 'zh-CN'
-        ? `已接入上游「${srcNode.data.label}」`
-        : `Connected upstream "${srcNode.data.label}"`;
+      tx('已接入上游「{0}」', 'Connected upstream "{0}"', [srcNode.data.label]);
     const nowIso = new Date().toISOString();
     let nextNodes = current.nodes.map((n) =>
       n.id === target && n.data.status === 'completed'
@@ -2138,11 +2140,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (targetNode) {
       const validationIssue = validateCanvasNodeInputs(currentCanvas, targetNode, {
         overrides,
-        locale,
+        locale: validationLocale(locale),
         entities: activeEntities,
       });
       if (validationIssue) {
-        get().pushToast(validationIssue.message, 'warning');
+        get().pushToast(tx(validationIssue.message, validationIssue.message), 'warning');
         return;
       }
     }
@@ -2242,9 +2244,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!activeProjectId || !activeCanvasId) return;
     const activeCanvas = get().getActiveCanvas();
     const activeEntities = get().getActiveProject()?.entities;
-    const validationIssue = validateCanvasWorkflowInputs(activeCanvas, nodeIds, locale, activeEntities);
+    const validationIssue = validateCanvasWorkflowInputs(activeCanvas, nodeIds, validationLocale(locale), activeEntities);
     if (validationIssue) {
-      get().pushToast(validationIssue.message, 'warning');
+      get().pushToast(tx(validationIssue.message, validationIssue.message), 'warning');
       return;
     }
     const activeNodes = activeCanvas?.nodes ?? [];
@@ -2290,7 +2292,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const staleIds = getStaleNodeIds(canvas.nodes);
     if (staleIds.length === 0) {
       get().pushToast(
-        get().locale === 'zh-CN' ? '当前画布没有需要刷新的过期节点' : 'No stale nodes to refresh',
+        tx('当前画布没有需要刷新的过期节点', 'No stale nodes to refresh'),
         'info',
       );
       return;
@@ -2319,7 +2321,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }));
       }
       void get().refreshProjectAssets(activeProjectId);
-      get().pushToast(get().locale === 'zh-CN' ? 'FFmpeg 成片合成完成' : 'FFmpeg video stitch complete', 'success');
+      get().pushToast(tx('FFmpeg 成片合成完成', 'FFmpeg video stitch complete'), 'success');
       return res.asset;
     } catch (err) {
       get().pushToast(err instanceof Error ? err.message : 'FFmpeg stitch failed', 'error');
@@ -2339,7 +2341,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           jobs: state.jobs.map((j) => (j.id === jobId ? { ...j, status: 'cancelled' } : j)),
         }));
       }
-      get().pushToast(get().locale === 'zh-CN' ? '已取消任务' : 'Job cancelled', 'info');
+      get().pushToast(tx('已取消任务', 'Job cancelled'), 'info');
     } catch (err) {
       get().pushToast(err instanceof Error ? err.message : 'Failed to cancel job', 'error');
     }
@@ -2394,9 +2396,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }));
       }
       get().pushToast(
-        get().locale === 'zh-CN'
-          ? `已提取 ${res.entities.length} 个角色与场景设定`
-          : `Extracted ${res.entities.length} story entities`,
+        tx('已提取 {0} 个角色与场景设定', 'Extracted {0} story entities', [res.entities.length]),
         'success',
       );
       return res.entities;
@@ -2431,7 +2431,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   refreshTemplates: async () => {
     try {
-      const templates = await api.listTemplates({ locale: get().locale, refresh: true });
+      const templates = await api.listTemplates({ locale: templateContentLocale(get().locale), refresh: true });
       set({ templates });
     } catch {
       // ignore if backend initializing
@@ -2455,7 +2455,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set((state) => ({
         templates: [created, ...state.templates.filter((t) => t.id !== created.id)],
       }));
-      get().pushToast(get().locale === 'zh-CN' ? '已保存为画布模板' : 'Saved as workflow template', 'success');
+      get().pushToast(tx('已保存为画布模板', 'Saved as workflow template'), 'success');
       return created;
     } catch (err) {
       get().pushToast(err instanceof Error ? err.message : 'Failed to save template', 'error');
@@ -2690,9 +2690,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         (next.plan ?? '') !== (prev?.plan ?? '');
       if (changed && next.signedIn) {
         get().pushToast(
-          get().locale === 'zh-CN'
-            ? '已同步最新 OpenDesign 套餐权益，可继续生成'
-            : 'Synced your updated OpenDesign plan. Ready to continue.',
+          tx('已同步最新 OpenDesign 套餐权益，可继续生成', 'Synced your updated OpenDesign plan. Ready to continue.'),
           'success',
         );
       }
@@ -2824,7 +2822,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const isZh = get().locale === 'zh-CN';
       get().pushToast(
         target.disabledReason
-          || (isZh ? '该模型当前不可用，无法设为默认。' : 'This model is unavailable and cannot be set as default.'),
+          || (tx('该模型当前不可用，无法设为默认。', 'This model is unavailable and cannot be set as default.')),
         'warning',
       );
       return false;

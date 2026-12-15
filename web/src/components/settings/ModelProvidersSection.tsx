@@ -20,6 +20,7 @@ import type { ModelCatalogWarning, ModelModality, ProviderConfig, ProviderKind }
 import { useAppStore } from '../../store/useAppStore';
 import { LocalH3Card } from './LocalH3Card';
 import { SelectDropdown } from '../common/SelectDropdown';
+import { tx } from '@/i18n/runtime';
 
 type ModalityFilter = 'all' | ModelModality;
 
@@ -148,19 +149,13 @@ export function ModelProvidersSection() {
 
   const formatCatalogWarning = (warning: ModelCatalogWarning): string => {
     if (warning.code === 'missing_runtime_key') {
-      return isZh
-        ? '当前 OpenDesign 登录凭证缺少文本模型密钥，暂无法同步文本模型。请前往「账号」重新登录后再点击「同步模型」。'
-        : 'OpenDesign credentials are missing the text model runtime key. Sign in again in Account settings, then sync models.';
+      return tx('当前 OpenDesign 登录凭证缺少文本模型密钥，暂无法同步文本模型。请前往「账号」重新登录后再点击「同步模型」。', 'OpenDesign credentials are missing the text model runtime key. Sign in again in Account settings, then sync models.');
     }
     if (warning.code === 'text_catalog_failed') {
-      return isZh
-        ? 'OpenDesign 文本模型目录同步失败，已保留已加载的媒体模型。请检查网络或重新登录后点击「同步模型」重试。'
-        : 'Failed to sync OpenDesign text models; loaded media models are preserved. Check your network or sign in again and retry.';
+      return tx('OpenDesign 文本模型目录同步失败，已保留已加载的媒体模型。请检查网络或重新登录后点击「同步模型」重试。', 'Failed to sync OpenDesign text models; loaded media models are preserved. Check your network or sign in again and retry.');
     }
     if (warning.code === 'media_catalog_failed') {
-      return isZh
-        ? 'OpenDesign 媒体模型目录同步失败，请稍后点击「同步模型」重试。'
-        : 'Failed to sync OpenDesign media models. Click Sync models to retry.';
+      return tx('OpenDesign 媒体模型目录同步失败，请稍后点击「同步模型」重试。', 'Failed to sync OpenDesign media models. Click Sync models to retry.');
     }
     return warning.message;
   };
@@ -181,7 +176,7 @@ export function ModelProvidersSection() {
         delete copy[p.id];
         return copy;
       });
-      pushToast(isZh ? `已保存 ${p.name}` : `Saved ${p.name}`, 'success');
+      pushToast(tx('已保存 {0}', 'Saved {0}', [p.name]), 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Save failed', 'error');
     } finally {
@@ -203,10 +198,8 @@ export function ModelProvidersSection() {
       const res = await testProvider(p.id);
       pushToast(
         res.ok
-          ? isZh
-            ? `${p.name} 连接成功${res.modelCount ? `（${res.modelCount} 个模型）` : ''}`
-            : `${p.name} connected${res.modelCount ? ` (${res.modelCount} models)` : ''}`
-          : res.message || (isZh ? '连接失败' : 'Connection failed'),
+          ? tx('{0} 连接成功{2}', '{0} connected{1}', [p.name, res.modelCount ? ` (${res.modelCount} models)` : '', res.modelCount ? `（${res.modelCount} 个模型）` : ''])
+          : res.message || (tx('连接失败', 'Connection failed')),
         res.ok ? 'success' : 'error',
       );
     } finally {
@@ -220,7 +213,7 @@ export function ModelProvidersSection() {
       const ok = await refreshModels({ refresh: true });
       if (!ok) {
         pushToast(
-          isZh ? '模型目录同步失败，请稍后重试' : 'Failed to sync model catalog. Please try again.',
+          tx('模型目录同步失败，请稍后重试', 'Failed to sync model catalog. Please try again.'),
           'error',
         );
         return;
@@ -231,7 +224,7 @@ export function ModelProvidersSection() {
       if (activeWarnings.length > 0) {
         pushToast(formatCatalogWarning(activeWarnings[0]), 'warning');
       } else {
-        pushToast(isZh ? '模型目录已刷新' : 'Model catalog synced', 'success');
+        pushToast(tx('模型目录已刷新', 'Model catalog synced'), 'success');
       }
     } finally {
       setSyncingModels(false);
@@ -240,7 +233,7 @@ export function ModelProvidersSection() {
 
   const handleCreateProvider = async () => {
     if (!newName.trim()) {
-      pushToast(isZh ? '请输入供应商名称' : 'Enter a provider name', 'warning');
+      pushToast(tx('请输入供应商名称', 'Enter a provider name'), 'warning');
       return;
     }
     const slug =
@@ -263,7 +256,7 @@ export function ModelProvidersSection() {
       setNewName('');
       setNewBaseUrl('');
       setNewApiKey('');
-      pushToast(isZh ? '已添加供应商' : 'Provider added', 'success');
+      pushToast(tx('已添加供应商', 'Provider added'), 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Failed to add provider', 'error');
     }
@@ -272,15 +265,15 @@ export function ModelProvidersSection() {
   const handleDeleteProvider = async (p: ProviderConfig) => {
     await deleteProvider(p.id);
     setSelectedId(providers.find((x) => x.id !== p.id)?.id ?? 'opendesign-account');
-    pushToast(isZh ? `已移除 ${p.name}` : `Removed ${p.name}`, 'info');
+    pushToast(tx('已移除 {0}', 'Removed {0}', [p.name]), 'info');
   };
 
   const modalityTabs: Array<{ id: ModalityFilter; label: string }> = [
-    { id: 'all', label: isZh ? '全部' : 'All' },
-    { id: 'text', label: isZh ? '文本' : 'Text' },
-    { id: 'image', label: isZh ? '图片' : 'Image' },
-    { id: 'video', label: isZh ? '视频' : 'Video' },
-    { id: 'audio', label: isZh ? '音频' : 'Audio' },
+    { id: 'all', label: tx('全部', 'All') },
+    { id: 'text', label: tx('文本', 'Text') },
+    { id: 'image', label: tx('图片', 'Image') },
+    { id: 'video', label: tx('视频', 'Video') },
+    { id: 'audio', label: tx('音频', 'Audio') },
   ];
 
   const isBuiltinProvider = (id: string) =>
@@ -298,22 +291,22 @@ export function ModelProvidersSection() {
                 className="otv-sc-search-input"
                 value={providerQuery}
                 onChange={(e) => setProviderQuery(e.target.value)}
-                placeholder={isZh ? '搜索供应商...' : 'Search providers...'}
+                placeholder={tx('搜索供应商...', 'Search providers...')}
               />
             </div>
             <IconButton
               type="button"
               variant={onlyConfigured ? 'primary' : 'secondary'}
               size="sm"
-              title={isZh ? '仅显示已配置' : 'Filter configured only'}
-              aria-label={isZh ? '仅显示已配置' : 'Filter configured only'}
+              title={tx('仅显示已配置', 'Filter configured only')}
+              aria-label={tx('仅显示已配置', 'Filter configured only')}
               icon={<Filter size={13} aria-hidden="true" />}
               onClick={() => setOnlyConfigured((v) => !v)}
             />
           </div>
           <div className="otv-sc-list-meta">
             <span>
-              {isZh ? '全部供应商' : 'All providers'} · {filteredProviders.length}
+              {tx('全部供应商', 'All providers')} · {filteredProviders.length}
             </span>
           </div>
         </div>
@@ -339,9 +332,9 @@ export function ModelProvidersSection() {
                 <span className="otv-sc-list-badge">{getProviderMonogram(p)}</span>
                 <span className="otv-sc-list-item-name">{p.name}</span>
                 {p.kind === 'opendesign-account' && (
-                  <span className="otv-sc-pill">{isZh ? '官方' : 'Official'}</span>
+                  <span className="otv-sc-pill">{tx('官方', 'Official')}</span>
                 )}
-                {configured && <span className="otv-sc-dot" title={isZh ? '已配置' : 'Configured'} />}
+                {configured && <span className="otv-sc-dot" title={tx('已配置', 'Configured')} />}
               </Button>
             );
           })}
@@ -356,7 +349,7 @@ export function ModelProvidersSection() {
             icon={<Plus size={14} aria-hidden="true" />}
             onClick={() => setCreating(true)}
           >
-            <span>{isZh ? '添加供应商' : 'Add provider'}</span>
+            <span>{tx('添加供应商', 'Add provider')}</span>
           </Button>
         </div>
       </div>
@@ -367,18 +360,16 @@ export function ModelProvidersSection() {
           {creating ? (
             <>
               <div className="otv-sc-page-header">
-                <h2 className="otv-sc-page-title">{isZh ? '添加模型供应商' : 'Add model provider'}</h2>
+                <h2 className="otv-sc-page-title">{tx('添加模型供应商', 'Add model provider')}</h2>
                 <p className="otv-sc-page-desc">
-                  {isZh
-                    ? '接入自定义 OpenAI 兼容网关、fal.ai、WaveSpeedAI 或 AtlasCloud。配置后可在任意画布节点与 Agent 中选用。'
-                    : 'Connect an OpenAI-compatible relay, fal.ai, WaveSpeedAI, or AtlasCloud endpoint for canvas nodes and Agents.'}
+                  {tx('接入自定义 OpenAI 兼容网关、fal.ai、WaveSpeedAI 或 AtlasCloud。配置后可在任意画布节点与 Agent 中选用。', 'Connect an OpenAI-compatible relay, fal.ai, WaveSpeedAI, or AtlasCloud endpoint for canvas nodes and Agents.')}
                 </p>
               </div>
               <div className="otv-sc-card">
                 <div className="otv-sc-card-pad">
                   <div className="otv-sc-form-grid">
                     <label className="otv-sc-field">
-                      <span className="otv-sc-field-label">{isZh ? '名称' : 'Display name'}</span>
+                      <span className="otv-sc-field-label">{tx('名称', 'Display name')}</span>
                       <input
                         className="otv-sc-input"
                         value={newName}
@@ -387,12 +378,12 @@ export function ModelProvidersSection() {
                       />
                     </label>
                     <div className="otv-sc-field">
-                      <span className="otv-sc-field-label">{isZh ? '协议类型' : 'Protocol'}</span>
+                      <span className="otv-sc-field-label">{tx('协议类型', 'Protocol')}</span>
                       <SelectDropdown
                         size="sm"
                         style={{ width: '100%' }}
                         value={newKind}
-                        ariaLabel={isZh ? '协议类型' : 'Protocol'}
+                        ariaLabel={tx('协议类型', 'Protocol')}
                         onValueChange={(val) => setNewKind(val as ProviderKind)}
                         options={[
                           { value: 'openai-compatible', label: 'OpenAI-Compatible' },
@@ -425,7 +416,7 @@ export function ModelProvidersSection() {
                   </div>
                   <div className="otv-sc-row-actions" style={{ justifyContent: 'flex-end' }}>
                     <Button type="button" variant="secondary" size="sm" onClick={() => setCreating(false)}>
-                      {isZh ? '取消' : 'Cancel'}
+                      {tx('取消', 'Cancel')}
                     </Button>
                     <Button
                       type="button"
@@ -433,7 +424,7 @@ export function ModelProvidersSection() {
                       size="sm"
                       onClick={() => void handleCreateProvider()}
                     >
-                      {isZh ? '保存供应商' : 'Save provider'}
+                      {tx('保存供应商', 'Save provider')}
                     </Button>
                   </div>
                 </div>
@@ -451,24 +442,22 @@ export function ModelProvidersSection() {
                     <div className="otv-sc-detail-title-row">
                       <h2 className="otv-sc-detail-title">{activeProvider.name}</h2>
                       {activeProvider.kind === 'opendesign-account' && (
-                        <span className="otv-sc-pill">{isZh ? '官方' : 'Official'}</span>
+                        <span className="otv-sc-pill">{tx('官方', 'Official')}</span>
                       )}
                       {activeProvider.kind === 'opendesign-account' && accountStatus?.plan && (
                         <span className="otv-sc-pill">{accountStatus.plan}</span>
                       )}
                       {isConfigured(activeProvider) && (
                         <span className="otv-sc-pill otv-sc-pill--success">
-                          {isZh ? '已配置' : 'Configured'}
+                          {tx('已配置', 'Configured')}
                         </span>
                       )}
                     </div>
                     <p className="otv-sc-detail-sub">
                       {activeProvider.kind === 'opendesign-account'
                         ? accountStatus?.signedIn
-                          ? `${accountStatus.email || accountStatus.displayName || 'OpenDesign'} · ${isZh ? '你的账号' : 'Your account'}`
-                          : isZh
-                            ? '登录 OpenDesign 账号后自动解锁全套文本、图片、视频与音频模型'
-                            : 'Sign in with OpenDesign to use all text, image, video, and audio models automatically'
+                          ? `${accountStatus.email || accountStatus.displayName || 'OpenDesign'} · ${tx('你的账号', 'Your account')}`
+                          : tx('登录 OpenDesign 账号后自动解锁全套文本、图片、视频与音频模型', 'Sign in with OpenDesign to use all text, image, video, and audio models automatically')
                         : activeProvider.notes || activeProvider.baseUrl || activeProvider.id}
                     </p>
                   </div>
@@ -482,7 +471,7 @@ export function ModelProvidersSection() {
                       size="sm"
                       onClick={() => setSettingsSection('account')}
                     >
-                      <span>{isZh ? '管理账号' : 'Manage account'}</span>
+                      <span>{tx('管理账号', 'Manage account')}</span>
                       <ArrowRight size={13} aria-hidden="true" />
                     </Button>
                   ) : (
@@ -497,12 +486,8 @@ export function ModelProvidersSection() {
                       >
                         <span>
                           {testingId === activeProvider.id
-                            ? isZh
-                              ? '测试中...'
-                              : 'Testing...'
-                            : isZh
-                              ? '测试连接'
-                              : 'Test'}
+                            ? tx('测试中...', 'Testing...')
+                            : tx('测试连接', 'Test')}
                         </span>
                       </Button>
                       <Button
@@ -514,12 +499,8 @@ export function ModelProvidersSection() {
                       >
                         <span>
                           {savingId === activeProvider.id
-                            ? isZh
-                              ? '保存中...'
-                              : 'Saving...'
-                            : isZh
-                              ? '保存配置'
-                              : 'Save'}
+                            ? tx('保存中...', 'Saving...')
+                            : tx('保存配置', 'Save')}
                         </span>
                       </Button>
                     </>
@@ -535,11 +516,9 @@ export function ModelProvidersSection() {
                 <div className="otv-sc-card">
                   <div className="otv-sc-row">
                     <div className="otv-sc-row-info">
-                      <div className="otv-sc-row-label">{isZh ? '启用此供应商' : 'Enable provider'}</div>
+                      <div className="otv-sc-row-label">{tx('启用此供应商', 'Enable provider')}</div>
                       <div className="otv-sc-row-desc">
-                        {isZh
-                          ? '关闭后该供应商的模型不会参与自动路由'
-                          : 'Disabled providers are excluded from automatic routing'}
+                        {tx('关闭后该供应商的模型不会参与自动路由', 'Disabled providers are excluded from automatic routing')}
                       </div>
                     </div>
                     <Button
@@ -547,7 +526,7 @@ export function ModelProvidersSection() {
                       variant="plain"
                       role="switch"
                       aria-checked={activeProvider.enabled}
-                      aria-label={isZh ? '启用此供应商' : 'Enable provider'}
+                      aria-label={tx('启用此供应商', 'Enable provider')}
                       className="otv-sc-switch"
                       onClick={() => void handleToggleEnabled(activeProvider)}
                     >
@@ -574,9 +553,7 @@ export function ModelProvidersSection() {
                             }
                             placeholder={
                               activeProvider.hasApiKey
-                                ? isZh
-                                  ? '输入新 Key 以替换'
-                                  : 'Enter new key to replace'
+                                ? tx('输入新 Key 以替换', 'Enter new key to replace')
                                 : 'sk-...'
                             }
                           />
@@ -586,12 +563,8 @@ export function ModelProvidersSection() {
                             size="xs"
                             aria-label={
                               revealKey[activeProvider.id]
-                                ? isZh
-                                  ? '隐藏密钥'
-                                  : 'Hide API key'
-                                : isZh
-                                  ? '显示密钥'
-                                  : 'Show API key'
+                                ? tx('隐藏密钥', 'Hide API key')
+                                : tx('显示密钥', 'Show API key')
                             }
                             icon={
                               revealKey[activeProvider.id] ? (
@@ -632,7 +605,7 @@ export function ModelProvidersSection() {
                           icon={<Trash2 size={13} aria-hidden="true" />}
                           onClick={() => void handleDeleteProvider(activeProvider)}
                         >
-                          <span>{isZh ? '删除供应商' : 'Delete provider'}</span>
+                          <span>{tx('删除供应商', 'Delete provider')}</span>
                         </Button>
                       </div>
                     )}
@@ -642,7 +615,7 @@ export function ModelProvidersSection() {
 
               {/* Models Section */}
               <div className="otv-sc-section-bar">
-                <h3 className="otv-sc-section-title">{isZh ? '模型列表' : 'Models'}</h3>
+                <h3 className="otv-sc-section-title">{tx('模型列表', 'Models')}</h3>
                 <Button
                   type="button"
                   variant="secondary"
@@ -653,12 +626,8 @@ export function ModelProvidersSection() {
                 >
                   <span>
                     {syncingModels
-                      ? isZh
-                        ? '同步中...'
-                        : 'Syncing...'
-                      : isZh
-                        ? '同步模型'
-                        : 'Sync models'}
+                      ? tx('同步中...', 'Syncing...')
+                      : tx('同步模型', 'Sync models')}
                   </span>
                 </Button>
               </div>
@@ -671,7 +640,7 @@ export function ModelProvidersSection() {
                   onValueChange={(value) => setModality(value as typeof modality)}
                   className="otv-od-tabs-scroll"
                 >
-                  <TabsList aria-label={isZh ? '模型模态筛选' : 'Model modality filter'}>
+                  <TabsList aria-label={tx('模型模态筛选', 'Model modality filter')}>
                     <TabsIndicator />
                     {modalityTabs.map((tab) => (
                       <TabsTrigger key={tab.id} value={tab.id}>
@@ -688,7 +657,7 @@ export function ModelProvidersSection() {
                     className="otv-sc-search-input"
                     value={modelQuery}
                     onChange={(e) => setModelQuery(e.target.value)}
-                    placeholder={isZh ? '搜索模型...' : 'Search models...'}
+                    placeholder={tx('搜索模型...', 'Search models...')}
                   />
                 </div>
               </div>
@@ -712,7 +681,7 @@ export function ModelProvidersSection() {
                         size="xs"
                         onClick={() => setSettingsSection('account')}
                       >
-                        {isZh ? '前往账号设置' : 'Account settings'}
+                        {tx('前往账号设置', 'Account settings')}
                       </Button>
                     )}
                 </div>
@@ -725,7 +694,7 @@ export function ModelProvidersSection() {
                     const isDefault = available && userSettings.defaultModels?.[m.modality] === m.id;
                     const unavailableTitle =
                       m.disabledReason ||
-                      (isZh ? '当前账号或套餐暂不可用' : 'Currently unavailable for this account or plan');
+                      (tx('当前账号或套餐暂不可用', 'Currently unavailable for this account or plan'));
                     return (
                       <div
                         key={`${m.providerId}:${m.id}`}
@@ -748,7 +717,7 @@ export function ModelProvidersSection() {
                               title={unavailableTitle}
                               data-testid="model-unavailable-badge"
                             >
-                              {isZh ? '不可用' : 'Unavailable'}
+                              {tx('不可用', 'Unavailable')}
                             </span>
                           )}
                           <span className="otv-sc-pill">
@@ -782,9 +751,7 @@ export function ModelProvidersSection() {
                                   audio: '音频',
                                 };
                                 pushToast(
-                                  isZh
-                                    ? `已设 ${m.name} 为默认${modalityLabelZh[m.modality]}模型`
-                                    : `Set ${m.name} as default ${m.modality} model`,
+                                  tx('已设 {0} 为默认{2}模型', 'Set {0} as default {1} model', [m.name, m.modality, modalityLabelZh[m.modality]]),
                                   'success',
                                 );
                               }
@@ -793,10 +760,10 @@ export function ModelProvidersSection() {
                             {isDefault ? (
                               <>
                                 <Check size={12} aria-hidden="true" />
-                                <span>{isZh ? '默认' : 'Default'}</span>
+                                <span>{tx('默认', 'Default')}</span>
                               </>
                             ) : (
-                              <span>{isZh ? '设为默认' : 'Use model'}</span>
+                              <span>{tx('设为默认', 'Use model')}</span>
                             )}
                           </Button>
                         </div>
@@ -808,12 +775,8 @@ export function ModelProvidersSection() {
                 <div className="otv-sc-card">
                   <div className="otv-sc-empty">
                     {activeProvider.kind === 'opendesign-account' && !accountStatus?.signedIn
-                      ? isZh
-                        ? '登录后点击「同步模型」即可加载 OpenDesign 全套多模态模型。'
-                        : 'Sign in and click Sync models to load the OpenDesign catalog.'
-                      : isZh
-                        ? '当前筛选条件下暂无模型。填写 API Key 并点击「同步模型」以拉取列表。'
-                        : 'No models match this filter. Save an API key and click Sync models to fetch available models.'}
+                      ? tx('登录后点击「同步模型」即可加载 OpenDesign 全套多模态模型。', 'Sign in and click Sync models to load the OpenDesign catalog.')
+                      : tx('当前筛选条件下暂无模型。填写 API Key 并点击「同步模型」以拉取列表。', 'No models match this filter. Save an API key and click Sync models to fetch available models.')}
                   </div>
                 </div>
               )}

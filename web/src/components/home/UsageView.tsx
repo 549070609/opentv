@@ -5,6 +5,7 @@ import { CURATED_MODELS } from '@shared/model-presets';
 import { buildWorkspacePath } from '../../router/paths';
 import { useAppStore, useI18n } from '../../store/useAppStore';
 import { Button } from 'open-design-ui/button';
+import { tx } from '@/i18n/runtime';
 
 const MODALITY_VIZ_COLORS = [
   'var(--otv-viz-1)',
@@ -16,13 +17,13 @@ const MODALITY_VIZ_COLORS = [
 function formatModalityLabel(mod: string, isZh: boolean): string {
   switch (mod.toLowerCase()) {
     case 'video':
-      return isZh ? '视频生成' : 'Video';
+      return tx('视频生成', 'Video');
     case 'image':
-      return isZh ? '图片生成' : 'Image';
+      return tx('图片生成', 'Image');
     case 'audio':
-      return isZh ? '音频与配音' : 'Audio';
+      return tx('音频与配音', 'Audio');
     case 'text':
-      return isZh ? '剧本与对话' : 'Text';
+      return tx('剧本与对话', 'Text');
     default:
       return mod;
   }
@@ -41,12 +42,12 @@ function formatFriendlyModelName(modelId: string, lookup: Map<string, string>): 
 
 function formatModelCategoryHint(modelId: string, isZh: boolean): string {
   const lower = modelId.toLowerCase();
-  if (lower.includes('image-to-video')) return isZh ? '图生视频' : 'Image to Video';
-  if (lower.includes('text-to-video')) return isZh ? '文生视频' : 'Text to Video';
-  if (lower.includes('text-to-image')) return isZh ? '文生图' : 'Text to Image';
-  if (lower.includes('tts') || lower.includes('speech')) return isZh ? '语音配音' : 'Voice';
-  if (lower.includes('edit')) return isZh ? '图像编辑' : 'Image Edit';
-  return isZh ? '文本与编排' : 'Text & Script';
+  if (lower.includes('image-to-video')) return tx('图生视频', 'Image to Video');
+  if (lower.includes('text-to-video')) return tx('文生视频', 'Text to Video');
+  if (lower.includes('text-to-image')) return tx('文生图', 'Text to Image');
+  if (lower.includes('tts') || lower.includes('speech')) return tx('语音配音', 'Voice');
+  if (lower.includes('edit')) return tx('图像编辑', 'Image Edit');
+  return tx('文本与编排', 'Text & Script');
 }
 
 export function UsageView({ embedded = false }: { embedded?: boolean }) {
@@ -105,9 +106,7 @@ export function UsageView({ embedded = false }: { embedded?: boolean }) {
 
   const tierLabel = accountStatus?.signedIn
     ? 'OpenDesign Cloud'
-    : isZh
-      ? '开源本地版'
-      : 'Local Studio';
+    : tx('开源本地版', 'Local Studio');
 
   return (
     <div className="otv-usage-root" data-testid="usage-view">
@@ -145,7 +144,7 @@ export function UsageView({ embedded = false }: { embedded?: boolean }) {
             <span className="otv-kpi-label">{t.usage.totalSpend}</span>
             <div className="otv-kpi-value">${summary.totalCostUsd.toFixed(4)}</div>
             <span className="otv-kpi-sub">
-              {isZh ? '本地项目实时累计' : 'Across all local projects'}
+              {tx('本地项目实时累计', 'Across all local projects')}
             </span>
           </div>
 
@@ -153,7 +152,7 @@ export function UsageView({ embedded = false }: { embedded?: boolean }) {
             <span className="otv-kpi-label">{t.usage.totalGenerations}</span>
             <div className="otv-kpi-value">{summary.totalGenerations}</div>
             <span className="otv-kpi-sub">
-              {isZh ? '多模态生成调用' : 'Total generation runs'}
+              {tx('多模态生成调用', 'Total generation runs')}
             </span>
           </div>
 
@@ -163,7 +162,7 @@ export function UsageView({ embedded = false }: { embedded?: boolean }) {
               ${summary.estimatedSeedanceBaselineUsd.toFixed(4)}
             </div>
             <span className="otv-kpi-sub">
-              {isZh ? '旗舰基准同等用量' : 'Equivalent flagship cost'}
+              {tx('旗舰基准同等用量', 'Equivalent flagship cost')}
             </span>
           </div>
         </div>
@@ -176,12 +175,8 @@ export function UsageView({ embedded = false }: { embedded?: boolean }) {
             </span>
             <span className="otv-savings-pass-pct">
               {summary.savingsPercent > 0
-                ? isZh
-                  ? `已省 ${summary.savingsPercent.toFixed(1)}%`
-                  : `${summary.savingsPercent.toFixed(1)}% saved`
-                : isZh
-                  ? '1/10 成本路由'
-                  : '1/10-Cost Routing'}
+                ? tx('已省 {0}%', '{0}% saved', [summary.savingsPercent.toFixed(1)])
+                : tx('1/10 成本路由', '1/10-Cost Routing')}
             </span>
           </div>
 
@@ -198,7 +193,7 @@ export function UsageView({ embedded = false }: { embedded?: boolean }) {
               className="otv-savings-pass-link"
               onClick={() => openModal('pricing')}
             >
-              <span>{isZh ? '查看会员权益' : 'View privileges'}</span>
+              <span>{tx('查看会员权益', 'View privileges')}</span>
               <ArrowRight size={12} />
             </Button>
           </div>
@@ -211,9 +206,7 @@ export function UsageView({ embedded = false }: { embedded?: boolean }) {
           <h2 className="otv-section-title">{t.usage.byModality}</h2>
           {modalityEntries.length > 0 && (
             <span className="otv-section-meta">
-              {isZh
-                ? `共 ${modalityEntries.length} 类创作模态`
-                : `${modalityEntries.length} creative modalities`}
+              {tx('共 {0} 类创作模态', '{0} creative modalities', [modalityEntries.length])}
             </span>
           )}
         </div>
@@ -262,7 +255,7 @@ export function UsageView({ embedded = false }: { embedded?: boolean }) {
                       ${stats.costUsd.toFixed(4)}
                     </div>
                     <div className="otv-modality-item-meta">
-                      {isZh ? `${stats.count} 次 · ${pct}%` : `${stats.count} runs · ${pct}%`}
+                      {tx('{0} 次 · {1}%', '{0} runs · {1}%', [stats.count, pct])}
                     </div>
                   </div>
                 );
@@ -278,7 +271,7 @@ export function UsageView({ embedded = false }: { embedded?: boolean }) {
           <div className="otv-section-head">
             <h2 className="otv-section-title">{t.usage.byProject}</h2>
             <span className="otv-section-meta">
-              {isZh ? `${sortedProjects.length} 个项目` : `${sortedProjects.length} projects`}
+              {tx('{0} 个项目', '{0} projects', [sortedProjects.length])}
             </span>
           </div>
 
@@ -308,7 +301,7 @@ export function UsageView({ embedded = false }: { embedded?: boolean }) {
                       <span className="otv-ledger-title">{row.projectName}</span>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-10)' }}>
                         <span className="otv-ledger-sub">
-                          {row.generations} {isZh ? '次生成' : 'runs'}
+                          {row.generations} {tx('次生成', 'runs')}
                         </span>
                         {ratio > 0 && (
                           <span className="otv-ledger-bar-track" aria-hidden="true">
@@ -335,7 +328,7 @@ export function UsageView({ embedded = false }: { embedded?: boolean }) {
           <div className="otv-section-head">
             <h2 className="otv-section-title">{t.usage.byModel}</h2>
             <span className="otv-section-meta">
-              {isZh ? `按花费排序` : 'Ranked by spend'}
+              {tx('按花费排序', 'Ranked by spend')}
             </span>
           </div>
 
@@ -365,7 +358,7 @@ export function UsageView({ embedded = false }: { embedded?: boolean }) {
                     </div>
                     <div className="otv-ledger-right">
                       <span className="otv-ledger-count">
-                        {isZh ? `${m.count} 次` : `${m.count}x`}
+                        {tx('{0} 次', '{0}x', [m.count])}
                       </span>
                       <span className="otv-ledger-cost">${m.costUsd.toFixed(4)}</span>
                     </div>

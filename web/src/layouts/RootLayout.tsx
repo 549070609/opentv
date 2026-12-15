@@ -13,6 +13,7 @@ import { buildWorkspacePath, homeTabToPath, pathToHomeTab } from '../router/path
 import { useDocumentMeta } from '../seo/useDocumentMeta';
 import { useAppStore, type HomeTab } from '../store/useAppStore';
 import { isHostChromeMode } from '../utils/hostChrome';
+import { tx } from '@/i18n/runtime';
 
 const HOST_HOME_VIEWS = new Set<HomeTab>([
   'home',
@@ -89,7 +90,7 @@ export function RootLayout() {
         void navigate(buildWorkspacePath(first.id, 'canvas', first.activeCanvasId), { replace: true });
       } else {
         const created = await createProject({
-          name: state.locale === 'zh-CN' ? '短剧创作画布' : 'Drama Canvas',
+          name: tx('短剧创作画布', 'Drama Canvas'),
           kind: 'short-drama',
           aspectRatio: '9:16',
         }).catch(() => null);
@@ -166,9 +167,7 @@ export function RootLayout() {
           const state = useAppStore.getState();
           void createProject({
             name:
-              state.locale === 'zh-CN'
-                ? `短剧画布 ${state.projects.length + 1}`
-                : `Drama Canvas ${state.projects.length + 1}`,
+              tx('短剧画布 {0}', 'Drama Canvas {0}', [state.projects.length + 1]),
             kind: 'short-drama',
             aspectRatio: '9:16',
           }).then((created) => {
@@ -305,9 +304,7 @@ export function RootLayout() {
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--od-space-8)' }}>
               <AlertTriangle size={14} style={{ color: 'var(--otv-gold)' }} aria-hidden="true" />
               <span>
-                {locale === 'zh-CN'
-                  ? 'OpenDesign 登录态已过期，当前画布与提示词已保留。'
-                  : 'Your OpenDesign session expired. Your canvas and prompts are safely preserved.'}
+                {tx('OpenDesign 登录态已过期，当前画布与提示词已保留。', 'Your OpenDesign session expired. Your canvas and prompts are safely preserved.')}
               </span>
             </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-6)' }}>
@@ -318,7 +315,7 @@ export function RootLayout() {
                 icon={<LogIn size={12} aria-hidden="true" />}
                 onClick={() => void loginOpenDesign({ hookId: 'session_expired_401' })}
               >
-                <span>{locale === 'zh-CN' ? '重新登录' : 'Sign in again'}</span>
+                <span>{tx('重新登录', 'Sign in again')}</span>
               </Button>
               <Button
                 type="button"
@@ -326,7 +323,7 @@ export function RootLayout() {
                 size="sm"
                 onClick={clearSessionExpired}
               >
-                <span>{locale === 'zh-CN' ? '暂不登录' : 'Not now'}</span>
+                <span>{tx('暂不登录', 'Not now')}</span>
               </Button>
             </div>
           </div>
@@ -347,7 +344,7 @@ export function RootLayout() {
         <div
           className="otv-toast-stack"
           role="region"
-          aria-label={locale === 'zh-CN' ? '通知消息' : 'Notifications'}
+          aria-label={tx('通知消息', 'Notifications')}
         >
           {toasts.map((toast) => (
             <Alert
@@ -355,7 +352,7 @@ export function RootLayout() {
               variant={toast.kind}
               description={toast.message}
               closable
-              closeLabel={locale === 'zh-CN' ? '关闭提示' : 'Dismiss notification'}
+              closeLabel={tx('关闭提示', 'Dismiss notification')}
               onClose={() => dismissToast(toast.id)}
             />
           ))}

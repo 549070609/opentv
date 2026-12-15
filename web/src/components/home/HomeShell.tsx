@@ -32,6 +32,7 @@ import { homeTabToPath, pathToHomeTab } from '../../router/paths';
 import { useAppStore, useI18n, type HomeTab } from '../../store/useAppStore';
 import { isHostChromeMode } from '../../utils/hostChrome';
 import { LazyBoundary } from '../common/RouteBoundary';
+import { SUPPORTED_LOCALES, tx } from '@/i18n/runtime';
 
 function SidebarUsage({ signedIn }: { signedIn: boolean }) {
   const t = useI18n();
@@ -246,45 +247,39 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
               <div className="otv-user-pref-row">
                 <span className="otv-user-pref-title">
                   <Palette size={14} aria-hidden="true" />
-                  <span>{isZh ? '外观' : 'Theme'}</span>
+                  <span>{tx('外观', 'Theme')}</span>
                 </span>
                 <DarkMode
                   size="sm"
                   value={theme}
                   onValueChange={(mode) => setTheme(mode)}
-                  aria-label={isZh ? '切换主题模式' : 'Switch theme mode'}
+                  aria-label={tx('切换主题模式', 'Switch theme mode')}
                   labels={
-                    isZh
-                      ? { system: '跟随系统', light: '浅色', dark: '深色' }
-                      : { system: 'System', light: 'Light', dark: 'Dark' }
+                    { system: tx('跟随系统', 'System'), light: tx('浅色', 'Light'), dark: tx('深色', 'Dark') }
                   }
                 />
               </div>
 
-              <div className="otv-user-pref-row">
+              <div className="otv-user-pref-row otv-user-pref-row--stacked">
                 <span className="otv-user-pref-title">
                   <Languages size={14} aria-hidden="true" />
                   <span>{t.app.language}</span>
                 </span>
                 <div className="otv-locale-segment" role="group" aria-label={t.app.language}>
-                  <Button
-                    type="button"
-                    variant="plain"
-                    className={`otv-locale-segment-btn ${locale === 'zh-CN' ? 'active' : ''}`}
-                    onClick={() => setLocale('zh-CN')}
-                    data-testid="locale-zh-btn"
-                  >
-                    中文
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="plain"
-                    className={`otv-locale-segment-btn ${locale === 'en-US' ? 'active' : ''}`}
-                    onClick={() => setLocale('en-US')}
-                    data-testid="locale-en-btn"
-                  >
-                    EN
-                  </Button>
+                  {SUPPORTED_LOCALES.map((option) => (
+                    <Button
+                      key={option.value}
+                      type="button"
+                      variant="plain"
+                      className={`otv-locale-segment-btn ${locale === option.value ? 'active' : ''}`}
+                      onClick={() => setLocale(option.value)}
+                      data-testid={`locale-${option.value.slice(0, 2)}-btn`}
+                      aria-pressed={locale === option.value}
+                      title={option.label}
+                    >
+                      {option.short}
+                    </Button>
+                  ))}
                 </div>
               </div>
 

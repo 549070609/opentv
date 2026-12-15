@@ -18,6 +18,7 @@ import { api } from '../../api/client';
 import { buildWorkspacePath } from '../../router/paths';
 import { useAppStore, useI18n } from '../../store/useAppStore';
 import { ProjectCover } from './CardCover';
+import { tx } from '@/i18n/runtime';
 
 export function ProjectsView() {
   const t = useI18n();
@@ -219,7 +220,7 @@ export function ProjectsView() {
                     {p.canvases?.length > 1 && (
                       <>
                         <Layers size={12} aria-hidden="true" />
-                        <span>{p.canvases.length} {locale === 'zh-CN' ? '个画布' : 'canvases'}</span>
+                        <span>{p.canvases.length} {tx('个画布', 'canvases')}</span>
                       </>
                     )}
                   </span>

@@ -36,6 +36,7 @@ import { useNavigate } from 'react-router';
 import { buildWorkspacePath } from '../../router/paths';
 import { useAppStore, useI18n } from '../../store/useAppStore';
 import { SelectDropdown } from '../common/SelectDropdown';
+import { tx } from '@/i18n/runtime';
 
 export function CanvasSubBar({ hostChrome = false }: { hostChrome?: boolean }) {
   const t = useI18n();
@@ -104,7 +105,7 @@ export function CanvasSubBar({ hostChrome = false }: { hostChrome?: boolean }) {
     try {
       await navigator.clipboard.writeText(shareText);
       pushToast(
-        locale === 'zh-CN' ? '已复制项目分享信息，可前往导出打包 .opentv.zip' : 'Project info copied — open Export to download .opentv.zip',
+        tx('已复制项目分享信息，可前往导出打包 .opentv.zip', 'Project info copied — open Export to download .opentv.zip'),
         'success',
       );
     } catch {
@@ -162,7 +163,7 @@ export function CanvasSubBar({ hostChrome = false }: { hostChrome?: boolean }) {
               style={{ maxWidth: 180 }}
               menuStyle={{ maxWidth: 260 }}
               value={project.id}
-              ariaLabel={locale === 'zh-CN' ? '切换项目' : 'Switch project'}
+              ariaLabel={tx('切换项目', 'Switch project')}
               onValueChange={(nextId) => {
                 void openProject(nextId).then((res) => {
                   void navigate(buildWorkspacePath(nextId, viewMode, res?.canvasId));
@@ -174,12 +175,12 @@ export function CanvasSubBar({ hostChrome = false }: { hostChrome?: boolean }) {
               type="button"
               variant="ghost"
               size="xs"
-              title={locale === 'zh-CN' ? '新建项目' : 'New project'}
-              aria-label={locale === 'zh-CN' ? '新建项目' : 'New project'}
+              title={tx('新建项目', 'New project')}
+              aria-label={tx('新建项目', 'New project')}
               icon={<Plus size={13} aria-hidden="true" />}
               onClick={async () => {
                 const created = await createProject({
-                  name: locale === 'zh-CN' ? `短剧画布 ${projects.length + 1}` : `Drama Canvas ${projects.length + 1}`,
+                  name: tx('短剧画布 {0}', 'Drama Canvas {0}', [projects.length + 1]),
                   kind: 'short-drama',
                   aspectRatio: '9:16',
                 });
@@ -252,8 +253,8 @@ export function CanvasSubBar({ hostChrome = false }: { hostChrome?: boolean }) {
                 type="button"
                 variant="ghost"
                 size="sm"
-                title={locale === 'zh-CN' ? '切换画布' : 'Switch canvas'}
-                aria-label={locale === 'zh-CN' ? '切换画布' : 'Switch canvas'}
+                title={tx('切换画布', 'Switch canvas')}
+                aria-label={tx('切换画布', 'Switch canvas')}
                 icon={<ChevronDown size={14} aria-hidden="true" />}
               />
             }
@@ -375,16 +376,14 @@ export function CanvasSubBar({ hostChrome = false }: { hostChrome?: boolean }) {
                 variant="plain"
                 className={cn('otv-badge otv-subbar-jobs-pill', totalRunningCount > 0 && 'otv-badge-accent')}
                 style={{ cursor: 'pointer', height: 28 }}
-                title={totalRunningCount > 0 ? t.workspace.runningJobs : locale === 'zh-CN' ? '任务队列' : 'Jobs'}
-                aria-label={totalRunningCount > 0 ? t.workspace.runningJobs : locale === 'zh-CN' ? '任务队列' : 'Jobs'}
+                title={totalRunningCount > 0 ? t.workspace.runningJobs : tx('任务队列', 'Jobs')}
+                aria-label={totalRunningCount > 0 ? t.workspace.runningJobs : tx('任务队列', 'Jobs')}
               >
                 <Activity size={12} aria-hidden="true" />
                 <span className="otv-hide-label-md">
                   {totalRunningCount > 0
                     ? t.workspace.runningJobs
-                    : locale === 'zh-CN'
-                      ? '任务队列'
-                      : 'Jobs'}
+                    : tx('任务队列', 'Jobs')}
                 </span>
                 {totalRunningCount > 0 && (
                   <Badge count={totalRunningCount} variant="brand" size="sm" />
@@ -412,7 +411,7 @@ export function CanvasSubBar({ hostChrome = false }: { hostChrome?: boolean }) {
             {agentTasks.length > 0 && (
               <>
                 <PopoverTitle style={{ fontSize: 'var(--od-text-sm)' }}>
-                  {locale === 'zh-CN' ? 'Agent 任务' : 'Agent Tasks'}
+                  {tx('Agent 任务', 'Agent Tasks')}
                 </PopoverTitle>
                 {agentTasks.slice(0, 5).map((task) => (
                   <div
@@ -468,8 +467,8 @@ export function CanvasSubBar({ hostChrome = false }: { hostChrome?: boolean }) {
                         variant="ghost"
                         size="sm"
                         onClick={() => void stopAgentSession(task.projectId, task.id)}
-                        title={locale === 'zh-CN' ? '停止 Agent 任务' : 'Stop Agent task'}
-                        aria-label={locale === 'zh-CN' ? '停止 Agent 任务' : 'Stop Agent task'}
+                        title={tx('停止 Agent 任务', 'Stop Agent task')}
+                        aria-label={tx('停止 Agent 任务', 'Stop Agent task')}
                         icon={<X size={12} aria-hidden="true" />}
                       />
                     )}
@@ -479,7 +478,7 @@ export function CanvasSubBar({ hostChrome = false }: { hostChrome?: boolean }) {
             )}
 
             <PopoverTitle style={{ fontSize: 'var(--od-text-sm)' }}>
-              {locale === 'zh-CN' ? '生成与渲染队列' : 'Render Jobs'}
+              {tx('生成与渲染队列', 'Render Jobs')}
             </PopoverTitle>
             {jobs.length === 0 ? (
               <div
@@ -565,8 +564,8 @@ export function CanvasSubBar({ hostChrome = false }: { hostChrome?: boolean }) {
             size="sm"
             icon={<Bot size={14} aria-hidden="true" />}
             onClick={() => setAgentDock('sidebar')}
-            title={locale === 'zh-CN' ? '打开 Agent 导演助手' : 'Open Super Agent'}
-            aria-label={locale === 'zh-CN' ? '打开 Agent 导演助手' : 'Open Super Agent'}
+            title={tx('打开 Agent 导演助手', 'Open Super Agent')}
+            aria-label={tx('打开 Agent 导演助手', 'Open Super Agent')}
             data-testid="reopen-agent-btn"
           >
             <span className="otv-hide-compact">Agent</span>
@@ -582,7 +581,7 @@ export function CanvasSubBar({ hostChrome = false }: { hostChrome?: boolean }) {
             data-testid="canvas-header-signin-btn"
             onClick={() => void loginOpenDesign({ hookId: 'canvas_avatar_signin' })}
           >
-            <span className="otv-hide-compact">{locale === 'zh-CN' ? '登录' : 'Sign in'}</span>
+            <span className="otv-hide-compact">{tx('登录', 'Sign in')}</span>
           </Button>
         )}
 
@@ -685,13 +684,13 @@ export function CanvasSubBar({ hostChrome = false }: { hostChrome?: boolean }) {
                 className="otv-input"
                 value={templateName}
                 onChange={(e) => setTemplateName(e.target.value)}
-                placeholder={locale === 'zh-CN' ? '模板名称' : 'Template name'}
+                placeholder={tx('模板名称', 'Template name')}
               />
               <input
                 className="otv-input"
                 value={templateDesc}
                 onChange={(e) => setTemplateDesc(e.target.value)}
-                placeholder={locale === 'zh-CN' ? '简短描述（可选）' : 'Short description (optional)'}
+                placeholder={tx('简短描述（可选）', 'Short description (optional)')}
               />
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--od-space-6)' }}>
                 <Button
@@ -734,7 +733,7 @@ export function CanvasSubBar({ hostChrome = false }: { hostChrome?: boolean }) {
           aria-label={t.workspace.exportSettings}
           data-testid="export-settings-btn"
         >
-          <span className="otv-hide-tablet">{hostChrome ? (locale === 'zh-CN' ? '导出' : 'Export') : t.workspace.exportSettings}</span>
+          <span className="otv-hide-tablet">{hostChrome ? (tx('导出', 'Export')) : t.workspace.exportSettings}</span>
         </Button>
 
         {!hostChrome && (
