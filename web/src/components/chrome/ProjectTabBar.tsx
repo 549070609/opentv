@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { PortalContainer } from '../../productRoot';
+import { use, useState } from 'react';
 import {
   ChevronDown,
   FolderOpen,
@@ -183,6 +184,7 @@ export function ProjectTabBar() {
             }
           />
           <DropdownContent
+            container={use(PortalContainer)}
             placement="bottom-end"
             positionerClassName="otv-od-positioner"
             style={{ width: 240 }}

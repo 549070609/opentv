@@ -1,3 +1,4 @@
+import { useScopedTimeout } from '../common/useScopedTimeout';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
@@ -216,6 +217,7 @@ const CanvasInner: React.FC = () => {
     [connectNodes],
   );
 
+  const schedule = useScopedTimeout();
   const handleAutoLayout = useCallback(() => {
     if (canvasNodes.length === 0) return;
     const inDeg = new Map<string, number>();
@@ -272,8 +274,8 @@ const CanvasInner: React.FC = () => {
       });
     }
     setNodes(laidOut, true);
-    window.setTimeout(() => void reactFlow.fitView({ padding: 0.2, duration: 250 }), 60);
-  }, [canvasNodes, canvasEdges, setNodes, reactFlow]);
+    schedule(() => void reactFlow.fitView({ padding: 0.2, duration: 250 }), 60);
+  }, [canvasNodes, canvasEdges, setNodes, reactFlow, schedule]);
 
   useEffect(() => {
     const onFocusNode = (ev: Event) => {

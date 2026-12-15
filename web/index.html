@@ -99,7 +99,7 @@
       (function () {
         var theme = 'dark';
         try {
-          var saved = localStorage.getItem('opentv.theme');
+          var saved = localStorage.getItem('od.opentv.v1.theme') ?? localStorage.getItem('opentv.theme');
           if (saved === 'light' || saved === 'dark') {
             theme = saved;
           } else if (saved === 'system' && window.matchMedia) {

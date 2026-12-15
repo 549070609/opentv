@@ -1,3 +1,4 @@
+import { useScopedTimeout } from '../common/useScopedTimeout';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -49,6 +50,7 @@ export function LocalH3Card() {
   const [showLogs, setShowLogs] = useState(false);
   const [useCnMirror, setUseCnMirror] = useState(isZh);
   const [showCommands, setShowCommands] = useState(false);
+  const schedule = useScopedTimeout();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const pollCountRef = useRef(0);
   const wasLaunchingRef = useRef(false);
@@ -185,7 +187,7 @@ export function LocalH3Card() {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedKey(key);
-      window.setTimeout(() => {
+      schedule(() => {
         setCopiedKey((prev) => (prev === key ? null : prev));
       }, 1600);
     } catch {
