@@ -1,6 +1,6 @@
 import { build } from 'esbuild';
 import { access, chmod, copyFile, mkdir, rm } from 'node:fs/promises';
-import { resolveVelaCliBin } from '@powerformer/vela-cli';
+import { vela } from './check-vela.mjs';
 import { fileURLToPath } from 'node:url';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
@@ -37,7 +37,6 @@ await build({
 
 // Resolve the locked platform dependency, not the npm shim (which needs
 // node on PATH). The account commands do not require the OpenCode payload.
-const vela = resolveVelaCliBin({ strict: true });
 const target = '.stage/connector/' + (process.platform === 'win32' ? 'vela.exe' : 'vela');
 await mkdir('.stage/connector');
 await copyFile(vela, target);

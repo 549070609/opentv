@@ -12,3 +12,8 @@ for your platform. For an online rebuild copy sources/media.sh and this
 file into a scripts directory and run bash scripts/media.sh from its
 parent directory. Set FFMPEG_PATH and FFPROBE_PATH to absolute paths
 to run replacement programs without modifying the application.
+
+Windows builds statically link MinGW-w64 runtime components, including
+winpthreads (MIT and BSD-style terms, see winpthreads-COPYING.txt) and
+GCC runtime code (libgcc and libstdc++, GPL-3.0-or-later with the GCC
+Runtime Library Exception 3.1). See https://gcc.gnu.org/onlinedocs/libstdc++/manual/license.html

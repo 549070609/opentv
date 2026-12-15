@@ -14,6 +14,8 @@ codec=()
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) platform=linux-x64 ;;
   Darwin-arm64|Darwin-x86_64)
+    # Electron 43 supports Monterey on both architectures.
+    export MACOSX_DEPLOYMENT_TARGET=12.0
     platform=darwin-x64
     if [[ $(uname -m) = arm64 ]]; then platform=darwin-arm64; fi
     codec+=(STATIC_LDFLAGS=-lc++) ;;
@@ -31,14 +33,18 @@ rm -rf "$out"
 mkdir -p "$out/sources"
 fetch() {
   local file="$src/$1" url=$2 digest=$3
+  local archive="$file"
   if [[ ! -f "$file" ]]; then
-    curl --fail --location --retry 3 --output "$work/archive" "$url"
-    mv "$work/archive" "$file"
+    archive="$work/archive"
+    curl --fail --location --retry 3 --output "$archive" "$url"
   fi
   if command -v sha256sum >/dev/null; then
-    echo "$digest  $file" | sha256sum -c -
+    echo "$digest  $archive" | sha256sum -c -
   else
-    echo "$digest  $file" | shasum -a 256 -c -
+    echo "$digest  $archive" | shasum -a 256 -c -
+  fi
+  if [[ "$archive" != "$file" ]]; then
+    mv "$archive" "$file"
   fi
   printf '%s  %s  %s\n' "$digest" "$1" "$url" >>"$out/SOURCES.txt"
   tar -xf "$file" -C "$work"
@@ -58,6 +64,7 @@ cp openh264-2.7.0/LICENSE "$out/OpenH264-LICENSE.txt"
 cp zlib-1.4/LICENSE "$out/zlib-LICENSE.txt"
 
 if [[ -n "$exe" ]]; then
+  cp "${MINGW_PREFIX:-/ucrt64}/share/licenses/winpthreads/COPYING" "$out/winpthreads-COPYING.txt"
   make -C zlib-1.4 -j"$jobs" -f win32/Makefile.gcc libz.a
   mkdir -p "$prefix/include" "$prefix/lib"
   cp zlib-1.4/z{conf,lib}.h "$prefix/include/"

@@ -7,6 +7,8 @@ a C/C++ toolchain, pkg-config, curl, tar, gzip and xz, run
 npm ci
 npm --prefix desktop ci
 npm --prefix desktop run typecheck
+npm --prefix desktop run test:tools
+npm --prefix desktop run test:updates
 npm --prefix desktop run media
 npm --prefix desktop run pack:linux
 ```
@@ -27,8 +29,9 @@ can fall back to Electron in Node mode while the installation is available.
 Keep npm optional dependencies enabled. The root lock pins
 `@powerformer/vela-cli` 0.1.14. Native builds for macOS arm64/x64, Windows
 x64 and Linux x64 copy its platform-specific vela executable into
-`resources/app-server/connector`. Missing native dependencies fail the
-build. Account commands use the binary directly, without a Node shim or
+`resources/app-server/connector`. The prebuild check fails before Vite if a native package is missing.
+To recover from `npm ci --omit=optional`, run `npm ci --include=optional`
+in the repository root. Account commands use the binary directly, without a Node shim or
 the unrelated OpenCode payload. OPENTV_VELA_BIN and VELA_BIN still take
 precedence. Confirm the proprietary connector's redistribution permission
 before distribution.
@@ -46,7 +49,14 @@ LGPL 2.1+ FFmpeg programs with GPL, nonfree, version3, network protocols
 and external library autodetection disabled. OpenH264 replaces x264
 for H.264 output. The MP4 pipeline also uses native AAC and mov_text.
 Set MEDIA_JOBS for compiler parallelism (default 4). Build macOS with
-Xcode command-line tools and pkg-config. On Windows use MSYS2 UCRT64,
+Xcode command-line tools and pkg-config. Both Mac builds set
+`MACOSX_DEPLOYMENT_TARGET=12.0` for all media dependencies, ffmpeg and
+ffprobe. [Electron's platform changes](https://www.electronjs.org/docs/latest/breaking-changes/)
+put the minimum at macOS 12 starting with Electron 38 and raise it to
+macOS 13 in Electron 44. This project pins Electron 43. Verify both binaries
+with `xcrun vtool -show-build` on each Mac architecture before distribution.
+
+On Windows use MSYS2 UCRT64,
 GNU make, GCC, pkgconf and the archive utilities above. Build from
 a directory and temporary path without spaces. Installed paths can contain spaces.
 
@@ -60,7 +70,10 @@ and provide source access alongside public downloads.
 
 Resolution order for each tool is an explicit FFMPEG_PATH or FFPROBE_PATH,
 then the packaged tool, then local installations. Restart after overriding.
-Use an override with libx264 or libopenh264 and amix normalize support.
+Tool overrides and PATH entries must be absolute. On Windows use local
+drive paths. Use an override with libx264 or libopenh264 and amix normalize
+support. Encoder detection is cached per executable for the server lifetime.
+The OpenH264 video bitrate is limited to 0.5–50 Mbps.
 
 ## Headless verification
 

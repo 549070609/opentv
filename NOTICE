@@ -42,3 +42,6 @@ Separately licensed programs retain their own terms.
    - FFmpeg and ffprobe 8.1.4 (LGPL-2.1-or-later), built with OpenH264
      2.7.0 (BSD-2-Clause) and zlib 1.4 (Zlib). For license texts, sources
      and build instructions see app-server/media in the app resources.
+   - Windows media tools include MinGW-w64 winpthreads (MIT and BSD-style
+     terms) and GCC runtimes (libgcc and libstdc++, GPL-3.0-or-later with
+     GCC Runtime Library Exception 3.1). See app-server/media/MEDIA.txt.
