@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { FolderOpen, X } from 'lucide-react';
+import { useNavigate } from 'react-router';
+import { buildWorkspacePath } from '../../router/paths';
 import { useAppStore, useI18n } from '../../store/useAppStore';
 
 declare global {
@@ -12,6 +14,7 @@ declare global {
 
 export function LinkFolderModal() {
   const t = useI18n();
+  const navigate = useNavigate();
   const locale = useAppStore((s) => s.locale);
   const linkLocalFolder = useAppStore((s) => s.linkLocalFolder);
   const closeModal = useAppStore((s) => s.closeModal);
@@ -37,8 +40,11 @@ export function LinkFolderModal() {
     if (!rootDir.trim()) return;
     setLoading(true);
     try {
-      await linkLocalFolder(rootDir.trim(), name.trim() || undefined);
+      const linked = await linkLocalFolder(rootDir.trim(), name.trim() || undefined);
+      const cid =
+        useAppStore.getState().activeCanvasId ?? linked.activeCanvasId ?? linked.canvases?.[0]?.id;
       closeModal();
+      void navigate(buildWorkspacePath(linked.id, 'canvas', cid));
       pushToast(locale === 'zh-CN' ? '已关联本地文件夹' : 'Local folder linked', 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Failed to link folder', 'error');

@@ -13,6 +13,8 @@ import {
   Sun,
   X,
 } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router';
+import { buildWorkspacePath, parseWorkspacePath } from '../../router/paths';
 import { useAppStore, useI18n } from '../../store/useAppStore';
 import { useDismissable } from '../../utils/useDismissable';
 
@@ -23,15 +25,14 @@ interface DesktopHint {
 
 export function ProjectTabBar() {
   const t = useI18n();
-  const route = useAppStore((s) => s.route);
+  const location = useLocation();
+  const navigate = useNavigate();
+
   const theme = useAppStore((s) => s.theme);
   const locale = useAppStore((s) => s.locale);
   const projects = useAppStore((s) => s.projects);
   const openProjectIds = useAppStore((s) => s.openProjectIds);
-  const activeProjectId = useAppStore((s) => s.activeProjectId);
 
-  const goHome = useAppStore((s) => s.goHome);
-  const openProject = useAppStore((s) => s.openProject);
   const closeProjectTab = useAppStore((s) => s.closeProjectTab);
   const createProject = useAppStore((s) => s.createProject);
   const toggleTheme = useAppStore((s) => s.toggleTheme);
@@ -45,6 +46,8 @@ export function ProjectTabBar() {
   useDismissable(showSwitcher, closeSwitcher, switcherRef);
 
   const desktop = (window as unknown as { __OPENTV_DESKTOP__?: DesktopHint }).__OPENTV_DESKTOP__;
+  const parsedWorkspace = parseWorkspacePath(location.pathname);
+  const isHomeActive = !parsedWorkspace && !location.pathname.startsWith('/settings');
   const isElectron =
     Boolean(desktop) ||
     (typeof navigator !== 'undefined' && navigator.userAgent.toLowerCase().includes('electron'));
@@ -55,19 +58,37 @@ export function ProjectTabBar() {
       : { paddingLeft: desktop?.insetLeft ?? 76 }
     : undefined;
 
+  const navigateToProject = (projectId: string, canvasId?: string | null) => {
+    const proj = projects.find((p) => p.id === projectId);
+    const targetCanvas = canvasId ?? proj?.activeCanvasId ?? proj?.canvases?.[0]?.id;
+    void navigate(buildWorkspacePath(projectId, 'canvas', targetCanvas));
+  };
+
   const handleQuickNew = async () => {
     if (creating) return;
     setCreating(true);
     setShowSwitcher(false);
     try {
       const num = projects.length + 1;
-      await createProject({
+      const created = await createProject({
         name: locale === 'zh-CN' ? `新建项目 ${num}` : `Project ${num}`,
         kind: 'short-drama',
         aspectRatio: '9:16',
       });
+      const cid = useAppStore.getState().activeCanvasId ?? created.activeCanvasId ?? created.canvases?.[0]?.id;
+      void navigate(buildWorkspacePath(created.id, 'canvas', cid));
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleCloseTab = (pid: string) => {
+    const result = closeProjectTab(pid);
+    if (!result.wasActive) return;
+    if (result.nextProjectId) {
+      void navigate(buildWorkspacePath(result.nextProjectId, 'canvas', result.nextCanvasId));
+    } else {
+      void navigate('/');
     }
   };
 
@@ -80,14 +101,14 @@ export function ProjectTabBar() {
       <div className="otv-row1-left">
         <button
           type="button"
-          className={`otv-icon-btn ${route === 'home' ? 'active' : ''}`}
+          className={`otv-icon-btn ${isHomeActive ? 'active' : ''}`}
           style={{
             width: 30,
             height: 28,
-            background: route === 'home' ? 'var(--otv-surface-2)' : 'transparent',
-            color: route === 'home' ? 'var(--otv-text-1)' : 'var(--otv-text-2)',
+            background: isHomeActive ? 'var(--otv-surface-2)' : 'transparent',
+            color: isHomeActive ? 'var(--otv-text-1)' : 'var(--otv-text-2)',
           }}
-          onClick={goHome}
+          onClick={() => void navigate('/')}
           title={t.app.home}
           aria-label={t.app.home}
           data-testid="tab-home-btn"
@@ -101,14 +122,14 @@ export function ProjectTabBar() {
           {openProjectIds.map((pid) => {
             const proj = projects.find((p) => p.id === pid);
             if (!proj) return null;
-            const isActive = route === 'workspace' && activeProjectId === pid;
+            const isActive = parsedWorkspace?.projectId === pid;
             return (
               <div
                 key={pid}
                 role="tab"
                 aria-selected={isActive}
                 className={`otv-tab-pill ${isActive ? 'active' : ''}`}
-                onClick={() => void openProject(pid)}
+                onClick={() => navigateToProject(pid)}
                 style={{ cursor: 'pointer' }}
                 title={proj.name}
               >
@@ -120,7 +141,7 @@ export function ProjectTabBar() {
                   aria-label={`Close ${proj.name}`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    closeProjectTab(pid);
+                    handleCloseTab(pid);
                   }}
                 >
                   <X size={11} />
@@ -205,7 +226,7 @@ export function ProjectTabBar() {
                       className="otv-nav-item"
                       onClick={() => {
                         setShowSwitcher(false);
-                        void openProject(p.id);
+                        navigateToProject(p.id);
                       }}
                     >
                       <GitBranch size={13} />

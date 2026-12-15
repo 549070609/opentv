@@ -9,6 +9,7 @@ const sharedDir = path.resolve(__dirname, '../shared');
 
 export default defineConfig({
   root: rootDir,
+  base: '/',
   plugins: [react()],
   resolve: {
     alias: {
@@ -35,5 +36,50 @@ export default defineConfig({
     outDir: path.resolve(rootDir, 'dist'),
     emptyOutDir: true,
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/');
+          if (!normalized.includes('/node_modules/')) {
+            return undefined;
+          }
+          if (
+            normalized.includes('/node_modules/react/') ||
+            normalized.includes('/node_modules/react-dom/') ||
+            normalized.includes('/node_modules/scheduler/')
+          ) {
+            return 'vendor-react';
+          }
+          if (
+            normalized.includes('/node_modules/react-router/') ||
+            normalized.includes('/node_modules/react-router-dom/') ||
+            normalized.includes('/node_modules/@remix-run/') ||
+            normalized.includes('/node_modules/cookie/') ||
+            normalized.includes('/node_modules/set-cookie-parser/')
+          ) {
+            return 'vendor-router';
+          }
+          if (
+            normalized.includes('/node_modules/@xyflow/') ||
+            normalized.includes('/node_modules/d3-') ||
+            normalized.includes('/node_modules/internmap/') ||
+            normalized.includes('/node_modules/delaunator/') ||
+            normalized.includes('/node_modules/robust-predicates/')
+          ) {
+            return 'vendor-xyflow';
+          }
+          if (
+            normalized.includes('/node_modules/zustand/') ||
+            normalized.includes('/node_modules/use-sync-external-store/')
+          ) {
+            return 'vendor-state';
+          }
+          if (normalized.includes('/node_modules/lucide-react/')) {
+            return 'vendor-icons';
+          }
+          return undefined;
+        },
+      },
+    },
   },
 });

@@ -1,9 +1,14 @@
 import React, { useEffect } from 'react';
 import { Clapperboard, Film, Layers, Mic, Plus, Scissors, Sparkles, Trash2, Wand2, X } from 'lucide-react';
+import { useNavigate } from 'react-router';
+import { buildWorkspacePath } from '@/router/paths';
 import { useAppStore } from '@/store/useAppStore';
 
 export const AllToolsDrawer: React.FC = () => {
+  const navigate = useNavigate();
   const locale = useAppStore((s) => s.locale);
+  const activeProjectId = useAppStore((s) => s.activeProjectId);
+  const viewMode = useAppStore((s) => s.viewMode);
   const templates = useAppStore((s) => s.templates);
   const refreshTemplates = useAppStore((s) => s.refreshTemplates);
   const createCanvasFromTemplate = useAppStore((s) => s.createCanvasFromTemplate);
@@ -348,7 +353,12 @@ export const AllToolsDrawer: React.FC = () => {
                       type="button"
                       className="otv-btn otv-btn-primary"
                       style={{ height: 26, fontSize: 11, padding: '0 9px' }}
-                      onClick={() => void createCanvasFromTemplate(tpl.id, tpl.name)}
+                      onClick={async () => {
+                        const created = await createCanvasFromTemplate(tpl.id, tpl.name);
+                        if (created && activeProjectId) {
+                          void navigate(buildWorkspacePath(activeProjectId, viewMode, created.id));
+                        }
+                      }}
                     >
                       {isZh ? '新建模板画布' : 'Use Template'}
                     </button>

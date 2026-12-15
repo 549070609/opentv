@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Award, BookOpen, Play, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
+import { useNavigate } from 'react-router';
 import type { AspectRatio, CanvasEdge, CanvasNode, WorkflowTemplate } from '@shared/types';
+import { buildWorkspacePath } from '../../router/paths';
 import { useAppStore, useI18n } from '../../store/useAppStore';
 
 interface ShowcaseTemplate {
@@ -189,6 +191,7 @@ const TEMPLATES: ShowcaseTemplate[] = [
 
 export function CommunityView({ mode }: { mode: 'academy' | 'featured' | 'challenge' }) {
   const t = useI18n();
+  const navigate = useNavigate();
   const locale = useAppStore((s) => s.locale);
   const templates = useAppStore((s) => s.templates);
   const refreshTemplates = useAppStore((s) => s.refreshTemplates);
@@ -210,7 +213,7 @@ export function CommunityView({ mode }: { mode: 'academy' | 'featured' | 'challe
   const handleOpenTemplate = async (tpl: ShowcaseTemplate) => {
     setOpeningId(tpl.id);
     try {
-      await createProject({
+      const created = await createProject({
         name: locale === 'zh-CN' ? tpl.titleZh : tpl.titleEn,
         kind: tpl.kind,
         aspectRatio: tpl.aspectRatio,
@@ -219,6 +222,9 @@ export function CommunityView({ mode }: { mode: 'academy' | 'featured' | 'challe
       const graph = tpl.buildGraph(tpl.aspectRatio);
       setNodes(graph.nodes, false);
       setEdges(graph.edges, true);
+      const cid =
+        useAppStore.getState().activeCanvasId ?? created.activeCanvasId ?? created.canvases?.[0]?.id;
+      void navigate(buildWorkspacePath(created.id, 'canvas', cid));
       pushToast(
         locale === 'zh-CN' ? '模板工作流已在画布中创建，可直接运行生成' : 'Template workflow ready in canvas',
         'success',
@@ -231,7 +237,10 @@ export function CommunityView({ mode }: { mode: 'academy' | 'featured' | 'challe
   const handleRemixServerTemplate = async (tpl: WorkflowTemplate) => {
     setOpeningId(tpl.id);
     try {
-      await createProjectFromTemplate(tpl.id, tpl.name);
+      const created = await createProjectFromTemplate(tpl.id, tpl.name);
+      const cid =
+        useAppStore.getState().activeCanvasId ?? created.activeCanvasId ?? created.canvases?.[0]?.id;
+      void navigate(buildWorkspacePath(created.id, 'canvas', cid));
       pushToast(
         locale === 'zh-CN' ? `已复用模板「${tpl.name}」并创建本地项目` : `Created project from template "${tpl.name}"`,
         'success',

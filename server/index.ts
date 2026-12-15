@@ -68,6 +68,7 @@ const STATIC_MIME_TYPES: Record<string, string> = {
   '.mjs': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -145,8 +146,9 @@ export async function createServer(
   const host = options.host ?? '127.0.0.1';
   const configuredPort =
     options.port ?? Number(process.env.PORT || 41730);
-  const webDistDir =
-    options.webDistDir ?? path.join(REPO_ROOT, 'web', 'dist');
+  const webDistDir = path.resolve(
+    options.webDistDir ?? path.join(REPO_ROOT, 'web', 'dist'),
+  );
 
   const store = new ProjectStore(options.projectsDir);
   await store.ensureRoot();
@@ -202,14 +204,29 @@ export async function createServer(
     });
   });
 
-  app.get('/api/events', () => {
+  app.get('/api/events', (c) => {
     const encoder = new TextEncoder();
     let unsubscribe: (() => void) | null = null;
     let heartbeat: ReturnType<typeof setInterval> | null = null;
+    let closed = false;
+
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      if (heartbeat) {
+        clearInterval(heartbeat);
+        heartbeat = null;
+      }
+      if (unsubscribe) {
+        unsubscribe();
+        unsubscribe = null;
+      }
+    };
 
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         const sendEvent = (evt: { type: string; [key: string]: unknown }) => {
+          if (closed) return;
           const chunk = `event: ${evt.type}\ndata: ${JSON.stringify(evt)}\n\n`;
           controller.enqueue(encoder.encode(chunk));
         };
@@ -224,7 +241,7 @@ export async function createServer(
           try {
             sendEvent(evt as unknown as { type: string; [key: string]: unknown });
           } catch {
-            // Stream closed
+            cleanup();
           }
         });
 
@@ -232,13 +249,25 @@ export async function createServer(
           try {
             controller.enqueue(encoder.encode(': ping\n\n'));
           } catch {
-            if (heartbeat) clearInterval(heartbeat);
+            cleanup();
           }
         }, 15_000);
+
+        c.req.raw.signal?.addEventListener(
+          'abort',
+          () => {
+            cleanup();
+            try {
+              controller.close();
+            } catch {
+              // Stream already closed
+            }
+          },
+          { once: true },
+        );
       },
       cancel() {
-        if (heartbeat) clearInterval(heartbeat);
-        if (unsubscribe) unsubscribe();
+        cleanup();
       },
     });
 
@@ -1451,60 +1480,84 @@ export async function createServer(
 
   app.get('*', async (c) => {
     const reqPath = c.req.path;
-    if (reqPath.startsWith('/api/') || reqPath === '/mcp') {
+    if (
+      reqPath === '/api' ||
+      reqPath.startsWith('/api/') ||
+      reqPath === '/mcp' ||
+      reqPath.startsWith('/mcp/')
+    ) {
       return c.json({ error: 'Not found' }, 404);
     }
 
+    const isStaticAssetRequest =
+      reqPath.startsWith('/assets/') && reqPath.length > '/assets/'.length;
+
     const indexPath = path.join(webDistDir, 'index.html');
-    if (!existsSync(webDistDir) || !existsSync(indexPath)) {
-      return c.html(
-        `<!doctype html><html><body style="font-family:sans-serif;padding:32px;background:#0d0d0f;color:#eee"><h2>OpenTV Server Running</h2><p>Web UI build not found at <code>${webDistDir}</code>. Run <code>npm run build</code> or <code>npm run dev</code>.</p></body></html>`,
-      );
-    }
+    const hasDist = existsSync(webDistDir);
 
     const publicOrigin = process.env.OPENTV_PUBLIC_ORIGIN?.trim().replace(/\/+$/, '');
     const hasPublicOrigin = Boolean(publicOrigin && /^https?:\/\//i.test(publicOrigin));
 
-    const safeRel = reqPath === '/' ? 'index.html' : reqPath.replace(/^\/+/, '');
-    if (safeRel !== 'index.html' && !safeRel.includes('..') && !safeRel.includes('\\')) {
-      const candidate = path.resolve(webDistDir, safeRel);
-      if (candidate.startsWith(webDistDir + path.sep) && existsSync(candidate)) {
-        const info = await stat(candidate);
-        if (info.isFile()) {
-          const ext = path.extname(candidate).toLowerCase();
-          const mime = STATIC_MIME_TYPES[ext] ?? 'application/octet-stream';
-          if (hasPublicOrigin && (safeRel === 'robots.txt' || safeRel === 'sitemap.xml')) {
-            const text = (await readFile(candidate, 'utf8')).replaceAll(
-              'https://opendesign.tv',
-              publicOrigin!,
-            );
-            return new Response(text, {
+    if (hasDist) {
+      const safeRel = reqPath === '/' ? 'index.html' : reqPath.replace(/^\/+/, '');
+      if (safeRel !== 'index.html' && !safeRel.includes('..') && !safeRel.includes('\\')) {
+        const candidate = path.resolve(webDistDir, safeRel);
+        if (candidate.startsWith(webDistDir + path.sep) && existsSync(candidate)) {
+          const info = await stat(candidate);
+          if (info.isFile()) {
+            const ext = path.extname(candidate).toLowerCase();
+            const mime = STATIC_MIME_TYPES[ext] ?? 'application/octet-stream';
+            if (hasPublicOrigin && (safeRel === 'robots.txt' || safeRel === 'sitemap.xml')) {
+              const text = (await readFile(candidate, 'utf8')).replaceAll(
+                'https://opendesign.tv',
+                publicOrigin!,
+              );
+              return new Response(text, {
+                status: 200,
+                headers: {
+                  'Content-Type': mime,
+                  'Cache-Control': 'no-cache',
+                },
+              });
+            }
+            const bytes = await readFile(candidate);
+            return new Response(new Uint8Array(bytes), {
               status: 200,
               headers: {
                 'Content-Type': mime,
-                'Cache-Control': 'no-cache',
+                'Cache-Control': safeRel.startsWith('assets/')
+                  ? 'public, max-age=31536000, immutable'
+                  : 'no-cache',
               },
             });
           }
-          const bytes = await readFile(candidate);
-          return new Response(new Uint8Array(bytes), {
-            status: 200,
-            headers: {
-              'Content-Type': mime,
-              'Cache-Control': safeRel.startsWith('assets/')
-                ? 'public, max-age=31536000, immutable'
-                : 'no-cache',
-            },
-          });
         }
       }
+    }
+
+    if (isStaticAssetRequest) {
+      return c.text('Asset not found', 404, {
+        'Cache-Control': 'no-store',
+      });
+    }
+
+    if (!hasDist || !existsSync(indexPath)) {
+      return c.html(
+        `<!doctype html><html><body style="font-family:sans-serif;padding:32px;background:#0d0d0f;color:#eee"><h2>OpenTV Server Running</h2><p>Web UI build not found at <code>${webDistDir}</code>. Run <code>npm run build</code> or <code>npm run dev</code>.</p></body></html>`,
+      );
     }
 
     let html = await readFile(indexPath, 'utf8');
     if (hasPublicOrigin) {
       html = html.replaceAll('https://opendesign.tv', publicOrigin!);
     }
-    return c.html(html);
+    return new Response(html, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-cache',
+      },
+    });
   });
 
   const server = createAdaptorServer({ fetch: app.fetch });

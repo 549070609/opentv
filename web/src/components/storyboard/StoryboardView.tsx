@@ -17,9 +17,11 @@ import {
   Unlock,
   Users,
 } from 'lucide-react';
+import { useNavigate } from 'react-router';
 import { OFFICIAL_MATERIAL_PRESETS } from '@shared/material-presets';
 import type { AssetItem, AssetRef, CanvasNode, ScriptShot } from '@shared/types';
 import { api } from '@/api/client';
+import { buildWorkspacePath } from '@/router/paths';
 import { useAppStore } from '@/store/useAppStore';
 import '../canvas/workspace-panels.css';
 
@@ -47,13 +49,22 @@ type VideoSubFilter = 'all' | 'clip' | 'final';
 const SPEAKER_VOICES = ['Zephyr', 'Puck', 'Kore', 'Fenrir', 'Aoede'] as const;
 
 export const StoryboardView: React.FC = () => {
+  const navigate = useNavigate();
   const locale = useAppStore((s) => s.locale);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
+  const activeCanvasId = useAppStore((s) => s.activeCanvasId);
   const project = useAppStore((s) => s.getActiveProject());
   const canvas = useAppStore((s) => s.getActiveCanvas());
   const projectAssets = useAppStore((s) => s.projectAssets);
   const userPresets = useAppStore((s) => s.userPresets);
   const setViewMode = useAppStore((s) => s.setViewMode);
+
+  const returnToCanvas = () => {
+    setViewMode('canvas');
+    if (activeProjectId) {
+      void navigate(buildWorkspacePath(activeProjectId, 'canvas', activeCanvasId));
+    }
+  };
   const updateNode = useAppStore((s) => s.updateNode);
   const runNode = useAppStore((s) => s.runNode);
   const selectNodeTake = useAppStore((s) => s.selectNodeTake);
@@ -430,7 +441,7 @@ export const StoryboardView: React.FC = () => {
             type="button"
             className="otv-btn"
             style={{ width: '100%' }}
-            onClick={() => setViewMode('canvas')}
+            onClick={returnToCanvas}
           >
             <ArrowLeft size={14} />
             <span>{isZh ? '返回节点画布' : 'Back to Node Canvas'}</span>
@@ -679,7 +690,7 @@ export const StoryboardView: React.FC = () => {
                 ? '返回节点画布，使用「导演台」或「短剧/漫剧一键成片」创建镜头节点后，此处将自动呈现分镜卡片与成片剪辑线。'
                 : 'Return to Node Canvas and add Director, Image, or Video nodes to populate this storyboard.'}
             </div>
-            <button type="button" className="otv-btn otv-btn-primary" onClick={() => setViewMode('canvas')}>
+            <button type="button" className="otv-btn otv-btn-primary" onClick={returnToCanvas}>
               <ArrowLeft size={14} />
               <span>{isZh ? '返回节点画布' : 'Return to Node Canvas'}</span>
             </button>
@@ -872,7 +883,7 @@ export const StoryboardView: React.FC = () => {
                           className="otv-btn otv-btn-ghost"
                           onClick={() => {
                             selectNode((shot.videoNode ?? shot.imageNode)!.id);
-                            setViewMode('canvas');
+                            returnToCanvas();
                           }}
                         >
                           <span>{isZh ? '定位节点' : 'Locate'}</span>

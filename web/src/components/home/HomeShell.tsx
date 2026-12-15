@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Award,
   BookOpen,
@@ -16,19 +16,18 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
+import { homeTabToPath, pathToHomeTab } from '../../router/paths';
 import { useAppStore, useI18n, type HomeTab } from '../../store/useAppStore';
 import { useDismissable } from '../../utils/useDismissable';
-import { AssetsView } from './AssetsView';
-import { CommunityView } from './CommunityView';
-import { HomeView } from './HomeView';
-import { PluginsView } from './PluginsView';
-import { ProjectsView } from './ProjectsView';
-import { UsageView } from './UsageView';
+import { LazyBoundary } from '../common/RouteBoundary';
 
 export function HomeShell() {
   const t = useI18n();
-  const homeTab = useAppStore((s) => s.homeTab);
-  const setHomeTab = useAppStore((s) => s.setHomeTab);
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const syncHomeRoute = useAppStore((s) => s.syncHomeRoute);
   const theme = useAppStore((s) => s.theme);
   const toggleTheme = useAppStore((s) => s.toggleTheme);
   const accountStatus = useAppStore((s) => s.accountStatus);
@@ -40,6 +39,12 @@ export function HomeShell() {
   const userMenuRef = useRef<HTMLDivElement | null>(null);
   const closeUserMenu = useCallback(() => setShowUserMenu(false), []);
   useDismissable(showUserMenu, closeUserMenu, userMenuRef);
+
+  const matchedTab = pathToHomeTab(location.pathname);
+
+  useEffect(() => {
+    syncHomeRoute(matchedTab ?? 'home');
+  }, [matchedTab, syncHomeRoute]);
 
   const mainNav: Array<{ id: HomeTab; label: string; icon: typeof Home }> = [
     { id: 'home', label: t.app.home, icon: Home },
@@ -65,17 +70,16 @@ export function HomeShell() {
           {mainNav.map((item) => {
             const Icon = item.icon;
             return (
-              <button
+              <NavLink
                 key={item.id}
-                type="button"
-                className={`otv-nav-item ${homeTab === item.id ? 'active' : ''}`}
-                aria-current={homeTab === item.id ? 'page' : undefined}
-                onClick={() => setHomeTab(item.id)}
+                to={homeTabToPath(item.id)}
+                end={item.id === 'home'}
+                className={({ isActive }) => `otv-nav-item ${isActive ? 'active' : ''}`}
                 data-testid={`nav-${item.id}`}
               >
                 <Icon size={15} strokeWidth={1.7} />
                 <span>{item.label}</span>
-              </button>
+              </NavLink>
             );
           })}
 
@@ -83,32 +87,28 @@ export function HomeShell() {
           {communityNav.map((item) => {
             const Icon = item.icon;
             return (
-              <button
+              <NavLink
                 key={item.id}
-                type="button"
-                className={`otv-nav-item ${homeTab === item.id ? 'active' : ''}`}
-                aria-current={homeTab === item.id ? 'page' : undefined}
-                onClick={() => setHomeTab(item.id)}
+                to={homeTabToPath(item.id)}
+                className={({ isActive }) => `otv-nav-item ${isActive ? 'active' : ''}`}
                 data-testid={`nav-${item.id}`}
               >
                 <Icon size={15} strokeWidth={1.7} />
                 <span>{item.label}</span>
-              </button>
+              </NavLink>
             );
           })}
         </div>
 
         <div ref={userMenuRef} className="otv-nav-group" style={{ position: 'relative' }}>
-          <button
-            type="button"
-            className={`otv-nav-item ${homeTab === 'usage' ? 'active' : ''}`}
-            aria-current={homeTab === 'usage' ? 'page' : undefined}
-            onClick={() => setHomeTab('usage')}
+          <NavLink
+            to={homeTabToPath('usage')}
+            className={({ isActive }) => `otv-nav-item ${isActive ? 'active' : ''}`}
             data-testid="nav-usage"
           >
             <Coins size={15} strokeWidth={1.7} style={{ color: 'var(--otv-cyan)' }} />
             <span>{t.app.creditsCost}</span>
-          </button>
+          </NavLink>
 
           <button
             type="button"
@@ -207,14 +207,13 @@ export function HomeShell() {
 
       <main className="otv-home-main">
         <div className="otv-home-container">
-          {homeTab === 'home' && <HomeView />}
-          {homeTab === 'projects' && <ProjectsView />}
-          {homeTab === 'assets' && <AssetsView />}
-          {homeTab === 'plugins' && <PluginsView />}
-          {homeTab === 'usage' && <UsageView />}
-          {(homeTab === 'academy' || homeTab === 'featured' || homeTab === 'challenge') && (
-            <CommunityView mode={homeTab} />
-          )}
+          <LazyBoundary
+            variant="page"
+            resetKey={location.pathname}
+            onGoHome={() => void navigate('/')}
+          >
+            <Outlet />
+          </LazyBoundary>
         </div>
       </main>
 
