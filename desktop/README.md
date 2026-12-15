@@ -86,3 +86,20 @@ for distribution. The test does not interact with a native file dialog.
 - Windows — build and test NSIS installation, upgrade and uninstall,
   verify sidecar shutdown and paths with spaces. Unsigned packages can
   trigger SmartScreen and unknown-publisher warnings.
+
+## Updates
+
+After the first window loads, installed NSIS, AppImage and Developer ID
+Mac builds check the public GitHub Releases feed for nexu-io/opentv once
+per launch. No repository token is bundled. Missing access, missing
+metadata and failed downloads are silent. A completed download prompts
+for restart. Later leaves the current install untouched and retries on
+next launch. Unsigned and ad-hoc Mac builds skip Squirrel entirely and
+require manual replacement. Portable Windows and unpacked Linux skip checks.
+
+Run `npm --prefix desktop run test:updates` for offline simulations.
+The candidate builds never publish. For future release testing, retain the
+matching installers, block maps, signed Mac ZIPs and latest*.yml metadata.
+Combine both Mac ZIP entries in one latest-mac.yml before distribution.
+Validate an upgrade from an older installed version on each OS with a
+controlled feed before enabling public distribution.

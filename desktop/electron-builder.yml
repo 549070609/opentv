@@ -3,6 +3,11 @@ productName: OpenTV
 copyright: Copyright © OpenTV Contributors
 artifactName: OpenTV-${version}-${os}-${arch}.${ext}
 
+publish:
+  provider: github
+  owner: nexu-io
+  repo: opentv
+
 directories:
   output: release
   buildResources: build

@@ -15,7 +15,7 @@ for (const [name, format, ext] of [['main', 'esm', 'mjs'], ['preload', 'cjs', 'c
     entryPoints: [`src/${name}.ts`],
     outfile: `dist/${name}.${ext}`,
     format,
-    external: ['electron'],
+    external: ['electron', 'electron-updater'],
   });
 }
 

@@ -81,6 +81,9 @@ declare module 'electron' {
   };
 
   export const dialog: {
+    showMessageBox(window: BrowserWindow, options: {
+      type: 'info'; message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number;
+    }): Promise<{ response: number }>;
     showErrorBox(title: string, content: string): void;
     showOpenDialog(
       window: BrowserWindow,

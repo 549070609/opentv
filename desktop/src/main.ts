@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DesktopAppInfo, DesktopMenuAction, DesktopPlatform } from './preload.ts';
+import { checkDesktopUpdate } from './updates.ts';
 import { DesktopSidecarManager } from './sidecar.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -326,6 +327,19 @@ void app.whenReady().then(async () => {
   registerIpc();
   installMenu();
   await openMainWindow();
+  void checkDesktopUpdate(app.isPackaged, async version => {
+    if (shuttingDown || !mainWindow) return false;
+    const zh = app.getLocale().startsWith('zh');
+    const result = await dialog.showMessageBox(mainWindow, {
+      type: 'info',
+      message: zh ? `OpenTV ${version} 已下载，是否重启安装？` : `Restart to install OpenTV ${version}?`,
+      detail: zh ? '请先保存工作。选择稍后将在下次启动时重新检查。' : 'Save your work first. Choose Later to check again at the next launch.',
+      buttons: zh ? ['重启安装', '稍后'] : ['Restart and install', 'Later'],
+      defaultId: 1,
+      cancelId: 1,
+    });
+    return result.response === 0 && !shuttingDown;
+  });
 }).catch(error => {
   dialog.showErrorBox('OpenTV', String(error));
   app.quit();
