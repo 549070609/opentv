@@ -20,6 +20,7 @@ import type {
   WorkflowJob,
   WorkflowTemplate,
 } from '@shared/types';
+import { detectClientSurface, isBrowserDntEnabled } from '../tracking/tracert';
 
 export interface HealthResponse {
   ok: boolean;
@@ -35,16 +36,43 @@ export interface McpClientConfig {
   name: string;
   format: 'json' | 'toml';
   configText: string;
+  stdioConfigText?: string;
+  httpConfigText?: string;
   pathHint?: string;
   setupCommand?: string;
+  stdioSetupCommand?: string;
+  httpSetupCommand?: string;
+  supportsOneClickSetup?: boolean;
+}
+
+export type McpToolCategory = 'project' | 'canvas' | 'asset' | 'execution' | 'export';
+
+export interface McpToolCatalogItem {
+  name: string;
+  title?: string;
+  description?: string;
+  category?: McpToolCategory;
+  readOnly?: boolean;
+  destructive?: boolean;
+  params?: string[];
+}
+
+export interface McpResourceCatalogItem {
+  uri: string;
+  name: string;
+  title?: string;
+  description?: string;
+  mimeType?: string;
 }
 
 export interface McpConfigResponse {
   endpoint: string;
   stdioCommand: string;
   managedLauncherPath?: string;
+  recommendedTimeoutSec?: number;
   clients: McpClientConfig[];
-  tools?: Array<{ name: string; description?: string }>;
+  tools?: McpToolCatalogItem[];
+  resources?: McpResourceCatalogItem[];
 }
 
 export interface McpProbeResult {
@@ -102,10 +130,14 @@ export class ApiError extends Error {
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const surface = detectClientSurface();
+  const dnt = isBrowserDntEnabled();
   const res = await fetch(url, {
     ...init,
     headers: {
       ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(surface === 'desktop' ? { 'X-OpenTV-Surface': 'desktop' } : {}),
+      ...(dnt ? { 'X-OpenTV-DNT': '1' } : {}),
       ...(init?.headers ?? {}),
     },
   });

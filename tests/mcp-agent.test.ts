@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,6 +16,7 @@ import {
   stageAgySessionMcpPlugin,
 } from '../server/agents/runtime.ts';
 import { createServer } from '../server/index.ts';
+import { handleMcpHttp } from '../server/mcp/http.ts';
 import {
   checkHttpMcpEndpoint,
   checkStdioMcpTransport,
@@ -1034,7 +1036,7 @@ describe('OpenTV Stage C MCP, Local Agent & Stitch Gate', () => {
     const probe = await checkStdioMcpTransport(codexRes.transportConfig as any);
     assert.equal(probe.ok, true, `Managed launcher handshake failed: ${probe.error}`);
     assert.equal(probe.serverName, 'opentv');
-    assert.ok((probe.toolCount ?? 0) >= 22);
+    assert.ok((probe.toolCount ?? 0) >= 28);
     assert.ok((probe.resourceCount ?? 0) >= 4);
 
     // Secret redaction check
@@ -1048,5 +1050,513 @@ describe('OpenTV Stage C MCP, Local Agent & Stitch Gate', () => {
     const deadHttp = await checkHttpMcpEndpoint('http://127.0.0.1:1/mcp', { timeoutMs: 1_500 });
     assert.equal(deadHttp.ok, false);
     assert.equal(deadHttp.code, 'MCP_HTTP_UNREACHABLE');
+  });
+
+  it('supports the 6 headless MCP tools (doctor, get_node, import_asset, jobs, inspect_media) & model inputContract', async () => {
+    const tmpRoot = await makeTempDir('opentv-headless-mcp-');
+    const projectsDir = path.join(tmpRoot, 'projects');
+    const configPath = path.join(tmpRoot, 'config.json');
+    const templatesPath = path.join(tmpRoot, 'templates.json');
+    const handle = await createServer({
+      port: 0,
+      host: '127.0.0.1',
+      projectsDir,
+      configPath,
+      templatesPath,
+      enableWatcher: false,
+    });
+
+    try {
+      const { url } = await handle.listen(0, '127.0.0.1');
+
+      // 1. /api/mcp/config returns full 28-tool catalog, 4 resources, and expanded hosts
+      const cfgRes = await fetch(`${url}/api/mcp/config`);
+      assert.equal(cfgRes.status, 200);
+      const cfg = (await cfgRes.json()) as {
+        recommendedTimeoutSec: number;
+        clients: Array<{ id: string; hostId: string }>;
+        tools: Array<{ name: string; category: string }>;
+        resources: Array<{ uri: string }>;
+      };
+      assert.equal(cfg.recommendedTimeoutSec, 1200);
+      assert.equal(cfg.tools.length, 28);
+      assert.equal(cfg.resources.length, 4);
+      const clientIds = new Set(cfg.clients.map((c) => c.id));
+      for (const expectedClient of ['codex', 'claude-code', 'antigravity', 'cursor', 'opencode', 'workbuddy', 'deepseek', 'chatgpt']) {
+        assert.ok(clientIds.has(expectedClient), `Expected MCP client config for ${expectedClient}`);
+      }
+
+      const mcpCall = async (toolName: string, args: Record<string, unknown>) => {
+        const res = await fetch(`${url}/mcp`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json, text/event-stream',
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: randomUUID(),
+            method: 'tools/call',
+            params: { name: toolName, arguments: args },
+          }),
+        });
+        assert.equal(res.status, 200);
+        const body = (await res.json()) as {
+          result?: { isError?: boolean; structuredContent?: Record<string, any> };
+        };
+        return body.result!;
+      };
+
+      // 2. opentv_doctor returns sanitized environment & workspace readiness
+      const docCall = await mcpCall('opentv_doctor', { includeModelsSummary: true });
+      assert.notEqual(docCall.isError, true);
+      const doc = docCall.structuredContent!;
+      assert.equal(doc.ok, true);
+      assert.equal(doc.mcp.toolCount, 28);
+      assert.equal(doc.mcp.resourceCount, 4);
+      assert.equal(doc.mcp.recommendedTimeoutSec, 1200);
+      assert.equal(typeof doc.media.ffmpegAvailable, 'boolean');
+      assert.ok((doc.modelsSummary?.total ?? 0) > 0);
+      for (const p of doc.providers as Array<Record<string, unknown>>) {
+        assert.equal('apiKey' in p, false, 'opentv_doctor must never leak apiKey');
+      }
+
+      // 3. opentv_list_models returns inputContract & filters by capabilities
+      const modelsCall = await mcpCall('opentv_list_models', {
+        modality: 'video',
+        supportsReferenceImages: true,
+        limit: 10,
+      });
+      assert.notEqual(modelsCall.isError, true);
+      const videoModels = modelsCall.structuredContent!.models as Array<any>;
+      assert.ok(videoModels.length > 0);
+      assert.equal(videoModels[0].inputContract.supportsReferenceImages, true);
+      assert.equal(videoModels[0].inputContract.modality, 'video');
+
+      // 4. Create project + canvas + synthetic video file for import & inspect_media
+      const created = await mcpCall('opentv_create_project', { name: 'Headless Parity Project' });
+      const projectId = created.structuredContent!.project.id as string;
+      const canvasId = created.structuredContent!.canvas.id as string;
+
+      const { ffmpeg } = await resolveMediaBinaries();
+      assert.ok(ffmpeg, 'ffmpeg must be available for headless media test');
+      const syntheticMp4 = path.join(tmpRoot, 'sample-clip.mp4');
+      await execFileAsync(ffmpeg, [
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=0x1e293b:s=320x180:d=1.2:r=24',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=440:duration=1.2',
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-shortest',
+        syntheticMp4,
+      ]);
+
+      // 5. opentv_import_asset copies local MP4 & spawns pre-populated media node
+      const imported = await mcpCall('opentv_import_asset', {
+        projectId,
+        canvasId,
+        sourcePath: syntheticMp4,
+        category: 'video',
+        role: 'clip',
+        createNode: true,
+        nodeLabel: 'Imported Clip',
+      });
+      assert.notEqual(imported.isError, true);
+      const importedNode = imported.structuredContent!.node as { id: string };
+      const importedAsset = imported.structuredContent!.asset as { relativePath: string; kind: string };
+      assert.equal(importedAsset.kind, 'video');
+      assert.ok(importedNode.id);
+
+      // Attach existing assetRelativePath onto a second node
+      const addedVideo = await mcpCall('opentv_add_node', {
+        projectId,
+        canvasId,
+        type: 'video',
+        label: 'Downstream Video',
+      });
+      const targetNodeId = addedVideo.structuredContent!.node.id as string;
+      const attached = await mcpCall('opentv_import_asset', {
+        projectId,
+        canvasId,
+        assetRelativePath: importedAsset.relativePath,
+        attachToNodeId: targetNodeId,
+        role: 'reference',
+      });
+      assert.notEqual(attached.isError, true);
+      assert.equal(attached.structuredContent!.node.data.inputAssets.length, 1);
+
+      // 6. opentv_get_node reads node details + take switching via opentv_update_node
+      await handle.store.updateNode(projectId, canvasId, targetNodeId, {
+        data: {
+          takeHistory: [
+            { id: 'take-1', createdAt: new Date().toISOString(), prompt: 'v1', textContent: 'first take' },
+            { id: 'take-2', createdAt: new Date().toISOString(), prompt: 'v2', textContent: 'second take' },
+          ],
+          activeTakeIndex: 1,
+          outputText: 'second take',
+        },
+      });
+      const nodeBefore = await mcpCall('opentv_get_node', {
+        projectId,
+        canvasId,
+        nodeId: targetNodeId,
+      });
+      assert.notEqual(nodeBefore.isError, true);
+      assert.equal(nodeBefore.structuredContent!.takeCount, 2);
+      assert.equal(nodeBefore.structuredContent!.activeTakeIndex, 1);
+
+      const switchedTake = await mcpCall('opentv_update_node', {
+        projectId,
+        canvasId,
+        nodeId: targetNodeId,
+        expectedRevision: nodeBefore.structuredContent!.canvasRevision,
+        activeTakeIndex: 0,
+      });
+      assert.notEqual(switchedTake.isError, true);
+      assert.equal(switchedTake.structuredContent!.node.data.activeTakeIndex, 0);
+      assert.equal(switchedTake.structuredContent!.node.data.outputText, 'first take');
+
+      // 7. opentv_inspect_media verifies both relativePath and nodeId outputs via FFprobe
+      const inspectedByRel = await mcpCall('opentv_inspect_media', {
+        projectId,
+        relativePath: importedAsset.relativePath,
+      });
+      assert.notEqual(inspectedByRel.isError, true);
+      assert.equal(inspectedByRel.structuredContent!.ok, true);
+      assert.equal(inspectedByRel.structuredContent!.checks.hasVideo, true);
+      assert.equal(inspectedByRel.structuredContent!.checks.hasAudio, true);
+
+      const inspectedByNode = await mcpCall('opentv_inspect_media', {
+        projectId,
+        canvasId,
+        nodeId: importedNode.id,
+      });
+      assert.notEqual(inspectedByNode.isError, true);
+      assert.equal(inspectedByNode.structuredContent!.allPlayable, true);
+      assert.equal(inspectedByNode.structuredContent!.assetCount, 1);
+
+      // 8. opentv_list_jobs & opentv_get_job work cleanly
+      const jobsList = await mcpCall('opentv_list_jobs', { projectId });
+      assert.notEqual(jobsList.isError, true);
+      assert.ok(Array.isArray(jobsList.structuredContent!.jobs));
+
+      const missingJob = await mcpCall('opentv_get_job', { jobId: 'job-nonexistent' });
+      assert.notEqual(missingJob.isError, true);
+      assert.equal(missingJob.structuredContent!.found, false);
+
+      // 9. Native Agent runtime parity for new tools + plan mode gating
+      const nativeNames = new Set(NATIVE_AGENT_TOOLS.map((t) => t.function.name));
+      for (const reqTool of ['get_node', 'get_job', 'list_jobs', 'inspect_media', 'import_asset']) {
+        assert.ok(nativeNames.has(reqTool), `Missing native tool: ${reqTool}`);
+      }
+      const sess = await handle.agentRuntime.createSession(projectId, { canvasId, mode: 'plan' });
+      const planGetNode = (await handle.agentRuntime.executeNativeTool(sess, 'get_node', {
+        nodeId: importedNode.id,
+      })) as { node?: { id: string } };
+      assert.equal(planGetNode.node?.id, importedNode.id);
+      const planBlockedImport = (await handle.agentRuntime.executeNativeTool(sess, 'import_asset', {
+        sourcePath: syntheticMp4,
+      })) as { error?: string };
+      assert.match(planBlockedImport.error ?? '', /plan/i);
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it('enforces MCP loopback Origin/Host security, safe asset import/inspect boundaries, and take validation', async () => {
+    const tmpRoot = await makeTempDir('opentv-security-mcp-');
+    const projectsDir = path.join(tmpRoot, 'projects');
+    const configPath = path.join(tmpRoot, 'config.json');
+    const templatesPath = path.join(tmpRoot, 'templates.json');
+    const handle = await createServer({
+      port: 0,
+      host: '127.0.0.1',
+      projectsDir,
+      configPath,
+      templatesPath,
+      enableWatcher: false,
+    });
+
+    try {
+      const { url } = await handle.listen(0, '127.0.0.1');
+
+      // 1. /api/mcp/config exposes per-transport snippets & corrected opencode pathHint
+      const cfgRes = await fetch(`${url}/api/mcp/config`);
+      assert.equal(cfgRes.status, 200);
+      const cfg = (await cfgRes.json()) as {
+        clients: Array<{
+          id: string;
+          pathHint: string;
+          stdioConfigText: string;
+          httpConfigText: string;
+          stdioSetupCommand: string;
+          httpSetupCommand: string;
+        }>;
+      };
+      const opencodeClient = cfg.clients.find((c) => c.id === 'opencode');
+      assert.equal(opencodeClient?.pathHint, '~/.config/opencode/opencode.json');
+      assert.ok(opencodeClient?.stdioConfigText.includes('"type": "local"'));
+      assert.ok(opencodeClient?.httpConfigText.includes('"type": "remote"'));
+      assert.ok(opencodeClient?.httpSetupCommand.includes('--transport http'));
+
+      // 2. Loopback Origin / Host guards on /mcp (no wildcard CORS)
+      const evilPost = await fetch(`${url}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://evil.example',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+      });
+      assert.equal(evilPost.status, 403);
+      assert.equal(evilPost.headers.get('access-control-allow-origin'), null);
+
+      const evilOptions = await fetch(`${url}/mcp`, {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://evil.example' },
+      });
+      assert.equal(evilOptions.status, 403);
+      assert.equal(evilOptions.headers.get('access-control-allow-origin'), null);
+
+      const loopbackPost = await fetch(`${url}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'http://127.0.0.1:5173',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'ping' }),
+      });
+      assert.equal(loopbackPost.status, 200);
+      assert.equal(loopbackPost.headers.get('access-control-allow-origin'), 'http://127.0.0.1:5173');
+      assert.equal(loopbackPost.headers.get('vary'), 'Origin');
+
+      const badHostResp = await handleMcpHttp(
+        new Request('http://evil.example:41730/mcp', {
+          method: 'POST',
+          headers: {
+            Host: 'evil.example:41730',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'ping' }),
+        }),
+        {
+          store: handle.store,
+          executor: handle.executor,
+          providers: handle.providers,
+          templateStore: handle.templateStore,
+        },
+      );
+      assert.equal(badHostResp.status, 403);
+
+      const mcpCall = async (toolName: string, args: Record<string, unknown>) => {
+        const res = await fetch(`${url}/mcp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: randomUUID(),
+            method: 'tools/call',
+            params: { name: toolName, arguments: args },
+          }),
+        });
+        assert.equal(res.status, 200);
+        const body = (await res.json()) as {
+          result?: { isError?: boolean; structuredContent?: Record<string, any> };
+        };
+        return body.result!;
+      };
+
+      const created = await mcpCall('opentv_create_project', { name: 'Security Gate Project' });
+      const projectId = created.structuredContent!.project.id as string;
+      const canvasId = created.structuredContent!.canvas.id as string;
+      const project = await handle.store.getProject(projectId);
+
+      // 3. opentv_import_asset rejects relative paths, dotfiles, unsupported extensions, symlinks, and mutually exclusive flags
+      const realText = path.join(tmpRoot, 'script.txt');
+      await writeFile(realText, 'INT. LAB - NIGHT', 'utf8');
+      const dotSecret = path.join(tmpRoot, '.env');
+      await writeFile(dotSecret, 'API_KEY=super-secret-value-1234', 'utf8');
+      const shellFile = path.join(tmpRoot, 'payload.sh');
+      await writeFile(shellFile, '#!/bin/sh\necho hi\n', 'utf8');
+      const linkFile = path.join(tmpRoot, 'alias.txt');
+      await symlink(realText, linkFile);
+
+      const relReject = await mcpCall('opentv_import_asset', {
+        projectId,
+        sourcePath: './script.txt',
+      });
+      assert.equal(relReject.isError, true);
+
+      const dotReject = await mcpCall('opentv_import_asset', {
+        projectId,
+        sourcePath: dotSecret,
+      });
+      assert.equal(dotReject.isError, true);
+
+      const extReject = await mcpCall('opentv_import_asset', {
+        projectId,
+        sourcePath: shellFile,
+      });
+      assert.equal(extReject.isError, true);
+
+      const symReject = await mcpCall('opentv_import_asset', {
+        projectId,
+        sourcePath: linkFile,
+      });
+      assert.equal(symReject.isError, true);
+
+      const addedNode = await mcpCall('opentv_add_node', {
+        projectId,
+        canvasId,
+        type: 'image',
+        label: 'Target Node',
+      });
+      const nodeId = addedNode.structuredContent!.node.id as string;
+
+      const mutualReject = await mcpCall('opentv_import_asset', {
+        projectId,
+        canvasId,
+        sourcePath: realText,
+        attachToNodeId: nodeId,
+        createNode: true,
+      });
+      assert.equal(mutualReject.isError, true);
+
+      // Stale expectedRevision must fail cleanly with zero orphan files written
+      const assetsBefore = await handle.store.listProjectAssets(projectId);
+      const staleRevReject = await mcpCall('opentv_import_asset', {
+        projectId,
+        canvasId,
+        sourcePath: realText,
+        attachToNodeId: nodeId,
+        expectedRevision: '0'.repeat(64),
+      });
+      assert.equal(staleRevReject.isError, true);
+      assert.equal(staleRevReject.structuredContent?.code, 'CANVAS_REVISION_CONFLICT');
+      const assetsAfter = await handle.store.listProjectAssets(projectId);
+      assert.equal(assetsAfter.length, assetsBefore.length, 'Failed import must not leave orphan assets');
+
+      // registerExistingAsset rejects directories & resolveAssetAbsolutePath rejects asset symlinks
+      await mkdir(path.join(project.rootDir, 'assets', 'images'), { recursive: true });
+      await assert.rejects(
+        () => handle.store.registerExistingAsset(projectId, 'assets/images'),
+        /regular file/i,
+      );
+      const assetSymlink = path.join(project.rootDir, 'assets', 'images', 'link.png');
+      await symlink(dotSecret, assetSymlink);
+      await assert.rejects(
+        () => handle.store.resolveAssetAbsolutePath(projectId, 'assets/images/link.png'),
+        /symbolic link/i,
+      );
+      await rm(assetSymlink, { force: true });
+
+      // 4. opentv_inspect_media handles corrupted image & missing node output cleanly
+      const corruptPng = path.join(project.rootDir, 'assets', 'images', 'corrupt.png');
+      await writeFile(corruptPng, Buffer.from('not-a-valid-png-file-at-all'));
+      const corruptInspect = await mcpCall('opentv_inspect_media', {
+        projectId,
+        relativePath: 'assets/images/corrupt.png',
+      });
+      assert.notEqual(corruptInspect.isError, true);
+      assert.equal(corruptInspect.structuredContent?.ok, false);
+      assert.equal(corruptInspect.structuredContent?.checks.playable, false);
+
+      await handle.store.updateNode(projectId, canvasId, nodeId, {
+        data: {
+          outputAssets: [
+            {
+              id: 'asset-missing',
+              relativePath: 'assets/images/deleted-on-disk.png',
+              url: `/api/projects/${projectId}/assets/assets/images/deleted-on-disk.png`,
+              kind: 'image',
+              category: 'image',
+              mimeType: 'image/png',
+              name: 'deleted-on-disk.png',
+              createdAt: new Date().toISOString(),
+            },
+          ],
+        },
+      });
+      const missingNodeInspect = await mcpCall('opentv_inspect_media', {
+        projectId,
+        canvasId,
+        nodeId,
+      });
+      assert.notEqual(missingNodeInspect.isError, true);
+      assert.equal(missingNodeInspect.structuredContent?.ok, false);
+      assert.equal(missingNodeInspect.structuredContent?.assets[0].checks.exists, false);
+
+      // 5. opentv_update_node rejects out-of-bounds data.activeTakeIndex and syncs take metadata
+      await handle.store.updateNode(projectId, canvasId, nodeId, {
+        data: {
+          takeHistory: [
+            {
+              id: 't1',
+              createdAt: new Date().toISOString(),
+              prompt: 'p1',
+              textContent: 'take one',
+              modelId: 'model-take-1',
+              costUsd: 0.12,
+              durationMs: 2400,
+            },
+            {
+              id: 't2',
+              createdAt: new Date().toISOString(),
+              prompt: 'p2',
+              textContent: 'take two',
+              modelId: 'model-take-2',
+              costUsd: 0.25,
+              durationMs: 3600,
+            },
+          ],
+          activeTakeIndex: 1,
+        },
+      });
+      const oobTake = await mcpCall('opentv_update_node', {
+        projectId,
+        canvasId,
+        nodeId,
+        data: { activeTakeIndex: 99 },
+      });
+      assert.equal(oobTake.isError, true);
+
+      const syncedTake = await mcpCall('opentv_update_node', {
+        projectId,
+        canvasId,
+        nodeId,
+        activeTakeIndex: 0,
+      });
+      assert.notEqual(syncedTake.isError, true);
+      assert.equal(syncedTake.structuredContent?.node.data.model, 'model-take-1');
+      assert.equal(syncedTake.structuredContent?.node.data.lastCostUsd, 0.12);
+      assert.equal(syncedTake.structuredContent?.node.data.lastDurationMs, 2400);
+
+      // 6. Native Agent runtime get_job rejects empty jobId & import_asset shares security guard
+      const autoSess = await handle.agentRuntime.createSession(projectId, { canvasId, mode: 'auto' });
+      const emptyJobRes = (await handle.agentRuntime.executeNativeTool(autoSess, 'get_job', {
+        jobId: '   ',
+      })) as { error?: string };
+      assert.match(emptyJobRes.error ?? '', /non-empty jobId/i);
+
+      await assert.rejects(
+        () =>
+          handle.agentRuntime.executeNativeTool(autoSess, 'import_asset', {
+            sourcePath: dotSecret,
+          }),
+        /hidden|dot|protected|unsupported/i,
+      );
+    } finally {
+      await handle.close();
+    }
   });
 });

@@ -1,6 +1,6 @@
 # Install OpenTV
 
-Follow this guide to install **OpenTV** (`nexu-io/opentv`) locally and connect its 22-tool MCP server and Director Skills to your local Coding Agent.
+Follow this guide to install **OpenTV** (`nexu-io/opentv`) locally and connect its 28-tool Headless MCP server and Director Skills to your local Coding Agent.
 
 ## Prerequisites
 
@@ -30,7 +30,7 @@ Run `npm run setup` for the **current** Agent host. It creates a fixed managed l
 | **Antigravity (`agy`)** | `npm run setup -- --host agy` | Updates `~/.gemini/config/mcp_config.json` (respects `AGY_CONFIG_DIR`) |
 | **Cursor** | `npm run setup -- --host cursor` | Updates `~/.cursor/mcp.json` |
 | **OpenCode** | `npm run setup -- --host opencode` | Updates `~/.config/opencode/opencode.json` |
-| **Any other Agent** | `npm run setup -- --host AGENT` | Replaces `AGENT` with its lowercase name (e.g. `windsurf`); leaves host config untouched and prints `agentRegistration` JSON |
+| **WorkBuddy / DeepSeek / ChatGPT / Others** | `npm run setup -- --host workbuddy` | Generates `~/.opentv/run-mcp.mjs` and prints ready-to-paste `agentRegistration` JSON (or copy from Studio `/mcp-hub`) |
 
 - Default transport is **`stdio`** (via `~/.opentv/run-mcp.mjs`), which stays stable across Studio/Desktop restarts and works even before Studio starts.
 - Long-running video generation and multi-shot workflows default to a **1200s (20 min)** MCP tool timeout on Codex (`tool_timeout_sec`) and Antigravity (`timeoutSeconds`) so renders are not cut off at 60s.
@@ -50,6 +50,7 @@ npm run mcp:check -- --transport both
 ## 4. First Agent verification
 
 After refreshing MCP in your host (or opening a new chat):
-1. Call `opentv_list_projects` to confirm the active workspace responds.
+1. Call `opentv_doctor` to verify local workspace, FFmpeg/FFprobe, and configured model providers.
 2. Read `opentv://skills/director` before orchestrating multi-shot canvas workflows.
-3. For concurrent canvas edits alongside the UI, read `canvasRevision` from `opentv_get_canvas` and pass `expectedRevision` on writes; re-read on `CANVAS_REVISION_CONFLICT`.
+3. Use `opentv_import_asset` to pull local media into `assets/` and attach to nodes in one step, `opentv_get_job`/`opentv_list_jobs` to track active runs, and `opentv_inspect_media` to verify final MP4 outputs with FFprobe.
+4. For concurrent canvas edits alongside the UI, read `canvasRevision` from `opentv_get_canvas` / `opentv_get_node` and pass `expectedRevision` on writes; re-read on `CANVAS_REVISION_CONFLICT`.

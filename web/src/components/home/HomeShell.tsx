@@ -12,6 +12,7 @@ import {
   LogOut,
   Moon,
   Plug,
+  Puzzle,
   Settings,
   Sparkles,
   Sun,
@@ -52,7 +53,8 @@ export function HomeShell() {
     { id: 'home', label: t.app.home, icon: Home },
     { id: 'projects', label: t.app.projects, icon: FolderKanban },
     { id: 'assets', label: t.app.assets, icon: Images },
-    { id: 'plugins', label: t.app.plugins, icon: Plug },
+    { id: 'mcp', label: t.app.mcp, icon: Plug },
+    { id: 'plugins', label: t.app.plugins, icon: Puzzle },
   ];
 
   const communityNav: Array<{ id: HomeTab; label: string; icon: typeof BookOpen }> = [

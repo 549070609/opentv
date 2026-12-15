@@ -132,6 +132,7 @@ describe('OpenTV History Router & SPA Fallback Tests', () => {
         '/projects',
         '/assets',
         '/assets/',
+        '/mcp-hub',
         '/plugins',
         '/usage',
         '/academy',
@@ -332,6 +333,16 @@ describe('OpenTV History Router & SPA Fallback Tests', () => {
       );
 
       // 2. Navigate via sidebar NavLinks -> URLs update cleanly without `#`
+      await page.click('[data-testid="nav-mcp"]');
+      await page.waitForSelector('[data-testid="mcp-hub-view"]', { timeout: 10_000 });
+      assert.equal(await page.evaluate(() => window.location.pathname), '/mcp-hub');
+      assert.equal(await page.evaluate(() => window.location.hash), '');
+
+      // Reload directly on `/mcp-hub` (critical check: must not clash with backend `/mcp` protocol endpoint)
+      await page.reload({ waitUntil: 'domcontentloaded', timeout: 20_000 });
+      await page.waitForSelector('[data-testid="mcp-hub-view"]', { timeout: 10_000 });
+      assert.equal(await page.evaluate(() => window.location.pathname), '/mcp-hub');
+
       await page.click('[data-testid="nav-plugins"]');
       await page.waitForSelector('[data-testid="plugins-view"]', { timeout: 10_000 });
       assert.equal(await page.evaluate(() => window.location.pathname), '/plugins');

@@ -22,11 +22,11 @@ export default defineConfig({
     port: 5173,
     strictPort: false,
     proxy: {
-      '/api': {
+      '^/api(?:/|$)': {
         target: 'http://127.0.0.1:41730',
         changeOrigin: true,
       },
-      '/mcp': {
+      '^/mcp(?:/|$)': {
         target: 'http://127.0.0.1:41730',
         changeOrigin: true,
       },
@@ -76,6 +76,12 @@ export default defineConfig({
           }
           if (normalized.includes('/node_modules/lucide-react/')) {
             return 'vendor-icons';
+          }
+          if (
+            normalized.includes('/node_modules/@powerformer/tracert/') ||
+            normalized.includes('/node_modules/web-vitals/')
+          ) {
+            return 'vendor-tracking';
           }
           return undefined;
         },

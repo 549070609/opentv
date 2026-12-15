@@ -20,6 +20,7 @@ import type {
 } from '../../shared/types.ts';
 import { emitEvent } from '../events.ts';
 import { DEFAULT_MCP_TOOL_TIMEOUT_SEC } from '../mcp/hosts.ts';
+import { importProjectAssetAndAttach, inspectLocalMediaFile } from '../mcp/tools.ts';
 import { ffmpegMedia } from '../media/ffmpeg.ts';
 import { extractProjectEntities } from '../projects/entities.ts';
 import { ProjectStore, sanitizeId, writeJsonAtomic } from '../projects/store.ts';
@@ -333,6 +334,81 @@ export const NATIVE_AGENT_TOOLS: ChatToolDefinition[] = [
         properties: {
           templateId: { type: 'string' },
           name: { type: 'string' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_node',
+      description: 'Read one node in detail (prompt, params, input/output assets, takeHistory, errorMessage, and connected edges).',
+      parameters: {
+        type: 'object',
+        required: ['nodeId'],
+        properties: {
+          nodeId: { type: 'string' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_job',
+      description: 'Read live status, progress, and outputs of a WorkflowJob by jobId.',
+      parameters: {
+        type: 'object',
+        required: ['jobId'],
+        properties: {
+          jobId: { type: 'string' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_jobs',
+      description: 'List recent and active WorkflowJobs for the current project, optionally filtered by status.',
+      parameters: {
+        type: 'object',
+        properties: {
+          status: { type: 'string', enum: ['queued', 'running', 'completed', 'error', 'cancelled'] },
+          limit: { type: 'number' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'inspect_media',
+      description: 'Probe a project asset or canvas node outputs with FFprobe to verify playability, duration, resolution, and codecs.',
+      parameters: {
+        type: 'object',
+        properties: {
+          nodeId: { type: 'string' },
+          relativePath: { type: 'string' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'import_asset',
+      description: 'Import a local file into the project assets/ folder (or reference an existing assetRelativePath) and optionally attach it to a node or create a media node.',
+      parameters: {
+        type: 'object',
+        properties: {
+          sourcePath: { type: 'string' },
+          assetRelativePath: { type: 'string' },
+          category: { type: 'string' },
+          role: { type: 'string' },
+          attachToNodeId: { type: 'string' },
+          createNode: { type: 'boolean' },
+          nodeLabel: { type: 'string' },
         },
       },
     },
@@ -890,7 +966,16 @@ export class AgentRuntime {
 
     if (
       session.mode === 'plan' &&
-      !['list_models', 'get_canvas', 'list_assets', 'list_templates'].includes(name)
+      ![
+        'list_models',
+        'get_canvas',
+        'get_node',
+        'list_assets',
+        'list_templates',
+        'get_job',
+        'list_jobs',
+        'inspect_media',
+      ].includes(name)
     ) {
       return { error: `Mode is "plan" (read-only). Tool "${name}" is disabled.` };
     }
@@ -1284,6 +1369,97 @@ export class AgentRuntime {
           nodeCount: res.canvas.nodes.length,
           edgeCount: res.canvas.edges.length,
           canvasRevision: res.canvas.revision,
+        };
+      }
+
+      case 'get_node': {
+        const nodeId = typeof rawArgs.nodeId === 'string' ? rawArgs.nodeId.trim() : '';
+        if (!nodeId) return { error: 'get_node requires a non-empty nodeId' };
+        const canvas = await this.projectStore.getCanvas(projectId, canvasId);
+        const node = canvas.nodes.find((n) => n.id === nodeId);
+        if (!node) return { error: `Node not found: ${nodeId}` };
+        return {
+          node,
+          incomingEdges: canvas.edges.filter((e) => e.target === nodeId),
+          outgoingEdges: canvas.edges.filter((e) => e.source === nodeId),
+          takeCount: node.data.takeHistory?.length ?? 0,
+          activeTakeIndex: node.data.activeTakeIndex,
+          canvasRevision: canvas.revision,
+        };
+      }
+
+      case 'get_job': {
+        if (!this.executor) {
+          return { error: 'WorkflowExecutor is not attached to AgentRuntime.' };
+        }
+        const jobId = typeof rawArgs.jobId === 'string' ? rawArgs.jobId.trim() : '';
+        if (!jobId) {
+          return { error: 'get_job requires a non-empty jobId' };
+        }
+        const foundJob = this.executor.getJob(jobId);
+        const job = foundJob && foundJob.projectId === projectId ? foundJob : null;
+        return { found: Boolean(job), jobId, job };
+      }
+
+      case 'list_jobs': {
+        if (!this.executor) {
+          return { error: 'WorkflowExecutor is not attached to AgentRuntime.' };
+        }
+        let jobs = this.executor.listJobs(projectId);
+        if (typeof rawArgs.status === 'string') {
+          jobs = jobs.filter((j) => j.status === rawArgs.status);
+        }
+        const limit = typeof rawArgs.limit === 'number' && rawArgs.limit > 0 ? Math.min(rawArgs.limit, 100) : 30;
+        return { jobs: jobs.slice(0, limit), totalCount: jobs.length };
+      }
+
+      case 'inspect_media': {
+        const rel = typeof rawArgs.relativePath === 'string' ? rawArgs.relativePath.trim() : '';
+        const nodeId = typeof rawArgs.nodeId === 'string' ? rawArgs.nodeId.trim() : '';
+        if (rel) {
+          const abs = await this.projectStore.resolveAssetAbsolutePath(projectId, rel);
+          return inspectLocalMediaFile(abs, rel);
+        }
+        if (nodeId) {
+          const canvas = await this.projectStore.getCanvas(projectId, canvasId);
+          const node = canvas.nodes.find((n) => n.id === nodeId);
+          if (!node) return { error: `Node not found: ${nodeId}` };
+          const outputs = node.data.outputAssets ?? [];
+          const assets = await Promise.all(
+            outputs.map(async (out) => {
+              const abs = await this.projectStore.resolveAssetAbsolutePath(projectId, out.relativePath);
+              return inspectLocalMediaFile(abs, out.relativePath);
+            }),
+          );
+          return {
+            ok: assets.length > 0 && assets.every((a) => a.ok === true),
+            nodeId,
+            assetCount: assets.length,
+            assets,
+          };
+        }
+        return { error: 'inspect_media requires relativePath or nodeId' };
+      }
+
+      case 'import_asset': {
+        const result = await importProjectAssetAndAttach({
+          projectStore: this.projectStore,
+          projectId,
+          canvasId,
+          sourcePath: typeof rawArgs.sourcePath === 'string' ? rawArgs.sourcePath : undefined,
+          assetRelativePath:
+            typeof rawArgs.assetRelativePath === 'string' ? rawArgs.assetRelativePath : undefined,
+          category: typeof rawArgs.category === 'string' ? (rawArgs.category as AssetCategory) : undefined,
+          role: typeof rawArgs.role === 'string' ? (rawArgs.role as any) : undefined,
+          attachToNodeId:
+            typeof rawArgs.attachToNodeId === 'string' ? rawArgs.attachToNodeId : undefined,
+          createNode: rawArgs.createNode === true,
+          nodeLabel: typeof rawArgs.nodeLabel === 'string' ? rawArgs.nodeLabel : undefined,
+        });
+        return {
+          ok: true,
+          asset: result.asset,
+          ...(result.node ? { node: summarizeNode(result.node) } : {}),
         };
       }
 

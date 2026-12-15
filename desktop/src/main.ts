@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DesktopAppInfo, DesktopMenuAction, DesktopPlatform } from './preload.ts';
+import { checkDesktopUpdate } from './updates.ts';
 import { DesktopSidecarManager } from './sidecar.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -21,7 +22,7 @@ app.setName('OpenTV');
 function resolveAppRoot(): string {
   const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
   const packagedRoot = resourcesPath ? path.join(resourcesPath, 'app-server') : '';
-  if (packagedRoot && existsSync(path.join(packagedRoot, 'server', 'index.ts'))) {
+  if (app.isPackaged && packagedRoot) {
     return packagedRoot;
   }
   return path.resolve(srcDir, '..', '..');
@@ -251,10 +252,14 @@ function installMenu(): void {
 }
 
 async function openMainWindow(): Promise<void> {
-  const preloadPath = path.join(srcDir, 'preload.ts');
+  const preloadPath = path.join(srcDir, 'preload.cjs');
   const started = await sidecar.start();
 
   const win = new BrowserWindow(buildWindowOptions(preloadPath));
+  const uiOrigin = new URL(started.appUrl).origin;
+  win.webContents.on('will-navigate', event => {
+    if (new URL(event.url).origin !== uiOrigin) event.preventDefault();
+  });
   mainWindow = win;
   void win.webContents.setVisualZoomLevelLimits(1, 1);
 
@@ -322,4 +327,43 @@ void app.whenReady().then(async () => {
   registerIpc();
   installMenu();
   await openMainWindow();
+  const zh = app.getLocale().startsWith('zh');
+  void checkDesktopUpdate({
+    packaged: app.isPackaged,
+    userData: app.getPath('userData'),
+    openExternal: url => shell.openExternal(url),
+    async promptRelease(version) {
+      if (shuttingDown || !mainWindow) return 'later';
+      const { response } = await dialog.showMessageBox(mainWindow, {
+        type: 'info',
+        message: zh ? `发现新版本 OpenTV ${version}` : `OpenTV ${version} is available`,
+        detail: zh ? '可在 GitHub 发布页手动下载。' : 'Download manually from GitHub Releases.',
+        buttons: zh ? ['打开下载页', '稍后', '不再提示这个版本'] : ['Open download page', 'Later', 'Skip this version'],
+        defaultId: 1,
+        cancelId: 1,
+      });
+      if (response === 0) return 'open';
+      return response === 2 ? 'skip' : 'later';
+    },
+    async confirmRestart(version) {
+      if (shuttingDown || !mainWindow) return false;
+      const result = await dialog.showMessageBox(mainWindow, {
+        type: 'info',
+        message: zh ? `OpenTV ${version} 已下载，是否重启安装？` : `Restart to install OpenTV ${version}?`,
+        detail: zh ? '请先保存工作。选择稍后将在下次启动时重新检查。' : 'Save your work first. Choose Later to check again at the next launch.',
+        buttons: zh ? ['重启安装', '稍后'] : ['Restart and install', 'Later'],
+        defaultId: 1,
+        cancelId: 1,
+      });
+      return result.response === 0 && !shuttingDown;
+    },
+    async prepareRestart() {
+      // Let Squirrel's before-quit pass through once the sidecar has exited.
+      shuttingDown = true;
+      await sidecar.stop();
+    },
+  });
+}).catch(error => {
+  dialog.showErrorBox('OpenTV', String(error));
+  app.quit();
 });
