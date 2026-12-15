@@ -2898,14 +2898,24 @@ function createAppStore(
       }
       const detail =
         err instanceof ApiError && typeof err.body === 'object' && err.body !== null
-          ? (err.body as { code?: string; modality?: ModelDescriptor['modality']; providerId?: string })
+          ? (err.body as {
+              code?: string;
+              modality?: ModelDescriptor['modality'];
+              providerId?: string;
+              providerName?: string;
+              providerDisabled?: boolean;
+            })
           : undefined;
       const missing = detail?.code === 'no_account_model_for_modality' && detail.modality;
       const isModelUnavailable =
         detail?.code === 'model_unavailable' || detail?.code === 'no_account_model_for_modality';
       if (isModelUnavailable) void get().refreshModels({ refresh: true });
       const msg = missing
-        ? (await import('@shared/account-models')).missingAccountModelMessage(missing, locale === 'zh-CN')
+        ? (await import('@shared/account-models')).missingAccountModelMessage(
+            missing,
+            locale === 'zh-CN',
+            detail?.providerName ? { name: detail.providerName, disabled: detail.providerDisabled } : undefined,
+          )
         : err instanceof Error ? err.message : 'Node execution failed';
       if (detail?.code === 'account_changed') void get().refreshAccount(true);
       const isValidationError =
@@ -3068,11 +3078,25 @@ function createAppStore(
       if (err instanceof ApiError && err.status === 409) void get().refreshAccount(true);
       const detail =
         err instanceof ApiError && typeof err.body === 'object' && err.body !== null
-          ? (err.body as { code?: unknown; providerId?: string })
+          ? (err.body as {
+              code?: unknown;
+              modality?: ModelDescriptor['modality'];
+              providerId?: string;
+              providerName?: string;
+              providerDisabled?: boolean;
+            })
           : undefined;
       if (detail?.code === 'model_unavailable' || detail?.code === 'no_account_model_for_modality') {
         void get().refreshModels({ refresh: true });
-        get().pushToast(msg, 'warning');
+        const workflowMsg =
+          detail.code === 'no_account_model_for_modality' && detail.modality
+            ? (await import('@shared/account-models')).missingAccountModelMessage(
+                detail.modality,
+                locale === 'zh-CN',
+                detail.providerName ? { name: detail.providerName, disabled: detail.providerDisabled } : undefined,
+              )
+            : msg;
+        get().pushToast(workflowMsg, 'warning');
         return;
       }
       if (detail?.code === 'missing_provider_credentials') {
