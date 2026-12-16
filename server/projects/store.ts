@@ -1351,7 +1351,8 @@ export class ProjectStore {
       activeCanvasId,
       canvases: duplicatedRefs,
       totalCostUsd: 0,
-      tags: source.tags ? [...source.tags] : [],
+      // A duplicated project is an independent copy, not bound to the source adaptation run or adaptationMeta.
+      tags: source.tags ? source.tags.filter((tag) => tag !== 'adaptation') : [],
       createdAt: now,
       updatedAt: now,
     };

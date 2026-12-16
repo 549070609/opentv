@@ -1,3 +1,4 @@
+import { initialRuntimeConfig, type RuntimeConfig } from '@shared/runtime-config';
 import type { RunConfirmation, RunReview } from '@shared/run-review';
 import type { MediaHealthMap } from '@shared/media-refs';
 import type { AgentContext, PendingSelection, SendOptions } from './agentSend';
@@ -822,6 +823,7 @@ export interface AppState {
   loginIncomplete: boolean;
   billing: BillingSummary;
   standalone: boolean;
+  runtimeConfig: RuntimeConfig;
   canLogin: boolean;
   canLogout: boolean;
   modelDefaults: Record<string, string>;
@@ -1179,7 +1181,8 @@ interface StoreHost {
   locale: string;
 }
 
-export const showPricing = (state: AppState) => state.standalone || state.billing.available;
+export const showPricing = (state: AppState) => state.standalone
+  ? state.runtimeConfig.featureFlags.pricingPageEnabled : state.billing.available;
 export const showAccountAction = (state: AppState) => state.accountStatus?.signedIn ? state.canLogout : state.canLogin;
 export const planLabel = (state: AppState) =>
   state.standalone ? state.accountStatus?.plan ?? state.accountStatus?.billing?.planTier
@@ -1824,6 +1827,7 @@ function createAppStore(
   loginPolling: false,
   loginIncomplete: false,
   standalone: true,
+  runtimeConfig: initialRuntimeConfig(),
   canLogin: true,
   canLogout: true,
   billing: { available: false },
@@ -4972,6 +4976,7 @@ function createAppStore(
   },
 
   openPricingPage: (hookId, viaLink = false) => {
+    if (!showPricing(get())) return;
     const area = hookId === 'sidebar_pricing' ? 'sidebar' : hookId === 'home_banner_pricing' ? 'home_banner' : 'canvas_header';
     trackUiClick(area, 'open_pricing', { hook_id: hookId, nav_target: 'pricing' });
     // NavLink owns link navigation, including modified clicks and new tabs.

@@ -7,9 +7,11 @@ import {
   computeAlignedPositions,
   computeCompactAutoLayout,
   computeNonOverlappingPosition,
+  computeQuickSpawnPosition,
   ensureNonOverlappingLayout,
   findDownstreamNodeIds,
   getDefaultNodeDimensions,
+  getEmptyNodeDimensions,
   getStaleNodeIds,
   hasOverlappingNodes,
   markDownstreamStale,
@@ -770,6 +772,30 @@ describe('shared/canvas-graph', () => {
     const thirdNode = makeNode('aud-1', 'audio', thirdPos);
 
     assert.equal(hasOverlappingNodes([firstNode, secondNode, thirdNode]), false);
+  });
+
+  it('sizes computeNonOverlappingPosition and computeQuickSpawnPosition using empty-card bounds', () => {
+    const empty916 = (id: string, x: number, y: number): CanvasNode => ({
+      ...makeNode(id, 'image', { x, y }),
+      data: { label: id, nodeType: 'image', status: 'idle', aspectRatio: '9:16' },
+    });
+
+    // Quick-spawn upstream 9:16 image from an anchor at x=1500 with an existing empty 9:16 image at x=1000
+    // (old stage width 312 would place candidateX=1078 without detecting the 420px card overlap cleanly)
+    const anchor = empty916('anchor', 1500, 120);
+    const neighbor = empty916('neighbor', 1000, 120);
+    const spawnedPos = computeQuickSpawnPosition([anchor, neighbor], anchor, 'upstream', 'image', {}, '9:16');
+    const spawned = empty916('spawned', spawnedPos.x, spawnedPos.y);
+    assert.equal(getEmptyNodeDimensions('image', '9:16').width, 420);
+    assert.equal(hasOverlappingNodes([anchor, neighbor, spawned]), false);
+    assert.ok(spawnedPos.y >= neighbor.position.y + 364 + 48);
+
+    // Non-overlapping placement at preferred x=240 with existing empty 9:16 images at x=240 and x=1120
+    const left = empty916('left', 240, 120);
+    const right = empty916('right', 1120, 120);
+    const placedPos = computeNonOverlappingPosition([left, right], { x: 240, y: 120 }, 'image', {}, '9:16');
+    const placed = empty916('placed', placedPos.x, placedPos.y);
+    assert.equal(hasOverlappingNodes([left, right, placed]), false);
   });
 
   it('reserves >= 480px width for director nodes and prevents overlap with downstream script nodes', () => {

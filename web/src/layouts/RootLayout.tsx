@@ -23,6 +23,7 @@ import { useDocumentMeta } from '../seo/useDocumentMeta';
 import { BillingNotice } from '../components/common/BillingNotice';
 import { markCanvasPendingTemplateLayout } from '../components/canvas/useTemplateAutoLayout';
 import { ACCOUNT_CHANGE_KEY, confirmCanvasLeave, useAppStore, type HomeTab } from '../store/useAppStore';
+import { useRuntimeConfig } from '../store/useRuntimeConfig';
 import { useI18n } from '../store/useI18n';
 import { getHost } from '../host';
 import { isHostChromeMode } from '../utils/hostChrome';
@@ -93,6 +94,7 @@ export function RootLayout() {
   const bundleDragDepthRef = useRef(0);
 
   const hosted = Boolean(use(PortalContainer));
+  useRuntimeConfig(hosted);
   const hostChrome = !hosted && isHostChromeMode();
   const windowChrome = useWindowChrome(hosted || hostChrome);
   const platform = getHost().platform;

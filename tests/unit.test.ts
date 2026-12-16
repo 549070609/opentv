@@ -1016,6 +1016,9 @@ describe('OpenDesign TV Stage B Unit Tests', () => {
       assert.equal(dupCanvasBody.canvas.edges.length, 1);
       assert.equal(dupCanvasBody.project.canvases.length, 2);
 
+      // Tag the source project as an adaptation to verify duplication strips the adaptation marker
+      await handle.store.updateProject(project.id, { tags: ['adaptation', 'cyberpunk'] });
+
       // 2) Duplicate whole project
       const dupProjRes = await fetch(`${url}/api/projects/${encodeURIComponent(project.id)}/duplicate`, {
         method: 'POST',
@@ -1024,12 +1027,14 @@ describe('OpenDesign TV Stage B Unit Tests', () => {
       });
       assert.equal(dupProjRes.status, 201);
       const dupProjBody = (await dupProjRes.json()) as {
-        project: { id: string; name: string; totalCostUsd: number; rootDir: string; canvases: Array<{ id: string }> };
+        project: { id: string; name: string; totalCostUsd: number; rootDir: string; tags?: string[]; adaptationMeta?: unknown; canvases: Array<{ id: string }> };
         canvas: { projectId: string; nodes: Array<{ id: string; data: { status: string; lastJobId?: string; errorMessage?: string } }>; edges: unknown[] };
       };
       assert.notEqual(dupProjBody.project.id, project.id);
       assert.equal(dupProjBody.project.name, 'Source Film Project 副本');
       assert.equal(dupProjBody.project.totalCostUsd, 0);
+      assert.deepEqual(dupProjBody.project.tags, ['cyberpunk']);
+      assert.equal(dupProjBody.project.adaptationMeta, undefined);
       assert.equal(dupProjBody.project.canvases.length, 2);
       assert.equal(dupProjBody.canvas.projectId, dupProjBody.project.id);
       assert.equal(dupProjBody.canvas.nodes.length, 2);

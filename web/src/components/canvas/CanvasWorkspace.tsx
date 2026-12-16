@@ -55,6 +55,7 @@ import {
   computeQuickSpawnPosition,
   findDownstreamNodeIds,
   getDefaultNodeDimensions,
+  getEmptyNodeDimensions,
   getDirectorBranches,
   getStaleNodeIds,
 } from '@shared/canvas-graph';
@@ -482,7 +483,7 @@ const CanvasInner: React.FC = () => {
   const centerOnNode = useCallback(
     (target: CanvasNode, opts?: { duration?: number }) => {
       const measured = measuredRef.current[target.id];
-      const fallback = getDefaultNodeDimensions(target.type, target.data.aspectRatio);
+      const fallback = getDefaultNodeDimensions(target.type, target.data.aspectRatio, target);
       const nodeW = measured?.width ?? fallback.width;
       const nodeH = measured?.height ?? fallback.height;
       const dockTotalH = estimateDockHeight(target.type) + 18;
@@ -515,7 +516,7 @@ const CanvasInner: React.FC = () => {
   const spawnNodeAtCenter = useCallback(
     (nodeType: NodeType) => {
       const ar = previewDefaultNodeAspectRatio(nodeType);
-      const dim = getDefaultNodeDimensions(nodeType, ar);
+      const dim = getEmptyNodeDimensions(nodeType, ar);
       const rect = stageRef.current?.getBoundingClientRect();
       const hasDock = nodeType !== 'stage3d';
       const dockShiftY =
@@ -1114,7 +1115,7 @@ const CanvasInner: React.FC = () => {
               x: Math.round(
                 quickConnect.direction === 'upstream'
                   ? (quickConnect.dropFlowX ?? 0) -
-                      getDefaultNodeDimensions(opt.nodeType, targetAspectRatio).width
+                      getEmptyNodeDimensions(opt.nodeType, targetAspectRatio).width
                   : (quickConnect.dropFlowX ?? 0),
               ),
               y: Math.round((quickConnect.dropFlowY ?? 0) - 70),
@@ -1806,6 +1807,7 @@ const CanvasInner: React.FC = () => {
     const fallbackDim = getDefaultNodeDimensions(
       singleSelectedNode.type,
       singleSelectedNode.data.aspectRatio,
+      singleSelectedNode,
     );
     const nodeWidth = measured?.width ?? fallbackDim.width;
     const nodeHeight = measured?.height ?? fallbackDim.height;

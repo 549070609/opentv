@@ -213,7 +213,7 @@ export function PricingModal({ triggerHookId }: { triggerHookId?: OpenTvHookId }
                 size="sm"
                 data-testid="pricing-modal-signin-btn"
                 icon={<RiLoginBoxLine size={13} aria-hidden="true" />}
-                onClick={() => void loginOpenDesign({ hookId: 'pricing_modal_signin' })}
+                onClick={() => void loginOpenDesign({ hookId: 'pricing_modal_signin', entryId })}
               >
                 <span>{isZh ? '登录账号' : 'Sign in'}</span>
               </Button>
@@ -355,6 +355,8 @@ export function PricingModal({ triggerHookId }: { triggerHookId?: OpenTvHookId }
                 <AttributedOutboundLink
                   targetKind={signedIn ? 'billing_recharge' : 'pricing'}
                   hookId="pricing_modal_recharge"
+                  entryId={entryId}
+                  onEntryIdRotated={setEntryId}
                   area="pricing_modal"
                   element="open_recharge"
                   variant="ghost"
@@ -372,7 +374,14 @@ export function PricingModal({ triggerHookId }: { triggerHookId?: OpenTvHookId }
               size="sm"
               data-testid="pricing-modal-keys-btn"
               icon={<RiKey2Line size={13} aria-hidden="true" />}
-              onClick={() => openModal('settings', 'models')}
+              onClick={() => {
+                trackUiClick('pricing_modal', 'open_byok', {
+                  hook_id: effectiveHookId,
+                  entry_id: entryId,
+                  ...(activeProjectId ? { work_id: activeProjectId } : {}),
+                });
+                openModal('settings', 'models');
+              }}
             >
               <span>{isZh ? '使用自有模型密钥' : 'Use own model keys'}</span>
             </Button>

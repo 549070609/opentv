@@ -82,12 +82,30 @@ function GitHubStarLink() {
   );
 }
 
+// Wrapped notices can take more than one title row. Keep the sibling toast stack
+// aligned across window resizing, language changes and live config updates.
+function observeNoticeHeight(banner: HTMLElement | null) {
+  const app = banner?.parentElement;
+  if (!banner || !app) return;
+  const measure = () => app.style.setProperty('--otv-notice-height', banner.getBoundingClientRect().height + 'px');
+  measure();
+  const observer = new ResizeObserver(measure);
+  observer.observe(banner, { box: 'border-box' });
+  return () => {
+    observer.disconnect();
+    app.style.removeProperty('--otv-notice-height');
+  };
+}
+
 export function ProjectTabBar() {
   const t = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
 
-  const showAnnouncement = useAppStore((s) => !s.announcementDismissed);
+  const notices = useAppStore(s => s.runtimeConfig.notices);
+  const showAnnouncement = useAppStore(s =>
+    !s.announcementDismissed && s.runtimeConfig.featureFlags.pricingPageEnabled && !notices.length);
+  const hasBanner = showAnnouncement || notices.length > 0;
   const dismissAnnouncement = useAppStore((s) => s.dismissAnnouncement);
   const homeTab = pathToHomeTab(location.pathname);
   const isHome = homeTab === 'home';
@@ -103,7 +121,8 @@ export function ProjectTabBar() {
   const pricing = useAppStore(showPricing);
   const openPricingPage = useAppStore(s => s.openPricingPage);
   const inPortal = use(PortalContainer) !== undefined;
-  const showWallet = useAppStore(s => !inPortal && canOpenPricingPage(s.standalone));
+  const standalone = useAppStore(s => s.standalone);
+  const showWallet = pricing && !inPortal && canOpenPricingPage(standalone);
 
   const parsedWorkspace = parseWorkspacePath(location.pathname);
   const hosted = Boolean(use(PortalContainer));
@@ -128,17 +147,16 @@ export function ProjectTabBar() {
     }
   };
 
-
   const tabBar = (
     <header
       className="otv-row1"
-      data-top-chrome={(!showAnnouncement && windowChrome.overlay) || undefined}
+      data-top-chrome={(!hasBanner && windowChrome.overlay) || undefined}
       data-testid="project-tab-bar"
     >
       <div className="otv-row1-left">
         <div
           className="otv-row1-start"
-          data-window-inset={(!showAnnouncement && windowChrome.insetLeft > 0) || undefined}
+          data-window-inset={(!hasBanner && windowChrome.insetLeft > 0) || undefined}
         >
           <IconButton
             type="button"
@@ -302,6 +320,15 @@ export function ProjectTabBar() {
 
   return (
     <>
+      {notices.length > 0 && (
+        <aside ref={observeNoticeHeight} className="otv-announcement" data-testid="runtime-notices">
+          <div className="otv-announcement-content" role="status" style={{ flexDirection: 'column', overflowWrap: 'anywhere' }}>
+            {notices.map((notice, index) => (
+              <span key={index}>{locale === 'zh-CN' && notice.zh ? notice.zh : notice.en}</span>
+            ))}
+          </div>
+        </aside>
+      )}
       {showAnnouncement && (
         <aside className="otv-announcement">
           <div className="otv-announcement-content">

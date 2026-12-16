@@ -99,7 +99,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
   const standalone = useAppStore(s => s.standalone);
 
   const wallet = useDisplayedWallet();
-  const showWallet = canOpenPricingPage(standalone, hostChrome);
+  const showWallet = pricing && canOpenPricingPage(standalone, hostChrome);
   const pricingLabel = showWallet ? pricingLabels[locale] : t.app.memberCenter;
 
   const [showUserMenu, setShowUserMenu] = useState(false);
@@ -231,7 +231,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
             <RiCoinsLine size={15} />
             <span>{t.app.creditsCost}</span>
           </NavLink>
-          {showWallet ? (
+          {(!standalone || pricing) && (showWallet ? (
             <NavLink
               to={homeTabToPath('pricing')}
               className={({ isActive }) => `otv-nav-item ${isActive ? 'active' : ''}`}
@@ -262,7 +262,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                 <span className="otv-member-micro-pill">{accountStatus?.signedIn ? 'CLOUD' : '1/10'}</span>
               )}
             </Button>
-          )}
+          ))}
 
           {!accountStatus?.signedIn && (
             <Button

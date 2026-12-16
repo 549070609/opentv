@@ -62,6 +62,18 @@ export function getDefaultNodeDimensions(
   return { width: 380, height: 260 };
 }
 
+export function getEmptyNodeDimensions(
+  nodeType: NodeType,
+  aspectRatio?: AspectRatio,
+): { width: number; height: number } {
+  return getDefaultNodeDimensions(nodeType, aspectRatio, {
+    id: '',
+    type: nodeType,
+    position: { x: 0, y: 0 },
+    data: { label: '', nodeType, status: 'idle', aspectRatio },
+  });
+}
+
 function getNodeDimensions(
   node: CanvasNode,
   measured: Record<string, { width?: number; height?: number }>,
@@ -97,7 +109,7 @@ export function computeNonOverlappingPosition(
     return { x: candidateX, y: candidateY };
   }
 
-  const newDim = getDefaultNodeDimensions(nodeType, aspectRatio);
+  const newDim = getEmptyNodeDimensions(nodeType, aspectRatio);
   const gapX = opts.gapX ?? 64;
   const gapY = opts.gapY ?? LAYOUT_ROW_GAP;
   const maxIterations = nodes.length + 2;
@@ -135,7 +147,7 @@ export function computeQuickSpawnPosition(
   targetAspectRatio?: AspectRatio,
 ): { x: number; y: number } {
   const anchorDim = getNodeDimensions(anchor, measured);
-  const targetDim = getDefaultNodeDimensions(targetType, targetAspectRatio);
+  const targetDim = getEmptyNodeDimensions(targetType, targetAspectRatio);
   const candidateX =
     direction === 'downstream'
       ? Math.round(anchor.position.x + anchorDim.width + QUICK_SPAWN_X_GAP)
