@@ -1,5 +1,6 @@
 import { activeVisualTake, measuredSpecs } from '@/utils/takeSpecs';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { formatUserError } from '@/utils/errorDisplay';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
 import RiArrowLeftLine from 'open-design-ui/icons/arrow-left-line';
@@ -1267,7 +1268,10 @@ export const StoryboardView: React.FC = () => {
 
               {selectedItem.node?.data.status === 'error' && selectedItem.node.data.errorMessage && (
                 <div className="otv-sb-status-banner" role="alert">
-                  {selectedItem.node.data.errorMessage}
+                  {formatUserError(selectedItem.node.data.errorMessage, isZh ? 'zh-CN' : 'en-US', {
+                    errorCode: selectedItem.node.data.errorCode,
+                    context: 'node',
+                  })}
                 </div>
               )}
 

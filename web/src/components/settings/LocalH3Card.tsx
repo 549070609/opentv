@@ -19,6 +19,7 @@ import type { LocalH3DoctorReport } from '@shared/types';
 import { api } from '../../api/client';
 import { formatLocalH3HardwareBadge, formatLocalH3Summary } from '../../i18n/local-h3';
 import { useAppStore } from '../../store/useAppStore';
+import { formatUserError } from '../../utils/errorDisplay';
 import { trackUiClick } from '../../tracking/tracert';
 
 type LocalH3LaunchLogState = Awaited<ReturnType<typeof api.getLocalH3Logs>>;
@@ -54,7 +55,7 @@ export function LocalH3Card() {
       const next = await api.getLocalH3Status(refresh);
       setReport(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(formatUserError(err instanceof Error ? err.message : String(err), useAppStore.getState().locale));
     } finally {
       setLoading(false);
     }

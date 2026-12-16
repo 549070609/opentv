@@ -2303,6 +2303,7 @@ async function uploadOpenDesignReference(
   taskKey?: string,
   slot = 'upload',
   workspaceId?: string,
+  modality: 'image' | 'video' | 'audio' = 'image',
 ): Promise<string> {
   let bytes: Buffer;
   let mimeType = 'image/png';
@@ -2346,6 +2347,10 @@ async function uploadOpenDesignReference(
     signal: signal ?? AbortSignal.timeout(30_000),
   });
   if (!createRes.ok) {
+    if (createRes.status === 401 || createRes.status === 402 || createRes.status === 403 || createRes.status === 429) {
+      const errText = await createRes.text().catch(() => '');
+      throw new OpenDesignMediaError(modality, createRes.status, errText);
+    }
     throw new Error(`OpenDesign upload init failed (HTTP ${createRes.status})`);
   }
   const created = (await createRes.json()) as { asset_id?: string; upload_url?: string };
@@ -2370,6 +2375,10 @@ async function uploadOpenDesignReference(
     signal: signal ?? AbortSignal.timeout(30_000),
   });
   if (!commitRes.ok) {
+    if (commitRes.status === 401 || commitRes.status === 402 || commitRes.status === 403 || commitRes.status === 429) {
+      const errText = await commitRes.text().catch(() => '');
+      throw new OpenDesignMediaError(modality, commitRes.status, errText);
+    }
     throw new Error(`OpenDesign upload commit failed (HTTP ${commitRes.status})`);
   }
   return created.asset_id;
@@ -2418,15 +2427,20 @@ export class OpenDesignMediaError extends Error {
     const limit = status === 429 ? mediaLimitCode(errText) : undefined;
     const blocked = status === 403 && /content[_ -]?(policy|filter|moderation)|safety[_ -]?(check|filter|violation)|moderation_blocked/i.test(errText);
     const code = status === 402 ? 'insufficient_balance' : status === 403 && !blocked ? 'tier_limit_exceeded' : limit;
+    const requiredCredits = status === 402 ? /required\s+credits\s*[:=]\s*(\d+)/i.exec(errText)?.[1] : undefined;
+    const baseMessage = mediaLimitMessage(code, false);
     const unknownState = status === 409 ? parseUnknownRequestState(errText) : undefined;
     const message = blocked
       ? '内容未通过审核，请调整后再试。'
-      : mediaLimitMessage(code, false) ??
-        (unknownState?.isUnknownState
+      : baseMessage
+        ? requiredCredits
+          ? `${baseMessage} (Required credits: ${requiredCredits})`
+          : baseMessage
+        : unknownState?.isUnknownState
           ? unknownState.taskId
             ? `OpenDesign ${modality} submission state is pending confirmation (task ${unknownState.taskId}). Do not resubmit blindly — recover or retry after confirmation. 云端提交状态待确认（任务 ID：${unknownState.taskId}），请勿重复下单，稍后可按任务 ID 恢复。`
             : `OpenDesign ${modality} submission state is unknown (HTTP 409 request_state_unknown). Check workspace orders before retrying to avoid duplicate charges. 云端提交状态未知，请先核对工作区订单再决定是否重试，避免重复扣费。`
-          : `OpenDesign ${modality} submit HTTP ${status}: ${errText.slice(0, 300)}`);
+          : `OpenDesign ${modality} submit HTTP ${status}: ${errText.slice(0, 300)}`;
     super(message);
     this.limitCode = limit;
     this.status = status;
@@ -2445,6 +2459,52 @@ export class OpenDesignMediaError extends Error {
 
 function stripProviderPrefix(modelId: string): string {
   return modelId.startsWith('opendesign:') ? modelId.slice('opendesign:'.length) : modelId;
+}
+
+export function createOpenDesignTaskFailureError(
+  modality: 'image' | 'video' | 'audio',
+  taskStatus: string,
+  taskError: unknown,
+  taskRef?: string,
+): Error {
+  const errObj = taskError && typeof taskError === 'object' ? (taskError as Record<string, unknown>) : undefined;
+  const rawCode = typeof errObj?.code === 'string' ? errObj.code.trim().toLowerCase() : '';
+  const rawMessage = typeof errObj?.message === 'string' ? errObj.message.trim() : '';
+  const rawSerialized = JSON.stringify(taskError ?? {});
+  const detail = rawMessage || rawSerialized;
+
+  if (
+    rawCode === 'insufficient_balance' ||
+    rawCode === 'insufficient_credits' ||
+    /insufficient[_\s]*(balance|credits?)/i.test(rawMessage)
+  ) {
+    return new OpenDesignMediaError(modality, 402, detail);
+  }
+  if (
+    rawCode === 'tier_limit_exceeded' ||
+    rawCode === 'plan_required' ||
+    rawCode === 'forbidden' ||
+    rawCode === 'not_entitled' ||
+    /tier[_\s]*limit[_\s]*exceeded/i.test(rawMessage)
+  ) {
+    return new OpenDesignMediaError(modality, 403, detail);
+  }
+  if (
+    rawCode === 'unauthorized' ||
+    rawCode === 'auth_expired' ||
+    rawCode === 'invalid_token' ||
+    rawCode === 'token_expired'
+  ) {
+    return new OpenDesignMediaError(modality, 401, detail);
+  }
+  if (
+    rawCode === 'rate_limited' ||
+    rawCode === 'rate_limit_exceeded' ||
+    rawCode === 'too_many_requests'
+  ) {
+    return new OpenDesignMediaError(modality, 429, detail);
+  }
+  return new Error(`OpenDesign task ${taskStatus}: ${rawSerialized}${taskRef ?? ''}`);
 }
 
 function combinedSignal(timeoutMs: number, signal?: AbortSignal): AbortSignal {
@@ -2497,6 +2557,7 @@ async function pollOpenDesignTask(
   timeoutMs: number,
   signal?: AbortSignal,
   workspaceId?: string,
+  modality: 'image' | 'video' | 'audio' = 'image',
   onFailed?: () => Promise<void>,
   onProgress?: (progress: number, message?: string) => void,
 ): Promise<Record<string, any>> {
@@ -2530,6 +2591,10 @@ async function pollOpenDesignTask(
         );
         continue;
       }
+      if (res.status === 401 || res.status === 402 || res.status === 403) {
+        const errText = await res.text().catch(() => '');
+        throw new OpenDesignMediaError(modality, res.status, errText);
+      }
       if (res.status === 409) {
         const bodyText = await res.text().catch(() => '');
         if (parseUnknownRequestState(bodyText).isUnknownState) {
@@ -2550,7 +2615,7 @@ async function pollOpenDesignTask(
       // Support can find failed media without collecting a prompt or credentials.
       const id = new URL(taskUrl).pathname.split('/').pop();
       const ref = id && /^[A-Za-z0-9_-]{6,120}$/.test(id) ? ' (task_id=' + id + ')' : '';
-      throw new Error(`OpenDesign task ${task.status}: ${JSON.stringify(task.error ?? {})}${ref}`);
+      throw createOpenDesignTaskFailureError(modality, String(task.status), task.error, ref);
     }
     const { progress, message } = resolveUpstreamPollProgress(task, Date.now() - startedAt, pollCount);
     onProgress?.(progress, message);
@@ -2677,6 +2742,7 @@ export async function generateOpenDesignImage(opts: {
             taskKey,
             `ref-${idx}`,
             auth.workspaceId,
+            'image',
           ),
         ),
       )
@@ -2727,6 +2793,7 @@ export async function generateOpenDesignImage(opts: {
     180_000,
     opts.signal,
     auth.workspaceId,
+    'image',
     undefined,
     opts.onProgress,
   );
@@ -2889,7 +2956,13 @@ async function downloadVideo(taskUrl: string, auth: VideoAuth, signal?: AbortSig
     await delay(500, undefined, { signal });
     res = await download();
   }
-  if (!res.ok) throw new Error(`OpenDesign video download HTTP ${res.status}`);
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 402 || res.status === 429) {
+      const errText = await res.text().catch(() => '');
+      throw new OpenDesignMediaError('video', res.status, errText, auth.workspaceId);
+    }
+    throw new Error(`OpenDesign video download HTTP ${res.status}`);
+  }
   const buffer = Buffer.from(await res.arrayBuffer());
   if (!buffer.length) throw new Error('OpenDesign video download empty');
   return buffer;
@@ -2995,6 +3068,7 @@ export async function generateOpenDesignVideo(opts: {
       taskKey,
       'video-ref',
       auth.workspaceId,
+      'video',
     );
     videos.push({ asset_id: vidId, role: 'reference' });
   }
@@ -3011,6 +3085,7 @@ export async function generateOpenDesignVideo(opts: {
       taskKey,
       'first-frame',
       auth.workspaceId,
+      'video',
     );
     images.push({ asset_id: id, role: treatFirstImageAsStyleRef ? 'reference' : 'first_frame' });
   }
@@ -3023,6 +3098,7 @@ export async function generateOpenDesignVideo(opts: {
       taskKey,
       'last-frame',
       auth.workspaceId,
+      'video',
     );
     images.push({ asset_id: id, role: 'last_frame' });
   }
@@ -3040,6 +3116,7 @@ export async function generateOpenDesignVideo(opts: {
           taskKey,
           `ref-${idx}`,
           auth.workspaceId,
+          'video',
         ),
       ),
     );
@@ -3118,6 +3195,7 @@ export async function generateOpenDesignVideo(opts: {
       600_000,
       opts.signal,
       auth.workspaceId,
+      'video',
       async () => opts.onReceipt?.({ ...receipt, status: 'failed' }, spec),
       opts.onProgress,
     );
@@ -3256,6 +3334,7 @@ export async function generateOpenDesignAudio(opts: {
     180_000,
     opts.signal,
     auth.workspaceId,
+    'audio',
   );
   const urls = Array.isArray(task.assets)
     ? task.assets.map((a: any) => a?.url).filter((u: unknown): u is string => typeof u === 'string')

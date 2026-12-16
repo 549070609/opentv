@@ -50,6 +50,7 @@ import {
 import { initialModels } from '../platform/initialModels';
 import { DEFAULT_MODEL_BY_MODALITY } from '@shared/model-defaults';
 import { atlasUpscalerId } from '@shared/atlas-upscaler';
+import { formatUserError } from '../utils/errorDisplay';
 import {
   isModelAvailable,
   matchOpenDesignModel,
@@ -5166,7 +5167,14 @@ function createAppStore(
 
   pushToast: (message, kind = 'info', billing) => {
     if (signal.aborted) return;
-    const displayMessage = sanitizeUserErrorMessage(message, get().locale === 'zh-CN') ?? message;
+    const sanitizedMessage = sanitizeUserErrorMessage(message, get().locale === 'zh-CN') ?? message;
+    const shouldFormat = (kind === 'error' || kind === 'warning') && !billing;
+    const displayMessage = shouldFormat
+      ? formatUserError(sanitizedMessage, get().locale, { context: 'toast' })
+      : sanitizedMessage;
+    if (shouldFormat && displayMessage !== message) {
+      console.warn('[OpenTV error]', message);
+    }
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const previous = get().toasts.find(t => !billing && !t.billing && t.kind === kind && t.message === displayMessage);
     if (previous) get().dismissToast(previous.id);
@@ -5229,6 +5237,9 @@ function createAppStore(
     if (event.type === 'node:updated' && event.projectId && event.canvasId && event.nodeId) {
       const updatedNode = event.payload?.node as CanvasNode | undefined;
       if (updatedNode) {
+        if (updatedNode.data?.errorCode === 'auth_expired' && state.accountStatus?.signedIn) {
+          set({ sessionExpired: true });
+        }
         const key = canvasKey(event.projectId, event.canvasId);
         const existing = state.canvases[key];
         if (hasUnsavedChanges(key)) return deferRefresh(event.projectId, event.canvasId);
@@ -5314,7 +5325,7 @@ function createAppStore(
             target.streaming = false;
           } else if (event.type === 'agent:error') {
             target.streaming = false;
-            if (errMsg) target.content = target.content || errMsg;
+            if (errMsg) target.content = target.content || formatUserError(errMsg, s.locale, { context: 'agent' });
           }
 
           msgs[lastIdx] = target;

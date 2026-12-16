@@ -23,6 +23,7 @@ import { LeftToolRail } from '../components/drawers/LeftToolRail';
 import { buildWorkspacePath, parseWorkspacePath } from '../router/paths';
 import { trackUiClick } from '../tracking/tracert';
 import { useAppStore } from '../store/useAppStore';
+import { formatUserError } from '../utils/errorDisplay';
 import { PortalContainer } from '../productRoot';
 import { isHostChromeMode } from '../utils/hostChrome';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
@@ -386,7 +387,10 @@ export function WorkspaceLayout() {
             });
           }
         } else {
-          setErrorState({ projectId, message: projRes.error ?? 'Failed to open project' });
+          setErrorState({
+            projectId,
+            message: formatUserError(projRes.error ?? 'Failed to open project', useAppStore.getState().locale),
+          });
         }
         return;
       }
@@ -397,7 +401,10 @@ export function WorkspaceLayout() {
       const res = await openProject(projectId, canvasId);
       if (cancelled || res.stale) return;
       if (!res.ok) {
-        setErrorState({ projectId, message: res.error ?? 'Failed to open project' });
+        setErrorState({
+          projectId,
+          message: formatUserError(res.error ?? 'Failed to open project', useAppStore.getState().locale),
+        });
         return;
       }
 
