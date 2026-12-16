@@ -82,7 +82,21 @@ export interface TakeUsage {
   durationSec?: number;
 }
 
+export interface VideoOrder {
+  id: string;
+  taskId: string;
+  workspaceId?: string;
+  accountHash: string;
+  completionDigest?: string;
+  canvasId: string;
+  nodeId: string;
+  status: 'pending' | 'succeeded' | 'failed' | 'saved';
+  actualCostUsd?: number;
+  take: NodeTake;
+}
+
 export interface ProjectMetadata {
+  videoOrders?: VideoOrder[];
   schemaVersion?: number;
   id: string;
   name: string;
@@ -843,6 +857,9 @@ export interface AgentSession {
 }
 
 export interface WorkflowJob {
+  workflowJobId?: string;
+  videoDispatch?: { status: 'submitting' | 'stopped'; workspaceId?: string };
+  videoTask?: Pick<VideoOrder, 'taskId' | 'workspaceId' | 'status' | 'actualCostUsd'>;
   id: string;
   projectId: string;
   canvasId: string;
