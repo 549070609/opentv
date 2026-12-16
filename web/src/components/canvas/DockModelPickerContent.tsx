@@ -212,9 +212,9 @@ export const DockModelPickerContent: React.FC<DockModelPickerContentProps> = ({
                       </div>
                       {active && (
                         <RiCheckLine
-                          size={14}
+                          size={16}
                           aria-hidden="true"
-                          className="otv-model-row-check"
+                          className="otv-select-option-check"
                         />
                       )}
                     </>

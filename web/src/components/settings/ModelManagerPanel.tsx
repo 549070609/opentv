@@ -322,7 +322,6 @@ export function ModelManagerPanel() {
                   {locale === 'zh-CN' ? '协议类型' : 'Protocol Kind'}
                 </label>
                 <SelectDropdown
-                  size="lg"
                   style={{ width: '100%' }}
                   value={newKind}
                   disabled={creatingSubmitting}

@@ -241,8 +241,6 @@ export function CanvasSubBar({ hostChrome = false }: { hostChrome?: boolean }) {
         {hostChrome && (
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--od-space-4)' }}>
             <SelectDropdown
-              size="xs"
-              variant="ghost"
               style={{ maxWidth: 180 }}
               menuStyle={{ maxWidth: 260 }}
               value={project.id}

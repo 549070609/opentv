@@ -363,7 +363,6 @@ export function SettingsCenter() {
                   <div className="otv-sc-row-actions">
                     {workspaces.length > 0 ? (
                       <SelectDropdown
-                        size="lg"
                         placement="bottom-end"
                         disabled={accountBusy}
                         style={{ minWidth: 210, maxWidth: 270 }}
@@ -782,7 +781,6 @@ export function SettingsCenter() {
                       <div className="otv-sc-row-desc">{isZh ? row.descZh : row.descEn}</div>
                     </div>
                     <SelectDropdown
-                      size="sm"
                       placement="bottom-end"
                       style={{ minWidth: 200, maxWidth: 300 }}
                       value={savedUnavailable ? '' : currentVal}
@@ -986,7 +984,6 @@ export function SettingsCenter() {
                     </div>
                   </div>
                   <SelectDropdown
-                    size="sm"
                     placement="bottom-end"
                     value={API_ENV}
                     ariaLabel={isZh ? 'API 环境' : 'API environment'}
@@ -1050,7 +1047,6 @@ export function SettingsCenter() {
                   </div>
                 </div>
                 <SelectDropdown
-                  size="sm"
                   placement="bottom-end"
                   style={{ minWidth: 170 }}
                   value={userSettings.followUpBehavior ?? 'steer'}
@@ -1110,7 +1106,6 @@ export function SettingsCenter() {
                   </div>
                 </div>
                 <SelectDropdown
-                  size="sm"
                   placement="bottom-end"
                   style={{ minWidth: 170 }}
                   value={defaultAspectRatio}
@@ -1132,7 +1127,6 @@ export function SettingsCenter() {
                   <div className="otv-sc-row-label">{isZh ? '默认分辨率' : 'Default resolution'}</div>
                 </div>
                 <SelectDropdown
-                  size="sm"
                   placement="bottom-end"
                   style={{ minWidth: 170 }}
                   value={defaultResolution}
@@ -1151,7 +1145,6 @@ export function SettingsCenter() {
                   <div className="otv-sc-row-label">{isZh ? '画布交互设备' : 'Canvas input device'}</div>
                 </div>
                 <SelectDropdown
-                  size="sm"
                   placement="bottom-end"
                   style={{ minWidth: 170 }}
                   value={canvasInputMode}
@@ -1170,7 +1163,6 @@ export function SettingsCenter() {
                   <div className="otv-sc-row-label">{isZh ? '画布滚动条' : 'Canvas scrollbars'}</div>
                 </div>
                 <SelectDropdown
-                  size="sm"
                   placement="bottom-end"
                   style={{ minWidth: 170 }}
                   value={canvasScrollbarMode}

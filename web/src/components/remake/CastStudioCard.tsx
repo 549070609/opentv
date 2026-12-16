@@ -566,7 +566,6 @@ export function CastStudioCard({
               <div className="rmk-stack">
                 <span className="rmk-label">{c.modelLabel}</span>
                 <SelectDropdown
-                  size="md"
                   className="rmk-model-select"
                   value={activeImageModel}
                   onValueChange={setImageModelValue}

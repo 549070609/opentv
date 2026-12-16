@@ -3413,7 +3413,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 ref={triggerRefHandlers.models}
                 type="button"
                 variant="plain"
-                className="otv-dock-inline-btn"
+                className="otv-dock-inline-btn otv-select-trigger"
                 aria-expanded={openPop?.kind === 'models'}
                 data-testid="dock-models-btn"
                 onClick={() => {
@@ -3435,7 +3435,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                     aria-hidden="true"
                   />
                 )}
-                <RiArrowDownSLine size={11} className="otv-subtle" aria-hidden="true" />
+                <RiArrowDownSLine size={16} className="otv-select-trigger-chevron" aria-hidden="true" />
               </Button>
 
               {openPop?.kind === 'models' && (
@@ -3536,7 +3536,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 ref={triggerRefHandlers.modes}
                 type="button"
                 variant="plain"
-                className="otv-dock-inline-btn"
+                className="otv-dock-inline-btn otv-select-trigger"
                 aria-expanded={openPop?.kind === 'modes'}
                 data-testid="dock-modes-btn"
                 onClick={() =>
@@ -3545,7 +3545,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
               >
                 {modeOptions.find((m) => m.id === selectedMode)?.icon ?? modeOptions[0]?.icon}
                 <span>{currentModeLabel}</span>
-                <RiArrowDownSLine size={11} className="otv-subtle" aria-hidden="true" />
+                <RiArrowDownSLine size={16} className="otv-select-trigger-chevron" aria-hidden="true" />
               </Button>
               {openPop?.kind === 'modes' && (
                 <DockPopoverPortal
@@ -3570,14 +3570,15 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                         key={m.id}
                         type="button"
                         variant="plain"
-                        className={cn('otv-mention-item', selectedMode === m.id && 'active')}
+                        className={cn('otv-mention-item otv-select-option', selectedMode === m.id && 'active')}
+                        data-selected={selectedMode === m.id || undefined}
                         onClick={() => handleSelectMode(m.id)}
                       >
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--od-space-6)' }}>
                           {m.icon}
                           <span>{m.label}</span>
                         </span>
-                        {selectedMode === m.id && <RiCheckLine size={13} aria-hidden="true" />}
+                        {selectedMode === m.id && <RiCheckLine className="otv-select-option-check" size={16} aria-hidden="true" />}
                       </Button>
                     ))
                   ) : (
@@ -3597,7 +3598,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 ref={triggerRefHandlers.params}
                 type="button"
                 variant="plain"
-                className="otv-dock-inline-btn"
+                className="otv-dock-inline-btn otv-select-trigger"
                 aria-expanded={openPop?.kind === 'params'}
                 onClick={() =>
                   setOpenPop((prev) => (prev?.kind === 'params' ? null : { kind: 'params' }))
@@ -3637,7 +3638,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                     <RiVolumeMuteLine size={12} aria-hidden="true" className="otv-subtle" />
                   )
                 )}
-                <RiArrowDownSLine size={11} className="otv-subtle" aria-hidden="true" />
+                <RiArrowDownSLine size={16} className="otv-select-trigger-chevron" aria-hidden="true" />
               </Button>
 
               {openPop?.kind === 'params' && (
