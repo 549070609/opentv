@@ -35,6 +35,7 @@ import RiImageAddLine from 'open-design-ui/icons/image-add-line';
 import RiRhythmLine from 'open-design-ui/icons/rhythm-line';
 import RiSearchLine from 'open-design-ui/icons/search-line';
 import RiUpload2Line from 'open-design-ui/icons/upload-2-line';
+import { ImportIcon } from '../common/TransferIcons';
 import { Alert } from 'open-design-ui/alert';
 import { Button } from 'open-design-ui/button';
 import {
@@ -2487,7 +2488,7 @@ const CanvasInner: React.FC = () => {
         {isDragOver && (
           <div className="otv-canvas-drop-overlay" data-testid="canvas-drop-overlay" aria-hidden="true">
             <div className="otv-canvas-drop-pill">
-              <RiUpload2Line size={16} />
+              <ImportIcon size={16} aria-hidden="true" />
               <span>
                 {isZh
                   ? '松开即可添加到画布（支持图片、视频、音频、文本、3D 模型）'

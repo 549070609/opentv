@@ -1067,6 +1067,15 @@ select optgroup {
   transition: background 120ms ease, color 120ms ease;
 }
 
+.otv-nav-new {
+  margin-inline-start: auto;
+  height: var(--od-space-16);
+  padding: 0 var(--od-space-4);
+  border-radius: var(--otv-radius-xs);
+  font-size: var(--od-text-step-10);
+  font-weight: 600;
+}
+
 .otv-sidebar-account {
   display: flex;
   min-width: 0;

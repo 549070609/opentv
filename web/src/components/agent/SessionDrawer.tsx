@@ -4,11 +4,11 @@ import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiCollapseDiagonalLine from 'open-design-ui/icons/collapse-diagonal-line';
 import RiDeleteBinLine from 'open-design-ui/icons/delete-bin-line';
-import RiDownload2Line from 'open-design-ui/icons/download-2-line';
 import RiLoader4Line from 'open-design-ui/icons/loader-4-line';
 import RiPencilLine from 'open-design-ui/icons/pencil-line';
 import RiPushpinLine from 'open-design-ui/icons/pushpin-line';
 import RiSearchLine from 'open-design-ui/icons/search-line';
+import { ExportIcon } from '../common/TransferIcons';
 import type { AgentSession, AgentTaskSummary } from '@shared/types';
 
 const EMPTY_SESSIONS: AgentSession[] = [];
@@ -336,7 +336,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                       download={`session-${task.id}.md`}
                       title={isZh ? '导出 Markdown' : 'Export Markdown'}
                     >
-                      <RiDownload2Line size={11} />
+                      <ExportIcon size={11} />
                     </a>
                     <Button variant="plain"
                       type="button"

@@ -8,7 +8,7 @@ import RiDownload2Line from 'open-design-ui/icons/download-2-line';
 import RiFilmLine from 'open-design-ui/icons/film-line';
 import RiShieldCheckLine from 'open-design-ui/icons/shield-check-line';
 import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
-import RiUpload2Line from 'open-design-ui/icons/upload-2-line';
+import { ImportIcon } from '../common/TransferIcons';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -499,7 +499,7 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
                   </span>
                 </p>
                 <p className="otv-export-bundle-note">
-                  <RiUpload2Line size={14} aria-hidden="true" />
+                  <ImportIcon size={14} aria-hidden="true" />
                   <span>
                     {zh
                       ? '接收方导入方式：创作 → + → 导入项目包 (.opendesign-tv.zip)，或前往 项目 → 导入项目包 (.opendesign-tv.zip)。'

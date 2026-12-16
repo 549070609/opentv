@@ -5,11 +5,11 @@ import RiBox3Line from 'open-design-ui/icons/box-3-line';
 import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiClapperboardLine from 'open-design-ui/icons/clapperboard-line';
 import RiFileTextLine from 'open-design-ui/icons/file-text-line';
-import RiFileZipLine from 'open-design-ui/icons/file-zip-line';
 import RiFolderOpenLine from 'open-design-ui/icons/folder-open-line';
 import RiGlobeLine from 'open-design-ui/icons/globe-line';
 import RiMagicLine from 'open-design-ui/icons/magic-line';
 import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
+import { ImportIcon } from '../common/TransferIcons';
 import { Button } from 'open-design-ui/button';
 import { Link, useNavigate } from 'react-router';
 import { buildWorkspacePath } from '../../router/paths';
@@ -263,7 +263,7 @@ export function PluginsView() {
               variant="secondary"
               size="lg"
               loading={importingZip}
-              icon={importingZip ? undefined : <RiFileZipLine size={14} aria-hidden="true" />}
+              icon={importingZip ? undefined : <ImportIcon size={14} aria-hidden="true" />}
               onClick={() => {
                 trackUiClick('project_import', 'import_zip', { page: 'plugins' });
                 zipInputRef.current?.click();

@@ -9,11 +9,11 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import RiArrowRightUpLine from 'open-design-ui/icons/arrow-right-up-line';
 import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiCpuLine from 'open-design-ui/icons/cpu-line';
-import RiDownload2Line from 'open-design-ui/icons/download-2-line';
 import RiFileCopyLine from 'open-design-ui/icons/file-copy-line';
 import RiLoginBoxLine from 'open-design-ui/icons/login-box-line';
 import RiLogoutBoxRLine from 'open-design-ui/icons/logout-box-r-line';
 import RiRefreshLine from 'open-design-ui/icons/refresh-line';
+import { ExportIcon } from '../common/TransferIcons';
 import { Alert } from 'open-design-ui/alert';
 import { Avatar } from 'open-design-ui/avatar';
 import { Badge } from 'open-design-ui/badge';
@@ -1383,7 +1383,7 @@ export function SettingsCenter() {
                   data-odui-component="button"
                   className={buttonClasses('secondary', buttonSizes.sm)}
                 >
-                  <RiDownload2Line size={13} aria-hidden="true" />
+                  <ExportIcon size={13} aria-hidden="true" />
                   <span>{isZh ? '导出诊断 ZIP' : 'Export diagnostic ZIP'}</span>
                 </a>
               </div>
@@ -1487,7 +1487,7 @@ export function SettingsCenter() {
                   data-odui-component="button"
                   className={buttonClasses('secondary', buttonSizes.sm)}
                 >
-                  <RiDownload2Line size={13} aria-hidden="true" />
+                  <ExportIcon size={13} aria-hidden="true" />
                   <span>{isZh ? '导出 ZIP' : 'Export ZIP'}</span>
                 </a>
               </div>

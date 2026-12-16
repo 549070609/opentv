@@ -5,7 +5,7 @@ import RiDeleteBinLine from 'open-design-ui/icons/delete-bin-line';
 import RiFolderOpenLine from 'open-design-ui/icons/folder-open-line';
 import RiSearchLine from 'open-design-ui/icons/search-line';
 import RiStackLine from 'open-design-ui/icons/stack-line';
-import RiUpload2Line from 'open-design-ui/icons/upload-2-line';
+import { ImportIcon } from '../common/TransferIcons';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
@@ -103,7 +103,7 @@ export function ProjectsView() {
       {isDragOver && (
         <div className="otv-bundle-drop-overlay" aria-hidden="true">
           <div className="otv-bundle-drop-pill">
-            <RiUpload2Line size={16} aria-hidden="true" />
+            <ImportIcon size={16} aria-hidden="true" />
             <span>{locale === 'zh-CN' ? '松开以导入 .opendesign-tv.zip 项目包' : 'Drop .opendesign-tv.zip bundle to import'}</span>
           </div>
         </div>
@@ -130,7 +130,7 @@ export function ProjectsView() {
             variant="secondary"
             size="sm"
             aria-description={importing ? undefined : t.home.projectActions.importHint}
-            icon={<RiUpload2Line size={14} aria-hidden="true" />}
+            icon={<ImportIcon size={14} aria-hidden="true" />}
             disabled={!!importing}
             onClick={() => {
               trackUiClick('project_import', 'import_zip', { page: 'projects' });
