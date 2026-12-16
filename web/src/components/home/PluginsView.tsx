@@ -17,6 +17,7 @@ import { useI18n } from '../../store/useI18n';
 import { trackUiClick } from '../../tracking/tracert';
 import { LazyStyle } from '@/components/common/LazyStyle';
 import pluginsViewCss from './plugins-view.css?inline';
+import { PageHeader } from './PageHeader';
 
 interface BuiltInSkillItem {
   id: string;
@@ -160,11 +161,7 @@ export function PluginsView() {
   return (
     <div className="otv-plugins-page" data-testid="plugins-view">
       <LazyStyle id="otv-plugins-view" css={pluginsViewCss} />
-      {/* Minimal Header */}
-      <div className="otv-plugins-header">
-        <h1 className="otv-page-title">{t.plugins.title}</h1>
-        <div className="otv-page-subtitle">{t.plugins.subtitle}</div>
-      </div>
+      <PageHeader title={t.plugins.title} subtitle={t.plugins.subtitle} />
 
       {/* Built-in Creative Skills (all 4 real bundled skills) */}
       <section className="otv-plugins-section">
