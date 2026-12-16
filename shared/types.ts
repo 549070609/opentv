@@ -360,6 +360,7 @@ export interface EditorTimelineClip {
   transitionIn?: EditorTransitionType;
   transitionDurationSec?: number;
   sourceNodeId?: string;
+  sourceProjectId?: string;
   thumbnailUrl?: string;
 }
 
