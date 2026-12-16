@@ -159,15 +159,23 @@ a tolerance of four levels for H.264 compression.
 ## Updates
 
 After the first window loads, installed NSIS, AppImage and Developer ID
-Mac builds check the public GitHub Releases feed for nexu-io/opendesign-tv once
-per launch. No repository token is bundled. Missing access, missing
-metadata and failed downloads are silent. Portable Windows and unpacked
+Mac builds check the stable R2 feed. They check again every four hours
+and 30 seconds after waking from sleep. Background failures are silent.
+Choosing Later suppresses further background prompts for that version
+until the next launch. A staged Mac update is reused on repeat checks. Portable Windows and unpacked
 Linux skip checks.
 
+Select **Check for Updates…** below About in the macOS application menu
+or in Help on Windows and Linux. Settings → About also offers **Check for
+Updates** on desktop. A manual check shares any pending background request,
+reports the current version or a brief failure reason, and shows available
+releases even if previously skipped. It follows the same download and
+installation rules as startup. Development and candidate builds never
+contact the release feed.
+
 - Windows NSIS and Linux AppImage only announce new versions. They never
-  download or install updates. Users can open the fixed
-  [Releases page](https://github.com/nexu-io/opendesign-tv/releases) in their
-  browser, defer, or skip this version across launches. A newer version
+  download or install updates automatically. Users can open the fixed R2
+  installer URL in their browser, defer, or skip this version across launches. A newer version
   prompts again. Automatic installation requires a future trusted publisher
   or signed manifest verification.
 - Mac builds with a valid Developer ID signature download updates automatically,
