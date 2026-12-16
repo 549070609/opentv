@@ -30,7 +30,6 @@ test('a large gallery and canvas allocate players only on demand and cull offscr
   });
   const { url } = await listen(0, '127.0.0.1');
   const browser = await launchBrowser(t, { executablePath, args: ['--no-sandbox', '--disable-gpu'] });
-  t.after(() => browser.close());
   const page = await browser.newPage();
   page.setDefaultTimeout(12_000);
   await page.setViewport({ width: 1400, height: 900 });
