@@ -145,6 +145,10 @@ export interface NodeTake {
   modelId?: string;
   providerId?: string;
   voiceId?: string;
+  inputFingerprint?: string;
+  /** Submitted settings for this take, independent of the editable node. */
+  mode?: string;
+  outscale?: number;
   aspectRatio?: AspectRatio;
   resolution?: string;
   durationSec?: number;
@@ -152,6 +156,9 @@ export interface NodeTake {
   costUsd?: number;
   durationMs?: number;
   textContent?: string;
+  /** Only file-derived dimensions and durations are present on these outputs.
+   * Older video outputs may instead contain the requested duration. */
+  outputMetadataSource?: 'file';
   outputAssets?: AssetRef[];
 }
 

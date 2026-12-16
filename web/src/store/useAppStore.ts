@@ -1,3 +1,4 @@
+import type { RunConfirmation, RunReview } from '@shared/run-review';
 import type { MediaHealthMap } from '@shared/media-refs';
 import type { AgentContext, PendingSelection, SendOptions } from './agentSend';
 import { getHost, nativeTheme } from '../host';
@@ -110,11 +111,6 @@ import type { CanvasInputMode, CanvasScrollbarMode } from '../utils/canvasInput'
 import { isHostChromeMode } from '../utils/hostChrome';
 import { clearUploadPreviewUrl } from '../utils/uploadPreviewCache';
 import { classifyNodeError } from '../utils/monetization';
-import {
-  needsProviderSetupForNode,
-  needsProviderSetupForWorkflow,
-  setupProvider,
-} from '../utils/providerReadiness';
 import type { ProviderSetupPendingAction } from '../components/modals/ProviderSetupModal';
 
 declare const __OPENTV_MOUNTED__: boolean;
@@ -789,6 +785,7 @@ export interface AppState {
   canvasInputMode: CanvasInputMode;
   canvasScrollbarMode: CanvasScrollbarMode;
   syncState: 'synced' | 'syncing' | 'error';
+  runReview?: { review: RunReview; notices: string[]; finish: (selection?: RunConfirmation) => void };
   modal: ModalState;
   toasts: ToastItem[];
   sessionExpired: boolean;
@@ -1352,12 +1349,17 @@ function createAppStore(
     return current === doc || Boolean(current && acknowledged.get(doc) === current);
   }
 
-  function confirmVideoRegeneration(canvasId: string, targets: CanvasNode[]) {
+  function regenerationWarning(canvasId: string, targets: CanvasNode[]) {
     const state = store.getState();
     const outstanding = state.getActiveProject()?.videoOrders?.some(order =>
       order.canvasId === canvasId && (order.status === 'succeeded' || order.status === 'pending') &&
       targets.some(node => node.type === 'video' && node.id === order.nodeId));
-    return !outstanding || window.confirm(videoOrders[state.locale].regenerate);
+    return outstanding ? videoOrders[state.locale].regenerate : undefined;
+  }
+
+  function confirmVideoRegeneration(canvasId: string, targets: CanvasNode[]) {
+    const warning = regenerationWarning(canvasId, targets);
+    return !warning || window.confirm(warning);
   }
 
   // A send and a local run share the same precondition. Do not let a newer edit
@@ -3288,7 +3290,9 @@ function createAppStore(
     const { activeProjectId, activeCanvasId, canvases, locale, accountStatus, providers, models, bootstrapped } = get();
     if (!activeProjectId || !activeCanvasId) return;
     const currentCanvas = canvases[canvasKey(activeProjectId, activeCanvasId)];
-    const { applyNodeOverrides, validateCanvasNodeInputs } = await import('@shared/node-validation');
+    const {
+      applyNodeOverrides, validateCanvasNodeInputs, needsProviderSetupForNode, setupProvider, reviewRow, reviewBeforeRun,
+    } = await import('./runPreflight');
     if (!stillOnCanvas(currentCanvas)) return;
     const targetNode = currentCanvas?.nodes.find((n) => n.id === nodeId);
 
@@ -3296,6 +3300,8 @@ function createAppStore(
     // saving canvas, optimistic running state, or creating any job.
     const activeEntities = get().getActiveProject()?.entities;
     const mediaHealth = get().canvasMediaHealth[canvasKey(activeProjectId, activeCanvasId)];
+    const needsReview = Boolean(currentCanvas && targetNode && !Object.keys(overrides ?? {}).length &&
+      reviewRow(currentCanvas, targetNode, models, new Set([nodeId])).state === 'blocked');
     if (targetNode) {
       const validationIssue = validateCanvasNodeInputs(currentCanvas, targetNode, {
         overrides,
@@ -3304,7 +3310,7 @@ function createAppStore(
         models,
         mediaHealth,
       });
-      if (validationIssue) {
+      if (validationIssue && !(needsReview && validationIssue.code === 'image_reference_model_conflict')) {
         get().pushToast(validationIssue.message, 'warning');
         return;
       }
@@ -3378,7 +3384,7 @@ function createAppStore(
       }
       if (availability.videoSpec) {
         expectedVideoSpecs[nodeId] = availability.videoSpec;
-        if (!stillOnCanvas(currentCanvas) || !confirmVideoSettings([requestedNode], expectedVideoSpecs, locale === 'zh-CN')) return;
+        if (!stillOnCanvas(currentCanvas) || (!needsReview && !confirmVideoSettings([requestedNode], expectedVideoSpecs, locale === 'zh-CN'))) return;
       }
     }
 
@@ -3392,7 +3398,12 @@ function createAppStore(
     if (!stillOnCanvas(currentCanvas)) return;
     // Flush pending canvas edits BEFORE setting optimistic running status so debounced PUT cannot clobber terminal state
     const revision = await prepareCanvas(activeProjectId, activeCanvasId, 'run');
-    if (!revision || (targetNode && !confirmVideoRegeneration(activeCanvasId, [targetNode]))) return;
+    if (!revision || (!needsReview && targetNode && !confirmVideoRegeneration(activeCanvasId, [targetNode]))) return;
+    const confirmation = needsReview && currentCanvas
+      ? await reviewBeforeRun(
+          { reviewRun: api.reviewRun, store, signal, stillOnCanvas, regenerationWarning },
+          expectedVideoSpecs, currentCanvas, { nodeIds: [nodeId] }, revision) : undefined;
+    if (needsReview && !confirmation) return;
     const onTarget = () => get().activeProjectId === activeProjectId && get().activeCanvasId === activeCanvasId;
     if (onTarget()) get().updateNode(
       nodeId,
@@ -3407,7 +3418,7 @@ function createAppStore(
       false,
     );
     try {
-      const res = await api.runNode(activeProjectId, activeCanvasId, nodeId, overrides, revision, accountStatus?.accountScope, expectedVideoSpecs);
+      const res = await api.runNode(activeProjectId, activeCanvasId, nodeId, overrides, revision, accountStatus?.accountScope, expectedVideoSpecs, ...(confirmation ? [confirmation] : []));
       if (res.canvas) {
         applyRemoteCanvas(activeProjectId, activeCanvasId, res.canvas);
       }
@@ -3491,14 +3502,19 @@ function createAppStore(
       return;
     }
     const canvas = get().getActiveCanvas();
-    const { validateCanvasWorkflowInputs } = await import('@shared/node-validation');
+    const {
+      validateCanvasWorkflowInputs, needsProviderSetupForWorkflow, setupProvider, reviewRow, reviewBeforeRun,
+    } = await import('./runPreflight');
     if (!stillOnCanvas(canvas)) return;
     const activeNodes = canvas?.nodes ?? [];
     const nodeIds = 'nodeIds' in scope ? scope.nodeIds : undefined;
     const activeEntities = get().getActiveProject()?.entities;
     const mediaHealth = get().canvasMediaHealth[canvasKey(activeProjectId, activeCanvasId)];
+    const requestedIds = new Set(nodeIds ?? activeNodes.map(n => n.id));
+    const needsReview = canvas && activeNodes.some(n =>
+      requestedIds.has(n.id) && reviewRow(canvas, n, models, requestedIds).state === 'blocked');
     const validationIssue = validateCanvasWorkflowInputs(canvas, nodeIds, locale, activeEntities, models, mediaHealth);
-    if (validationIssue) {
+    if (validationIssue && !(needsReview && validationIssue.code === 'image_reference_model_conflict')) {
       get().pushToast(validationIssue.message, 'warning');
       return;
     }
@@ -3574,11 +3590,16 @@ function createAppStore(
         if (availability.videoSpec) expectedVideoSpecs[targetNode.id] = availability.videoSpec;
       }
     }
-    if (!stillOnCanvas(canvas) || !confirmVideoSettings(targetNodes, expectedVideoSpecs, locale === 'zh-CN')) return;
+    if (!stillOnCanvas(canvas) || (!needsReview && !confirmVideoSettings(targetNodes, expectedVideoSpecs, locale === 'zh-CN'))) return;
     const revision = await prepareCanvas(activeProjectId, activeCanvasId, 'run');
-    if (!revision || !confirmVideoRegeneration(activeCanvasId, targetNodes)) return;
+    if (!revision || (!needsReview && !confirmVideoRegeneration(activeCanvasId, targetNodes))) return;
+    const confirmation = needsReview
+      ? await reviewBeforeRun(
+          { reviewRun: api.reviewRun, store, signal, stillOnCanvas, regenerationWarning },
+          expectedVideoSpecs, canvas, scope, revision) : undefined;
+    if (needsReview && !confirmation) return;
     try {
-      const res = await api.runWorkflow(activeProjectId, activeCanvasId, scope, revision, accountStatus?.accountScope, expectedVideoSpecs);
+      const res = await api.runWorkflow(activeProjectId, activeCanvasId, scope, revision, accountStatus?.accountScope, expectedVideoSpecs, ...(confirmation ? [confirmation] : []));
       if (res.canvas) {
         applyRemoteCanvas(activeProjectId, activeCanvasId, res.canvas);
       }

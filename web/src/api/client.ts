@@ -1,3 +1,4 @@
+import type { RunConfirmation, RunReview } from '@shared/run-review';
 import { apiFetch, apiUrl } from './transport';
 import { ApiError, pollJob } from './job-poll';
 export { ApiError, JobCancelledError } from './job-poll';
@@ -514,9 +515,15 @@ export const api = {
     return buildAssetUrl(projectId, asset, apiUrl());
   },
 
+  async reviewRun(projectId: string, canvasId: string, scope: WorkflowScope, expectedRevision: string): Promise<RunReview> {
+    return request(`/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/run-review`, {
+      method: 'POST', body: JSON.stringify({ ...scope, expectedRevision }),
+    });
+  },
+
   async runNode(
     projectId: string, canvasId: string, nodeId: string, overrides: Record<string, unknown> | undefined,
-    expectedRevision: string, accountScope = 'local', expectedVideoSpecs?: ExpectedVideoSpecs,
+    expectedRevision: string, accountScope = 'local', expectedVideoSpecs?: ExpectedVideoSpecs, confirmation?: RunConfirmation,
   ): Promise<{
     job?: WorkflowJob;
     canvas?: CanvasDocument;
@@ -524,12 +531,12 @@ export const api = {
     return requestJob(`/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/nodes/${encodeURIComponent(nodeId)}/run`, {
       method: 'POST',
       headers: { 'X-OpenTV-Account-Scope': accountScope },
-      body: JSON.stringify({ ...overrides, expectedRevision, expectedVideoSpecs }),
+      body: JSON.stringify({ ...overrides, expectedRevision, expectedVideoSpecs, confirmation }),
     });
   },
 
   async runWorkflow(
-    projectId: string, canvasId: string, scope: WorkflowScope, expectedRevision: string, accountScope = 'local', expectedVideoSpecs?: ExpectedVideoSpecs,
+    projectId: string, canvasId: string, scope: WorkflowScope, expectedRevision: string, accountScope = 'local', expectedVideoSpecs?: ExpectedVideoSpecs, confirmation?: RunConfirmation,
   ): Promise<{
     job?: WorkflowJob;
     canvas?: CanvasDocument;
@@ -537,7 +544,7 @@ export const api = {
     return requestJob(`/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/run`, {
       method: 'POST',
       headers: { 'X-OpenTV-Account-Scope': accountScope },
-      body: JSON.stringify({ ...scope, expectedRevision, expectedVideoSpecs }),
+      body: JSON.stringify({ ...scope, expectedRevision, expectedVideoSpecs, confirmation }),
     });
   },
 
