@@ -1431,7 +1431,7 @@ test('OPEND-7175: returning to home synchronizes the account, plan and balance w
   await signOut();
   await page.bringToFront();
   await page.waitForSelector('[data-testid="sidebar-quick-signin-btn"]');
-  assert.doesNotMatch(await page.$eval('[data-testid="account-usage"]', el => el.textContent ?? ''), /\$/);
+  assert.equal(await page.$('[data-testid="account-usage"]'), null);
   assert.equal(await page.$('.otv-sidebar-plan'), null);
   await capture('03-signed-out');
   await other.bringToFront();
@@ -1567,10 +1567,11 @@ test('headless browser verifies Account workspace switch, Usage cloud balance se
   await capture('after-02-settings-account-nexu-updated');
 
   await page.goto(url, { waitUntil: 'domcontentloaded' });
-  const usageLink = '[data-testid="account-usage"]';
-  await page.waitForFunction(selector => document.querySelector(selector)?.textContent?.includes('$42.575'), {}, usageLink);
-  assert.equal(await page.$eval(usageLink, el => el.textContent?.trim()), '余额 $42.575');
-  await page.click(usageLink);
+  const sidebarBalance = '[data-testid="account-usage"]';
+  await page.waitForFunction(selector => document.querySelector(selector)?.textContent?.includes('$42.575'), {}, sidebarBalance);
+  assert.equal(await page.$eval(sidebarBalance, el => el.textContent?.trim()), '余额 $42.575');
+  assert.equal(await page.$eval(sidebarBalance, el => el.closest('a') !== null), false);
+  await page.goto(`${url}/usage`);
   await page.waitForSelector('[data-testid="usage-view"]');
 
   // 3. Canvas Header: Row 1 account pill shows `$42.58` (NOT unlabeled `$0.0000`) and Popover shows workspace `nexu`, cloud balance & local project spend.
@@ -1679,13 +1680,13 @@ test('OPEND-7176/7229/7243/7238: pricing, saved tier failures and delayed checko
   await page.click('[data-testid="open-pricing-btn"]');
   await openPlans();
   assert.equal(await text(pill), 'Current · Go');
-  assert.equal(await text(tag), 'Multimodal');
-  assert.equal(await text('[data-testid="pricing-modal-upgrade-link"]'), 'Upgrade to Plus');
+  assert.equal(await text(tag), 'Cloud generation');
+  assert.equal(await text('[data-testid="pricing-modal-upgrade-link"]'), 'View cloud pricing');
   const shot = quoteModelGenerationCostUsd(findCuratedModel('h3-developer-t2v')!, { durationSec: 5, resolution: '720p' });
   assert.equal(shot, 0.075);
   const estimate = await text('.otv-member-pass-metrics');
   assert.ok(estimate?.includes(`~$${(shot * 12).toFixed(2)}`));
-  assert.match(estimate, /H3 Developer T2V · 720p · Video only, 12 shots × 5s = 60s at \$0.015\/s/);
+  assert.match(estimate, /12 five-second videos/);
 
   amy.planTier = 'free';
   amy.balanceUsd = '0';
@@ -1696,7 +1697,7 @@ test('OPEND-7176/7229/7243/7238: pricing, saved tier failures and delayed checko
   assert.match(await text(cta), /升级 Plus/);
   await page.click('[data-testid="open-pricing-btn"]');
   await openPlans();
-  assert.match(await text('.otv-member-pass-metrics'), /仅视频，12 镜 × 5 秒 = 60 秒，按 \$0.015\/秒估算/);
+  assert.match(await text('.otv-member-pass-metrics'), /生成 12 段 5 秒视频/);
   await signInAs('bob');
   await openCanvas();
   assert.match(await text('.otv-node-error-strip'), /上次生成/);
@@ -1704,16 +1705,18 @@ test('OPEND-7176/7229/7243/7238: pricing, saved tier failures and delayed checko
   assert.equal((await studio.store.getCanvas(project.id, canvas.id))?.nodes[0].data.errorCode, 'tier_limit_exceeded');
   await page.click('[data-testid="open-pricing-btn"]');
   await openPlans();
+  assert.equal(await text('.otv-modal-title'), '定价方案');
+  assert.doesNotMatch(await text('[data-testid="pricing-modal"]'), /会员|开通|升级 Plus/);
   assert.equal(await text(pill), '当前 · Plus');
-  assert.equal(await text(tag), '当前权益');
+  assert.equal(await text(tag), '云端生成');
 
   await signInAs('amy');
   await page.goto(`${url}/settings/account`);
   await openPlans();
   assert.match(await text(label), /Free/);
   assert.equal(await text(pill), '当前 · Free 免费版');
-  assert.equal(await text(tag), '推荐 · 含多模态');
-  assert.equal(await text('[data-testid="pricing-modal-upgrade-link"]'), '升级 Plus');
+  assert.equal(await text(tag), '云端生成');
+  assert.equal(await text('[data-testid="pricing-modal-upgrade-link"]'), '查看云端定价');
   await page.evaluate(() => document.addEventListener('click', e => e.preventDefault(), { once: true }));
   await page.click('[data-testid="pricing-modal-upgrade-link"]');
   const other = await browser.newPage();
@@ -1726,7 +1729,7 @@ test('OPEND-7176/7229/7243/7238: pricing, saved tier failures and delayed checko
   amy.balanceUsd = amy.subscriptionCreditsUsd = '10';
   await page.waitForFunction(() => document.querySelector('[data-testid="usage-cloud-balance"]')?.textContent?.includes('$10.0000'));
   assert.match(await text(label), /Plus/);
-  assert.equal(await text(tag), '当前权益');
+  assert.equal(await text(tag), '云端生成');
 });
 
 async function loginBrowser(t: TestContext) {
@@ -1791,7 +1794,7 @@ test('OPEND-7139: usage keeps both labels pending until sign-out is confirmed', 
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(sel => /OpenDesign TV 开源社区版|OpenDesign TV Open Source/.test(
     document.querySelector(sel)?.textContent ?? ''), {}, headline);
-  assert.match(await page.$eval(tier, el => el.textContent ?? ''), /开源本地版|Local Studio/);
+  assert.match(await page.$eval(tier, el => el.textContent ?? ''), /本地模式|Local Studio/);
 });
 
 test('OPEND-7139: signed-in usage shows a pending plan with a billing link, then Plus on reload', async t => {

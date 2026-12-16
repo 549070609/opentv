@@ -3,8 +3,8 @@ import RiArrowRightUpLine from 'open-design-ui/icons/arrow-right-up-line';
 import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiLoginBoxLine from 'open-design-ui/icons/login-box-line';
-import RiVipCrown2Line from 'open-design-ui/icons/vip-crown-2-line';
-import RiVipDiamondLine from 'open-design-ui/icons/vip-diamond-line';
+import RiBarChartLine from 'open-design-ui/icons/bar-chart-line';
+import RiPriceTagLine from 'open-design-ui/icons/price-tag-line';
 import { CURATED_MODELS, findCuratedModel, FLAGSHIP_VIDEO_BENCHMARK_USD_PER_SEC, quoteModelGenerationCostUsd } from '@shared/model-presets';
 import { membership } from '../../i18n/membership';
 import { formatPlanTierLabel, pendingPlanLabel } from '../../utils/accountBilling';
@@ -19,8 +19,8 @@ function formatVideoModeLabel(modes: string[] | undefined, isZh: boolean): strin
   if (modes.includes('image-to-video') && modes.includes('text-to-video')) {
     return isZh ? '图生 / 文生视频' : 'Image & Text to Video';
   }
-  if (modes.includes('image-to-video')) return isZh ? '图生视频 · 分镜动画' : 'Image to Video';
-  if (modes.includes('text-to-video')) return isZh ? '文生视频 · 创意直出' : 'Text to Video';
+  if (modes.includes('image-to-video')) return isZh ? '用图片生成视频' : 'Image to Video';
+  if (modes.includes('text-to-video')) return isZh ? '用文字生成视频' : 'Text to Video';
   return isZh ? '视频生成' : 'Video';
 }
 
@@ -54,7 +54,7 @@ export function PricingModal() {
       <div className="otv-modal otv-modal-membership" onClick={(e) => e.stopPropagation()}>
         <div className="otv-modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-8)' }}>
-            <RiVipDiamondLine size={16} style={{ color: 'var(--otv-member-ink)' }} />
+            <RiPriceTagLine size={16} style={{ color: 'var(--otv-member-ink)' }} />
             <h2 className="otv-modal-title">{t.modals.pricingTitle}</h2>
           </div>
           <Button variant="plain"
@@ -68,28 +68,28 @@ export function PricingModal() {
         </div>
 
         <div className="otv-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-18)' }}>
-          {/* Black-Card Membership Hero Pass */}
+          {/* Video pricing example */}
           <section className="otv-member-pass">
             <div className="otv-member-pass-top">
               <div style={{ minWidth: 0 }}>
                 <div className="otv-member-eyebrow">
-                  <RiVipCrown2Line size={12} />
-                  <span>{isZh ? 'OpenDesign TV 会员与成本优势' : 'OpenDesign TV Membership & Cost Advantage'}</span>
+                  <RiBarChartLine size={12} />
+                  <span>OpenDesign TV</span>
                 </div>
                 <h3 className="otv-member-pass-title">
                   {isZh
-                    ? '影视级 AI 短剧制作，成本直降 80%–90%'
-                    : 'Cinema-grade AI short dramas at 1/10th the cost'}
+                    ? '生成一段视频要花多少钱？'
+                    : 'How much does a video cost?'}
                 </h3>
                 <p className="otv-member-pass-desc">
                   {isZh
-                    ? '智能优选 MiniMax H3、HappyWan 与 Nano Banana 3 等高性价比通道，在保持成片质感的同时大幅降低每一集的创作预算。'
-                    : 'Smart routing across MiniMax H3, HappyWan, and Nano Banana 3 cuts episode budgets dramatically without compromising cinematic output.'}
+                    ? '以 MiniMax H3 Developer 生成 720p 视频为例。下面的估算只包含视频生成费用，不含图片和配音。'
+                    : 'This example uses MiniMax H3 Developer at 720p. Estimates cover video generation only, excluding images and voiceovers.'}
                 </p>
               </div>
 
               <span className="otv-member-status-pill">
-                <RiVipDiamondLine size={12} style={{ color: 'var(--otv-pass-gold)' }} />
+                <RiPriceTagLine size={12} style={{ color: 'var(--otv-pass-gold)' }} />
                 <span>
                   {copy.current(signedIn ? memberLabel : copy.local)}
                 </span>
@@ -100,43 +100,41 @@ export function PricingModal() {
               <div className="otv-member-pass-metric">
                 <span className="otv-member-pass-metric-val">{rate ? `$${rate} /s` : '—'}</span>
                 <span className="otv-member-pass-metric-label">
-                  {isZh ? '优选视频生成起步价' : 'Lowest video rate'}
+                  {isZh ? '每秒参考价' : 'Rate per second'}
                 </span>
               </div>
               <div className="otv-member-pass-metric">
-                <span className="otv-member-pass-metric-val">{isZh ? '最高省 88%' : 'Up to 88% off'}</span>
+                <span className="otv-member-pass-metric-val">{shot ? `~$${shot.toFixed(3)}` : '—'}</span>
                 <span className="otv-member-pass-metric-label">
-                  {isZh
-                    ? `对比旗舰基准 $${FLAGSHIP_VIDEO_BENCHMARK_USD_PER_SEC}/s`
-                    : `vs flagship $${FLAGSHIP_VIDEO_BENCHMARK_USD_PER_SEC}/s`}
+                  {isZh ? '生成 5 秒视频' : 'One 5-second video'}
                 </span>
               </div>
               <div className="otv-member-pass-metric">
                 <span className="otv-member-pass-metric-val">{shot ? `~$${(shot * 12).toFixed(2)}` : '—'}</span>
                 <span className="otv-member-pass-metric-label">
-                  H3 Developer T2V · 720p · {rate && copy.estimate(rate)}
+                  {copy.estimate}
                 </span>
               </div>
             </div>
           </section>
 
-          {/* Two Balanced Membership Tiers */}
+          {/* Local keys and cloud billing */}
           <section className="otv-plan-grid">
             <div className="otv-plan-card">
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-14)' }}>
                 <div className="otv-plan-head">
                   <div className="otv-plan-title-row">
                     <span className="otv-plan-name">
-                      {isZh ? '开源本地版' : 'Local Studio'}
+                      {isZh ? '使用自己的密钥' : 'Use your own key'}
                     </span>
                     <span className="otv-plan-tag">
-                      {isZh ? '永久免费' : 'Free Forever'}
+                      {isZh ? '本地工具免费' : 'Free local tools'}
                     </span>
                   </div>
                   <p className="otv-plan-desc">
                     {isZh
-                      ? '使用自己的模型密钥直连各大平台，零平台加价，素材与项目完全留在本地。'
-                      : 'Connect your own model keys with zero markup. Projects and media stay 100% local.'}
+                      ? '用自己的 API 密钥连接模型。生成费用由对应的服务商收取。'
+                      : 'Connect with your own API key. Your provider bills you for generation.'}
                   </p>
                 </div>
 
@@ -147,11 +145,11 @@ export function PricingModal() {
                   </li>
                   <li>
                     <RiCheckLine size={14} className="otv-plan-perk-icon" />
-                    <span>{isZh ? '支持直连 600+ 实时多模态创作模型' : 'Direct access to 600+ multimodal creative models'}</span>
+                    <span>{isZh ? '可连接多个模型服务商' : 'Connect to multiple model providers'}</span>
                   </li>
                   <li>
                     <RiCheckLine size={14} className="otv-plan-perk-icon" />
-                    <span>{isZh ? '本地项目目录实时同步与外部 Agent 协同' : 'Live local folder sync & external creative agent workflow'}</span>
+                    <span>{isZh ? '项目保存在本机，可与外部工具协作' : 'Live local folder sync & external creative agent workflow'}</span>
                   </li>
                 </ul>
               </div>
@@ -170,18 +168,10 @@ export function PricingModal() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-14)' }}>
                 <div className="otv-plan-head">
                   <div className="otv-plan-title-row">
-                    <span className="otv-plan-name">OpenDesign Cloud · Plus+</span>
+                    <span className="otv-plan-name">OpenDesign Cloud</span>
                     <span className="otv-plan-tag otv-plan-tag--member">
-                      <RiVipCrown2Line size={11} />
-                      <span>
-                        {isMember
-                          ? isZh
-                            ? '当前权益'
-                            : 'Active'
-                          : isZh
-                            ? '推荐 · 含多模态'
-                            : 'Multimodal'}
-                      </span>
+                      <RiBarChartLine size={11} />
+                      <span>{isZh ? '云端生成' : 'Cloud generation'}</span>
                     </span>
                   </div>
                   <p className="otv-plan-desc">
@@ -196,11 +186,11 @@ export function PricingModal() {
                   </li>
                   <li>
                     <RiCheckLine size={14} className="otv-plan-perk-icon" />
-                    <span>{isZh ? '更高并发队列，适合多镜头短漫剧批量连跑' : 'Higher concurrency for multi-shot short drama batches'}</span>
+                    <span>{isZh ? '使用云端模型时，费用计入当前工作区' : 'Check which workspace will be billed'}</span>
                   </li>
                   <li>
                     <RiCheckLine size={14} className="otv-plan-perk-icon" />
-                    <span>{isZh ? '云端算力与本地自配密钥随时无缝混用切换' : 'Mix cloud models with your local keys anytime'}</span>
+                    <span>{isZh ? '也可切换到自己的密钥' : 'Mix cloud models with your local keys anytime'}</span>
                   </li>
                 </ul>
               </div>
@@ -237,7 +227,7 @@ export function PricingModal() {
                       testId="pricing-modal-recharge-link"
                       icon={<RiArrowRightUpLine size={13} aria-hidden="true" />}
                     >
-                      <span>{isZh ? '充值云端积分' : 'Top up Credits'}</span>
+                      <span>{isZh ? '充值余额' : 'Top up balance'}</span>
                     </AttributedOutboundLink>
                   </>
                 ) : (
@@ -250,7 +240,7 @@ export function PricingModal() {
                       icon={<RiLoginBoxLine size={13} aria-hidden="true" />}
                       onClick={() => void loginOpenDesign({ hookId: 'pricing_modal_signin' })}
                     >
-                      <span>{isZh ? '登录开通 OpenDesign Cloud' : 'Sign in to OpenDesign Cloud'}</span>
+                      <span>{isZh ? '登录 OpenDesign' : 'Sign in to OpenDesign Cloud'}</span>
                     </Button>
                     <AttributedOutboundLink
                       targetKind="pricing"
@@ -263,7 +253,7 @@ export function PricingModal() {
                       testId="pricing-modal-plans-link"
                       icon={<RiArrowRightUpLine size={13} aria-hidden="true" />}
                     >
-                      <span>{isZh ? '查看 Plus+ 套餐' : 'View Plus+ Plans'}</span>
+                      <span>{isZh ? '查看官网定价' : 'View pricing'}</span>
                     </AttributedOutboundLink>
                   </>
                 )}
@@ -275,11 +265,11 @@ export function PricingModal() {
           <section style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-10)' }}>
             <div className="otv-section-head">
               <h3 className="otv-section-title">
-                {isZh ? '精选 1/10 成本视频模型参考' : 'Curated 1/10-Cost Video Models'}
+                {isZh ? '视频模型参考价' : 'Video model rates'}
               </h3>
               <span className="otv-section-meta">
                 {isZh
-                  ? `对比旗舰 Seedance 2.5 ($${FLAGSHIP_VIDEO_BENCHMARK_USD_PER_SEC}/s)`
+                  ? `对比 Seedance 2.5 ($${FLAGSHIP_VIDEO_BENCHMARK_USD_PER_SEC}/s)`
                   : `Compared with Seedance 2.5 ($${FLAGSHIP_VIDEO_BENCHMARK_USD_PER_SEC}/s)`}
               </span>
             </div>

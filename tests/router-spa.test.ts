@@ -1386,7 +1386,6 @@ describe('OpenTV History Router & SPA Fallback Tests', () => {
       for (const restoredTestId of [
         'nav-academy',
         'nav-challenge',
-        'nav-usage',
         'sidebar-pricing-btn',
       ]) {
         assert.ok(
@@ -1402,6 +1401,7 @@ describe('OpenTV History Router & SPA Fallback Tests', () => {
       );
       await page.keyboard.press('Escape');
 
+      assert.equal(await page.$('[data-testid="nav-usage"], .otv-sidebar-footer a[href="/usage"]'), null);
       // Clicking sidebar-pricing-btn opens PricingModal
       await page.click('[data-testid="sidebar-pricing-btn"]');
       await page.waitForSelector('[data-testid="pricing-modal"]', { timeout: 10_000 });
