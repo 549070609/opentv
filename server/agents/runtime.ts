@@ -112,7 +112,7 @@ import {
   resolveDiscoveredAgentBinary,
 } from './discovery.ts';
 import { AgentSettingsConflict, compactDecisions, resolveTurnDecisions } from './turn-decisions.ts';
-import { TurnGuard } from './turn-guard.ts';
+import { canvasWrites, TurnGuard } from './turn-guard.ts';
 import { buildTurnContext, TURN_GUIDANCE } from './turn-context.ts';
 import { buildDshHeadlessArgs, parseDshOutputLine } from './dsh-recovery.ts';
 
@@ -1553,10 +1553,10 @@ export class AgentRuntime {
     const agentId = resolveAgentIdAlias(input.agentId || NATIVE_AGENT_ID);
     const id = input.id ? sanitizeId(input.id) : `sess-${randomUUID().slice(0, 8)}`;
     let resolvedCanvasId = input.canvasId?.trim() || undefined;
-    if (!resolvedCanvasId) {
-      const project = await this.projectStore.getProject(projectId).catch(() => null);
-      resolvedCanvasId = project?.activeCanvasId || project?.canvases?.[0]?.id || undefined;
-    }
+    const project = await this.projectStore.getProject(projectId);
+    resolvedCanvasId ||= project.activeCanvasId || project.canvases[0]?.id;
+    const target = project.canvases.find(ref => ref.id === resolvedCanvasId);
+    if (!target) throw new Error('Canvas not found: ' + resolvedCanvasId);
     const defaults = !input.permissionMode || (!input.modelId && agentId === NATIVE_AGENT_ID)
       ? await this.providers.getUserSettings()
       : undefined;
@@ -1570,7 +1570,7 @@ export class AgentRuntime {
         ? defaults?.defaultModels?.text || ''
         : 'default'),
       reasoning: input.reasoning,
-      mode: input.mode || 'auto',
+      mode: target.agentSourceCanvasId && input.mode !== 'plan' ? 'canvas-only' : input.mode || 'auto',
       permissionMode: input.permissionMode || defaults?.permissionMode || 'auto',
       state: 'idle',
       messages: [],
@@ -2245,6 +2245,9 @@ ${choiceHint}
     const projectId = session.projectId;
     const project = await this.projectStore.getProject(projectId);
     const target = guard ? guard.binding.canvasId : this.templateTargets.get(session);
+    if (canvasWrites.has(name) && !args.canvasId && !target && !session.canvasId) {
+      throw new Error('Choose a canvas before editing.');
+    }
     const defaultCanvasId = String(args.canvasId || target || session.canvasId || project.activeCanvasId || 'canvas-1');
 
     if (
@@ -3139,7 +3142,7 @@ ${choiceHint}
           this.projectStore,
           projectId,
           templateId,
-          { providers: this.providers, name: typeof args.name === 'string' ? args.name : undefined },
+          { providers: this.providers, name: typeof args.name === 'string' ? args.name : undefined, agentSource: guard?.binding },
         );
         if (!guard) this.templateTargets.set(session, res.canvas.id);
         emitEvent({
@@ -4343,7 +4346,7 @@ ${choiceHint}
   ): Promise<{ session: AgentSession; queued: boolean; steered?: boolean }> {
     input.signal?.throwIfAborted();
     const existingRun = this.activeRuns.get(runKey(projectId, sessionId));
-    if (existingRun && (queueId || input.followUpMode !== 'steer' || !existingRun.liveHandle?.steer)) {
+    if (existingRun && (existingRun.guard.writesClosed || queueId || input.followUpMode !== 'steer' || !existingRun.liveHandle?.steer)) {
       if (queueId) throw new AgentSettingsConflict('A turn is already running.');
       return { session: await this.enqueueInput(projectId, sessionId, input), queued: true };
     }
@@ -4364,6 +4367,12 @@ ${choiceHint}
     const previousAgent = session.agentId;
     const history = historyWithOrigin(session);
     session.canvasId = canvas.id;
+    if (session.mode !== 'auto' && input.mode === 'auto' && input.explicitSettings?.mode !== 'auto') {
+      const project = await this.projectStore.getProject(projectId);
+      if (project.canvases.some(ref => ref.id === canvas.id && ref.agentSourceCanvasId)) {
+        throw new AgentSettingsConflict('Confirm Full mode before generating. 请先确认开启完整执行。');
+      }
+    }
     if (input.mode) session.mode = input.mode;
     if (input.permissionMode) session.permissionMode = input.permissionMode;
     if (input.reasoning !== undefined) session.reasoning = input.reasoning || undefined;
@@ -4449,7 +4458,7 @@ ${choiceHint}
     }, turn, native ? async () => {
       if (await this.currentLogin() !== login) abortController.abort();
       abortController.signal.throwIfAborted();
-    } : undefined);
+    } : undefined, receipt => { userMsg.canvasReceipt = receipt; });
     if (existingRun) {
       const live = existingRun.session;
       const binding = existingRun.guard.binding;
