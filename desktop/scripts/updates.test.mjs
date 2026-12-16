@@ -593,7 +593,11 @@ describe('desktop update entry points', () => {
     let toast;
     let sidecarDir;
     const ipcRenderer = new EventEmitter();
+    const defaultSession = {
+      setDevicePermissionHandler() {}, setPermissionRequestHandler() {}, setPermissionCheckHandler() {},
+    };
     const sender = Object.assign(new EventEmitter(), {
+      session: defaultSession,
       mainFrame: { url: 'http://localhost/projects/one' },
       getURL() { return this.mainFrame.url; },
       async executeJavaScript() { actions.push('save'); return true; },
@@ -620,6 +624,7 @@ describe('desktop update entry points', () => {
     }
     const names = [];
     const electron = {
+      session: { defaultSession },
       app: Object.assign(new EventEmitter(), {
         isPackaged: true,
         requestSingleInstanceLock() {
