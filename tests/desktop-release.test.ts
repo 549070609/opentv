@@ -157,7 +157,7 @@ for (const prerelease of [false, true]) {
     const files = readdirSync(output).sort();
     assert.deepEqual(files, expected.sort());
     const mac = parse(readFileSync(join(output, 'latest-mac.yml'), 'utf8'));
-    assert.deepEqual(mac, { ...intel.update, files: [intel.primary, arm.primary] });
+    assert.deepEqual(mac, { ...intel.update, minimumSystemVersion: '22.0.0', files: [intel.primary, arm.primary] });
     assert.deepEqual(readFileSync(join(output, 'latest.yml')), readFileSync(win.yaml));
     const assets = await Promise.all(files.map(async name => ({
       name, size: readFileSync(join(output, name)).length, digest: 'sha256:' + await sha256(join(output, name)),
