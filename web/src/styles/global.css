@@ -2891,7 +2891,7 @@ svg.otv-subtle {
 
 .otv-editorial-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr);
   align-items: center;
   gap: var(--od-space-12);
   padding: var(--od-space-8) var(--od-space-4);

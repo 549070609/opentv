@@ -27,7 +27,6 @@ import {
 import { loadLocalEnvOnce, ProviderService } from '../server/providers/store.ts';
 import {
   computeEstimatedCostUsd,
-  findCuratedModel,
   estimateModelGenerationCostUsd,
   quoteModelGenerationCostUsd,
   resolveModelAlias,
@@ -268,6 +267,9 @@ async function createWorkspaceFixture(t: TestContext) {
       return json({ properties: { voice: { enum: [`${wsHeader}-fallback`] } } });
     }
 
+    if (url === '/api/v1/media/pricing/estimate') {
+      return json({ exact: true, credits: wsHeader === 'ws_personal_amy' ? 3842 : 5678 });
+    }
     if (url === '/api/v1/media/models?include_audio=true&expand=schema') {
       state.recordedHeaders.push({ url, workspaceHeader: wsHeader });
       if (state.mediaStatus) return json({ error: 'media_error' }, state.mediaStatus);
@@ -1638,6 +1640,13 @@ test('OPEND-7176/7229/7243/7238: pricing, saved tier failures and delayed checko
   const workspaces = Object.values(state.workspacesByToken).flat();
   const amy = workspaces.find(w => w.workspaceId === 'ws_personal_amy')!;
   const bob = workspaces.find(w => w.workspaceId === 'ws_personal_bob')!;
+  state.mediaModels = ['happywan', 'magi-2', 'kling-4.5-preview', 'doubao-seedance-2-5-260628'].map(model => ({
+    model, display_name: model, kind: 'video', enabled: true,
+    capabilities: {
+      durations: { values: [5], default: 5 },
+      resolutions: { values: ['720p'], default: '720p' },
+    },
+  }));
   bob.planTier = 'plus';
   await signInAs('amy');
   const studio = await createStudio({
@@ -1682,11 +1691,10 @@ test('OPEND-7176/7229/7243/7238: pricing, saved tier failures and delayed checko
   assert.equal(await text(pill), 'Current · Go');
   assert.equal(await text(tag), 'Cloud generation');
   assert.equal(await text('[data-testid="pricing-modal-upgrade-link"]'), 'View cloud pricing');
-  const shot = quoteModelGenerationCostUsd(findCuratedModel('h3-developer-t2v')!, { durationSec: 5, resolution: '720p' });
-  assert.equal(shot, 0.075);
-  const estimate = await text('.otv-member-pass-metrics');
-  assert.ok(estimate?.includes(`~$${(shot * 12).toFixed(2)}`));
-  assert.match(estimate, /12 five-second videos/);
+  const rates = '.otv-editorial-table';
+  await page.waitForFunction(() => document.querySelector('.otv-editorial-price')?.textContent === '$0.3842');
+  assert.match(await text(rates), /Seedance 2.5.*Kling 4.5.*MAGI-2.*HappyWan/);
+  assert.doesNotMatch(await text(rates), /H3 Developer|Savings/);
 
   amy.planTier = 'free';
   amy.balanceUsd = '0';
@@ -1697,7 +1705,7 @@ test('OPEND-7176/7229/7243/7238: pricing, saved tier failures and delayed checko
   assert.match(await text(cta), /升级 Plus/);
   await page.click('[data-testid="open-pricing-btn"]');
   await openPlans();
-  assert.match(await text('.otv-member-pass-metrics'), /生成 12 段 5 秒视频/);
+  assert.match(await text(rates), /每条预估费用/);
   await signInAs('bob');
   await openCanvas();
   assert.match(await text('.otv-node-error-strip'), /上次生成/);
@@ -1707,6 +1715,7 @@ test('OPEND-7176/7229/7243/7238: pricing, saved tier failures and delayed checko
   await openPlans();
   assert.equal(await text('.otv-modal-title'), '定价方案');
   assert.doesNotMatch(await text('[data-testid="pricing-modal"]'), /会员|开通|升级 Plus/);
+  await page.waitForFunction(() => document.querySelector('.otv-editorial-price')?.textContent === '$0.5678');
   assert.equal(await text(pill), '当前 · Plus');
   assert.equal(await text(tag), '云端生成');
 

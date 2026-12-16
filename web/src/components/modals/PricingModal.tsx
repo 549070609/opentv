@@ -1,11 +1,12 @@
+import RiBarChartLine from 'open-design-ui/icons/bar-chart-line';
 import { ConfirmBillingWorkspace } from '../common/ConfirmBillingWorkspace';
 import RiArrowRightUpLine from 'open-design-ui/icons/arrow-right-up-line';
 import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiLoginBoxLine from 'open-design-ui/icons/login-box-line';
-import RiBarChartLine from 'open-design-ui/icons/bar-chart-line';
 import RiPriceTagLine from 'open-design-ui/icons/price-tag-line';
-import { CURATED_MODELS, findCuratedModel, FLAGSHIP_VIDEO_BENCHMARK_USD_PER_SEC, quoteModelGenerationCostUsd } from '@shared/model-presets';
+import type { ModelDescriptor } from '@shared/types';
+import { useMediaQuote } from '../common/useMediaQuote';
 import { membership } from '../../i18n/membership';
 import { formatPlanTierLabel, pendingPlanLabel } from '../../utils/accountBilling';
 import { isPaidMultimodalPlan } from '../../utils/monetization';
@@ -14,14 +15,31 @@ import { useI18n } from '../../store/useI18n';
 import { Button } from 'open-design-ui/button';
 import { AttributedOutboundLink } from '../common/AttributedOutboundLink';
 
-function formatVideoModeLabel(modes: string[] | undefined, isZh: boolean): string {
-  if (!modes || modes.length === 0) return isZh ? '视频生成' : 'Video';
-  if (modes.includes('image-to-video') && modes.includes('text-to-video')) {
-    return isZh ? '图生 / 文生视频' : 'Image & Text to Video';
-  }
-  if (modes.includes('image-to-video')) return isZh ? '用图片生成视频' : 'Image to Video';
-  if (modes.includes('text-to-video')) return isZh ? '用文字生成视频' : 'Text to Video';
-  return isZh ? '视频生成' : 'Video';
+const featuredVideos = [
+  [/seedance-2[.-]5(?!-flash)/, 'Seedance 2.5'],
+  [/kling-4[.-]5/, 'Kling 4.5'],
+  [/magi-2$/, 'MAGI-2'],
+  [/happywan$/, 'HappyWan'],
+  [/seedance-2[.-]5-flash/, 'Seedance 2.5 Flash'],
+] as const;
+
+function VideoQuote({ model, scope, isZh }: { model: ModelDescriptor; scope: string; isZh: boolean }) {
+  const caps = model.capabilities;
+  const resolution = caps?.defaultResolution ?? caps?.resolutions?.[0] ?? model.defaultParams?.resolution;
+  const duration = caps?.durations?.includes(5) ? 5 : caps?.defaultDuration ?? caps?.durations?.[0] ?? 5;
+  const aspectRatio = caps?.defaultAspectRatio ?? caps?.aspectRatios?.[0] ?? '16:9';
+  const body = typeof resolution === 'string' && resolution
+    ? JSON.stringify({ model: model.id, resolution, duration, aspectRatio, generateAudio: false })
+    : undefined;
+  const cost = useMediaQuote(scope, body);
+  const name = featuredVideos.find(([pattern]) => pattern.test(model.id))?.[1] ?? model.displayName;
+  return (
+    <div className="otv-editorial-row">
+      <span className="otv-editorial-model-name" title={name}>{name}</span>
+      <span>{resolution || '—'} · {duration}{isZh ? ' 秒' : 's'}</span>
+      <span className="otv-editorial-price">{cost ? '$' + cost : '—'}</span>
+    </div>
+  );
 }
 
 export function PricingModal() {
@@ -34,10 +52,8 @@ export function PricingModal() {
   const closeModal = useAppStore((s) => s.closeModal);
   const openModal = useAppStore((s) => s.openModal);
 
-  const budgetVideos = CURATED_MODELS.filter(
-    (m) => m.modality === 'video' && m.costTier === 'budget-10x',
-  ).slice(0, 4);
-
+  const models = useAppStore(s => s.models);
+  const status = useAppStore(s => s.modelsStatus);
   const expired = useAppStore(s => s.sessionExpired);
   const workspace = !expired && accountStatus?.activeWorkspace;
   const signedIn = accountStatus?.signedIn;
@@ -45,9 +61,16 @@ export function PricingModal() {
   const plan = expired || accountStatus?.workspaceConfirmationRequired ? undefined : tier;
   const isMember = signedIn && isPaidMultimodalPlan(plan);
   const memberLabel = formatPlanTierLabel(plan, isZh) ?? pendingPlanLabel(isZh);
-  const h3 = findCuratedModel('h3-developer-t2v');
-  const rate = h3 && quoteModelGenerationCostUsd(h3, { durationSec: 1, resolution: '720p' });
-  const shot = h3 && quoteModelGenerationCostUsd(h3, { durationSec: 5, resolution: '720p' });
+  const scope = workspace && signedIn && !accountStatus?.workspaceConfirmationRequired
+    ? accountStatus?.accountScope : undefined;
+  const rank = (m: ModelDescriptor) => {
+    const index = featuredVideos.findIndex(([pattern]) => pattern.test(m.id));
+    return index < 0 ? featuredVideos.length : index;
+  };
+  const videos = models.filter(m => m.providerKind === 'opendesign-account' && m.modality === 'video'
+    && m.available !== false && (!m.supportedModes?.length || m.supportedModes.includes('text-to-video')))
+    .sort((a, b) => rank(a) - rank(b))
+    .slice(0, 5);
 
   return (
     <div className="otv-modal-backdrop" onClick={closeModal} data-testid="pricing-modal">
@@ -68,54 +91,33 @@ export function PricingModal() {
         </div>
 
         <div className="otv-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-18)' }}>
-          {/* Video pricing example */}
-          <section className="otv-member-pass">
-            <div className="otv-member-pass-top">
-              <div style={{ minWidth: 0 }}>
-                <div className="otv-member-eyebrow">
-                  <RiBarChartLine size={12} />
-                  <span>OpenDesign TV</span>
+          <section>
+            <div className="otv-section-head">
+              <h3 className="otv-section-title">{isZh ? '视频模型参考价' : 'Video model rates'}</h3>
+              <span className="otv-member-status-pill">{copy.current(signedIn ? memberLabel : copy.local)}</span>
+            </div>
+            {!scope || status !== 'ready' || !videos.length ? (
+              <p className="otv-plan-desc">
+                {!signedIn || expired ? (isZh ? '登录后查看工作区的视频报价。' : 'Sign in to see workspace video prices.')
+                  : !scope ? t.app.selectBillingWorkspace
+                  : status === 'loading' ? (isZh ? '正在获取报价…' : 'Loading prices…')
+                  : (isZh ? '当前工作区暂无视频报价。' : 'No video prices available for this workspace.')}
+              </p>
+            ) : (
+              <>
+                <div className="otv-editorial-table">
+                  <div className="otv-editorial-row otv-editorial-row--head">
+                    <span>{isZh ? '模型' : 'Model'}</span>
+                    <span>{isZh ? '分辨率和时长' : 'Resolution & duration'}</span>
+                    <span style={{ textAlign: 'right' }}>{isZh ? '每条预估费用 (USD)' : 'Est. per clip (USD)'}</span>
+                  </div>
+                  {videos.map(model => <VideoQuote key={model.id} model={model} scope={scope} isZh={isZh} />)}
                 </div>
-                <h3 className="otv-member-pass-title">
-                  {isZh
-                    ? '生成一段视频要花多少钱？'
-                    : 'How much does a video cost?'}
-                </h3>
-                <p className="otv-member-pass-desc">
-                  {isZh
-                    ? '以 MiniMax H3 Developer 生成 720p 视频为例。下面的估算只包含视频生成费用，不含图片和配音。'
-                    : 'This example uses MiniMax H3 Developer at 720p. Estimates cover video generation only, excluding images and voiceovers.'}
-                </p>
-              </div>
-
-              <span className="otv-member-status-pill">
-                <RiPriceTagLine size={12} style={{ color: 'var(--otv-pass-gold)' }} />
-                <span>
-                  {copy.current(signedIn ? memberLabel : copy.local)}
-                </span>
-              </span>
-            </div>
-
-            <div className="otv-member-pass-metrics">
-              <div className="otv-member-pass-metric">
-                <span className="otv-member-pass-metric-val">{rate ? `$${rate} /s` : '—'}</span>
-                <span className="otv-member-pass-metric-label">
-                  {isZh ? '每秒参考价' : 'Rate per second'}
-                </span>
-              </div>
-              <div className="otv-member-pass-metric">
-                <span className="otv-member-pass-metric-val">{shot ? `~$${shot.toFixed(3)}` : '—'}</span>
-                <span className="otv-member-pass-metric-label">
-                  {isZh ? '生成 5 秒视频' : 'One 5-second video'}
-                </span>
-              </div>
-              <div className="otv-member-pass-metric">
-                <span className="otv-member-pass-metric-val">{shot ? `~$${(shot * 12).toFixed(2)}` : '—'}</span>
-                <span className="otv-member-pass-metric-label">
-                  {copy.estimate}
-                </span>
-              </div>
-            </div>
+                <p className="otv-plan-desc">{isZh
+                  ? '按当前工作区的文生视频报价估算。更改生成设置后，费用可能变化。'
+                  : 'Based on text-to-video prices in this workspace. Changing settings may affect the price.'}</p>
+              </>
+            )}
           </section>
 
           {/* Local keys and cloud billing */}
@@ -261,46 +263,6 @@ export function PricingModal() {
             </div>
           </section>
 
-          {/* Clean Editorial Benchmark Table */}
-          <section style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-10)' }}>
-            <div className="otv-section-head">
-              <h3 className="otv-section-title">
-                {isZh ? '视频模型参考价' : 'Video model rates'}
-              </h3>
-              <span className="otv-section-meta">
-                {isZh
-                  ? `对比 Seedance 2.5 ($${FLAGSHIP_VIDEO_BENCHMARK_USD_PER_SEC}/s)`
-                  : `Compared with Seedance 2.5 ($${FLAGSHIP_VIDEO_BENCHMARK_USD_PER_SEC}/s)`}
-              </span>
-            </div>
-
-            <div className="otv-editorial-table">
-              <div className="otv-editorial-row otv-editorial-row--head">
-                <span>{isZh ? '模型' : 'Model'}</span>
-                <span>{isZh ? '适用场景' : 'Best For'}</span>
-                <span style={{ textAlign: 'right' }}>{isZh ? '单价' : 'Rate'}</span>
-                <span style={{ textAlign: 'right', minWidth: 58 }}>{isZh ? '节省' : 'Savings'}</span>
-              </div>
-
-              {budgetVideos.map((m) => {
-                const savingPct = m.priceUsd
-                  ? Math.round((1 - m.priceUsd / FLAGSHIP_VIDEO_BENCHMARK_USD_PER_SEC) * 100)
-                  : null;
-                return (
-                  <div key={m.id} className="otv-editorial-row" title={m.id}>
-                    <span className="otv-editorial-model-name">{m.displayName}</span>
-                    <span className="otv-editorial-model-tag">
-                      {formatVideoModeLabel(m.supportedModes, isZh)}
-                    </span>
-                    <span className="otv-editorial-price">{m.priceLabel}</span>
-                    <span className="otv-editorial-saving">
-                      {savingPct !== null ? (isZh ? `省 ${savingPct}%` : `-${savingPct}%`) : '—'}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
         </div>
       </div>
     </div>
