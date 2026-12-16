@@ -74,7 +74,7 @@ export interface AgentTurnInput {
   explicitSettings?: AgentExplicitSettings;
 }
 
-type AgentTurnRequest = AgentTurnInput & { expectedRevision: string };
+type AgentTurnRequest = AgentTurnInput & { expectedRevision: string; expectedAccountScope?: string };
 
 export interface AgentModel {
   id: string;
@@ -929,9 +929,11 @@ export const api = {
       permissionMode?: AgentPermissionMode;
       canvasId?: string;
     },
+    expectedAccountScope?: string,
   ): Promise<AgentSession> {
     const data = await request<unknown>(`/projects/${encodeURIComponent(projectId)}/agent/sessions`, {
       method: 'POST',
+      headers: expectedAccountScope ? { 'X-OpenTV-Account-Scope': expectedAccountScope } : undefined,
       body: JSON.stringify(opts ?? {}),
     });
     return unwrap<AgentSession>(data, 'session');
@@ -977,6 +979,7 @@ export const api = {
       `/projects/${encodeURIComponent(projectId)}/agent/sessions/${encodeURIComponent(sessionId)}/turn`,
       {
         method: 'POST',
+        headers: payload.expectedAccountScope ? { 'X-OpenTV-Account-Scope': payload.expectedAccountScope } : undefined,
         body: JSON.stringify(payload),
       },
     );
@@ -1112,6 +1115,7 @@ export const api = {
   ): Promise<{ session: AgentSession }> {
     return pollJob(request, `/projects/${encodeURIComponent(projectId)}/agent/sessions/${encodeURIComponent(sessionId)}/messages`, {
       method: 'POST',
+      headers: payload.expectedAccountScope ? { 'X-OpenTV-Account-Scope': payload.expectedAccountScope } : undefined,
       body: JSON.stringify(payload),
     }, reportJob, undefined, onAccepted);
   },

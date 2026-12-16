@@ -1816,11 +1816,11 @@ export class WorkflowExecutor {
     let dispatched = false;
     let started = false;
     const checkCurrent = async () => {
+      await options.checkLogin?.();
       await revision.check(readCanvas);
       controller.signal.throwIfAborted();
     };
     const beforeDispatch: BeforeVideoDispatch = async submission => {
-      await options.checkLogin?.();
       await checkCurrent();
       dispatched = true;
       if (submission) job = this.upsertJob({ ...job, videoDispatch: { status: 'submitting', ...submission } });
