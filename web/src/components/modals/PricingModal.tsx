@@ -17,7 +17,9 @@ import { planLabel, useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
 import { AttributedOutboundLink } from '../common/AttributedOutboundLink';
 import { ConfirmBillingWorkspace } from '../common/ConfirmBillingWorkspace';
+import { LazyStyle } from '../common/LazyStyle';
 import { WorkspaceBillingActions } from '../common/WorkspaceBillingActions';
+import pricingModalCss from './pricing-modal.css?inline';
 import { createTrackingEntryId, trackUiClick } from '../../tracking/tracert';
 import { useElementViewed } from '../../tracking/useElementViewed';
 
@@ -155,6 +157,7 @@ export function PricingModal({ triggerHookId }: { triggerHookId?: OpenTvHookId }
 
   return (
     <div className="otv-modal-backdrop" onClick={handleDismiss} data-testid="pricing-modal">
+      <LazyStyle id="pricing-modal" css={pricingModalCss} />
       <div className="otv-modal otv-modal-membership" onClick={(e) => e.stopPropagation()}>
         <div className="otv-modal-header">
           <div className="otv-pricing-header-lead">
