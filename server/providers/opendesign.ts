@@ -35,6 +35,7 @@ import {
   getAllowedResolutions,
   isVideoResolution,
   normalizeImageResolution,
+  openDesignModelSupportsRequest,
   pickClosestDuration,
   resolveSpeechVoice,
 } from '../../shared/model-capabilities.ts';
@@ -1255,7 +1256,10 @@ function parseOpenDesignCapabilities(
     }
     const schema = row.input_schema as { properties?: { omni_reference_task_type?: { enum?: unknown } } } | undefined;
     const taskTypes = schema?.properties?.omni_reference_task_type?.enum;
-    if (Array.isArray(taskTypes) && taskTypes.includes('extend')) result.supportsOmniReferenceExtend = true;
+    if (typeof caps.max_input_videos === 'number' && caps.max_input_videos > 0 &&
+      Array.isArray(taskTypes) && taskTypes.includes('extend')) {
+      result.supportsOmniReferenceExtend = true;
+    }
   }
 
   if (caps.durations && typeof caps.durations === 'object') {
@@ -1402,7 +1406,11 @@ function buildOpenDesignParamSpecs(
               'Mapped to AMR "ratio" for text-to-video. When a first_frame/last_frame image is provided, output follows the input image ratio ("adaptive").',
           }
         : modality === 'video'
-          ? { description: 'Mapped to AMR "ratio" parameter.' }
+          ? {
+              description: capabilities.supportsOmniReferenceExtend
+                ? 'Video extension follows the source video aspect ratio. Other modes use the selected ratio.'
+                : 'Mapped to AMR "ratio" parameter.',
+            }
           : {}),
     });
   }
@@ -1602,6 +1610,7 @@ export function normalizeOpenDesignRow(row: Record<string, unknown>): ModelDescr
     if (supportsReferenceImages) supportedModes.push('image-to-video');
     if (supportsFirstLastFrame) supportedModes.push('first-last-frame-to-video');
     if (supportsVideoInput) supportedModes.push('video-to-video');
+    if (capabilities?.supportsOmniReferenceExtend) supportedModes.push('video-extend');
     if (supportsVideoInput || recommended.some((value) => value.toLowerCase() === 'multi_reference')) {
       supportedModes.push('reference-to-video');
     }
@@ -1867,7 +1876,15 @@ async function listOpenDesignMediaModelsDetailed(
   }
   const staleModels = () => {
     if (!matchingCache) return [];
-    const models = matchingCache.models.map(model => isLiteModelId(model.id) ? withoutPrice(model) : model);
+    const models = matchingCache.models.map(model => {
+      const stale = isLiteModelId(model.id) ? withoutPrice(model) : model;
+      if (!stale.capabilities?.supportsOmniReferenceExtend) return stale;
+      return {
+        ...stale,
+        capabilities: { ...stale.capabilities, supportsOmniReferenceExtend: false },
+        supportedModes: stale.supportedModes?.filter(mode => mode !== 'video-extend'),
+      };
+    });
     if (cachedModels === matchingCache) cachedModels = { ...matchingCache, models };
     return models;
   };
@@ -2295,14 +2312,13 @@ export function buildOpenDesignVideoPayload(
   }
 
   // AMR /api/v1/media/videos/tasks expects `ratio` (not `aspect_ratio`).
-  // For models whose first-frame geometry controls output dimensions, AMR enforces
-  // omitting `ratio` or sending `ratio: "adaptive"` when frame inputs are attached.
+  const isExtension = videos.length > 0 && caps?.supportsOmniReferenceExtend &&
+    canonicalizeVideoMode(opts.mode) === 'video-extend';
+  const followsFrame = frameCount > 0 && FIRST_FRAME_RATIO_VIDEO_MODELS.has(opts.modelId);
   let effectiveRatio: string | undefined;
   const trimmedAspect = opts.aspectRatio?.trim();
   const supportsAdaptive = Boolean(caps?.aspectRatios?.includes('adaptive'));
-  if (frameCount && FIRST_FRAME_RATIO_VIDEO_MODELS.has(opts.modelId)) {
-    effectiveRatio = supportsAdaptive ? 'adaptive' : undefined;
-  } else if (trimmedAspect === 'auto' || trimmedAspect === 'adaptive') {
+  if (isExtension || followsFrame || trimmedAspect === 'auto' || trimmedAspect === 'adaptive') {
     effectiveRatio = supportsAdaptive ? 'adaptive' : undefined;
   } else if (trimmedAspect) {
     if (!caps?.aspectRatios?.length || caps.aspectRatios.includes(trimmedAspect)) {
@@ -2330,9 +2346,7 @@ export function buildOpenDesignVideoPayload(
     prompt: opts.prompt,
     ...(images.length ? { images } : {}),
     ...(videos.length ? { videos } : {}),
-    ...(videos.length && caps?.supportsOmniReferenceExtend && canonicalizeVideoMode(opts.mode) === 'video-extend'
-      ? { omni_reference_task_type: 'extend' }
-      : {}),
+    ...(isExtension ? { omni_reference_task_type: 'extend' } : {}),
     ...(effectiveDuration ? { duration: effectiveDuration } : {}),
     ...(effectiveResolution ? { resolution: effectiveResolution } : {}),
     ...(effectiveRatio ? { ratio: effectiveRatio } : {}),
@@ -2378,7 +2392,8 @@ export async function generateOpenDesignVideo(opts: {
   workspaceByUser?: Record<string, string>;
   signal?: AbortSignal;
 }): Promise<{ buffers: Buffer[]; taskId: string; actualCostUsd?: number; resolution?: string; duration?: number }> {
-  if (!opts.video && canonicalizeVideoMode(opts.mode) === 'video-extend') {
+  const isExtension = canonicalizeVideoMode(opts.mode) === 'video-extend';
+  if (isExtension && !opts.video) {
     throw new Error('OpenDesign video extension requires a source video.');
   }
   const modelId = stripProviderPrefix(opts.model);
@@ -2395,6 +2410,9 @@ export async function generateOpenDesignVideo(opts: {
   if (!auth) throw new MissingProviderCredentialsError('OpenDesign account is not signed in');
   const catalog = await listOpenDesignMediaModels(false, scopeOpts).catch(() => []);
   const modelDesc = catalog.find((m) => m.id === `opendesign:${modelId}`);
+  if (isExtension && (!modelDesc || !openDesignModelSupportsRequest(modelDesc, 'video', { mode: opts.mode }))) {
+    throw new Error(`Cannot confirm video-extend support for "${modelId}" in the OpenDesign catalog.`);
+  }
   checkVideoImages(modelId, frameCount, referenceCount, modelDesc);
   const taskKey = opts.idempotencyKey?.trim() || randomUUID();
   const headers = {
