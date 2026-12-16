@@ -3329,6 +3329,7 @@ ${choiceHint}
       const response = await this.providers.generateText({
         conversationKey: conversationKey(session),
         ...request,
+        requireExactProvider: true,
         messages: [...history, ...continuation],
         tools,
         temperature: 0.4,
@@ -3362,7 +3363,9 @@ ${choiceHint}
         signal: abortSignal,
       });
 
-      modelId = request.providerId ? agentProviderModelId(request.providerId, response.modelId) : response.modelId;
+      modelId = response.providerId && response.providerId !== 'opendesign-account'
+        ? agentProviderModelId(response.providerId, response.modelId)
+        : response.modelId;
       await callbacks.onModelResolved?.(modelId);
       session.modelId = modelId;
       if (!streamedReasoning && response.reasoning?.trim()) {
