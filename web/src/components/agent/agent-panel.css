@@ -320,8 +320,8 @@
   height: 30px;
   padding: 0 var(--od-space-8);
   border-radius: var(--otv-radius-sm);
-  background: var(--otv-inset);
-  border: 1px solid transparent;
+  background: var(--otv-composer-bg);
+  border: 1px solid var(--otv-border);
   color: var(--otv-text-3);
 }
 
@@ -529,12 +529,16 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   border-radius: var(--otv-radius-xs);
   background: transparent;
   color: var(--otv-text-1);
   flex-shrink: 0;
+}
+
+.otv-picker-avatar .otv-brand-avatar[data-mark='true'] {
+  border: 0;
 }
 
 .otv-picker-avatar[data-engine='opentv-native'],
@@ -577,7 +581,7 @@
   display: flex;
   flex-direction: column;
   background: var(--otv-elevated);
-  border: 1px solid var(--otv-border);
+  border: 1px solid var(--od-border-subtle);
   border-radius: var(--otv-radius-md);
   box-shadow: var(--otv-shadow-lg);
   overflow: hidden;
@@ -721,8 +725,8 @@
   height: 28px;
   padding: 0 var(--od-space-8);
   border-radius: var(--otv-radius-sm);
-  background: var(--otv-inset);
-  border: 1px solid transparent;
+  background: var(--otv-composer-bg);
+  border: 1px solid var(--otv-border);
   color: var(--otv-text-3);
   flex-shrink: 0;
 }
@@ -3023,9 +3027,9 @@
   min-width: 0;
   height: 28px;
   padding: 0 var(--od-space-8);
-  border: 1px solid transparent;
+  border: 1px solid var(--otv-border);
   border-radius: var(--otv-radius-sm);
-  background: var(--otv-surface-1);
+  background: var(--otv-composer-bg);
   color: var(--otv-text-1);
   font-size: var(--od-text-xs);
   outline: none;
@@ -3288,7 +3292,7 @@
 
 .otv-mention-popover {
   background: var(--otv-elevated);
-  border: 1px solid var(--otv-border);
+  border: 1px solid var(--od-border-subtle);
   border-radius: var(--otv-radius-md);
   box-shadow: var(--otv-shadow-lg);
 }
@@ -3376,7 +3380,7 @@
   overflow-y: auto;
   border-radius: var(--otv-radius-md);
   background: var(--otv-elevated);
-  border: 1px solid var(--otv-border);
+  border: 1px solid var(--od-border-subtle);
   box-shadow: var(--otv-shadow-lg);
 }
 
@@ -3559,7 +3563,11 @@
   padding: 0;
   border-radius: var(--otv-radius-sm);
   background: transparent;
-  color: var(--otv-text-3);
+  color: var(--otv-text-1);
+}
+
+.otv-composer-controls .otv-icon-action {
+  color: var(--otv-text-1);
 }
 
 .otv-composer-settings-btn:hover,
