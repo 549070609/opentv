@@ -754,6 +754,8 @@ export interface OpenDesignWorkspaceSummary {
   workspaceName: string;
   workspaceType: OpenDesignWorkspaceType;
   role?: string;
+  permissions?: { canManageBilling?: boolean };
+  canManageBilling?: boolean;
   isDefault?: boolean;
   memberCount?: number;
   lifecycleState?: string;
