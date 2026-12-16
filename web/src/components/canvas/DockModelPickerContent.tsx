@@ -28,6 +28,8 @@ interface DockModelPickerContentProps {
   accountStatus: AccountStatus | null;
   pricing: boolean;
   plan?: string;
+  upgradeEntryId: string;
+  onUpgradeEntryIdRotated: (nextEntryId: string) => void;
   onSignIn: () => void;
   onOpenLocalH3Settings: () => void;
 }
@@ -46,6 +48,8 @@ export const DockModelPickerContent: React.FC<DockModelPickerContentProps> = ({
   accountStatus,
   pricing,
   plan,
+  upgradeEntryId,
+  onUpgradeEntryIdRotated,
   onSignIn,
   onOpenLocalH3Settings,
 }) => {
@@ -124,6 +128,8 @@ export const DockModelPickerContent: React.FC<DockModelPickerContentProps> = ({
             <AttributedOutboundLink
               targetKind="billing_plan"
               hookId="model_picker_upgrade"
+              entryId={upgradeEntryId}
+              onEntryIdRotated={onUpgradeEntryIdRotated}
               area="model_picker"
               element="model_picker_upgrade"
               recommendedPlan="plus"
