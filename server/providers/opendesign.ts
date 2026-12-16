@@ -2552,6 +2552,7 @@ export function buildOpenDesignImagePayload(
     prompt: string;
     aspectRatio?: string;
     resolution?: string;
+    background?: 'auto' | 'opaque' | 'transparent';
     uploadedAssetIds?: string[];
   },
   modelDesc?: ModelDescriptor,
@@ -2611,11 +2612,16 @@ export function buildOpenDesignImagePayload(
     }
   }
 
+  const allowBackground =
+    (opts.background === 'transparent' || opts.background === 'opaque') &&
+    (/gpt[- ]image[- ]2/i.test(opts.modelId) || /seedream[- ]5[.-]5/i.test(opts.modelId));
+
   return {
     model: opts.modelId,
     prompt: opts.prompt,
     ...(uploaded.length ? { images: uploaded } : {}),
     ...(output ? { output } : size ? { size } : {}),
+    ...(allowBackground ? { background: opts.background } : {}),
   };
 }
 
@@ -2626,6 +2632,7 @@ export async function generateOpenDesignImage(opts: {
   prompt: string;
   aspectRatio?: string;
   resolution?: string;
+  background?: 'auto' | 'opaque' | 'transparent';
   referenceImages?: Array<string | Buffer>;
   idempotencyKey?: string;
   workspaceId?: string;
@@ -2672,6 +2679,7 @@ export async function generateOpenDesignImage(opts: {
       prompt: opts.prompt,
       aspectRatio: opts.aspectRatio,
       resolution: opts.resolution,
+      background: opts.background,
       uploadedAssetIds: uploaded,
     },
     modelDesc,
