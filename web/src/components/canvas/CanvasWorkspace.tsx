@@ -2094,6 +2094,7 @@ const CanvasInner: React.FC = () => {
           </div>
         )}
         <ReactFlow
+          onlyRenderVisibleElements
           nodes={rfNodes}
           edges={rfEdges}
           nodeTypes={NODE_TYPES}

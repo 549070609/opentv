@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import puppeteer, { type Page } from 'puppeteer-core';
+import type { Page } from 'puppeteer-core';
 import { createServer } from '../server/index.ts';
+import { launchBrowser } from './helpers/browser.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -121,7 +122,7 @@ describe('Cross-platform Window Chrome & Workbench Safe-Area Compatibility', () 
     });
 
     const { url } = await handle.listen(0, '127.0.0.1');
-    const browser = await puppeteer.launch({ executablePath, args: ['--no-sandbox', '--disable-gpu'] });
+    const browser = await launchBrowser(t, { executablePath, args: ['--no-sandbox', '--disable-gpu'] });
     t.after(() => browser.close());
 
     const openWorkbench = async (page: Page, testId: string, overlaySelector: string) => {

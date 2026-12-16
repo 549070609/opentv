@@ -1,3 +1,4 @@
+import type { StorageAction } from '../../shared/storage.ts';
 import type { UiLocale } from '../../shared/ui-preferences.ts';
 import { contextBridge, ipcRenderer } from 'electron';
 
@@ -33,6 +34,7 @@ export interface OpenTVDesktopBridge {
   readonly insetLeft: number;
   readonly insetRight: number;
   readonly titleBarHeight: number;
+  storage: StorageAction;
   selectFolder: () => Promise<string | null>;
   getAppInfo: () => Promise<DesktopAppInfo>;
   checkForUpdates: () => Promise<void>;
@@ -53,6 +55,13 @@ const rawPlatform = typeof process !== 'undefined' ? process.platform : 'linux';
 const platform: DesktopPlatform =
   rawPlatform === 'darwin' || rawPlatform === 'win32' ? rawPlatform : 'linux';
 
+ipcRenderer.on('opentv:service-offline', () => {
+  window.dispatchEvent(new Event('opentv:service-offline'));
+});
+ipcRenderer.on('opentv:service-recovered', () => {
+  window.dispatchEvent(new Event('opentv:service-recovered'));
+});
+
 // Replay the current state if Settings opens after a menu check has started.
 let checking = false;
 const updateListeners = new Set<(checking: boolean) => void>();
@@ -70,6 +79,7 @@ const bridge: OpenTVDesktopBridge = {
   insetLeft: platform === 'darwin' ? 76 : 0,
   insetRight: platform === 'win32' ? 138 : 0,
   titleBarHeight: platform === 'darwin' || platform === 'win32' ? 40 : 0,
+  storage: (command, group) => ipcRenderer.invoke('opentv:storage', command, group),
   selectFolder: () => ipcRenderer.invoke('opentv:select-folder'),
   getAppInfo: () => ipcRenderer.invoke('opentv:get-app-info'),
   checkForUpdates: () => ipcRenderer.invoke('opentv:check-for-updates'),

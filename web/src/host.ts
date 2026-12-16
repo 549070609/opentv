@@ -1,3 +1,4 @@
+import { storageGroups, type StorageAction, type StorageGroup } from '../../shared/storage.ts';
 import type {
   CapabilityId, HostInvokeResult, UniversalHostBridge,
 } from '@opendesignai/contracts';
@@ -15,6 +16,7 @@ interface Preload {
   insetLeft?: number;
   insetRight?: number;
   titleBarHeight?: number;
+  storage?: StorageAction;
   selectFolder?: SelectFolder;
   getAppInfo?: () => Promise<unknown>;
   checkForUpdates?: () => Promise<void>;
@@ -59,6 +61,7 @@ export const nativeCanvasFlush = 'opentv.nativeCanvasFlush@1';
 export const projectShortcuts = 'opentv.projectShortcuts@1';
 export const apiEnvironment = 'opentv.apiEnvironment@1';
 export const appUpdates = 'opentv.updates@1';
+export const storage = 'opentv.storage@1';
 export const appInfo = 'opentv.appInfo@1';
 export const windowControls = 'opentv.window@1';
 export const titleBar = 'opentv.titleBar@1';
@@ -192,6 +195,19 @@ export function createStandaloneHost(win?: HostWindow): ProductHost {
           if (environment !== 'prod' && environment !== 'test') return invalid;
           await switchEnvironment(environment);
           return hostOk(null);
+        },
+      },
+    });
+  }
+  const manageStorage = desktop?.storage;
+  if (manageStorage) {
+    providers.push({
+      id: storage,
+      methods: {
+        async manage({ command, group }) {
+          if (command === 'scan') return hostOk(await manageStorage(command));
+          if ((command !== 'clean' && command !== 'reveal') || !storageGroups.includes(group as StorageGroup)) return invalid;
+          return hostOk(await manageStorage(command, group as StorageGroup));
         },
       },
     });
