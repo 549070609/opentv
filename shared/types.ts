@@ -621,6 +621,7 @@ export interface ModelDescriptor {
 export interface ModelCatalogWarning {
   providerId: string;
   modality?: ModelModality;
+  recheckAccount?: boolean;
   code: 'missing_runtime_key' | 'text_catalog_failed' | 'media_catalog_failed';
   message: string;
 }
@@ -672,6 +673,7 @@ export interface AccountStatus {
   connectorInstalled: boolean;
   connectorVersion?: string;
   loginPending?: boolean;
+  reauthRequired?: boolean;
   authUrl?: string;
   error?: string;
   checkedAt: string;
