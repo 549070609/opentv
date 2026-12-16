@@ -19,7 +19,7 @@ import {
   summarizeAgentSession,
 } from '@shared/agent-session-utils';
 import { defaultAgentId, normalizeAgentId, selectableAgents, selectCliModels } from '@shared/agent-selection';
-import { parseWorkflowScope, type WorkflowScope } from '@shared/workflow-scope';
+import { type ExpectedVideoSpecs, parseWorkflowScope, type WorkflowScope } from '@shared/workflow-scope';
 import type { planCheckout } from './checkout-refresh';
 import { checkBrowserLoginOnce, pollBrowserLogin } from './login-poll';
 import {
@@ -3308,6 +3308,7 @@ function createAppStore(
       return;
     }
 
+    const expectedVideoSpecs: ExpectedVideoSpecs = Object.create(null);
     if (requestedNode) {
       const {
         standalone,
@@ -3326,10 +3327,12 @@ function createAppStore(
         undefined,
         { native: true, hostDefaults: standalone ? undefined : hostDefaults },
       );
-      const { evaluateCanvasNodeAvailability } = await import('../components/canvas/nodeModelAvailability');
+      const { evaluateCanvasNodeAvailability, confirmVideoSettings } = await import('../components/canvas/nodeModelAvailability');
       const availability = evaluateCanvasNodeAvailability({
         forExecution: true,
         node: requestedNode,
+        canvas: currentCanvas,
+        preferredVideoModelId: userSettings.defaultModels?.video,
         models,
         textModels: textSelection.textModels,
         selectedTextModelId: textSelection.selectedModelId,
@@ -3344,6 +3347,10 @@ function createAppStore(
       if (!availability.ready) {
         get().pushToast(availability.reason, 'warning');
         return;
+      }
+      if (availability.videoSpec) {
+        expectedVideoSpecs[nodeId] = availability.videoSpec;
+        if (!stillOnCanvas(currentCanvas) || !confirmVideoSettings([requestedNode], expectedVideoSpecs, locale === 'zh-CN')) return;
       }
     }
 
@@ -3372,7 +3379,7 @@ function createAppStore(
       false,
     );
     try {
-      const res = await api.runNode(activeProjectId, activeCanvasId, nodeId, overrides, revision, accountStatus?.accountScope);
+      const res = await api.runNode(activeProjectId, activeCanvasId, nodeId, overrides, revision, accountStatus?.accountScope, expectedVideoSpecs);
       if (res.canvas) {
         applyRemoteCanvas(activeProjectId, activeCanvasId, res.canvas);
       }
@@ -3489,6 +3496,8 @@ function createAppStore(
     const targetNodes = nodeIds?.length
       ? activeNodes.filter((node) => nodeIds.includes(node.id))
       : activeNodes;
+    const { evaluateCanvasNodeAvailability, confirmVideoSettings } = await import('../components/canvas/nodeModelAvailability');
+    const expectedVideoSpecs: ExpectedVideoSpecs = Object.create(null);
     if (targetNodes.length > 0) {
       const {
         standalone,
@@ -3507,11 +3516,14 @@ function createAppStore(
         undefined,
         { native: true, hostDefaults: standalone ? undefined : hostDefaults },
       );
-      const { evaluateCanvasNodeAvailability } = await import('../components/canvas/nodeModelAvailability');
+      const plannedNodeIds = new Set(targetNodes.map(node => node.id));
       for (const targetNode of targetNodes) {
         const availability = evaluateCanvasNodeAvailability({
           forExecution: true,
           node: targetNode,
+          canvas,
+          plannedNodeIds,
+          preferredVideoModelId: userSettings.defaultModels?.video,
           models,
           textModels: textSelection.textModels,
           selectedTextModelId: textSelection.selectedModelId,
@@ -3531,13 +3543,14 @@ function createAppStore(
           get().pushToast(label ? `${label}: ${availability.reason}` : availability.reason, 'warning');
           return;
         }
+        if (availability.videoSpec) expectedVideoSpecs[targetNode.id] = availability.videoSpec;
       }
     }
-    if (!stillOnCanvas(canvas)) return;
+    if (!stillOnCanvas(canvas) || !confirmVideoSettings(targetNodes, expectedVideoSpecs, locale === 'zh-CN')) return;
     const revision = await prepareCanvas(activeProjectId, activeCanvasId, 'run');
     if (!revision || !confirmVideoRegeneration(activeCanvasId, targetNodes)) return;
     try {
-      const res = await api.runWorkflow(activeProjectId, activeCanvasId, scope, revision, accountStatus?.accountScope);
+      const res = await api.runWorkflow(activeProjectId, activeCanvasId, scope, revision, accountStatus?.accountScope, expectedVideoSpecs);
       if (res.canvas) {
         applyRemoteCanvas(activeProjectId, activeCanvasId, res.canvas);
       }
