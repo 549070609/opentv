@@ -744,6 +744,7 @@ export interface AppState {
   modelsStatus: 'idle' | 'loading' | 'ready' | 'error';
   modelWarnings: ModelCatalogWarning[];
   accountStatus: AccountStatus | null;
+  loginPolling: boolean;
   billing: BillingSummary;
   standalone: boolean;
   canLogin: boolean;
@@ -1439,6 +1440,35 @@ function createAppStore(
   let accountRequest = 0;
   let loginAttempt = 0;
   let stopLoginPoll: ReturnType<typeof pollBrowserLogin> | undefined;
+
+  // A reload loses the timer, but the local Vela process can still be authorizing.
+  function startLoginPoll(status: AccountStatus, attempt = loginAttempt) {
+    if (signal.aborted || !store.getState().standalone || status.signedIn || status.error ||
+        !status.connectorInstalled || stopLoginPoll?.isActive()) return;
+    const { getState: get, setState: set } = store;
+    stopLoginPoll = pollBrowserLogin(() =>
+      checkBrowserLoginOnce({
+        attempt,
+        getLoginAttempt: () => loginAttempt,
+        nextAccountRequest: () => ++accountRequest,
+        getAccountRequest: () => accountRequest,
+        isSignedIn: () => Boolean(get().accountStatus?.signedIn),
+        fetchStatus: async () => {
+          const result = await accountSnapshot(capabilities, true);
+          return result.ok ? { ...result.data.accountStatus, summary: result.data.billing } : null;
+        },
+        onSignedIn: async ({ summary, ...status }) => {
+          set(state => ({ ...accountUpdate(state, status), billing: summary }));
+          syncTrackingIdentity(status);
+          notifyAccountChange();
+          await get().refreshModels({ refresh: true });
+        },
+      }),
+      window, document, () => set({ loginPolling: false }),
+    );
+    set({ loginPolling: true });
+  }
+
   // Polling also drives the jobs menu when SSE is disconnected. A delayed
   // submission or progress response must never regress a terminal event.
   function updateJob(job: WorkflowJob, expired = false) {
@@ -1523,6 +1553,7 @@ function createAppStore(
   modelsStatus: 'idle',
   modelWarnings: [],
   accountStatus: null,
+  loginPolling: false,
   standalone: true,
   canLogin: true,
   canLogout: true,
@@ -1615,6 +1646,9 @@ function createAppStore(
         });
         if (host) return;
         const currentState = get();
+        if (accountAtStart === accountRequest && currentState.accountStatus?.loginPending) {
+          startLoginPoll(currentState.accountStatus);
+        }
         void initWebTracking({
           telemetryEnabled:
             settingsR.status === 'fulfilled'
@@ -3781,6 +3815,8 @@ function createAppStore(
       billing: summary === billingVersion ? billing : state.billing,
     }));
     syncTrackingIdentity(accountStatus);
+    // A focus refresh may have superseded the bootstrap snapshot.
+    if (accountStatus.loginPending) startLoginPoll(accountStatus);
     if (changed || !opts?.skipModels) await get().refreshModels({ refresh });
     return version === accountRequest ? accountStatus : get().accountStatus;
   },
@@ -3866,28 +3902,7 @@ function createAppStore(
       if (!get().modelsLoaded) {
         void get().refreshModels();
       }
-      if (get().standalone && !accountStatus.error && accountStatus.connectorInstalled) {
-        // Browser authorization often finishes after the login endpoint returns.
-        stopLoginPoll = pollBrowserLogin(() =>
-          checkBrowserLoginOnce({
-            attempt,
-            getLoginAttempt: () => loginAttempt,
-            nextAccountRequest: () => ++accountRequest,
-            getAccountRequest: () => accountRequest,
-            isSignedIn: () => Boolean(get().accountStatus?.signedIn),
-            fetchStatus: async () => {
-              const result = await accountSnapshot(capabilities, true);
-              return result.ok ? { ...result.data.accountStatus, summary: result.data.billing } : null;
-            },
-            onSignedIn: async ({ summary, ...status }) => {
-              set(state => ({ ...accountUpdate(state, status), billing: summary }));
-              syncTrackingIdentity(status);
-              notifyAccountChange();
-              await get().refreshModels({ refresh: true });
-            },
-          }),
-        );
-      }
+      startLoginPoll(accountStatus, attempt);
     }
     return started;
   },
