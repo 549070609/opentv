@@ -15,7 +15,9 @@ import { getTranslations } from '../../i18n';
 import { useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
 import { markCanvasPendingTemplateLayout } from '../canvas/useTemplateAutoLayout';
+import { LazyStyle } from '../common/LazyStyle';
 import { FeaturedTemplateWall } from './FeaturedTemplateWall';
+import comingSoonCss from './coming-soon.css?inline';
 import academy1 from '../../assets/coming-soon/academy-1.webp';
 import academy2 from '../../assets/coming-soon/academy-2.webp';
 import academy3 from '../../assets/coming-soon/academy-3.webp';
@@ -363,6 +365,7 @@ export function CommunityView({ mode }: { mode: 'academy' | 'featured' | 'challe
           {mode === 'challenge' ? t.community.challengeTitle : t.community.academyTitle}
         </h1>
         <section className="otv-coming-soon" data-testid={`${mode}-coming-soon`}>
+          <LazyStyle id="coming-soon" css={comingSoonCss} />
           <div className="otv-coming-soon-preview" aria-hidden="true">
             {COMING_SOON_IMAGES[mode].map((src) => (
               <div key={src} className="otv-coming-soon-ghost">
