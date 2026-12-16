@@ -44,9 +44,9 @@ import type {
   RemakeSample,
 } from '@shared/remake-types';
 import { formatFileSize, remakeApi, remakeErrorMessage } from '../../api/remake';
-import { LIVE_ACTION_STYLE, liveGenre, preferDirectScene, supportsCastPortrait } from '@shared/adapt-production';
+import { LIVE_ACTION_STYLE, liveGenre, preferDirectScene, recommendProductionVideo, supportsCastPortrait } from '@shared/adapt-production';
 import {
-  episodeLimitWarning, MAX_EPISODE_SEC, planShotTiming, preferredSceneModel, runtimeSec, supportsTimedTakes, timingNote,
+  episodeLimitWarning, MAX_EPISODE_SEC, planShotTiming, runtimeSec, supportsTimedTakes, timingNote,
 } from '@shared/adapt-timing';
 import type { AdaptProductionSettings } from '@shared/types';
 import { buildAdaptStoryboardPath } from '../../router/paths';
@@ -1038,6 +1038,10 @@ export function AdaptStudio() {
       setShotCount('auto');
       setScriptModelId(undefined);
     }
+    if (state.draft || wf) {
+      const mode = wf?.videoModelMode ?? state.draft?.videoModelMode;
+      setScriptModelId(mode === 'fixed' ? wf?.videoModel ?? state.draft?.recommendedVideoModel : undefined);
+    }
     setWorkflow(wf);
     setSelectedCharId(null);
     setSelectedSugId(state.draft?.suggestionId || state.analysis.suggestions[0]?.id || '');
@@ -1047,7 +1051,7 @@ export function AdaptStudio() {
       setAspectRatio(state.analysis.aspectRatio);
     }
     setPreferences(wf?.videoModel && wf.imageModel && wf.audioModel ? {
-      imageModel: wf.imageModel, videoModel: wf.videoModel, audioModel: wf.audioModel,
+      videoModelMode: wf.videoModelMode, imageModel: wf.imageModel, videoModel: wf.videoModel, audioModel: wf.audioModel,
       audioSyncMode: wf.audioSyncMode ?? 'tts', burnSubtitles: wf.burnSubtitles ?? false,
       directVideo: wf.directVideo, autoFilmReview: wf.autoFilmReview, autoRetake: wf.autoRetake,
     } : null);
@@ -1255,10 +1259,9 @@ export function AdaptStudio() {
   );
 
   const selectedSug = useCustomOnly ? undefined : analysis?.suggestions.find(s => s.id === selectedSugId);
-  const automatic = liveAction && shotCount === 'auto';
-  const preferred = automatic ? preferredSceneModel(catalog.videoModel) : undefined;
-  const defaultId = preferred?.id ??
-    productionDefaults(catalog, liveAction ? undefined : selectedSug?.recommendedVideoModel).videoModel;
+  const defaultId = recommendProductionVideo(catalog.videoModel, {
+    preferredId: liveAction ? undefined : selectedSug?.recommendedVideoModel,
+  })?.id ?? '';
   const scriptVideo = catalog.videoModel.find(m => m.id === (scriptModelId ?? defaultId));
 
   const sceneDurations = draft?.shots.some(s => s.lines !== undefined)
@@ -1266,16 +1269,28 @@ export function AdaptStudio() {
   const defaults = productionDefaults(catalog, draft?.recommendedVideoModel);
   // Defaults are applied when creating a new draft. Older sessions didn't opt into video review.
   const chosen = preferences ?? {
-    ...defaults, videoModel: draft?.recommendedVideoModel || defaults.videoModel,
-    autoFilmReview: workflow?.autoFilmReview === true,
+    ...defaults, videoModelMode: draft?.videoModelMode, videoModel: draft?.recommendedVideoModel || defaults.videoModel,
+    autoFilmReview: workflow ? workflow.autoFilmReview === true : Boolean(draft?.videoModelMode),
     autoRetake: workflow?.autoFilmReview === true && workflow.autoRetake === true,
   };
+  const effectiveDirect = !lockedCastCount && (chosen.directVideo ?? preferDirectScene(
+    draft?.shots ?? [], catalog.videoModel.find(v => v.id === chosen.videoModel), !!chosen.imageModel,
+  ));
+  const effectiveAudioSyncMode = sceneDurations ? 'native' : chosen.audioSyncMode;
+  const resolvedAutoVideo = chosen.videoModelMode === 'auto'
+    ? recommendProductionVideo(catalog.videoModel, {
+        durations: sceneDurations,
+        direct: effectiveDirect,
+        requireFrames: lockedCastCount > 0,
+        requireAudio: effectiveAudioSyncMode === 'native',
+        preferredId: chosen.videoModel,
+      })
+    : undefined;
   const production: AdaptProductionSettings = {
     ...chosen,
-    audioSyncMode: sceneDurations ? 'native' : chosen.audioSyncMode,
-    directVideo: !lockedCastCount && (chosen.directVideo ?? preferDirectScene(
-      draft?.shots ?? [], catalog.videoModel.find(v => v.id === chosen.videoModel), !!chosen.imageModel,
-    )),
+    videoModel: resolvedAutoVideo?.id ?? chosen.videoModel,
+    audioSyncMode: effectiveAudioSyncMode,
+    directVideo: effectiveDirect,
   };
 
   const reuseMatch = !analyzing && lookup && lookup.key === lookupKey ? lookup.match : null;
@@ -1393,6 +1408,7 @@ export function AdaptStudio() {
       const result = await remakeApi.draftAdaptScript({
         analysisId: analysis.id,
         videoModel: scriptVideo.id,
+        videoModelMode: scriptModelId ? 'fixed' : 'auto',
         suggestionId: selectedSug?.id,
         useCustomOnly,
         customDirection: customDirection.trim() || undefined,
@@ -1403,7 +1419,8 @@ export function AdaptStudio() {
       adoptDraft(result);
       setActiveRunId(result.runId ?? null);
       setWorkflow(null);
-      setPreferences(productionDefaults(catalog, scriptVideo.id));
+      setPreferences({ ...productionDefaults(catalog, scriptVideo.id), videoModel: scriptVideo.id,
+        videoModelMode: result.videoModelMode });
       setActiveShotIdx(0);
       setActiveStep(2);
       refreshLibrary();
@@ -1559,7 +1576,8 @@ export function AdaptStudio() {
     try {
       await flushPendingSave();
       const next = await remakeApi.replanAdaptDraft({
-        analysisId: analysis.id, runId: draft.runId, videoModel: production.videoModel, draft,
+        analysisId: analysis.id, runId: draft.runId, videoModel: production.videoModel,
+        draft: { ...draft, videoModelMode: production.videoModelMode },
       });
       refreshRuns(analysis.id);
       if (latestDraftRef.current !== draft) {
@@ -1603,6 +1621,7 @@ export function AdaptStudio() {
         imageModel: production.imageModel || undefined,
         audioModel: production.audioModel || undefined,
         videoModel: production.videoModel || undefined,
+        videoModelMode: production.videoModelMode,
         draft,
       });
       setWorkflow(result);
@@ -1631,7 +1650,8 @@ export function AdaptStudio() {
       adoptDraft(copy);
       setActiveRunId(copy.runId ?? null);
       setWorkflow(null);
-      setPreferences(productionDefaults(catalog, copy.recommendedVideoModel));
+      setPreferences({ ...productionDefaults(catalog, copy.recommendedVideoModel),
+        videoModel: copy.recommendedVideoModel, videoModelMode: copy.videoModelMode });
       setActiveShotIdx(0);
       setActiveStep(2);
       refreshRuns(analysis.id);
@@ -2081,9 +2101,13 @@ export function AdaptStudio() {
                   {' · '}{evidence.audioSent ? '画面与原声' : '仅画面'}
                   {evidence.captionCount > 0 && '及字幕'}
                   {evidence.audioFallback && <div>
-                    {evidence.audioFallback === 'unavailable' ? '当前未检测到可用的音画模型' :
-                      evidence.audioFallback === 'failed' ? '本次原声分析未成功' : '原片没有音轨'}
+                    {{
+                      unavailable: '当前未检测到可用的音画模型', 'no-track': '原片没有音轨',
+                      failed: '本次音画分析未成功', timeout: '音画分析超时',
+                      incomplete: '音画分析未能得到完整时间轴', truncated: '音画分析结果被截断',
+                    }[evidence.audioFallback]}
                     {evidence.captionCount ? '，已依据画面和可辨字幕拆解。' : '，已依据画面拆解。'}
+                    {evidence.audioFallback !== 'no-track' && '请核对人物对白，可在改编方向里补充关键信息。'}
                   </div>}
                   {evidence.adaptationFocus && <div>改编建议 · {evidence.adaptationFocus}</div>}
                   {evidence.selectionReason && <div>{evidence.selectionReason}</div>}
@@ -2338,12 +2362,12 @@ export function AdaptStudio() {
             </div>
             <div className="adp-row adp-script-model">
               <span className="adp-option-label">视频模型</span>
-              <ScriptVideoModel models={catalog.videoModel} value={scriptModelId ?? defaultId}
+              <ScriptVideoModel models={catalog.videoModel} value={scriptModelId}
                 defaultId={defaultId} busy={drafting} onChange={setScriptModelId} />
               <span className="adp-note">
                 {!scriptVideo ? (catalog.videoModel.length ? '所选模型不可用，请重新选择' : '请先登录或在设置中启用视频模型') :
-                  automatic && supportsTimedTakes(scriptVideo)
-                    ? '按剧情连续拍摄，同段可有多句对白' : '按模型支持的时长安排分镜'}
+                  scriptModelId ? '全剧使用所选模型，按其支持的时长分镜' :
+                    '推荐 ' + scriptVideo.displayName + '，全剧使用同一视频模型'}
               </span>
             </div>
           </section>
