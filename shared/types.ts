@@ -5,6 +5,7 @@ import type {
   AgentDiscoveryKind,
   AgentErrorCode,
   AgentFileOperation,
+  AgentFollowUpMode,
   AgentMessagePhase,
   AgentModelOption,
   AgentPermissionMode,
@@ -590,6 +591,16 @@ export interface AgentToolCall {
   error?: string;
 }
 
+/** Choices made for this turn. Never infer these from a saved node or an app default. */
+export interface AgentExplicitSettings {
+  agentId?: string;
+  modelId?: string;
+  mode?: AgentExecutionMode;
+  executionScope?: 'selected' | 'all';
+  /** Media generation source, never credentials or the agent's text provider. */
+  requiredProviderId?: string;
+}
+
 export interface AgentTurnError {
   code?: string;
   message?: string;
@@ -602,7 +613,10 @@ export interface AgentMessage {
   content: string;
   createdAt: string;
   agentId?: string;
+  canvasId?: string;
   modelId?: string;
+  expectedRevision?: string;
+  explicitSettings?: AgentExplicitSettings;
   mentions?: MentionItem[];
   attachments?: AssetRef[];
   toolCalls?: AgentToolCall[];
@@ -624,6 +638,11 @@ export interface AgentQueuedMessage {
   id: string;
   requestId: string;
   content: string;
+  canvasId?: string;
+  expectedRevision?: string;
+  explicitSettings?: AgentExplicitSettings;
+  followUpMode?: AgentFollowUpMode;
+  choiceCardResponse?: AgentChoiceCardResponse;
   agentId?: string;
   modelId?: string;
   reasoning?: string;
@@ -653,7 +672,12 @@ export interface AgentSession {
   state?: AgentSessionState;
   threadId?: string;
   engineSwitchHistory?: string;
+  /** Origin of the last untagged user message when continuing a pre-turn session. */
+  legacyOrigin?: { messageId: string; agentId: string; canvasId: string };
   compactedSummary?: string;
+  compactedAgentId?: string;
+  compactedCanvasId?: string;
+  compactedDecisions?: Array<{ agentId: string; canvasId: string; key: string; value: string; messageId: string }>;
   compactedAt?: number;
   turnActivity?: AgentTurnActivity;
   queuedMessages?: AgentQueuedMessage[];
