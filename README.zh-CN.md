@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/assets/readme/opentv-logo.svg" width="400" alt="OpenDesign TV"></p>
 
-<p align="center"><strong>Higgsfield &amp; LibTV 开源替代 —— 内置 200+ 爆款短剧与漫剧模板及完整可复刻工作流，成本直降 10 倍，打造百万播放爆款与 10 万美金 AI 短剧</strong></p>
+<p align="center"><strong>🎬 Higgsfield &amp; LibTV 开源替代 —— 💸 成本直降 10 倍，🚀 打造百万播放爆款与 10 万美金 AI 短剧</strong></p>
 
 <p align="center">
   <img src="docs/assets/readme/opentv-hero.zh-CN.webp" width="100%" alt="OpenDesign TV —— Higgsfield & LibTV 开源替代。用 22 个本地 AI Agent 与 1/10 成本多模态模型，在无限画布上一站式创作 9:16 短剧、漫剧与商业大片。">
@@ -20,7 +20,7 @@
   <a href="https://www.youtube.com/channel/UChtshixMhvtgBWzoD9R_Qfg"><img src="docs/assets/readme/badges/youtube.svg" alt="OpenDesign 的 YouTube 频道" /></a>
 </p>
 
-<p align="center"><a href="#quick-start">快速开始</a> · <a href="#agent-wall">支持的 Agent</a> · <a href="#showcase">200+ 爆款模板</a> · <a href="#features">核心能力</a> · <a href="#publish-monetize">全球平台与路线图</a> · <a href="#technical-guide">接入与 MCP</a> · <a href="#community">社区共建</a></p>
+<p align="center"><a href="#workspace">工作台</a> · <a href="#quick-start">快速开始</a> · <a href="#agent-wall">支持的 Agent</a> · <a href="#showcase">短剧与漫剧案例</a> · <a href="#features">核心能力</a> · <a href="#publish-monetize">全球平台与路线图</a> · <a href="#technical-guide">接入与 MCP</a> · <a href="#community">社区共建</a></p>
 
 <div align="center">
 
@@ -28,24 +28,74 @@
 
 </div>
 
-# 认识 OpenDesign TV
+# 📺 认识 OpenDesign TV
 
-OpenDesign TV 是**开源、本地优先的 Higgsfield & LibTV 替代方案**，也是面向 **ReelShort、DramaBox、PineDrama、红果短剧** 等平台的**最佳开源短漫剧创作与观看工具——不仅能以 1/10 成本一站式制作，还能在本地影院直接追看与复刻**。
+✨ OpenDesign TV 是**开源、本地优先的 Higgsfield & LibTV 替代方案**，也是面向 **ReelShort、DramaBox、PineDrama、红果短剧** 等平台的**最佳开源短漫剧创作与观看工具——不仅能以 💸 1/10 成本一站式制作，还能在本地影院直接追看与复刻**。
 
-- 🚀 **原生 BYOA，用编程 Agent 执导整部短剧。** 通过 **41 个 Headless MCP 工具**，让 **GPT-6.3 Astra**（读帧 / 3D 理解 / 转字幕）、**Codex**、**Claude Code**、**DeepSeek（DSH）**、**Antigravity** 或 **WorkBuddy** 直接编排无限画布、生图生视频、配音口型同步与 FFmpeg 字幕成片。
-- 🎬 **内置 200+ 爆款短剧与漫剧模板，附带完整可运行工作流。** 精选 **210+ 套经市场验证的爆款模板**（覆盖竖屏短剧、国风漫剧、AI 电影短片、音乐 MV、商业 TVC 与萌宠 IP），每套均提供对应的完整画布工作流（分镜脚本、提示词、角色/画风锁定与音视频管线），**一键直接复刻使用**，几分钟完成换角色、换画风、换音色与多语种改版。
-- 💰 **制作一部剧，全球分发赚钱：制作 → 多语种本地化 → 全球变现。** 自由混搭 **MiniMax H3**、**HappyWan**、**MAGI-2** 与 **Nano Banana 3** 以 1/10 成本完成成片，同一套分镜画布一键切换英/日/韩/西语配音、口型同步与字幕，同步分发到 **ReelShort、DramaBox、PineDrama、红果短剧、BUMP、Vigloo、TikTok 与 Instagram Reels**，一部剧赚遍全球高收入市场。
+- 🤖 **原生 BYOA，用编程 Agent 执导整部短剧。** 通过 **41 个 Headless MCP 工具**，让 **GPT-6.3 Astra**（读帧 / 3D 理解 / 转字幕）、**Codex**、**Claude Code**、**DeepSeek（DSH）**、**Antigravity** 或 **WorkBuddy** 直接编排无限画布、生图生视频、配音口型同步与 FFmpeg 字幕成片。
+- 🎬 **210+ 一键复刻爆款工作流。** 内置 210+ 套短剧、漫剧、数字人口型广告与同镜对比模板，几分钟完成换角色、换画风、换音色与多语种改版。
+- 🌍 **制作一部剧，全球分发赚钱：** 🎨 制作 → 🗣️ 多语种本地化 → 💰 全球变现。自由混搭 **MiniMax H3**、**HappyWan**、**MAGI-2** 与 **Nano Banana 3** 以 1/10 成本完成成片，同一套分镜画布一键切换英/日/韩/西语配音、口型同步与字幕，同步分发到 **ReelShort、DramaBox、PineDrama、红果短剧、BUMP、Vigloo、TikTok 与 Instagram Reels**，一部剧赚遍全球高收入市场。
 - 💻 **本地优先，不限并发。** 透明本地目录 + 原生 Electron 桌面端，支持 **100% 免登录 BYOK**（631+ 模型），或一键登录 **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_zh)** 统一调用前沿语言模型与多模态模型。
+
+<a id="workspace"></a>
+
+## 🎛️ OpenDesign TV 创作工作台
+
+<details open>
+<summary><strong>界面预览（6 张）</strong></summary>
+
+<table width="100%">
+<tr>
+<td colspan="2">
+<a href="docs/assets/readme/workspace.zh-CN.webp"><img src="docs/assets/readme/workspace.zh-CN.webp" width="100%" alt="OpenDesign TV 画布左侧是角色和服装参考，中间是场景与分镜，右侧是两个视频镜头和 AI 导演助手"></a><br>
+<strong>创作画布</strong>（节选自 Zeno 的 MV 模板<a href="https://r.open-design.ai/files/c6ab9fc7c809b45498e7f72e23019728a1b30a0a5c95ca02a6be87ecad701044">《UnTouchable》</a>）
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<a href="docs/assets/readme/studio/home.zh-CN.webp"><img src="docs/assets/readme/studio/home.zh-CN.webp" width="100%" alt="新建画布、导入本地文件或从精选模板开始创作"></a><br>
+<strong>创作首页</strong>
+</td>
+<td width="50%" valign="top">
+<a href="docs/assets/readme/studio/adapt.zh-CN.webp"><img src="docs/assets/readme/studio/adapt.zh-CN.webp" width="100%" alt="从视频链接、故事、样片或本地视频开始改编"></a><br>
+<strong>短剧改编</strong>
+</td>
+</tr>
+<tr>
+<td colspan="2">
+<a href="docs/assets/readme/studio/editor.zh-CN.webp"><img src="docs/assets/readme/studio/editor.zh-CN.webp" width="100%" alt="在时间线上调整镜头顺序和时长，预览剪辑效果"></a><br>
+<strong>剪辑工作台</strong>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<a href="docs/assets/readme/studio/media.zh-CN.webp"><img src="docs/assets/readme/studio/media.zh-CN.webp" width="100%" alt="《UnTouchable》的 8 张参考图和 2 段视频素材"></a><br>
+<strong>项目素材</strong>
+</td>
+<td width="50%" valign="top">
+<a href="docs/assets/readme/studio/export.zh-CN.webp"><img src="docs/assets/readme/studio/export.zh-CN.webp" width="100%" alt="预览视频并设置导出格式、分辨率和帧率"></a><br>
+<strong>导出与分享</strong>
+</td>
+</tr>
+</table>
+
+</details>
 
 <a id="quick-start"></a> <a id="快速开始"></a>
 
 ## ⚡ 快速开始
 
-环境要求：**Node.js `>= 22.19.0`** 与 **FFmpeg / FFprobe**（macOS：`brew install ffmpeg`）。
-
 ### 1. 启动原生桌面客户端（macOS / Windows / Linux）
 
-内置原生 **Electron 客户端**（`desktop/`），自动托管本地引擎、支持原生文件夹选择与本地 CLI Agent 自动探测（预编译包将发布在 [GitHub Releases](https://github.com/nexu-io/opendesign-tv/releases)）：
+内置原生 **Electron 客户端**（`desktop/`），自动托管本地引擎、支持原生文件夹选择与本地 CLI Agent 自动探测。
+
+**下载最新稳定版**
+
+[macOS (Apple 芯片)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenDesign-TV-mac-arm64.dmg) · [macOS (Intel)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenDesign-TV-mac-x64.dmg) · [Windows (x64)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenDesign-TV-win-x64-setup.exe)
+
+[查看全部版本、更新说明和备用下载](https://github.com/nexu-io/opendesign-tv/releases)
+
+从源码运行需先安装 **Node.js `>= 22.19.0`** 与 **FFmpeg / FFprobe**（macOS：`brew install ffmpeg`）。
 
 ```sh
 git clone https://github.com/nexu-io/opendesign-tv.git
@@ -94,9 +144,9 @@ npm run build && npm start   # 访问 http://127.0.0.1:41730（开发热更新�
 
 <a id="showcase"></a>
 
-## 🎬 210+ 爆款短剧与漫剧模板（一键复刻 + 完整工作流）
+## 🎬 210+ 可复刻视频模板与真机实拍案例
 
-OpenDesign TV 内置 **210+ 套爆款短剧与漫剧模板**（覆盖竖屏爽剧、东方志怪与奇幻漫剧、AI 电影短片、音乐 MV、商业 TVC 与萌宠 IP），**每套模板均支持一键直接复刻使用，并附带对应的完整无限画布工作流**（节点 DAG、分镜提示词、角色画风锁定与配音成片链路），同时提供真机跑通的成片工程（[`examples/`](examples/)）、5 套零 GPU **Sculta** 3D 布景（[`examples/sets/`](examples/sets/)）与 16 套导演 Skills（[`skills/`](skills/)）。
+OpenDesign TV 内置 **210+ 套一键复刻视频模板**（覆盖短剧、国风漫剧、AI 电影短片、音乐 MV、商业 TVC 与萌宠 IP）、真机跑通的成片工程（[`examples/`](examples/)）、5 套零 GPU **Sculta** 3D 布景（[`examples/sets/`](examples/sets/)）与 16 套导演 Skills（[`skills/`](skills/)）。
 
 ### 精选 210+ 视频模板预览
 
@@ -150,27 +200,6 @@ OpenDesign TV 内置 **210+ 套爆款短剧与漫剧模板**（覆盖竖屏爽�
 </td>
 </tr>
 </table>
-
-### 本地真机成片工程
-
-<table width="100%">
-<tr>
-<td width="50%" valign="top">
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme/showcase/neon-rain-cover.png"><img src="docs/assets/readme/showcase/neon-rain-preview.gif" width="100%" alt="霓虹雨夜 Neon Rain — 9:16 赛博短剧成片动图"></picture><br>
-<strong>《霓虹雨夜 · Neon Rain》</strong> · <code>9:16 短剧 · $0.338 · 省 76%</code><br>
-<code>DeepSeek V4.1</code> → <code>Nano Banana 3</code> → <code>MiniMax H3</code> + <code>HappyWan</code> → <code>Gemini TTS</code> → FFmpeg。<br>
-<a href="examples/short-drama-neon-rain/final.mp4">观看 final.mp4</a> · <a href="examples/short-drama-neon-rain/cost-report.json">逐镜账单 →</a>
-</td>
-<td width="50%" valign="top">
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme/showcase/cyber-changan-cover.png"><img src="docs/assets/readme/showcase/cyber-changan-preview.gif" width="100%" alt="赛博长安 Cyber Chang'an — 16:9 国风漫剧成片动图"></picture><br>
-<strong>《赛博长安 · Cyber Chang’an》</strong> · <code>16:9 漫剧 · $0.614 · Codex CLI</code><br>
-本地 <strong>Codex CLI</strong> 全自动执导：<code>GPT Image 2.5</code> + <code>Nano Banana 3</code> → <code>MiniMax H3</code> + <code>MAGI-2</code> → FFmpeg。<br>
-<a href="examples/comic-drama-cyber-changan/final.mp4">观看 final.mp4</a> · <a href="examples/comic-drama-cyber-changan/cost-report.json">逐镜账单 →</a>
-</td>
-</tr>
-</table>
-
-> 另附 **[《末班渡轮 · Last Ferry》](examples/last-ferry/README.md)**（可直接导入的 3D 白模悬疑项目包 `.opentv.zip`）、**[5 套零 GPU Rust Sculta 3D 布景](examples/sets/README.md)** 与 **[16 套内置导演 Skills](skills/catalog.json)**。
 
 <a id="features"></a>
 
@@ -401,6 +430,7 @@ OpenDesign TV 内置 **210+ 套爆款短剧与漫剧模板**（覆盖竖屏爽�
 | **[OpenDesign](https://github.com/nexu-io/open-design)** &amp; **[OpenGame](https://github.com/nexu-io/opengame)** | Apache-2.0 | 同源模型网关、Electron Sidecar、BYOA 与 MCP 底座 |
 | **[React Flow (`@xyflow/react`)](https://github.com/xyflow/xyflow)** · **[MCP SDK](https://github.com/modelcontextprotocol/typescript-sdk)** · **[FFmpeg](https://ffmpeg.org/)** | MIT / LGPL | 无限画布引擎、22 Agent 协议接入与本地视频合成 |
 | **[Toonflow-app](https://github.com/HBAI-Ltd/Toonflow-app)** · **[WaooWaoo](https://github.com/waooAI/waoowaoo)** · **[BeefTV](https://github.com/glanderness/BeefTV)** · **[Nomi](https://github.com/aqm857886159/Nomi)** · **[open-ai-canvas](https://github.com/ddcat-ai/open-ai-canvas)** · **[infinite-canvas](https://github.com/basketikun/infinite-canvas)** · **[video-canvas](https://github.com/zaylora/video-canvas)** | 社区参考 | 短剧/漫剧管线、无限画布与故事板工作流启发（详见 [`docs/REFERENCES.md`](docs/REFERENCES.md)） |
+| **社区模板创作者** | 原作者版权 | 模板库收录作品的原作者、工作室与来源频道完整致谢及更正/移除说明（详见 [`docs/TEMPLATE_CREDITS.md`](docs/TEMPLATE_CREDITS.md)） |
 
 ## 贡献者
 

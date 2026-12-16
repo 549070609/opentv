@@ -1,4 +1,4 @@
-import { mediaLimitMessage } from '@shared/media-limit';
+import { mediaLimitMessage, sanitizeUserErrorMessage } from '@shared/media-limit';
 import { displayNodeLabel } from '@/utils/nodeVisuals';
 import { animateSpinner } from '@/utils/animateSpinner';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -8,7 +8,7 @@ import RiErrorWarningLine from 'open-design-ui/icons/error-warning-line';
 import RiKey2Line from 'open-design-ui/icons/key-2-line';
 import RiLoader4Line from 'open-design-ui/icons/loader-4-line';
 import RiLoginBoxLine from 'open-design-ui/icons/login-box-line';
-import RiRefreshLine from 'open-design-ui/icons/refresh-line';
+import RiTimeLine from 'open-design-ui/icons/time-line';
 import { Button } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
 import {
@@ -23,7 +23,10 @@ import { membership } from '@/i18n/membership';
 import { isPaidMultimodalPlan } from '@/utils/monetization';
 import { planLabel, useAppStore } from '@/store/useAppStore';
 import { useI18n } from '@/store/useI18n';
+import { formatUserError } from '@/utils/errorDisplay';
 import { AttributedOutboundLink } from '../../common/AttributedOutboundLink';
+import { createTrackingEntryId, trackUiClick } from '@/tracking/tracert';
+import { useElementViewed } from '@/tracking/useElementViewed';
 import { NodeGenerationOverlay } from '../../common/LoadingStates';
 import { getNodeTypeIcon } from '../../drawers/NodeListDrawer';
 import { useCanvasInteraction } from '../CanvasInteractionContext';
@@ -63,6 +66,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   const displayLabel = displayNodeLabel(data);
   const errorNumber = useAppStore(s => s.workflowErrors?.numbers.get(id));
   const locale = useAppStore((s) => s.locale);
+  const activeProjectId = useAppStore((s) => s.activeProjectId);
   const activeCanvas = useAppStore((s) =>
     s.activeProjectId && s.activeCanvasId
       ? s.canvases[`${s.activeProjectId}:${s.activeCanvasId}`]
@@ -92,7 +96,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   const isMultiSelect = useAppStore((s) => s.selectedNodeIds.length > 1);
   const active = useAppStore((s) => s.selectedNodeIds.length === 1 && s.selectedNodeId === id);
   const runNode = useAppStore((s) => s.runNode);
-  const { activeConnect, pendingConnect, onPortQuickAdd } = useCanvasInteraction();
+  const { activeConnect, pendingConnect, directorBranches, onPortQuickAdd } = useCanvasInteraction();
   const updateNodeInternals = useUpdateNodeInternals();
   const nodeRootRef = useRef<HTMLDivElement | null>(null);
   const leftHandleRef = useRef<HTMLDivElement | null>(null);
@@ -102,6 +106,10 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   const handleDownRef = useRef<{ x: number; y: number; dragged: boolean; side: 'left' | 'right' } | null>(null);
   const cleanupDragListenersRef = useRef<(() => void) | null>(null);
   const isZh = locale === 'zh-CN';
+  const branchLabel = directorBranches?.other.size && directorBranches.current.has(id)
+    ? (isZh ? '当前' : 'Current')
+    : directorBranches?.other.has(id) ? (isZh ? '其他分支' : 'Other branch') : undefined;
+  const title = branchLabel ? `${branchLabel} · ${displayLabel}` : displayLabel;
 
   useEffect(() => {
     return () => {
@@ -109,13 +117,40 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
     };
   }, []);
 
-  const isRunning = data.status === 'running' || data.status === 'queued';
+  const isActive = data.status === 'running';
+  const isQueued = data.status === 'queued';
+  const isBusy = isActive || isQueued;
   const isUploading = data.uploadState === 'uploading';
   const isError = data.status === 'error';
+  const errorHookId =
+    data.errorCode === 'insufficient_balance'
+      ? 'node_402_topup'
+      : data.errorCode === 'tier_limit_exceeded'
+        ? 'node_403_upgrade'
+        : data.errorCode === 'auth_expired'
+          ? 'session_expired_401'
+          : null;
+  const [errorEntryId, setErrorEntryId] = useState<string>(() => createTrackingEntryId());
+  useElementViewed(
+    Boolean(isError && errorHookId),
+    isError && errorHookId ? `node_err:${id}:${errorHookId}` : null,
+    'canvas_node_error',
+    data.errorCode === 'auth_expired' ? 'signin_cta' : 'paywall_cta',
+    errorHookId
+      ? {
+          hook_id: errorHookId,
+          entry_id: errorEntryId,
+          node_type: nodeType,
+          ...(activeProjectId ? { work_id: activeProjectId } : {}),
+        }
+      : undefined,
+  );
   const tierFailure = data.errorCode === 'tier_limit_exceeded';
   const currentPlan = useAppStore(s => tierFailure && s.accountStatus?.signedIn ? planLabel(s) : undefined);
   const showTierUpgrade = currentPlan && !isPaidMultimodalPlan(currentPlan);
-  const errorMessage = tierFailure ? membership[locale].tierFailure : mediaLimitMessage(data.errorCode, isZh) ?? data.errorMessage;
+  const errorMessage = tierFailure
+    ? membership[locale].tierFailure
+    : mediaLimitMessage(data.errorCode, isZh) ?? sanitizeUserErrorMessage(data.errorMessage, isZh);
   const errorSummary = data.errorCode === 'auth_expired'
     ? isZh ? 'OpenDesign 登录已过期，提示词已保留' : 'OpenDesign session expired (prompt preserved)'
     : errorMessage || (isZh ? '生成失败，请重试' : 'Generation failed. Try again.');
@@ -303,7 +338,8 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
         mediaFrameless && 'otv-node-frameless',
         wide && 'wide',
         selected && 'selected',
-        isRunning && 'running',
+        isActive && 'running',
+        isQueued && 'queued',
         isError && 'error',
         isStale && 'stale',
         errorNumber && 'preflight-error',
@@ -318,10 +354,16 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
       <div className="otv-node-eyebrow">
         <div className="otv-node-eyebrow-left">
           <span className="otv-node-eyebrow-icon">
-            {isRunning || isUploading ? <RiLoader4Line ref={animateSpinner} size={12} className="otv-spin" /> : getNodeTypeIcon(nodeType)}
+            {isActive || isUploading ? (
+              <RiLoader4Line ref={animateSpinner} size={12} className="otv-spin" />
+            ) : isQueued ? (
+              <RiTimeLine size={12} aria-hidden="true" />
+            ) : (
+              getNodeTypeIcon(nodeType)
+            )}
           </span>
-          <span className="otv-node-eyebrow-title" title={displayLabel}>
-            {errorNumber && `#${errorNumber} `}{displayLabel}
+          <span className="otv-node-eyebrow-title" title={title}>
+            {errorNumber && `#${errorNumber} `}{title}
           </span>
         </div>
 
@@ -332,23 +374,17 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
               variant="plain"
               className="otv-badge otv-badge-stale otv-node-stale-pill nodrag"
               disabled={Boolean(runDisabledReason)}
-              title={
-                runDisabledReason
-                  ? runDisabledReason
-                  : data.staleReason
-                    ? `${data.staleReason}（${isZh ? '点击重新生成' : 'Click to refresh'}）`
-                    : isZh
-                      ? '上游已变更，点击刷新此节点'
-                      : 'Upstream changed, click to refresh'
-              }
+              title={runDisabledReason ?? t.workspace.regenerateNodeHint(data.staleReason)}
               onClick={(e) => {
                 e.stopPropagation();
                 if (runDisabledReason) return;
+                trackUiClick('canvas_run', 'run_stale', {
+                  ...(activeProjectId ? { work_id: activeProjectId } : {}),
+                });
                 void runNode(id);
               }}
             >
-              <RiRefreshLine size={10} aria-hidden="true" />
-              <span>{isZh ? '上游已更新' : 'Stale'}</span>
+              <span>{t.workspace.regenerate}</span>
             </Button>
           )}
           {eyebrowRight && <span className="otv-node-eyebrow-meta">{eyebrowRight}</span>}
@@ -359,7 +395,8 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
         <NodeActions
           id={id}
           hovered={hovered}
-          busy={isRunning || isUploading}
+          busy={isBusy || isUploading}
+          queued={isQueued}
           runDisabledReason={runDisabledReason}
           onPreview={previewKey && readyPreview !== previewKey ? undefined : onPreview}
         />
@@ -414,7 +451,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
           </RecoverableMedia>
         ) : children}
 
-        {isRunning && (
+        {isBusy && (
           <NodeGenerationOverlay
             nodeId={id}
             nodeType={nodeType}
@@ -423,7 +460,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
           />
         )}
 
-        {!isRunning && isUploading && (
+        {!isBusy && isUploading && (
           <div role="status" className="otv-node-uploading-badge">
             <RiLoader4Line ref={animateSpinner} size={12} className="otv-spin" aria-hidden="true" />
             <span>{isZh ? '上传中…' : 'Uploading…'}</span>
@@ -431,12 +468,26 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
         )}
       </div>
 
-      {isError && (
+      {isError && (() => {
+        const isOtherWorkspaceTierFailure =
+          data.errorCode === 'tier_limit_exceeded' && !showTierUpgrade && Boolean(errorMessage);
+        const mediaLimitErr = isOtherWorkspaceTierFailure ? undefined : mediaLimitMessage(data.errorCode, isZh);
+        const displayError =
+          data.errorCode === 'auth_expired'
+            ? errorSummary
+            : isOtherWorkspaceTierFailure
+              ? errorMessage
+              : mediaLimitErr ??
+                formatUserError(errorMessage || errorSummary, isZh ? 'zh-CN' : 'en-US', {
+                  errorCode: data.errorCode,
+                  context: 'node',
+                });
+        return (
         <div role="alert" className="otv-node-error-strip nodrag" title={errorMessage || errorSummary}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-6)', minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--od-space-6)' }}>
               <RiErrorWarningLine size={12} className="otv-node-error-icon" />
-              <span className="otv-node-error-summary">{errorSummary}</span>
+              <span className="otv-node-error-summary">{displayError}</span>
             </div>
             {(data.errorCode === 'insufficient_balance' ||
               showTierUpgrade ||
@@ -449,8 +500,11 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
                   <AttributedOutboundLink
                     targetKind="billing_recharge"
                     hookId="node_402_topup"
+                    entryId={errorEntryId}
+                    onEntryIdRotated={setErrorEntryId}
                     area="canvas_node_error"
                     element="node_402_topup"
+                    nodeType={nodeType}
                     variant="primary"
                     size="sm"
                     icon={<RiArrowRightUpLine size={11} aria-hidden="true" />}
@@ -462,8 +516,11 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
                   <AttributedOutboundLink
                     targetKind="billing_plan"
                     hookId="node_403_upgrade"
+                    entryId={errorEntryId}
+                    onEntryIdRotated={setErrorEntryId}
                     area="canvas_node_error"
                     element="node_403_upgrade"
+                    nodeType={nodeType}
                     recommendedPlan="plus"
                     variant="primary"
                     size="sm"
@@ -480,7 +537,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
                     disabled={!canLogin}
                     title={canLogin ? undefined : t.app.hostSignInUnavailable}
                     icon={<RiLoginBoxLine size={11} aria-hidden="true" />}
-                    onClick={() => void loginOpenDesign({ hookId: 'session_expired_401' })}
+                    onClick={() => void loginOpenDesign({ hookId: 'session_expired_401', entryId: errorEntryId })}
                   >
                     <span>{isZh ? '重新登录' : 'Sign in again'}</span>
                   </Button>
@@ -491,7 +548,17 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
                     variant="secondary"
                     size="sm"
                     icon={<RiKey2Line size={11} aria-hidden="true" />}
-                    onClick={() => openSettings('providers')}
+                    onClick={() => {
+                      if (errorHookId) {
+                        trackUiClick('canvas_node_error', 'open_byok', {
+                          hook_id: errorHookId,
+                          entry_id: errorEntryId,
+                          node_type: nodeType,
+                          ...(activeProjectId ? { work_id: activeProjectId } : {}),
+                        });
+                      }
+                      openSettings('providers');
+                    }}
                   >
                     <span>{isZh ? '配置密钥' : 'Use Own Key'}</span>
                   </Button>
@@ -500,7 +567,8 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
             )}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {hasOutput && primaryOutput && (
         <>

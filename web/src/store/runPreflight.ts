@@ -1,15 +1,125 @@
 import type { StoreApi } from 'zustand';
 import type { RunConfirmation } from '@shared/run-review';
 import type { CanvasDocument, CanvasNode } from '@shared/types';
-import { videoSettingChanges } from '../components/canvas/nodeModelAvailability';
+import { isLocalCodingAgentModel } from '@shared/local-agent-models';
+import {
+  confirmVideoSettings,
+  evaluateCanvasNodeAvailability,
+  videoSettingChanges,
+  type NodeModelAvailability,
+} from '../components/canvas/nodeModelAvailability';
+import type { selectTextModels as SelectTextModelsFn } from '../platform/models';
 import type { ExpectedVideoSpecs, WorkflowScope } from '@shared/workflow-scope';
 import type { AppState } from './useAppStore';
-import type { api } from '../api/client';
+import { ApiError, type api } from '../api/client';
+import { videoOrders } from '../i18n/video-orders';
 
 // Load the checks together on the first run, before validating the active canvas.
 export { applyNodeOverrides, validateCanvasNodeInputs, workflowInputIssues } from '@shared/node-validation';
+export { parseWorkflowScope } from '@shared/workflow-scope';
+export { unchangedOutput } from './unchangedOutput';
+export { classifyNodeError } from '../utils/monetization';
 export { reviewRow } from '@shared/run-review';
 export { needsProviderSetupForNode, needsProviderSetupForWorkflow, setupProvider } from '../utils/providerReadiness';
+export { confirmVideoSettings };
+
+export async function evaluateNodesForRun(
+  store: StoreApi<AppState>,
+  canvas: CanvasDocument | undefined,
+  nodes: readonly CanvasNode[],
+  selectTextModels: typeof SelectTextModelsFn,
+  plannedNodeIds?: ReadonlySet<string>,
+): Promise<Array<{ node: CanvasNode; availability: NodeModelAvailability }>> {
+  const initial = store.getState();
+  if (
+    initial.allLocalAgents.length === 0 &&
+    initial.localAgents.length === 0 &&
+    nodes.some((n) => isLocalCodingAgentModel(n.data.model, n.data.providerId))
+  ) {
+    await initial.refreshAgents().catch(() => {});
+  }
+  const {
+    models,
+    providers,
+    accountStatus,
+    standalone,
+    modelsLoaded,
+    modelsStatus,
+    modelWarnings,
+    userSettings,
+    modelDefaults: hostDefaults,
+    locale,
+    localAgents,
+    allLocalAgents,
+  } = store.getState();
+  const discoveredAgents = allLocalAgents.length > 0 ? allLocalAgents : localAgents;
+  const textSelection = selectTextModels(
+    models,
+    providers,
+    Boolean(accountStatus?.signedIn),
+    userSettings.defaultModels?.text,
+    undefined,
+    undefined,
+    { native: true, hostDefaults: standalone ? undefined : hostDefaults },
+  );
+  return nodes.map((node) => ({
+    node,
+    availability: evaluateCanvasNodeAvailability({
+      forExecution: true,
+      node,
+      canvas,
+      plannedNodeIds,
+      preferredVideoModelId: userSettings.defaultModels?.video,
+      models,
+      textModels: textSelection.textModels,
+      selectedTextModelId: textSelection.selectedModelId,
+      providers,
+      localAgents: discoveredAgents,
+      accountStatus,
+      standalone,
+      modelsLoaded,
+      modelsStatus,
+      modelWarnings,
+      isZh: locale === 'zh-CN',
+    }),
+  }));
+}
+
+export function videoOrderChecks(
+  store: StoreApi<AppState>,
+  refreshRemoteCanvas: (projectId: string, canvasId: string) => void,
+) {
+  function handlePendingVideo(err: unknown, projectId: string, canvasId: string) {
+    if (!(err instanceof ApiError)) return false;
+    const detail = err.body as { code?: string; taskId?: string; timedOut?: boolean } | undefined;
+    if (detail?.code !== 'video_pending') return false;
+    const state = store.getState();
+    const copy = videoOrders[state.locale];
+    refreshRemoteCanvas(projectId, canvasId);
+    void state.refreshProjects();
+    state.pushToast(`${detail.timedOut ? copy.timedOut : copy.pending} ${detail.taskId}`, 'warning');
+    return true;
+  }
+
+  function regenerationWarning(canvasId: string, targets: CanvasNode[]) {
+    const state = store.getState();
+    const outstanding = state.getActiveProject()?.videoOrders?.some(order =>
+      order.canvasId === canvasId && (order.status === 'succeeded' || order.status === 'pending') &&
+      targets.some(node => node.type === 'video' && node.id === order.nodeId));
+    return outstanding ? videoOrders[state.locale].regenerate : undefined;
+  }
+
+  function confirmVideoRegeneration(canvasId: string, targets: CanvasNode[]) {
+    const warning = regenerationWarning(canvasId, targets);
+    return !warning || window.confirm(warning);
+  }
+
+  function confirmNewOrder(taskId: string, saved: boolean) {
+    return window.confirm(videoOrders[store.getState().locale].confirmNew(taskId, saved));
+  }
+
+  return { handlePendingVideo, regenerationWarning, confirmVideoRegeneration, confirmNewOrder };
+}
 
 export interface WorkflowErrors {
   canvas: CanvasDocument;

@@ -12,20 +12,21 @@ export function resolveMcpAdaptService(deps: McpDeps): AdaptService {
   if (deps.adaptService) return deps.adaptService;
   const cached = adaptServiceByStore.get(deps.projectStore);
   if (cached) return cached;
-  const remake = new RemakeService(deps.projectStore, deps.providers);
-  const adapt = new AdaptService(deps.projectStore, deps.providers, remake);
+  const remake = new RemakeService(deps.projectStore, deps.providers, deps.tracker);
+  const adapt = new AdaptService(deps.projectStore, deps.providers, remake, { tracker: deps.tracker });
   adaptServiceByStore.set(deps.projectStore, adapt);
   return adapt;
 }
 
 async function getScopedAnalysisId(deps: McpDeps): Promise<string | null> {
-  if (!deps.projectScope) return null;
-  const project = await deps.projectStore.getProject(deps.projectScope.id);
+  const projectId = deps.projectScope?.id ?? deps.turn?.binding.projectId;
+  if (projectId === undefined) return null;
+  const project = await deps.projectStore.getProject(projectId);
   return project.adaptationMeta?.sourceAnalysisId ?? null;
 }
 
 function assertUnscopedForAdaptationMutation(deps: McpDeps, action: string): void {
-  if (deps.projectScope) {
+  if (deps.projectScope || deps.turn) {
     throw new Error(`${action} is not permitted in project-scoped mode.`);
   }
 }
@@ -44,7 +45,7 @@ export function createAdaptMcpTools(helpers: CreateAdaptMcpToolsDeps): McpToolDe
       name: 'opentv_adapt_analyze',
       title: 'Analyze Reference Into Reusable Adaptation Source',
       description:
-        'Break down a reference short-drama URL, local video file, built-in sample, or story text using the shared OpenTV breakdown SOP and automatic episode-selection agent. Persists a read-only reusable source in .adaptations/ (visible in /remake) and automatically reuses an exact prior breakdown unless force=true.',
+        'Break down a reference short-drama URL, local video file, built-in sample, or story text using the shared OpenDesign TV breakdown SOP and automatic episode-selection agent. Persists a read-only reusable source in .adaptations/ (visible in /remake) and automatically reuses an exact prior breakdown unless force=true.',
       inputShape: {
         videoUrl: z.string().url().optional(),
         filePath: z.string().min(1).optional(),
@@ -101,11 +102,9 @@ export function createAdaptMcpTools(helpers: CreateAdaptMcpToolsDeps): McpToolDe
       readOnlyHint: true,
       handler: async (_args, deps) => {
         const adapt = resolveMcpAdaptService(deps);
-        let sources = await adapt.listSessions();
-        if (deps.projectScope) {
-          const allowedId = await getScopedAnalysisId(deps);
-          sources = allowedId ? sources.filter((s) => s.analysisId === allowedId) : [];
-        }
+        const allowedId = await getScopedAnalysisId(deps);
+        if ((deps.projectScope || deps.turn) && !allowedId) return { sources: [], totalCount: 0 };
+        const sources = await adapt.listSessions(allowedId ?? undefined);
         return { sources, totalCount: sources.length };
       },
     },
@@ -121,7 +120,7 @@ export function createAdaptMcpTools(helpers: CreateAdaptMcpToolsDeps): McpToolDe
       readOnlyHint: true,
       handler: async (args, deps) => {
         const analysisId = String(args.analysisId);
-        if (deps.projectScope) {
+        if (deps.projectScope || deps.turn) {
           const allowedId = await getScopedAnalysisId(deps);
           if (!allowedId || allowedId !== analysisId) {
             throw new Error('Cross-project adaptation source access is not permitted in project-scoped mode.');
@@ -174,9 +173,9 @@ export function createAdaptMcpTools(helpers: CreateAdaptMcpToolsDeps): McpToolDe
     },
     {
       name: 'opentv_adapt_build_workflow',
-      title: 'Build OpenTV Workflow Project From Adaptation Version',
+      title: 'Build OpenDesign TV Workflow Project From Adaptation Version',
       description:
-        'Compile an adaptation version (runId) into a full editable OpenTV short-drama project and canvas DAG with adaptationMeta and portable ZIP snapshot, and set it as the active MCP project/canvas.',
+        'Compile an adaptation version (runId) into a full editable OpenDesign TV short-drama project and canvas DAG with adaptationMeta and portable ZIP snapshot, and set it as the active MCP project/canvas.',
       inputShape: {
         analysisId: z.string().min(1),
         runId: z.string().min(1).optional(),
@@ -199,6 +198,9 @@ export function createAdaptMcpTools(helpers: CreateAdaptMcpToolsDeps): McpToolDe
           ...(args.audioSyncMode ? { audioSyncMode: args.audioSyncMode as 'native' | 'tts' } : {}),
           ...(typeof args.burnSubtitles === 'boolean' ? { burnSubtitles: args.burnSubtitles } : {}),
           ...(args.aspectRatio ? { aspectRatio: args.aspectRatio as '9:16' | '16:9' | '1:1' } : {}),
+        }, {
+          caller: deps.turn ? 'agent' : 'external_mcp',
+          ctx: deps.trackingContext,
         });
         if (deps.state) {
           deps.state.currentProjectId = workflow.projectId;

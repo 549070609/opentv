@@ -13,11 +13,15 @@ import RiLoader4Line from 'open-design-ui/icons/loader-4-line';
 import RiPlayLine from 'open-design-ui/icons/play-line';
 import RiPlugLine from 'open-design-ui/icons/plug-line';
 import RiRefreshLine from 'open-design-ui/icons/refresh-line';
+import RiSlideshow3Line from 'open-design-ui/icons/slideshow-3-line';
 import RiTerminalBoxLine from 'open-design-ui/icons/terminal-box-line';
 import { Button } from 'open-design-ui/button';
 import type { LocalH3DoctorReport } from '@shared/types';
 import { api } from '../../api/client';
+import { formatLocalH3HardwareBadge, formatLocalH3Summary } from '../../i18n/local-h3';
 import { useAppStore } from '../../store/useAppStore';
+import { formatUserError } from '../../utils/errorDisplay';
+import { trackUiClick } from '../../tracking/tracert';
 
 type LocalH3LaunchLogState = Awaited<ReturnType<typeof api.getLocalH3Logs>>;
 
@@ -29,6 +33,7 @@ export function LocalH3Card() {
   const pushToast = useAppStore((s) => s.pushToast);
 
   const isZh = locale === 'zh-CN';
+  const summaryLocale = isZh ? 'zh-CN' : 'en-US';
 
   const [report, setReport] = useState<LocalH3DoctorReport | null>(null);
   const [loading, setLoading] = useState(true);
@@ -52,7 +57,7 @@ export function LocalH3Card() {
       const next = await api.getLocalH3Status(refresh);
       setReport(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(formatUserError(err instanceof Error ? err.message : String(err), useAppStore.getState().locale));
     } finally {
       setLoading(false);
     }
@@ -125,6 +130,9 @@ export function LocalH3Card() {
 
   const handleConnect = async () => {
     if (!activeEndpoint && !activeEngine) return;
+    trackUiClick('settings_local_h3', 'connect_local_h3', {
+      option_value: activeEngine ?? 'local',
+    });
     setConnecting(true);
     try {
       const res = await api.connectLocalH3({
@@ -158,6 +166,9 @@ export function LocalH3Card() {
         report?.recommendedEngine === 'h3c'
           ? report.recommendedEngine
           : 'auto';
+      trackUiClick('settings_local_h3', 'start_local_h3', {
+        option_value: engineParam,
+      });
       const res = await api.startLocalH3({
         mirror: useCnMirror ? 'cn' : 'default',
         engine: engineParam,
@@ -197,19 +208,6 @@ export function LocalH3Card() {
     }
   };
 
-  const formatGpuBadge = (r: LocalH3DoctorReport): string => {
-    const hw = r.hardware;
-    if (hw.gpuVendor === 'nvidia') {
-      const vram = hw.vramGb !== undefined ? ` · ${hw.vramGb} GB VRAM` : '';
-      const cap = hw.computeCapability ? ` (SM ${hw.computeCapability})` : '';
-      return `${hw.gpuName || 'NVIDIA GPU'}${vram}${cap}`;
-    }
-    if (hw.appleSilicon) {
-      return `${hw.gpuName || 'Apple Silicon'} · ${hw.totalRamGb} GB Unified RAM`;
-    }
-    return `${hw.cpuModel || hw.arch} · ${hw.totalRamGb} GB RAM`;
-  };
-
   const setupCmd = report
     ? useCnMirror
       ? report.cnSetupCommand
@@ -226,7 +224,7 @@ export function LocalH3Card() {
       <div className="otv-form-row" style={{ flexWrap: 'wrap', gap: 'var(--od-space-10)', alignItems: 'flex-start' }}>
         <div style={{ flex: '1 1 280px', minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-8)', flexWrap: 'wrap' }}>
-            <RiCpuLine size={15} className="otv-accent-text" />
+            <RiSlideshow3Line size={15} className="otv-accent-text" />
             <strong style={{ fontSize: 'var(--od-text-base, var(--otv-body-size))' }}>
               {isZh ? '本地免费部署 MiniMax H3' : 'Local MiniMax H3 (Free)'}
             </strong>
@@ -277,7 +275,11 @@ export function LocalH3Card() {
               </span>
             )}
           </div>
-          <div className="otv-muted" style={{ fontSize: 'var(--od-text-sm)', marginTop: 'var(--od-space-3, var(--otv-compact-gap))', overflowWrap: 'anywhere' }}>
+          <div
+            className="otv-muted"
+            data-testid="local-h3-summary"
+            style={{ fontSize: 'var(--od-text-sm)', marginTop: 'var(--od-space-3, var(--otv-compact-gap))', overflowWrap: 'anywhere' }}
+          >
             {loading && !report
               ? isZh
                 ? '正在检测本机显卡、内存与本地推理服务...'
@@ -288,13 +290,9 @@ export function LocalH3Card() {
                   ? isZh
                     ? '本地 MiniMax H3 推理引擎与完整权重已就绪并接入 OpenDesign TV，可直接回画布免费生成视频。'
                     : 'Local MiniMax H3 engine and full weights are ready and connected to OpenDesign TV — generate locally at $0.'
-                  : issue
-                    ? null
-                    : report && !report.canRunLocally
-                      ? isZh
-                        ? '已检测本机硬件配置，当前推荐使用云端 MiniMax H3（免本地部署）。'
-                        : 'Hardware probe complete — cloud MiniMax H3 is recommended on this machine.'
-                      : report?.summary}
+                  : report
+                    ? formatLocalH3Summary(report, summaryLocale)
+                    : null}
           </div>
         </div>
 
@@ -388,9 +386,9 @@ export function LocalH3Card() {
       {/* Hardware & Runtime Badges */}
       {report && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-8)', flexWrap: 'wrap' }}>
-          <span className="otv-badge">
+          <span className="otv-badge" data-testid="local-h3-gpu-badge">
             <RiCpuLine size={11} />
-            <span>{formatGpuBadge(report)}</span>
+            <span>{formatLocalH3HardwareBadge(report.hardware, summaryLocale)}</span>
           </span>
           <span className="otv-badge">
             <RiHardDrive2Line size={11} />
@@ -433,8 +431,8 @@ export function LocalH3Card() {
             {isLowDiskForWeights ? (
               <>
                 {isZh
-                  ? `FL2VA 权重约 135 GB，已缓存 ${h3cService?.cachedGb ?? 0} GB。请预留 140 GB（含缓存）后重试。若完整权重已在外接盘，请替换盘名后在 OpenTV 目录执行以下命令。`
-                  : `FL2VA needs about 135 GB. Allow 140 GB including ${h3cService?.cachedGb ?? 0} GB cached. For existing weights on an external drive, replace SSD with the drive name and run from OpenTV.`}
+                  ? `FL2VA 权重约 135 GB，已缓存 ${h3cService?.cachedGb ?? 0} GB。请预留 140 GB（含缓存）后重试。若完整权重已在外接盘，请替换盘名后在 OpenDesign TV 目录执行以下命令。`
+                  : `FL2VA needs about 135 GB. Allow 140 GB including ${h3cService?.cachedGb ?? 0} GB cached. For existing weights on an external drive, replace SSD with the drive name and run from OpenDesign TV.`}
                 <br />
                 <code>bash scripts/local-h3/setup-h3.sh --engine h3c --offline-dir "/Volumes/SSD/MiniMax-H3"</code>
               </>

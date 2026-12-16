@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import RiArrowRightLine from 'open-design-ui/icons/arrow-right-line';
-import RiPlayFill from 'open-design-ui/icons/play-fill';
+import { FeaturedTemplateCard } from './FeaturedTemplateCard';
 import { Button } from 'open-design-ui/button';
+import { normalizeTrackingTemplateId } from '@shared/tracking-config';
+import { trackUiClick } from '../../tracking/tracert';
 import { useLocation, useNavigate } from 'react-router';
 import { ensureNonOverlappingLayout } from '@shared/canvas-graph';
 import type { WorkflowTemplateCategory } from '@shared/types';
-import { FEATURED_CANVAS_CASES, type FeaturedCanvasCase, type FeaturedCategory } from '../../data/featuredCases';
+import {
+  FEATURED_CANVAS_CASES, FEATURED_CATEGORIES as CATEGORIES, remixMetaLine, type FeaturedCanvasCase, type FeaturedCategory,
+} from '../../data/featuredCases';
 import { buildWorkspacePath } from '../../router/paths';
 import { useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
@@ -14,9 +18,7 @@ import { markCanvasPendingTemplateLayout } from '../canvas/useTemplateAutoLayout
 import {
   buildTemplateRemixPrompt,
   resolveTemplateMode,
-  TemplateCoverImage,
   TemplateDetailModal,
-  type TemplateCategoryMeta,
 } from './TemplateDetailModal';
 import { filterVisibleCategories } from './templateHelpers';
 
@@ -31,18 +33,6 @@ interface FeaturedTemplateWallProps {
 type ModeFilter = 'all' | 'canvas' | 'agent-remix';
 
 const HOME_VISIBLE_LIMIT = 18;
-const PAGE_BATCH_SIZE = 24;
-
-const CATEGORIES: readonly TemplateCategoryMeta[] = [
-  { id: 'recommended', zh: '推荐', en: 'Featured' },
-  { id: 'short-drama', zh: '短剧', en: 'Short Drama' },
-  { id: 'comic-drama', zh: '漫剧', en: 'Motion Comic' },
-  { id: 'pet-ip', zh: '萌宠IP', en: 'Pet IP' },
-  { id: 'game-ad', zh: '游戏买量', en: 'Game Ads' },
-  { id: 'commercial', zh: '广告带货', en: 'Commercial' },
-  { id: 'mv', zh: '科幻MV', en: 'Sci-Fi & MV' },
-  { id: 'workflow', zh: '工作流', en: 'Workflows' },
-] as const;
 
 function mapTemplateCategory(cat: WorkflowTemplateCategory): Exclude<FeaturedCategory, 'recommended'> {
   switch (cat) {
@@ -95,7 +85,6 @@ export function FeaturedTemplateWall({
   const zh = locale === 'zh-CN';
   const [category, setCategory] = useState<FeaturedCategory>('recommended');
   const [modeFilter, setModeFilter] = useState<ModeFilter>('all');
-  const [visibleCount, setVisibleCount] = useState(PAGE_BATCH_SIZE);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const handledQueryCategoryRef = useRef<string | null>(null);
   const handledQueryTemplateRef = useRef<string | null>(null);
@@ -242,10 +231,6 @@ export function FeaturedTemplateWall({
     setModeFilter('all');
   }, [category]);
 
-  useEffect(() => {
-    setVisibleCount(PAGE_BATCH_SIZE);
-  }, [category, modeFilter]);
-
   const categoryItems = useMemo(
     () => (category === 'recommended'
       ? featuredItems
@@ -287,19 +272,31 @@ export function FeaturedTemplateWall({
 
   const displayedItems = variant === 'home'
     ? items.slice(0, HOME_VISIBLE_LIMIT)
-    : items.slice(0, visibleCount);
+    : items;
   const remainingCount = items.length - displayedItems.length;
 
-  const cloneOrPrepareCanvas = async (item: FeaturedCanvasCase, remixWithAgent: boolean) => {
+  const cloneOrPrepareCanvas = async (
+    item: FeaturedCanvasCase,
+    remixWithAgent: boolean,
+    trigger: 'card_direct' | 'detail_modal' = 'card_direct',
+    position?: number,
+  ) => {
     if (item.route) {
       void navigate(item.route);
       return;
     }
     if (busy) return;
+    const mode = resolveTemplateMode(item);
+    const trackedTemplateId = normalizeTrackingTemplateId(item.serverTemplateId ?? item.id, true);
+    trackUiClick(trigger === 'detail_modal' ? 'template_detail' : 'featured_wall', 'use_template', {
+      ...(trackedTemplateId ? { template_id: trackedTemplateId } : {}),
+      option_value: mode,
+      trigger,
+      ...(typeof position === 'number' ? { position } : {}),
+    });
     onOpeningChange(item.id);
     try {
       const title = zh ? item.titleZh : item.titleEn;
-      const mode = resolveTemplateMode(item);
       let created;
       if (item.serverTemplateId && mode === 'canvas') {
         created = await createProjectFromTemplate(item.serverTemplateId, title);
@@ -386,12 +383,13 @@ export function FeaturedTemplateWall({
     [featuredItems, category],
   );
 
-  const categoryLabelMap = useMemo(
-    () => new Map(CATEGORIES.map((c) => [c.id, zh ? c.zh : c.en])),
-    [zh],
-  );
-
-  const openDetail = (item: FeaturedCanvasCase) => {
+  const openDetail = (item: FeaturedCanvasCase, position?: number) => {
+    const trackedTemplateId = normalizeTrackingTemplateId(item.serverTemplateId ?? item.id, true);
+    trackUiClick('featured_wall', 'open_template_detail', {
+      ...(trackedTemplateId ? { template_id: trackedTemplateId } : {}),
+      option_value: resolveTemplateMode(item),
+      ...(typeof position === 'number' ? { position } : {}),
+    });
     setPreviewId(item.id);
   };
 
@@ -414,7 +412,16 @@ export function FeaturedTemplateWall({
       ) : (
         <div className="otv-featured-header">
           <h1>{t.home.featuredTemplates}</h1>
-          <Button type="button" variant="ghost" size="md" onClick={() => void navigate('/featured')}>
+          <Button
+            type="button"
+            variant="ghost"
+            className="otv-template-link"
+            size="md"
+            onClick={() => {
+              trackUiClick('featured_wall', 'view_all_templates');
+              void navigate('/featured');
+            }}
+          >
             {zh
               ? (featuredItems.length > 8 ? `全部模板 (${featuredItems.length})` : '全部模板')
               : (featuredItems.length > 8 ? `All templates (${featuredItems.length})` : 'All templates')}
@@ -431,7 +438,10 @@ export function FeaturedTemplateWall({
               variant="plain"
               className={`otv-featured-tab ${category === tab.id ? 'active' : ''}`}
               aria-pressed={category === tab.id}
-              onClick={() => setCategory(tab.id)}
+              onClick={() => {
+                setCategory(tab.id);
+                trackUiClick('featured_wall', 'filter_category', { option_value: tab.id });
+              }}
             >
               {zh ? tab.zh : tab.en}
             </Button>
@@ -454,7 +464,10 @@ export function FeaturedTemplateWall({
                 className={`otv-featured-mode-btn ${modeFilter === opt.id ? 'active' : ''}`}
                 aria-pressed={modeFilter === opt.id}
                 data-testid={`featured-mode-${opt.id}`}
-                onClick={() => setModeFilter(opt.id)}
+                onClick={() => {
+                  setModeFilter(opt.id);
+                  trackUiClick('featured_wall', 'filter_mode', { option_value: opt.id });
+                }}
               >
                 {opt.label}
               </Button>
@@ -469,137 +482,65 @@ export function FeaturedTemplateWall({
         </div>
       ) : (
         <div className="otv-featured-grid" data-category={category}>
-          {displayedItems.map((item) => {
+          {displayedItems.map((item, idx) => {
+            const position = idx + 1;
             const title = zh ? item.titleZh : item.titleEn;
             const subtitle = zh ? item.subtitleZh : item.subtitleEn;
             const sample = item.sample;
             const mode = resolveTemplateMode(item);
-            const catLabel = categoryLabelMap.get(item.category) ?? '';
             const metaLine =
               mode === 'canvas'
                 ? `${zh ? '含画布' : 'Canvas'} · ${item.nodeCount} ${zh ? '节点' : 'nodes'} · ${item.durationLabel || item.estCost}${subtitle ? ` · ${subtitle}` : ''}`
                 : mode === 'reference'
                   ? `${zh ? '画布参考' : 'Blueprint'} · ${item.nodeCount} ${zh ? '节点' : 'nodes'}${item.durationLabel ? ` · ${item.durationLabel}` : ''}${subtitle ? ` · ${subtitle}` : ''}`
-                  : `${zh ? 'AI 复刻' : 'AI Remix'} · ${catLabel} · ${item.aspectRatio}${item.durationLabel ? ` · ${item.durationLabel}` : item.episodesLabel ? ` · ${item.episodesLabel}` : ''}`;
+                  : remixMetaLine(zh, item.category, item.aspectRatio, item.durationLabel || item.episodesLabel);
 
             const isOpening = openingCaseId === item.id;
             return (
-              <article
+              <FeaturedTemplateCard
                 key={item.id}
-                className="otv-featured-card"
-                data-has-sample={!!sample}
-                data-mode={mode}
-                data-opening={isOpening ? 'true' : undefined}
-              >
-                <div className="otv-featured-cover" style={{ background: item.posterGradient }}>
-                  {item.coverImage ? (
-                    <TemplateCoverImage
-                      src={item.coverImage}
-                      objectPosition={item.coverPosition}
-                      fallback={
-                        <span className="otv-featured-fallback" aria-hidden="true">
-                          {title}
-                        </span>
-                      }
-                    />
-                  ) : (
-                    <span className="otv-featured-fallback" aria-hidden="true">
-                      {title}
-                    </span>
-                  )}
-                  <Button
-                    type="button"
-                    variant="plain"
-                    className="otv-featured-poster"
-                    data-testid={`home-poster-${item.id}`}
-                    aria-label={`${t.home.previewSample} ${title}`}
-                    onClick={() => openDetail(item)}
-                  >
-                    {variant === 'page' && sample && (
-                      <span className="otv-featured-play" aria-hidden="true">
-                        <RiPlayFill size={18} />
-                      </span>
-                    )}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="lg"
-                    className="otv-featured-use"
-                    data-testid={variant === 'page' && item.serverTemplateId
-                      ? `remix-template-${item.serverTemplateId}`
-                      : `featured-case-${item.id}`}
-                    aria-label={mode === 'canvas' ? `${zh ? '复制项目' : 'Duplicate project'} ${title}` : `${zh ? 'Agent 做同款' : 'AI Remix'} ${title}`}
-                    disabled={busy}
-                    loading={isOpening}
-                    data-loading={isOpening ? 'true' : undefined}
-                    onClick={() => void handleOpenCanvas(item)}
-                  >
-                    {mode === 'canvas' ? (zh ? '复制项目' : 'Duplicate Project') : (zh ? 'Agent 做同款' : 'AI Remix')}
-                  </Button>
-                  {isOpening && (
-                    <div
-                      className="otv-featured-loading-overlay"
-                      role="status"
-                      aria-live="polite"
-                      data-testid="template-card-loading"
-                    >
-                      <OpenTvBrandLoader
-                        size="sm"
-                        compact
-                        label={mode === 'canvas' ? (zh ? '正在复制项目…' : 'Duplicating project…') : (zh ? '正在准备 Agent…' : 'Preparing Agent…')}
-                      />
-                    </div>
-                  )}
-                </div>
-                <div className="otv-featured-copy">
-                  <h3 title={title}>
-                    <Button
-                      type="button"
-                      variant="plain"
-                      className="otv-featured-title-btn"
-                      onClick={() => openDetail(item)}
-                    >
-                      {title}
-                    </Button>
-                  </h3>
-                  <p className="otv-featured-meta" title={subtitle || metaLine}>
-                    <span className="otv-featured-dot" data-mode={mode} aria-hidden="true" />
-                    <span className="otv-featured-meta-text">{metaLine}</span>
-                  </p>
-                </div>
-              </article>
+                mode={mode}
+                title={title}
+                subtitle={subtitle}
+                metaLine={metaLine}
+                coverImage={item.coverImage}
+                coverPosition={item.coverPosition}
+                posterGradient={item.posterGradient}
+                hasSample={!!sample}
+                preview={{
+                  label: `${t.home.previewSample} ${title}`,
+                  testId: `home-poster-${item.id}`,
+                  showPlay: variant === 'page' && !!sample,
+                  onOpen: () => openDetail(item, position),
+                }}
+                actionTestId={variant === 'page' && item.serverTemplateId
+                  ? `remix-template-${item.serverTemplateId}`
+                  : `featured-case-${item.id}`}
+                actionLabel={mode === 'canvas' ? `${zh ? '复制项目' : 'Duplicate project'} ${title}` : `${t.home.useTemplate} ${title}`}
+                disabled={busy}
+                loading={isOpening}
+                onUse={() => void cloneOrPrepareCanvas(item, false, 'card_direct', position)}
+              />
             );
           })}
         </div>
       )}
 
-      {remainingCount > 0 && (
+      {variant === 'home' && remainingCount > 0 && (
         <div className="otv-featured-more">
-          {variant === 'home' ? (
-            <Button
-              type="button"
-              variant="secondary"
-              size="md"
-              onClick={() => {
-                const target = category === 'recommended' ? '/featured' : `/featured?category=${encodeURIComponent(category)}`;
-                void navigate(target);
-              }}
-            >
-              {zh ? `查看全部 ${items.length} 个模板` : `View all ${items.length} templates`}
-              <RiArrowRightLine size={13} aria-hidden="true" />
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              variant="secondary"
-              size="md"
-              data-testid="featured-load-more"
-              onClick={() => setVisibleCount((prev) => prev + PAGE_BATCH_SIZE)}
-            >
-              {zh ? `加载更多（剩余 ${remainingCount} 套）` : `Load more (${remainingCount} remaining)`}
-            </Button>
-          )}
+          <Button
+            type="button"
+            variant="secondary"
+            className="otv-template-link"
+            size="md"
+            onClick={() => {
+              const target = category === 'recommended' ? '/featured' : `/featured?category=${encodeURIComponent(category)}`;
+              void navigate(target);
+            }}
+          >
+            {zh ? `查看全部 ${items.length} 个模板` : `View all ${items.length} templates`}
+            <RiArrowRightLine size={13} aria-hidden="true" />
+          </Button>
         </div>
       )}
 
@@ -612,8 +553,8 @@ export function FeaturedTemplateWall({
         onClose={() => setPreviewId(null)}
         onSelect={(next) => setPreviewId(next.id)}
         onSelectCategory={(nextCat) => setCategory(nextCat)}
-        onRemix={(target) => handleRemixWithAgent(target)}
-        onOpenCanvas={(target) => handleOpenCanvas(target)}
+        onRemix={(target) => void cloneOrPrepareCanvas(target, true, 'detail_modal')}
+        onOpenCanvas={(target) => void cloneOrPrepareCanvas(target, false, 'detail_modal')}
       />
     </section>
   );

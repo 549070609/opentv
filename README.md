@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/assets/readme/opentv-logo.svg" width="400" alt="OpenDesign TV"></p>
 
-<p align="center"><strong>Open-Source Alternative to Higgsfield &amp; LibTV — 200+ Viral Short Drama &amp; Motion Comic Templates with Ready-to-Remix Workflows, at 1/10 AI Video Cost</strong></p>
+<p align="center"><strong>🎬 Open-Source Alternative to Higgsfield &amp; LibTV — 💸 Cut AI Video Cost 10×, 🚀 Ship 1M-View Viral Hits &amp; $100K Dramas</strong></p>
 
 <p align="center">
   <img src="docs/assets/readme/opentv-hero.webp" width="100%" alt="OpenDesign TV — Open-Source Alternative to Higgsfield & LibTV. Direct 9:16 short dramas, motion comics, and AI films on an infinite canvas with 22 local AI agents and 1/10-cost multimodal models.">
@@ -20,7 +20,7 @@
   <a href="https://www.youtube.com/channel/UChtshixMhvtgBWzoD9R_Qfg"><img src="docs/assets/readme/badges/youtube.svg" alt="OpenDesign on YouTube" /></a>
 </p>
 
-<p align="center"><a href="#quick-start">Quick Start</a> · <a href="#agent-wall">Agents</a> · <a href="#showcase">200+ Templates</a> · <a href="#features">Why OpenDesign TV</a> · <a href="#publish-monetize">Platforms &amp; Roadmap</a> · <a href="#technical-guide">Setup &amp; MCP</a> · <a href="#community">Community</a></p>
+<p align="center"><a href="#workspace">Workspace</a> · <a href="#quick-start">Quick Start</a> · <a href="#agent-wall">Agents</a> · <a href="#showcase">Showcase</a> · <a href="#features">Why OpenDesign TV</a> · <a href="#publish-monetize">Platforms &amp; Roadmap</a> · <a href="#technical-guide">Setup &amp; MCP</a> · <a href="#community">Community</a></p>
 
 <div align="center">
 
@@ -28,24 +28,74 @@
 
 </div>
 
-# Introducing OpenDesign TV
+# 📺 Introducing OpenDesign TV
 
-OpenDesign TV is the **open-source, local-first alternative to Higgsfield & LibTV** — and the **best open-source tool to both make and watch hit short dramas & motion comics** for **ReelShort, DramaBox, PineDrama, and Hongguo Short Drama** at **1/10 the production cost**.
+✨ OpenDesign TV is the **open-source, local-first alternative to Higgsfield & LibTV** — and the **best open-source tool to both make and watch hit short dramas & motion comics** for **ReelShort, DramaBox, PineDrama, and Hongguo** at **💸 1/10 the production cost**.
 
-- 🚀 **Native BYOA — Direct Full Dramas with Your Coding Agent.** Drive script breakdown, infinite-canvas DAGs, keyframes, video, lip-sync, and FFmpeg mastering straight from **GPT-6.3 Astra** (frame reading / 3D / subtitles), **Codex**, **Claude Code**, **DeepSeek (DSH)**, **Antigravity**, or **WorkBuddy** over **41 Headless MCP tools**.
-- 🎬 **200+ Viral Short Drama & Motion Comic Templates + Complete Workflows.** Browse **210+ proven hit templates** (short dramas, motion comics, AI short films, MVs, commercial TVCs & pet IPs) — every template ships with its full runnable workflow (storyboard, prompts, character/style locks & canvas DAG) ready to **one-click clone, remix, and ship** by swapping cast, art style, voices, and languages in minutes.
-- 💰 **Make One Drama, Monetize Globally: Create → Localize → Distribute.** Produce at 1/10 cost with **MiniMax H3**, **HappyWan**, **MAGI-2**, and **Nano Banana 3**, then spin one master storyboard into EN/JA/KO/ES dubs, lip-sync & SRT — monetizing simultaneously across **ReelShort, DramaBox, PineDrama, BUMP, Vigloo, Hongguo, TikTok & Instagram Reels**.
+- 🤖 **Native BYOA — Direct Full Short Dramas with Your Coding Agent.** Drive script breakdown, infinite-canvas DAGs, keyframes, video, lip-sync, and FFmpeg mastering straight from **GPT-6.3 Astra** (frame reading / 3D / subtitles), **Codex**, **Claude Code**, **DeepSeek (DSH)**, **Antigravity**, or **WorkBuddy** over **41 Headless MCP tools**.
+- 🎬 **210+ One-Click Remixable Short Drama Workflows.** Start from 210+ built-in short drama, motion comic, lip-sync ad, and A/B templates — swap cast, art style, voices, and languages in minutes.
+- 🌍 **Make One Short Drama, Monetize Globally:** 🎨 Create → 🗣️ Localize → 💰 Distribute. Produce at 1/10 cost with **MiniMax H3**, **HappyWan**, **MAGI-2**, and **Nano Banana 3**, then spin one master storyboard into EN/JA/KO/ES dubs, lip-sync & SRT — monetizing simultaneously across **ReelShort, DramaBox, PineDrama, BUMP, Vigloo, Hongguo, TikTok & Instagram Reels**.
 - 💻 **Local-First & Uncapped Concurrency.** Plain local folders + native Electron desktop app. Run **100% login-free with BYOK** (`631+` models), or sign in with **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_en)** for unified access to frontier LLMs and multimodal models.
+
+<a id="workspace"></a>
+
+## 🎛️ Inside OpenDesign TV
+
+<details open>
+<summary><strong>Product screenshots (6)</strong></summary>
+
+<table width="100%">
+<tr>
+<td colspan="2">
+<a href="docs/assets/readme/workspace.webp"><img src="docs/assets/readme/workspace.webp" width="100%" alt="OpenDesign TV canvas with character and costume references on the left, scene studies in the middle, and two video shots beside the AI Director"></a><br>
+<strong>Canvas</strong> (from Zeno’s <a href="https://r.open-design.ai/files/c6ab9fc7c809b45498e7f72e23019728a1b30a0a5c95ca02a6be87ecad701044">UnTouchable</a> music video template)
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<a href="docs/assets/readme/studio/home.webp"><img src="docs/assets/readme/studio/home.webp" width="100%" alt="Start with a blank canvas, a local file or a featured template"></a><br>
+<strong>Home</strong>
+</td>
+<td width="50%" valign="top">
+<a href="docs/assets/readme/studio/adapt.webp"><img src="docs/assets/readme/studio/adapt.webp" width="100%" alt="Adapt a video link, a story, a sample or a local video into a short drama"></a><br>
+<strong>Drama adaptation</strong>
+</td>
+</tr>
+<tr>
+<td colspan="2">
+<a href="docs/assets/readme/studio/editor.webp"><img src="docs/assets/readme/studio/editor.webp" width="100%" alt="Arrange and trim shots on the timeline and preview the cut"></a><br>
+<strong>Video editor</strong>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<a href="docs/assets/readme/studio/media.webp"><img src="docs/assets/readme/studio/media.webp" width="100%" alt="Eight reference images and two video clips from UnTouchable"></a><br>
+<strong>Project media</strong>
+</td>
+<td width="50%" valign="top">
+<a href="docs/assets/readme/studio/export.webp"><img src="docs/assets/readme/studio/export.webp" width="100%" alt="Preview the video and choose the output format, resolution and frame rate"></a><br>
+<strong>Export and share</strong>
+</td>
+</tr>
+</table>
+
+</details>
 
 <a id="quick-start"></a>
 
 ## ⚡ Quick Start
 
-Requires **Node.js `>= 22.19.0`** and **FFmpeg / FFprobe** (`brew install ffmpeg` on macOS).
-
 ### 1. Launch Native Desktop App (macOS, Windows & Linux)
 
-Includes a bundled local engine, native folder picker, and automatic local CLI agent discovery (installers coming to [GitHub Releases](https://github.com/nexu-io/opendesign-tv/releases)):
+Includes a bundled local engine, native folder picker, and automatic local CLI agent discovery.
+
+**Download the latest stable release**
+
+[macOS (Apple silicon)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenDesign-TV-mac-arm64.dmg) · [macOS (Intel)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenDesign-TV-mac-x64.dmg) · [Windows (x64)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenDesign-TV-win-x64-setup.exe)
+
+[All versions, release notes, and backup downloads](https://github.com/nexu-io/opendesign-tv/releases)
+
+To run from source, install **Node.js `>= 22.19.0`** and **FFmpeg / FFprobe** (`brew install ffmpeg` on macOS).
 
 ```sh
 git clone https://github.com/nexu-io/opendesign-tv.git
@@ -94,9 +144,9 @@ npm run build && npm start   # open http://127.0.0.1:41730 (`npm run dev` for ho
 
 <a id="showcase"></a>
 
-## 🎬 210+ Viral Short Drama & Motion Comic Templates (1-Click Remix + Full Workflows)
+## 🎬 210+ Remixable Video Templates & Real Rendered Cases
 
-OpenDesign TV comes packed with **210+ viral, ready-to-remix short drama & motion comic templates** (covering vertical short dramas, Eastern folklore & fantasy motion comics, AI short films, music MVs, commercial TVCs, and pet IPs). **Every template can be cloned and used directly with its complete underlying workflow** — full node DAG, storyboard prompts, character/style consistency setup, and audio pipeline — alongside end-to-end rendered films ([`examples/`](examples/)), 5 zero-GPU **Sculta** 3D sets ([`examples/sets/`](examples/sets/)), and 16 built-in Director Skills ([`skills/`](skills/)).
+OpenDesign TV ships **210+ ready-to-remix video templates** (short dramas, motion comics, AI films, music MVs, commercial TVCs, and pet IPs), end-to-end rendered films ([`examples/`](examples/)), 5 zero-GPU **Sculta** 3D sets ([`examples/sets/`](examples/sets/)), and 16 built-in Director Skills ([`skills/`](skills/)).
 
 ### Featured Picks from 210+ Video Templates
 
@@ -150,27 +200,6 @@ OpenDesign TV comes packed with **210+ viral, ready-to-remix short drama & motio
 </td>
 </tr>
 </table>
-
-### Real Rendered Local Examples
-
-<table width="100%">
-<tr>
-<td width="50%" valign="top">
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme/showcase/neon-rain-cover.png"><img src="docs/assets/readme/showcase/neon-rain-preview.gif" width="100%" alt="Neon Rain — 9:16 cyberpunk short drama preview"></picture><br>
-<strong>Neon Rain</strong> · <code>9:16 Short Drama · $0.338 · 76% saved</code><br>
-<code>DeepSeek V4.1</code> → <code>Nano Banana 3</code> → <code>MiniMax H3</code> + <code>HappyWan</code> → <code>Gemini TTS</code> → FFmpeg.<br>
-<a href="examples/short-drama-neon-rain/final.mp4">Watch final.mp4</a> · <a href="examples/short-drama-neon-rain/cost-report.json">Per-shot bill →</a>
-</td>
-<td width="50%" valign="top">
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme/showcase/cyber-changan-cover.png"><img src="docs/assets/readme/showcase/cyber-changan-preview.gif" width="100%" alt="Cyber Chang'an — 16:9 motion comic preview"></picture><br>
-<strong>Cyber Chang’an</strong> · <code>16:9 Motion Comic · $0.614 · Codex CLI</code><br>
-Directed end-to-end by local <strong>Codex CLI</strong>: <code>GPT Image 2.5</code> + <code>Nano Banana 3</code> → <code>MiniMax H3</code> + <code>MAGI-2</code> → FFmpeg.<br>
-<a href="examples/comic-drama-cyber-changan/final.mp4">Watch final.mp4</a> · <a href="examples/comic-drama-cyber-changan/cost-report.json">Per-shot bill →</a>
-</td>
-</tr>
-</table>
-
-> Plus **[Last Ferry](examples/last-ferry/README.md)** (importable 3D-assisted suspense `.opentv.zip` + `cassette.glb`), **[5 Zero-GPU Rust Sculta 3D Sets](examples/sets/README.md)**, and **[16 Built-in Director Skills](skills/catalog.json)**.
 
 <a id="features"></a>
 
@@ -401,6 +430,7 @@ Contributions welcome across drama/ad templates ([`server/projects/templates.ts`
 | **[OpenDesign](https://github.com/nexu-io/open-design)** &amp; **[OpenGame](https://github.com/nexu-io/opengame)** | Apache-2.0 | Shared model gateway, Electron sidecar, BYOA & MCP foundation |
 | **[React Flow (`@xyflow/react`)](https://github.com/xyflow/xyflow)** · **[MCP SDK](https://github.com/modelcontextprotocol/typescript-sdk)** · **[FFmpeg](https://ffmpeg.org/)** | MIT / LGPL | Infinite canvas graph, 22-agent MCP protocol & local mastering |
 | **[Toonflow-app](https://github.com/HBAI-Ltd/Toonflow-app)** · **[WaooWaoo](https://github.com/waooAI/waoowaoo)** · **[BeefTV](https://github.com/glanderness/BeefTV)** · **[Nomi](https://github.com/aqm857886159/Nomi)** · **[open-ai-canvas](https://github.com/ddcat-ai/open-ai-canvas)** · **[infinite-canvas](https://github.com/basketikun/infinite-canvas)** · **[video-canvas](https://github.com/zaylora/video-canvas)** | Community Ref | Inspiration across drama/comic pipelines, canvas & storyboard UX ([`docs/REFERENCES.md`](docs/REFERENCES.md)) |
+| **Community Template Creators** | Original Authors | Attribution for original creators, studios, and channels featured in the template catalog, plus correction/removal requests ([`docs/TEMPLATE_CREDITS.md`](docs/TEMPLATE_CREDITS.md)) |
 
 ## Contributors
 

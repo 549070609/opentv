@@ -193,8 +193,8 @@ async function writeArchive(root: string, filename: string, buffer: Buffer, sign
     if (error.code !== 'EEXIST') throw error;
   });
   await checkProjectPath(root, 'exports');
-  const stem = filename.replace(/\.opentv\.zip$/i, '').replace(/[^\p{L}\p{N}_-]/gu, '-').slice(0, 48);
-  const file = `${stem || 'project'}-${randomUUID()}.opentv.zip`;
+  const stem = filename.replace(/\.(?:opendesign-tv|opentv)\.zip$/i, '').replace(/[^\p{L}\p{N}_-]/gu, '-').slice(0, 48);
+  const file = `${stem || 'project'}-${randomUUID()}.opendesign-tv.zip`;
   await writeFile(path.join(directory, file), buffer, { flag: 'wx', signal });
   return 'exports/' + file;
 }
@@ -249,7 +249,7 @@ async function toResult(
   sanitize: Awaited<ReturnType<typeof resultSanitizer>>,
 ): Promise<OpenTvToolResult> {
   const data = payload.structuredContent ?? {};
-  const text = payload.isError
+  const text = payload.isError && data.code !== 'node_validation_error'
     ? sanitize(payload.content.map(part => part.text).join('\n'))
     : JSON.stringify(data, (key, value) => {
         // Tool previews live in session history, shared across both API mounts.

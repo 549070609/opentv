@@ -10,7 +10,9 @@ import {
 import { modelDefaults, modelKey, rememberProvider, selectTextModels } from '../platform/models';
 import { useSyncExternalStore } from 'react';
 import type { Preferences } from './preferences';
+import { createUiPreferencesSync } from './uiPreferencesSync';
 import { createStore, useStore, type StoreApi } from 'zustand';
+import { hasConnectionContent, markConnectionChanges } from './canvasRegeneration';
 import { reconcileCanvas, rememberCanvasBase } from './reconcileCanvas';
 import { markCanvasPendingTemplateLayout } from '../components/canvas/useTemplateAutoLayout';
 import { canvasSaves as standaloneSaves, createCanvasSaves } from './canvasSaves';
@@ -21,9 +23,10 @@ import {
   summarizeAgentSession,
 } from '@shared/agent-session-utils';
 import { defaultAgentId, normalizeAgentId, selectableAgents, selectCliModels } from '@shared/agent-selection';
-import { type ExpectedVideoSpecs, parseWorkflowScope, type WorkflowScope } from '@shared/workflow-scope';
+import type { WorkflowScope } from '@shared/workflow-scope';
 import type { planCheckout } from './checkout-refresh';
 import { checkBrowserLoginOnce, pollBrowserLogin } from './login-poll';
+declare const __OPENTV_MOUNTED__: boolean;
 import {
   readLastAgentSelection,
   writeLastAgentSelection,
@@ -33,6 +36,7 @@ import {
   computeAlignedPositions,
   computeNonOverlappingPosition,
   findDownstreamNodeIds,
+  getDirectorBranches,
   getStaleNodeIds,
   markDownstreamStale,
   type AlignMode,
@@ -50,6 +54,7 @@ import {
 import { initialModels } from '../platform/initialModels';
 import { DEFAULT_MODEL_BY_MODALITY } from '@shared/model-defaults';
 import { atlasUpscalerId } from '@shared/atlas-upscaler';
+import { formatUserError } from '../utils/errorDisplay';
 import {
   isModelAvailable,
   matchOpenDesignModel,
@@ -97,12 +102,11 @@ import type {
 } from '@shared/types';
 import { safeRechargeUrl, type LinkBilling } from '@shared/link-billing';
 import { api, ApiError, JobCancelledError, observeJobs, type AgentTurnInput, type HealthResponse, type McpConfigResponse } from '../api/client';
-import type { Locale } from '../i18n';
-import { videoOrders } from '../i18n/video-orders';
+import { matchLanguage, systemLocale, type LanguagePreference, type Locale } from '../i18n/locale';
 import { pricingUnavailable, workspaceUnavailable } from '../i18n/pricing';
 import { buildSettingsPath, buildWorkspacePath, homeTabToPath, type HomeTab, type ViewMode } from '../router/paths';
 import { navigateApp } from '../router/navigation';
-import { parseTrackingUuid, type OpenTvHookId } from '@shared/tracking-config';
+import { parseOpenTvHookId, parseTrackingUuid, type OpenTvHookId } from '@shared/tracking-config';
 import {
   createTrackingEntryId,
   initWebTracking,
@@ -115,11 +119,10 @@ import type { ThemeMode } from 'open-design-ui/dark-mode';
 import type { CanvasInputMode, CanvasScrollbarMode } from '../utils/canvasInput';
 import { isHostChromeMode } from '../utils/hostChrome';
 import { clearUploadPreviewUrl } from '../utils/uploadPreviewCache';
-import { classifyNodeError } from '../utils/monetization';
+import { sanitizeUserErrorMessage } from '@shared/media-limit';
 import type { ProviderSetupPendingAction } from '../components/modals/ProviderSetupModal';
 import type { WorkflowErrors } from './runPreflight';
-
-declare const __OPENTV_MOUNTED__: boolean;
+import type { WorkflowActionContext } from './workflowActions';
 
 export type { ThemeMode };
 export type { HomeTab, ViewMode };
@@ -193,7 +196,7 @@ export type ExportModalTab = 'video' | 'bundle';
 export type ModalState =
   | null
   | { kind: 'settings'; section?: string }
-  | { kind: 'pricing' }
+  | { kind: 'pricing'; hookId?: OpenTvHookId }
   | { kind: 'export'; tab?: ExportModalTab }
   | { kind: 'shortcuts' }
   | { kind: 'help' }
@@ -203,6 +206,15 @@ export type ModalState =
   | { kind: 'director-3d'; nodeId: string }
   | { kind: 'video-editor'; nodeId: string }
   | { kind: 'provider-setup'; pendingAction?: ProviderSetupPendingAction };
+
+export interface RefreshTemplatesResult {
+  ok: boolean;
+  count: number;
+  syncError?: string;
+  error?: string;
+  stale?: boolean;
+  aborted?: boolean;
+}
 
 export interface ToastItem {
   id: string;
@@ -458,14 +470,15 @@ function readStoredTheme(preferences: Preferences): ThemeMode {
   return 'dark';
 }
 
-function readStoredLocale(preferences: Preferences): Locale {
+function readLanguagePreference(preferences: Preferences): LanguagePreference {
   try {
-    const v = preferences.get(STORAGE_LOCALE);
-    if (v === 'en-US' || v === 'zh-CN') return v;
+    const param = new URLSearchParams(window.location.search).get('lang');
+    const stored = preferences.get(STORAGE_LOCALE);
+    if (param === 'system') return 'system';
+    return matchLanguage(param) ?? (stored === 'system' ? 'system' : matchLanguage(stored) ?? 'zh-CN');
   } catch {
-    // ignore
+    return 'zh-CN';
   }
-  return 'zh-CN';
 }
 
 function readStoredPresets(preferences: Preferences): MaterialPreset[] {
@@ -526,14 +539,31 @@ function resolveTheme(theme: ThemeMode): 'dark' | 'light' {
 }
 
 function applyThemeToDom(theme: ThemeMode, root?: HTMLElement) {
+  const applyResolved = (resolved: 'dark' | 'light') => {
+    const target = root ?? document.documentElement;
+    target.setAttribute('data-theme', resolved);
+    target.style.colorScheme = resolved;
+    if (!root && typeof document !== 'undefined') {
+      const meta = document.querySelector?.('meta[name="theme-color"]') as HTMLMetaElement | null;
+      if (meta) {
+        const nextColor = resolved === 'light'
+          ? meta.getAttribute('data-light') || '#f7f8fa'
+          : meta.getAttribute('data-dark') || '#0d0d10';
+        meta.setAttribute('content', nextColor);
+      }
+    }
+  };
   const resolved = resolveTheme(theme);
-  const target = root ?? document.documentElement;
-  target.setAttribute('data-theme', resolved);
-  target.style.colorScheme = resolved;
+  applyResolved(resolved);
   if (root) return;
   const host = getHost();
   if (host.available(nativeTheme)) {
-    void host.invoke(nativeTheme, 'setTheme', { theme: resolved });
+    void host.invoke(nativeTheme, 'setTheme', { theme: resolved, source: theme }).then(() => {
+      if (theme === 'system' && activeStore?.getState().theme === 'system') {
+        const updated = resolveTheme('system');
+        if (updated !== resolved) applyResolved(updated);
+      }
+    });
   }
 }
 
@@ -754,6 +784,7 @@ export interface AppState {
   preferences: Preferences;
   theme: ThemeMode;
   locale: Locale;
+  languagePreference: LanguagePreference;
   bootstrapped: boolean;
   projectsLoaded: boolean;
   health: HealthResponse | null;
@@ -840,9 +871,9 @@ export interface AppState {
 
   // Actions
   bootstrap: () => Promise<void>;
-  setTheme: (theme: ThemeMode) => void;
+  setTheme: (theme: ThemeMode, options?: { persist?: boolean }) => void;
   toggleTheme: () => void;
-  setLocale: (locale: Locale) => void;
+  setLocale: (locale: LanguagePreference, options?: { persist?: boolean }) => void;
   setDefaultAspectRatio: (ratio: AspectRatio) => void;
   setDefaultResolution: (res: '720p' | '1080p') => void;
   dismissAnnouncement: () => void;
@@ -981,7 +1012,7 @@ export interface AppState {
     silentToast?: boolean;
   }) => Promise<AssetItem | undefined>;
 
-  refreshTemplates: () => Promise<void>;
+  refreshTemplates: () => Promise<RefreshTemplatesResult>;
   saveTemplate: (input: {
     name: string;
     description?: string;
@@ -1122,6 +1153,7 @@ export interface AppState {
   setCanvasToolMode: (mode: CanvasToolMode) => void;
   setCanvasInputMode: (mode: CanvasInputMode) => void;
   setCanvasScrollbarMode: (mode: CanvasScrollbarMode) => void;
+  openPricingPage: (hookId: 'sidebar_pricing' | 'home_banner_pricing' | 'canvas_header_pricing', viaLink?: boolean) => void;
   openModal: (
     kind: Exclude<NonNullable<ModalState>['kind'], 'missing-assets'>,
     section?: string,
@@ -1191,7 +1223,7 @@ function accountUpdate(state: AppState, accountStatus: AccountStatus) {
 }
 
 function productLocale(locale: string): Locale {
-  return /^zh(?:-|$)/i.test(locale) ? 'zh-CN' : 'en-US';
+  return matchLanguage(locale) ?? 'en-US';
 }
 
 // OpenTV has a single active router. Give each mount fresh actions so late API
@@ -1199,7 +1231,7 @@ function productLocale(locale: string): Locale {
 let activeStore: ReturnType<typeof createAppStore> | undefined;
 
 function currentStore() {
-  if (!activeStore) throw new Error('OpenTV is not mounted');
+  if (!activeStore) throw new Error('OpenDesign TV is not mounted');
   return activeStore;
 }
 
@@ -1226,7 +1258,10 @@ export function initializeStore(preferences: Preferences, host?: StoreHost) {
   applyThemeToDom(store.getState().theme, host?.root);
   return {
     canvasSaves: saves,
-    setLocale: (locale: string) => store.setState({ locale: productLocale(locale) }),
+    setLocale(locale: string) {
+      const language = productLocale(locale);
+      store.setState({ locale: language, languagePreference: language });
+    },
     setTheme(theme: 'dark' | 'light') {
       store.setState({ theme });
       applyThemeToDom(theme, host?.root);
@@ -1417,17 +1452,15 @@ function createAppStore(
     return current === doc || Boolean(current && acknowledged.get(doc) === current);
   }
 
-  function regenerationWarning(canvasId: string, targets: CanvasNode[]) {
-    const state = store.getState();
-    const outstanding = state.getActiveProject()?.videoOrders?.some(order =>
-      order.canvasId === canvasId && (order.status === 'succeeded' || order.status === 'pending') &&
-      targets.some(node => node.type === 'video' && node.id === order.nodeId));
-    return outstanding ? videoOrders[state.locale].regenerate : undefined;
-  }
-
-  function confirmVideoRegeneration(canvasId: string, targets: CanvasNode[]) {
-    const warning = regenerationWarning(canvasId, targets);
-    return !warning || window.confirm(warning);
+  // Refresh and Run From Here expand a selection implicitly. Keep deliberate
+  // node selections exact, but flag additional branches before these shortcuts.
+  function confirmOtherBranches(canvas: CanvasDocument, ids: string[]) {
+    const branches = getDirectorBranches(canvas.nodes, canvas.edges);
+    if (!branches) return true;
+    const count = ids.filter(id => branches.other.has(id)).length;
+    return !count || window.confirm(store.getState().locale === 'zh-CN'
+      ? `本次还会运行其他分支的 ${count} 个节点，可能产生额外费用。继续运行吗？`
+      : `This will also run ${count} node(s) on other branches. Additional charges may apply. Continue?`);
   }
 
   // A send and a local run share the same precondition. Do not let a newer edit
@@ -1469,6 +1502,7 @@ function createAppStore(
 
   let bootstrapPromise: Promise<void> | null = null;
   let workspaceNavSeq = 0;
+  let templatesRequest = 0;
   const takeSelectionSeqByNode = new Map<string, number>();
   const mediaHealthSeq = new Map<string, number>();
   const hasCanvasMediaRef = (doc?: CanvasDocument) =>
@@ -1527,12 +1561,17 @@ function createAppStore(
     ? undefined
     : createStandaloneCapabilities(
         api,
-        () => store.setState({ modal: { kind: 'pricing' } }),
+        (hookId) => {
+          const safeHookId = parseOpenTvHookId(hookId);
+          store.setState({
+            modal: safeHookId ? { kind: 'pricing', hookId: safeHookId } : { kind: 'pricing' },
+          });
+        },
         () => store.getState().userSettings.defaultModels,
       );
 
   const provided = host?.capabilities ?? standalone;
-  if (!provided) throw new Error('Mounted OpenTV requires host capabilities');
+  if (!provided) throw new Error('Mounted OpenDesign TV requires host capabilities');
   const initial = provided;
   let capabilities = initial;
   let unsubscribe: (() => void)[] = [];
@@ -1606,6 +1645,31 @@ function createAppStore(
       : settings;
   }
 
+  // Mounted builds delegate UI preferences to the host shell and omit local config persistence.
+  const uiPrefsSync =
+    typeof __OPENTV_MOUNTED__ !== 'undefined' && __OPENTV_MOUNTED__
+      ? undefined
+      : host
+        ? undefined
+        : createUiPreferencesSync({
+            preferences,
+            storageKeys: {
+              theme: STORAGE_THEME,
+              locale: STORAGE_LOCALE,
+              canvasInputMode: STORAGE_CANVAS_INPUT,
+              canvasScrollbarMode: STORAGE_CANVAS_SCROLLBARS,
+              canvasMinimapVisible: STORAGE_CANVAS_MINIMAP,
+              drawerPinned: STORAGE_DRAWER_PINNED,
+            },
+            signal,
+            onPersistedUiPrefs: (persisted) => {
+              // Merge only confirmed UI preference fields so concurrent non-UI setting updates are never clobbered.
+              store.setState((state) => ({
+                userSettings: { ...state.userSettings, ...persisted },
+              }));
+            },
+          });
+
   let pendingCheckout = false;
   let checkout: ReturnType<typeof planCheckout> | undefined;
   function cancelCheckout() {
@@ -1651,14 +1715,26 @@ function createAppStore(
   }
 
   // Polling also drives the jobs menu when SSE is disconnected. A delayed
-  // submission or progress response must never regress a terminal event.
+  // submission or progress response must never regress a terminal event or a
+  // newer monotonic executor sequence (including running -> queued re-queues).
   function updateJob(job: WorkflowJob, expired = false) {
     if (!job || typeof job.id !== 'string') return;
     store.setState(state => {
       if (expired) return { jobs: state.jobs.filter(j => j.id !== job.id) };
       const previous = state.jobs.find(j => j.id === job.id);
-      if (previous && (previous.finishedAt || (previous.progress > job.progress && !job.finishedAt))) return state;
-      return { jobs: [job, ...state.jobs.filter(j => j.id !== job.id)].slice(0, 30) };
+      if (previous) {
+        const hasSeq = typeof job.seq === 'number' && typeof previous.seq === 'number';
+        if (hasSeq) {
+          if (job.seq! < previous.seq!) return state;
+          if (previous.finishedAt && !job.finishedAt) return state;
+        } else {
+          if (previous.finishedAt || (previous.progress > job.progress && !job.finishedAt)) return state;
+        }
+      }
+      const combined = [job, ...state.jobs.filter(j => j.id !== job.id)];
+      const active = combined.filter(j => !j.finishedAt);
+      const finished = combined.filter(j => Boolean(j.finishedAt)).slice(0, 30);
+      return { jobs: [...active, ...finished] };
     });
   }
 
@@ -1675,6 +1751,7 @@ function createAppStore(
     accountRequest++;
     billingVersion++;
     modelRequest++;
+    templatesRequest++;
     for (const off of unsubscribe.splice(0)) off();
     cancelCloudBalanceRefresh();
     cancelCheckout();
@@ -1683,14 +1760,20 @@ function createAppStore(
     for (const timer of toastTimers.values()) window.clearTimeout(timer);
   }, { once: true });
 
+  const initialLanguage = host
+    ? productLocale(host.locale)
+    : uiPrefsSync
+      ? uiPrefsSync.initial.languagePreference
+      : readLanguagePreference(preferences);
   const store: StoreApi<AppState> = createStore<AppState>((set, get) => ({
   canvasSaves,
   confirmCanvasLeave,
   // Standalone also accepts existing browser integration events on window.
   preferences,
   uiEvents: host ? new EventTarget() : window,
-  theme: readStoredTheme(preferences),
-  locale: host ? productLocale(host.locale) : readStoredLocale(preferences),
+  theme: uiPrefsSync ? uiPrefsSync.initial.theme : readStoredTheme(preferences),
+  locale: initialLanguage === 'system' ? systemLocale() : initialLanguage,
+  languagePreference: initialLanguage,
   bootstrapped: false,
   projectsLoaded: false,
   health: null,
@@ -1725,7 +1808,7 @@ function createAppStore(
   selectedNodeIds: [],
   selectedEdgeIds: [],
   clipboard: null,
-  minimapVisible: readStoredMinimapVisible(preferences),
+  minimapVisible: uiPrefsSync ? uiPrefsSync.initial.canvasMinimapVisible : readStoredMinimapVisible(preferences),
 
   projectAssets: {},
   canvasMediaHealth: {},
@@ -1767,15 +1850,15 @@ function createAppStore(
   canRedo: false,
 
   activeDrawer: null,
-  drawerPinned: readStoredDrawerPinned(preferences),
+  drawerPinned: uiPrefsSync ? uiPrefsSync.initial.drawerPinned : readStoredDrawerPinned(preferences),
   drawerExpanded: false,
   viewMode: 'canvas',
   agentDock: 'sidebar',
   lastOpenAgentDock: 'sidebar',
   agentComposerFocusSeq: 0,
   canvasToolMode: 'select',
-  canvasInputMode: readStoredCanvasInputMode(preferences),
-  canvasScrollbarMode: readStoredCanvasScrollbarMode(preferences),
+  canvasInputMode: uiPrefsSync ? uiPrefsSync.initial.canvasInputMode : readStoredCanvasInputMode(preferences),
+  canvasScrollbarMode: uiPrefsSync ? uiPrefsSync.initial.canvasScrollbarMode : readStoredCanvasScrollbarMode(preferences),
   syncState: 'synced',
   modal: null,
   toasts: [],
@@ -1836,6 +1919,16 @@ function createAppStore(
           };
         });
         if (host) return;
+        if (uiPrefsSync && settingsR.status === 'fulfilled') {
+          uiPrefsSync.reconcileSettings(settingsR.value, {
+            applyPatch: (patch) => set(patch),
+            applyTheme: (mode) => applyThemeToDom(mode),
+            applyLocale: (loc) => {
+              if (typeof document !== 'undefined') document.documentElement.lang = loc;
+              syncTrackingLocale(loc);
+            },
+          });
+        }
         const currentState = get();
         if (accountAtStart === accountRequest && currentState.accountStatus?.loginPending) {
           startLoginPoll(currentState.accountStatus);
@@ -1852,6 +1945,7 @@ function createAppStore(
       });
 
       // Probe slow endpoints (including cold local CLI discovery) in background so Canvas renders immediately.
+      const bootTemplatesSeq = templatesRequest === 0 ? ++templatesRequest : -1;
       void Promise.allSettled([
         get().refreshModels(),
         get().refreshAgents(),
@@ -1859,9 +1953,13 @@ function createAppStore(
         api.getMcpConfig().then((mcpConfig) => {
           set({ mcpConfig });
         }).catch(() => undefined),
-        api.listTemplates({ locale: get().locale }).then((templates) => {
-          set({ templates });
-        }).catch(() => undefined),
+        bootTemplatesSeq > 0
+          ? api.listTemplates({ locale: get().locale }).then((templates) => {
+              if (!signal.aborted && bootTemplatesSeq === templatesRequest) {
+                set({ templates });
+              }
+            }).catch(() => undefined)
+          : Promise.resolve(),
       ]);
 
       await Promise.allSettled([projectsPromise, fastPromise]);
@@ -1876,12 +1974,17 @@ function createAppStore(
     return run;
   },
 
-  setTheme: (theme) => {
+  setTheme: (theme, options) => {
     applyThemeToDom(theme, host?.root);
-    try {
-      preferences.set(STORAGE_THEME, theme);
-    } catch {
-      // ignore
+    const persist = options?.persist !== false;
+    if (uiPrefsSync) {
+      uiPrefsSync.recordWrite('theme', STORAGE_THEME, theme, persist);
+    } else if (persist) {
+      try {
+        preferences.set(STORAGE_THEME, theme);
+      } catch {
+        // ignore
+      }
     }
     set({ theme });
   },
@@ -1891,18 +1994,24 @@ function createAppStore(
     get().setTheme(resolved === 'dark' ? 'light' : 'dark');
   },
 
-  setLocale: (locale) => {
+  setLocale: (languagePreference, options) => {
+    const locale = languagePreference === 'system' ? systemLocale() : languagePreference;
     if (host) {
       host.setLocale(locale);
       return;
     }
-    try {
-      preferences.set(STORAGE_LOCALE, locale);
-    } catch {
-      // ignore
+    const persist = options?.persist !== false;
+    if (uiPrefsSync) {
+      uiPrefsSync.recordWrite('locale', STORAGE_LOCALE, languagePreference, persist);
+    } else if (persist) {
+      try {
+        preferences.set(STORAGE_LOCALE, languagePreference);
+      } catch {
+        // ignore
+      }
     }
     document.documentElement.lang = locale;
-    set({ locale });
+    set({ locale, languagePreference });
     syncTrackingLocale(locale);
   },
 
@@ -2116,11 +2225,6 @@ function createAppStore(
   createProject: async (input) => {
     const lifetime = accountLifetime;
     workspaceNavSeq += 1;
-    trackUiClick('project_create', 'create_blank', {
-      project_kind: input.kind ?? 'short-drama',
-      aspect_ratio: input.aspectRatio ?? get().defaultAspectRatio,
-      has_initial_prompt: Boolean(input.initialPrompt?.trim()),
-    });
     const { project, canvas } = await api.createProject({
       name: input.name,
       kind: input.kind ?? 'short-drama',
@@ -2769,21 +2873,7 @@ function createAppStore(
       });
       const reason = locale === 'zh-CN' ? '新增上游参考输入' : 'Upstream input connected';
       const nowIso = new Date().toISOString();
-      nextNodes = nextNodes.map((n) =>
-        n.id === opts.connectToId && n.data.status === 'completed'
-          ? {
-              ...n,
-              data: {
-                ...n.data,
-                stale: true,
-                staleReason: reason,
-                staleSince: n.data.stale && n.data.staleReason === reason ? n.data.staleSince : nowIso,
-              },
-            }
-          : n,
-      );
-      const marked = markDownstreamStale(nextNodes, nextEdges, [opts.connectToId], reason, nowIso);
-      nextNodes = marked.nodes;
+      nextNodes = markConnectionChanges(current, nextNodes, nextEdges, reason, nowIso);
     }
 
     const nextCanvasDoc: CanvasDocument = {
@@ -2848,7 +2938,7 @@ function createAppStore(
       existingNode.data.mode !== dataPatch.mode;
 
     const nowIso = new Date().toISOString();
-    const selfReason = locale === 'zh-CN' ? '参数已修改，需重新生成' : 'Parameters updated, refresh needed';
+    const selfReason = locale === 'zh-CN' ? '参数已修改' : 'Parameters changed';
     const shouldMarkSelfStale =
       persist &&
       isInputEdit &&
@@ -2883,7 +2973,8 @@ function createAppStore(
       removedIncompatible = reconciled.removedCount;
     }
 
-    if (persist && staleChanged) {
+    if (persist && staleChanged && (hasConnectionContent(existingNode.data) ||
+        hasConnectionContent({ ...existingNode.data, ...dataPatch }))) {
       const sourceLabel = existingNode.data.label || nodeId;
       const marked = markDownstreamStale(
         nextNodes,
@@ -2949,13 +3040,6 @@ function createAppStore(
     const survivingEdges = current.edges.filter(
       (e) => !removeEdgeSet.has(e.id) && !removeNodeSet.has(e.source) && !removeNodeSet.has(e.target),
     );
-    const affectedTargets = Array.from(
-      new Set(
-        removedEdges
-          .map((e) => e.target)
-          .filter((tid) => !removeNodeSet.has(tid)),
-      ),
-    );
     const reason =
       hasNodeHit && removedEdges.length > 0
         ? locale === 'zh-CN'
@@ -2965,26 +3049,9 @@ function createAppStore(
           ? '上游连线已断开'
           : 'Upstream connection removed';
 
-    let nextNodes = current.nodes
-      .filter((n) => !removeNodeSet.has(n.id))
-      .map((n) => {
-        if (affectedTargets.includes(n.id) && n.data.status === 'completed') {
-          return {
-            ...n,
-            data: {
-              ...n.data,
-              stale: true,
-              staleReason: reason,
-              staleSince:
-                n.data.stale && n.data.staleReason === reason ? n.data.staleSince : nowIso,
-            },
-          };
-        }
-        return n;
-      });
-    if (affectedTargets.length > 0) {
-      nextNodes = markDownstreamStale(nextNodes, survivingEdges, affectedTargets, reason, nowIso).nodes;
-    }
+    const nextNodes = markConnectionChanges(
+      current, current.nodes.filter(n => !removeNodeSet.has(n.id)), survivingEdges, reason, nowIso,
+    );
 
     const validEdgeIds = new Set(survivingEdges.map((e) => e.id));
     set((state) => {
@@ -3332,6 +3399,11 @@ function createAppStore(
     if (plan.status === 'duplicate') return;
 
     get().pushHistorySnapshot();
+    trackUiClick('canvas_create', 'connect_nodes', {
+      source_type: srcNode.type,
+      target_type: tgtNode.type,
+      work_id: activeProjectId,
+    });
     const newEdge: CanvasEdge = {
       id: `edge-${source}-${target}-${Date.now().toString(36)}`,
       source,
@@ -3351,21 +3423,7 @@ function createAppStore(
       ? `已接入上游「${srcNode.data.label}」`
       : `Connected upstream "${srcNode.data.label}"`;
     const nowIso = new Date().toISOString();
-    let nextNodes = nodesWorking.map((n) =>
-      n.id === target && n.data.status === 'completed'
-        ? {
-            ...n,
-            data: {
-              ...n.data,
-              stale: true,
-              staleReason: reason,
-              staleSince:
-                n.data.stale && n.data.staleReason === reason ? n.data.staleSince : nowIso,
-            },
-          }
-        : n,
-    );
-    nextNodes = markDownstreamStale(nextNodes, nextEdges, [target], reason, nowIso).nodes;
+    const nextNodes = markConnectionChanges(current, nodesWorking, nextEdges, reason, nowIso);
 
     const validEdgeIds = new Set(nextEdges.map((e) => e.id));
     set((state) => ({
@@ -3442,10 +3500,14 @@ function createAppStore(
 
   toggleMinimap: () => {
     const next = !get().minimapVisible;
-    try {
-      preferences.set(STORAGE_CANVAS_MINIMAP, next ? '1' : '0');
-    } catch {
-      // ignore
+    if (uiPrefsSync) {
+      uiPrefsSync.recordWrite('canvasMinimapVisible', STORAGE_CANVAS_MINIMAP, next);
+    } else {
+      try {
+        preferences.set(STORAGE_CANVAS_MINIMAP, next ? '1' : '0');
+      } catch {
+        // ignore
+      }
     }
     set({ minimapVisible: next });
   },
@@ -3515,385 +3577,19 @@ function createAppStore(
   },
 
   runNode: async (nodeId, overrides) => {
-    const { activeProjectId, activeCanvasId, canvases, locale, accountStatus, providers, models, bootstrapped } = get();
+    const { activeProjectId, activeCanvasId } = get();
     if (!activeProjectId || !activeCanvasId) return;
-    const currentCanvas = canvases[canvasKey(activeProjectId, activeCanvasId)];
-    const {
-      applyNodeOverrides, validateCanvasNodeInputs, needsProviderSetupForNode, setupProvider, reviewRow, reviewBeforeRun,
-    } = await import('./runPreflight');
-    if (!stillOnCanvas(currentCanvas)) return;
-    const targetNode = currentCanvas?.nodes.find((n) => n.id === nodeId);
-
-    // Validate required inputs by nodeType + mode BEFORE provider setup modal,
-    // saving canvas, optimistic running state, or creating any job.
-    const activeEntities = get().getActiveProject()?.entities;
-    const mediaHealth = get().canvasMediaHealth[canvasKey(activeProjectId, activeCanvasId)];
-    const needsReview = Boolean(currentCanvas && targetNode && !Object.keys(overrides ?? {}).length &&
-      reviewRow(currentCanvas, targetNode, models, new Set([nodeId])).state === 'blocked');
-    if (targetNode) {
-      const validationIssue = validateCanvasNodeInputs(currentCanvas, targetNode, {
-        overrides,
-        locale,
-        entities: activeEntities,
-        models,
-        mediaHealth,
-      });
-      if (validationIssue && !(needsReview && validationIssue.code === 'image_reference_model_conflict')) {
-        get().pushToast(validationIssue.message, 'warning');
-        return;
-      }
-    }
-
-    const requestedNode = targetNode ? applyNodeOverrides(targetNode, overrides) : targetNode;
-    const promptForProvider = (revision?: string, forceSetup = false, providerId?: string) => {
-      trackUiClick('overlay', 'open_modal', { modal_kind: 'provider-setup', trigger: 'run_node' });
-      set({
-        modal: {
-          kind: 'provider-setup',
-          pendingAction: {
-            kind: 'run-node',
-            projectId: activeProjectId, canvasId: activeCanvasId, revision, forceSetup,
-            nodeId,
-            overrides,
-            providerName: providerId === 'volcengine-ark' ? 'Volcengine Ark' : setupProvider(requestedNode, providers),
-            nodeType: targetNode?.type,
-            nodeTitle:
-              typeof targetNode?.data.title === 'string' && targetNode.data.title.trim()
-                ? targetNode.data.title
-                : targetNode?.data.label,
-          },
-        },
-      });
-    };
-    if (needsProviderSetupForNode(requestedNode, accountStatus, providers, bootstrapped, models)) {
-      promptForProvider(currentCanvas?.revision);
-      return;
-    }
-
-    const expectedVideoSpecs: ExpectedVideoSpecs = Object.create(null);
-    if (requestedNode) {
-      const {
-        standalone,
-        modelsLoaded,
-        modelsStatus,
-        modelWarnings,
-        userSettings,
-        modelDefaults: hostDefaults,
-      } = get();
-      const textSelection = selectTextModels(
-        models,
-        providers,
-        Boolean(accountStatus?.signedIn),
-        userSettings.defaultModels?.text,
-        undefined,
-        undefined,
-        { native: true, hostDefaults: standalone ? undefined : hostDefaults },
-      );
-      const { evaluateCanvasNodeAvailability, confirmVideoSettings } = await import('../components/canvas/nodeModelAvailability');
-      const availability = evaluateCanvasNodeAvailability({
-        forExecution: true,
-        node: requestedNode,
-        canvas: currentCanvas,
-        preferredVideoModelId: userSettings.defaultModels?.video,
-        models,
-        textModels: textSelection.textModels,
-        selectedTextModelId: textSelection.selectedModelId,
-        providers,
-        accountStatus,
-        standalone,
-        modelsLoaded,
-        modelsStatus,
-        modelWarnings,
-        isZh: locale === 'zh-CN',
-      });
-      if (!availability.ready) {
-        get().pushToast(availability.reason, 'warning');
-        return;
-      }
-      if (availability.videoSpec) {
-        expectedVideoSpecs[nodeId] = availability.videoSpec;
-        if (!stillOnCanvas(currentCanvas) || (!needsReview && !confirmVideoSettings([requestedNode], expectedVideoSpecs, locale === 'zh-CN'))) return;
-      }
-    }
-
-    const prevStatus = targetNode?.data.status ?? 'idle';
-    const prevErrorMessage = targetNode?.data.errorMessage;
-    const prevErrorCode = targetNode?.data.errorCode;
-    const prevStale = targetNode?.data.stale;
-    const prevStaleReason = targetNode?.data.staleReason;
-    const prevStaleSince = targetNode?.data.staleSince;
-
-    if (!stillOnCanvas(currentCanvas)) return;
-    // Flush pending canvas edits BEFORE setting optimistic running status so debounced PUT cannot clobber terminal state
-    const revision = await prepareCanvas(activeProjectId, activeCanvasId, 'run');
-    if (!revision || (!needsReview && targetNode && !confirmVideoRegeneration(activeCanvasId, [targetNode]))) return;
-    const confirmation = needsReview && currentCanvas
-      ? await reviewBeforeRun(
-          { reviewRun: api.reviewRun, store, signal, stillOnCanvas, regenerationWarning },
-          expectedVideoSpecs, currentCanvas, { nodeIds: [nodeId] }, revision) : undefined;
-    if (needsReview && !confirmation) return;
-    const onTarget = () => get().activeProjectId === activeProjectId && get().activeCanvasId === activeCanvasId;
-    if (onTarget()) get().updateNode(
-      nodeId,
-      {
-        status: 'running',
-        errorMessage: undefined,
-        errorCode: undefined,
-        stale: false,
-        staleReason: undefined,
-        staleSince: undefined,
-      },
-      false,
-    );
-    try {
-      const res = await api.runNode(activeProjectId, activeCanvasId, nodeId, overrides, revision, accountStatus?.accountScope, expectedVideoSpecs, ...(confirmation ? [confirmation] : []));
-      if (res.canvas) {
-        applyRemoteCanvas(activeProjectId, activeCanvasId, res.canvas);
-      }
-      if (res.job) updateJob(res.job);
-      void get().refreshProjectAssets(activeProjectId);
-      void get().refreshProjects();
-    } catch (err) {
-      const errorCode = classifyNodeError(err);
-      const limitCode = errorCode ?? (err instanceof ApiError && err.status === 409 ? 'CANVAS_REVISION_CONFLICT' : undefined);
-      const limit = limitCode
-        ? (await import('@shared/media-limit')).mediaLimitMessage(limitCode, locale === 'zh-CN') : undefined;
-      const canUpdate = onTarget() && !hasUnsavedChanges(canvasKey(activeProjectId, activeCanvasId));
-      if (err instanceof JobCancelledError) {
-        if (canUpdate) {
-          get().updateNode(nodeId, { status: 'idle', errorMessage: undefined }, false);
-        }
-        return;
-      }
-      const detail =
-        err instanceof ApiError && typeof err.body === 'object' && err.body !== null
-          ? (err.body as {
-              code?: string;
-              reason?: string;
-              modality?: ModelDescriptor['modality'];
-              providerId?: string;
-              providerName?: string;
-              providerDisabled?: boolean;
-            })
-          : undefined;
-      const missing = detail?.code === 'no_account_model_for_modality' && detail.modality;
-      const isModelUnavailable =
-        detail?.code === 'model_unavailable' || detail?.code === 'no_account_model_for_modality';
-      if (isModelUnavailable) void get().refreshModels({ refresh: true });
-      if (detail?.code === 'node_validation_error' && detail.reason?.startsWith('media_input_')) {
-        void get().refreshCanvasMediaHealth(activeProjectId, activeCanvasId);
-      }
-      const msg = missing
-        ? (await import('@shared/account-models')).missingAccountModelMessage(
-            missing,
-            locale === 'zh-CN',
-            detail?.providerName ? { name: detail.providerName, disabled: detail.providerDisabled } : undefined,
-          )
-        : limit ?? (err instanceof Error ? err.message : 'Node execution failed');
-      const workspaceError = workspaceFailure(detail?.code, msg);
-      const isValidationError = detail?.code === 'node_validation_error' || workspaceError || isModelUnavailable;
-      if (isValidationError || detail?.code === 'missing_provider_credentials') {
-        if (canUpdate) get().updateNode(
-          nodeId,
-          {
-            status: prevStatus === 'running' || prevStatus === 'queued' ? 'idle' : prevStatus,
-            errorMessage: prevErrorMessage,
-            errorCode: prevErrorCode,
-            stale: prevStale,
-            staleReason: prevStaleReason,
-            staleSince: prevStaleSince,
-          },
-          false,
-        );
-        if (detail?.code === 'missing_provider_credentials' && onTarget()) {
-          promptForProvider(revision, true, detail.providerId);
-        }
-        get().pushToast(workspaceError ?? msg, 'warning');
-        return;
-      }
-      if (err instanceof ApiError && err.status === 409) {
-        refreshRemoteCanvas(activeProjectId, activeCanvasId, true);
-        get().pushToast(msg, 'warning');
-        return;
-      }
-      if (canUpdate) get().updateNode(nodeId, { status: 'error', errorMessage: msg, errorCode }, false);
-      if (errorCode === 'auth_expired' && get().accountStatus?.signedIn) {
-        set({ sessionExpired: true });
-      }
-      get().pushToast(msg, 'error', linkBilling(err));
-    }
+    const { runNode } = await import('./workflowActions');
+    if (get().activeProjectId !== activeProjectId || get().activeCanvasId !== activeCanvasId) return;
+    return runNode(workflowContext, nodeId, overrides);
   },
 
   runWorkflow: async (target) => {
-    const { activeProjectId, activeCanvasId, locale, accountStatus, providers, models, bootstrapped } = get();
+    const { activeProjectId, activeCanvasId } = get();
     if (!activeProjectId || !activeCanvasId) return;
-    get().dismissWorkflowErrors();
-    let scope: WorkflowScope;
-    try {
-      scope = parseWorkflowScope(target);
-    } catch {
-      get().pushToast(get().locale === 'zh-CN' ? '请先选择要运行的节点。' : 'Select nodes to run.', 'warning');
-      return;
-    }
-    const canvas = get().getActiveCanvas();
-    const {
-      workflowInputIssues, showWorkflowErrors, needsProviderSetupForWorkflow, setupProvider, reviewRow, reviewBeforeRun,
-    } = await import('./runPreflight');
-    if (!canvas || !stillOnCanvas(canvas)) return;
-    const activeNodes = canvas?.nodes ?? [];
-    const nodeIds = 'nodeIds' in scope ? scope.nodeIds : undefined;
-    const activeEntities = get().getActiveProject()?.entities;
-    const mediaHealth = get().canvasMediaHealth[canvasKey(activeProjectId, activeCanvasId)];
-    const requestedIds = new Set(nodeIds ?? activeNodes.map(n => n.id));
-    const needsReview = canvas && activeNodes.some(n =>
-      requestedIds.has(n.id) && reviewRow(canvas, n, models, requestedIds).state === 'blocked');
-    const issues: WorkflowErrors['issues'] = [];
-    for (const { issue } of workflowInputIssues(canvas, nodeIds, locale, activeEntities, models, mediaHealth)) {
-      if (needsReview && issue.code === 'image_reference_model_conflict') continue;
-      issues.push(issue);
-    }
-    if (issues.length) return showWorkflowErrors(store, canvas, issues);
-    const promptForProvider = (revision?: string, forceSetup = false, providerName?: string) => {
-      trackUiClick('overlay', 'open_modal', { modal_kind: 'provider-setup', trigger: 'run_workflow' });
-      set({
-        modal: {
-          kind: 'provider-setup',
-          pendingAction: {
-            kind: 'run-workflow',
-            projectId: activeProjectId, canvasId: activeCanvasId, revision, forceSetup,
-            scope, providerName,
-          },
-        },
-      });
-    };
-    let providerName: string | undefined;
-    if (needsProviderSetupForWorkflow(activeNodes, nodeIds, accountStatus, providers, bootstrapped, models,
-      node => { providerName = setupProvider(node, providers); })) {
-      promptForProvider(canvas?.revision, false, providerName);
-      return;
-    }
-    const targetNodes = nodeIds?.length
-      ? activeNodes.filter((node) => nodeIds.includes(node.id))
-      : activeNodes;
-    const { evaluateCanvasNodeAvailability, confirmVideoSettings } = await import('../components/canvas/nodeModelAvailability');
-    if (!stillOnCanvas(canvas)) return;
-    const expectedVideoSpecs: ExpectedVideoSpecs = Object.create(null);
-    if (targetNodes.length > 0) {
-      const {
-        standalone,
-        modelsLoaded,
-        modelsStatus,
-        modelWarnings,
-        userSettings,
-        modelDefaults: hostDefaults,
-      } = get();
-      const textSelection = selectTextModels(
-        models,
-        providers,
-        Boolean(accountStatus?.signedIn),
-        userSettings.defaultModels?.text,
-        undefined,
-        undefined,
-        { native: true, hostDefaults: standalone ? undefined : hostDefaults },
-      );
-      const plannedNodeIds = new Set(targetNodes.map(node => node.id));
-      for (const targetNode of targetNodes) {
-        const availability = evaluateCanvasNodeAvailability({
-          forExecution: true,
-          node: targetNode,
-          canvas,
-          plannedNodeIds,
-          preferredVideoModelId: userSettings.defaultModels?.video,
-          models,
-          textModels: textSelection.textModels,
-          selectedTextModelId: textSelection.selectedModelId,
-          providers,
-          accountStatus,
-          standalone,
-          modelsLoaded,
-          modelsStatus,
-          modelWarnings,
-          isZh: locale === 'zh-CN',
-        });
-        if (!availability.ready) {
-          issues.push({ nodeId: targetNode.id, message: availability.reason });
-          continue;
-        }
-        if (availability.videoSpec) expectedVideoSpecs[targetNode.id] = availability.videoSpec;
-      }
-      if (issues.length) return showWorkflowErrors(store, canvas, issues);
-    }
-    if (!stillOnCanvas(canvas) || (!needsReview && !confirmVideoSettings(targetNodes, expectedVideoSpecs, locale === 'zh-CN'))) return;
-    const revision = await prepareCanvas(activeProjectId, activeCanvasId, 'run');
-    if (!revision || (!needsReview && !confirmVideoRegeneration(activeCanvasId, targetNodes))) return;
-    const confirmation = needsReview
-      ? await reviewBeforeRun(
-          { reviewRun: api.reviewRun, store, signal, stillOnCanvas, regenerationWarning },
-          expectedVideoSpecs, canvas, scope, revision) : undefined;
-    if (needsReview && !confirmation) return;
-    try {
-      const res = await api.runWorkflow(activeProjectId, activeCanvasId, scope, revision, accountStatus?.accountScope, expectedVideoSpecs, ...(confirmation ? [confirmation] : []));
-      if (res.canvas) {
-        applyRemoteCanvas(activeProjectId, activeCanvasId, res.canvas);
-      }
-      if (res.job) updateJob(res.job);
-      if (res.job?.status === 'error' && res.job.error) get().pushToast(res.job.error, 'error');
-      void get().refreshProjectAssets(activeProjectId);
-      void get().refreshProjects();
-    } catch (err) {
-      if (err instanceof JobCancelledError) return;
-      const errorCode = classifyNodeError(err);
-      const limitCode = errorCode ?? (err instanceof ApiError && err.status === 409 ? 'CANVAS_REVISION_CONFLICT' : undefined);
-      const limit = limitCode
-        ? (await import('@shared/media-limit')).mediaLimitMessage(limitCode, locale === 'zh-CN') : undefined;
-      const msg = limit ?? (err instanceof Error ? err.message : 'Workflow failed');
-      const detail =
-        err instanceof ApiError && typeof err.body === 'object' && err.body !== null
-          ? (err.body as {
-              code?: string;
-              reason?: string;
-              modality?: ModelDescriptor['modality'];
-              providerId?: string;
-              providerName?: string;
-              providerDisabled?: boolean;
-            })
-          : undefined;
-      const workspaceError = workspaceFailure(detail?.code, msg);
-      if (workspaceError) return get().pushToast(workspaceError, 'warning');
-      if (err instanceof ApiError && err.status === 409) {
-        refreshRemoteCanvas(activeProjectId, activeCanvasId, true);
-        get().pushToast(msg, 'warning');
-        return;
-      }
-      if (detail?.code === 'node_validation_error') {
-        if (typeof detail.reason === 'string' && detail.reason.startsWith('media_input_')) {
-          void get().refreshCanvasMediaHealth(activeProjectId, activeCanvasId);
-        }
-        get().pushToast(msg, 'warning');
-        return;
-      }
-      if (detail?.code === 'model_unavailable' || detail?.code === 'no_account_model_for_modality') {
-        void get().refreshModels({ refresh: true });
-        const workflowMsg =
-          detail.code === 'no_account_model_for_modality' && detail.modality
-            ? (await import('@shared/account-models')).missingAccountModelMessage(
-                detail.modality,
-                locale === 'zh-CN',
-                detail.providerName ? { name: detail.providerName, disabled: detail.providerDisabled } : undefined,
-              )
-            : msg;
-        get().pushToast(workflowMsg, 'warning');
-        return;
-      }
-      if (detail?.code === 'missing_provider_credentials') {
-        if (get().activeProjectId === activeProjectId && get().activeCanvasId === activeCanvasId) {
-          promptForProvider(revision, true, detail.providerId === 'volcengine-ark' ? 'Volcengine Ark' : undefined);
-        }
-        get().pushToast(msg, 'warning');
-        return;
-      }
-      get().pushToast(msg, 'error', linkBilling(err));
-    }
+    const { runWorkflow } = await import('./workflowActions');
+    if (get().activeProjectId !== activeProjectId || get().activeCanvasId !== activeCanvasId) return;
+    return runWorkflow(workflowContext, target);
   },
 
   runStaleNodes: async () => {
@@ -3902,19 +3598,19 @@ function createAppStore(
     const staleIds = getStaleNodeIds(canvas.nodes);
     if (staleIds.length === 0) {
       get().pushToast(
-        get().locale === 'zh-CN' ? '当前画布没有需要刷新的过期节点' : 'No stale nodes to refresh',
+        get().locale === 'zh-CN' ? '当前画布没有需要重新生成的节点' : 'No nodes need to be regenerated',
         'info',
       );
       return;
     }
-    await get().runWorkflow({ nodeIds: staleIds });
+    if (confirmOtherBranches(canvas, staleIds)) await get().runWorkflow({ nodeIds: staleIds });
   },
 
   runFromNode: async (nodeId) => {
     const canvas = get().getActiveCanvas();
     if (!canvas) return;
     const downstream = findDownstreamNodeIds(canvas.edges, [nodeId]);
-    await get().runWorkflow({ nodeIds: [nodeId, ...downstream] });
+    if (confirmOtherBranches(canvas, downstream)) await get().runWorkflow({ nodeIds: [nodeId, ...downstream] });
   },
 
   stitchCanvas: async (opts) => {
@@ -3949,54 +3645,13 @@ function createAppStore(
   },
 
   recoverVideoOrder: async (orderId) => {
-    const project = get().getActiveProject();
-    const order = project?.videoOrders?.find(o => o.id === orderId);
-    if (!project || !order || !await flushBeforeMutation(project.id, order.canvasId)) return;
-    const copy = videoOrders[get().locale];
-    try {
-      const result = await api.recoverVideoOrder(project.id, orderId);
-      if (result.canvas) {
-        applyRemoteCanvas(project.id, order.canvasId, result.canvas);
-        void get().refreshProjectAssets(project.id);
-      }
-      if (result.status === 'pending') {
-        get().pushToast(copy.processing, 'info');
-      } else if (result.status === 'failed') {
-        get().pushToast(copy.failed, 'warning');
-      } else {
-        get().pushToast(copy.recovered, 'success');
-      }
-    } catch (err) {
-      get().pushToast(err instanceof Error ? err.message : copy.recoveryError, 'error');
-    } finally {
-      void get().refreshProjects();
-    }
+    const { recoverVideoOrder } = await import('./workflowActions');
+    return recoverVideoOrder(workflowContext, orderId);
   },
 
   cancelJob: async (jobId) => {
-    try {
-      const job = get().jobs.find(j => j.id === jobId);
-      if (!job) return;
-      const res = await api.cancelJob(jobId, job.projectId);
-      if (res.job) {
-        set((state) => ({
-          jobs: state.jobs.map((j) => (j.id === jobId ? res.job! : j)),
-        }));
-      }
-      if (!res.ok) return;
-      const copy = videoOrders[get().locale];
-      const task = res.job?.videoTask;
-      if (res.job?.videoDispatch?.status === 'stopped') {
-        get().pushToast(copy.stoppedDuringSubmit(res.job.videoDispatch.workspaceId || copy.original), 'warning');
-      } else if (task) {
-        get().pushToast(copy.stoppedToast(task.workspaceId || copy.original), 'warning');
-        void get().refreshProjects();
-      } else {
-        get().pushToast(get().locale === 'zh-CN' ? '已取消任务' : 'Job cancelled', 'info');
-      }
-    } catch (err) {
-      get().pushToast(err instanceof Error ? err.message : 'Failed to cancel job', 'error');
-    }
+    const { cancelJob } = await import('./workflowActions');
+    return cancelJob(workflowContext, jobId);
   },
 
   selectNodeTake: async (nodeId, index) => {
@@ -4115,11 +3770,35 @@ function createAppStore(
   },
 
   refreshTemplates: async () => {
+    const seq = ++templatesRequest;
     try {
-      const templates = await api.listTemplates({ locale: get().locale, refresh: true });
+      const { templates, syncError } = await api.listTemplatesWithStatus({
+        locale: get().locale,
+        refresh: true,
+      });
+      if (signal.aborted) {
+        return { ok: false, count: get().templates.length, aborted: true };
+      }
+      if (seq !== templatesRequest) {
+        return { ok: false, count: get().templates.length, stale: true };
+      }
       set({ templates });
-    } catch {
-      // ignore if backend initializing
+      if (syncError) {
+        return { ok: false, count: templates.length, syncError };
+      }
+      return { ok: true, count: templates.length };
+    } catch (err) {
+      if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        return { ok: false, count: get().templates.length, aborted: true };
+      }
+      if (seq !== templatesRequest) {
+        return { ok: false, count: get().templates.length, stale: true };
+      }
+      return {
+        ok: false,
+        count: get().templates.length,
+        error: err instanceof Error ? err.message : String(err),
+      };
     }
   },
 
@@ -4161,9 +3840,6 @@ function createAppStore(
 
   createProjectFromTemplate: async (templateId, name) => {
     workspaceNavSeq += 1;
-    trackUiClick('project_create', 'create_from_template', {
-      template_id: templateId,
-    });
     const { project, canvas } = await api.createProjectFromTemplate({ templateId, name });
     const stampedProject = { ...project, sourceTemplateId: project.sourceTemplateId ?? templateId };
     const targetCanvasId = canvas?.id ?? stampedProject.activeCanvasId ?? stampedProject.canvases?.[0]?.id ?? 'canvas-1';
@@ -4334,6 +4010,7 @@ function createAppStore(
   },
 
   deleteProvider: async (providerId) => {
+    trackUiClick('settings_providers', 'delete_provider', { provider_id: providerId });
     await api.deleteProvider(providerId);
     set((state) => ({
       providers: state.providers.filter((p) => p.id !== providerId),
@@ -5218,19 +4895,27 @@ function createAppStore(
       };
     }),
   setDrawerPinned: (pinned) => {
-    try {
-      preferences.set(STORAGE_DRAWER_PINNED, pinned ? '1' : '0');
-    } catch {
-      // ignore
+    if (uiPrefsSync) {
+      uiPrefsSync.recordWrite('drawerPinned', STORAGE_DRAWER_PINNED, pinned);
+    } else {
+      try {
+        preferences.set(STORAGE_DRAWER_PINNED, pinned ? '1' : '0');
+      } catch {
+        // ignore
+      }
     }
     set({ drawerPinned: pinned });
   },
   toggleDrawerPinned: () => {
     const next = !get().drawerPinned;
-    try {
-      preferences.set(STORAGE_DRAWER_PINNED, next ? '1' : '0');
-    } catch {
-      // ignore
+    if (uiPrefsSync) {
+      uiPrefsSync.recordWrite('drawerPinned', STORAGE_DRAWER_PINNED, next);
+    } else {
+      try {
+        preferences.set(STORAGE_DRAWER_PINNED, next ? '1' : '0');
+      } catch {
+        // ignore
+      }
     }
     set({ drawerPinned: next });
   },
@@ -5238,7 +4923,11 @@ function createAppStore(
   toggleDrawerExpanded: () => set((state) => ({ drawerExpanded: !state.drawerExpanded })),
   setViewMode: (viewMode) => {
     if (get().viewMode !== viewMode) {
-      trackUiClick('workspace_chrome', 'switch_view_mode', { view_mode: viewMode });
+      trackUiClick('workspace_chrome', 'switch_view_mode', {
+        view_mode: viewMode,
+        option_value: viewMode,
+        nav_target: viewMode,
+      });
     }
     set({ viewMode });
   },
@@ -5258,27 +4947,37 @@ function createAppStore(
     }),
   setCanvasToolMode: (canvasToolMode) => set({ canvasToolMode }),
   setCanvasInputMode: (canvasInputMode) => {
-    try {
-      preferences.set(STORAGE_CANVAS_INPUT, canvasInputMode);
-    } catch {
-      // ignore
+    if (uiPrefsSync) {
+      uiPrefsSync.recordWrite('canvasInputMode', STORAGE_CANVAS_INPUT, canvasInputMode);
+    } else {
+      try {
+        preferences.set(STORAGE_CANVAS_INPUT, canvasInputMode);
+      } catch {
+        // ignore
+      }
     }
     set({ canvasInputMode });
   },
   setCanvasScrollbarMode: (canvasScrollbarMode) => {
-    try {
-      preferences.set(STORAGE_CANVAS_SCROLLBARS, canvasScrollbarMode);
-    } catch {
-      // ignore
+    if (uiPrefsSync) {
+      uiPrefsSync.recordWrite('canvasScrollbarMode', STORAGE_CANVAS_SCROLLBARS, canvasScrollbarMode);
+    } else {
+      try {
+        preferences.set(STORAGE_CANVAS_SCROLLBARS, canvasScrollbarMode);
+      } catch {
+        // ignore
+      }
     }
     set({ canvasScrollbarMode });
   },
 
+  openPricingPage: (hookId, viaLink = false) => {
+    const area = hookId === 'sidebar_pricing' ? 'sidebar' : hookId === 'home_banner_pricing' ? 'home_banner' : 'canvas_header';
+    trackUiClick(area, 'open_pricing', { hook_id: hookId, nav_target: 'pricing' });
+    // NavLink owns link navigation, including modified clicks and new tabs.
+    if (!viaLink) navigateApp(homeTabToPath('pricing'));
+  },
   openModal: (kind, section, hookId) => {
-    trackUiClick('overlay', 'open_modal', {
-      modal_kind: kind,
-      ...(hookId ? { hook_id: hookId } : {}),
-    });
     if (kind === 'settings') {
       get().openSettings(section ?? 'providers');
     } else if (kind === 'help') {
@@ -5316,10 +5015,18 @@ function createAppStore(
 
   pushToast: (message, kind = 'info', billing) => {
     if (signal.aborted) return;
+    const sanitizedMessage = sanitizeUserErrorMessage(message, get().locale === 'zh-CN') ?? message;
+    const shouldFormat = (kind === 'error' || kind === 'warning') && !billing;
+    const displayMessage = shouldFormat
+      ? formatUserError(sanitizedMessage, get().locale, { context: 'toast' })
+      : sanitizedMessage;
+    if (shouldFormat && displayMessage !== message) {
+      console.warn('[OpenTV error]', message);
+    }
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const previous = get().toasts.find(t => !billing && !t.billing && t.kind === kind && t.message === message);
+    const previous = get().toasts.find(t => !billing && !t.billing && t.kind === kind && t.message === displayMessage);
     if (previous) get().dismissToast(previous.id);
-    set((state) => ({ toasts: [...state.toasts, { id, kind, message, billing }] }));
+    set((state) => ({ toasts: [...state.toasts, { id, kind, message: displayMessage, billing }] }));
     if (billing || kind === 'error') return;
     const duration = kind === 'success' ? 2600 : 4200;
     toastTimers.set(id, window.setTimeout(() => get().dismissToast(id), duration));
@@ -5378,6 +5085,9 @@ function createAppStore(
     if (event.type === 'node:updated' && event.projectId && event.canvasId && event.nodeId) {
       const updatedNode = event.payload?.node as CanvasNode | undefined;
       if (updatedNode) {
+        if (updatedNode.data?.errorCode === 'auth_expired' && state.accountStatus?.signedIn) {
+          set({ sessionExpired: true });
+        }
         const key = canvasKey(event.projectId, event.canvasId);
         const existing = state.canvases[key];
         if (hasUnsavedChanges(key)) return deferRefresh(event.projectId, event.canvasId);
@@ -5407,7 +5117,7 @@ function createAppStore(
     if (event.type === 'job:progress' && event.payload?.job) {
       const job = event.payload.job as WorkflowJob;
       updateJob(job);
-      if (job.status === 'completed' || job.status === 'error') {
+      if (job.status === 'completed' || job.status === 'error' || job.status === 'waiting') {
         if (job.status === 'completed' && get().accountStatus?.signedIn) {
           scheduleCloudBalanceRefresh(() => {
             void get().refreshAccount(true, { skipModels: true });
@@ -5463,7 +5173,7 @@ function createAppStore(
             target.streaming = false;
           } else if (event.type === 'agent:error') {
             target.streaming = false;
-            if (errMsg) target.content = target.content || errMsg;
+            if (errMsg) target.content = target.content || formatUserError(errMsg, s.locale, { context: 'agent' });
           }
 
           msgs[lastIdx] = target;
@@ -5636,6 +5346,18 @@ function createAppStore(
     return sendMessage(turnContext, projectId, canvasId, expected, pending, draft, delivery, options, revision);
   }
 
+  const workflowContext: WorkflowActionContext = {
+    store,
+    signal,
+    stillOnCanvas,
+    prepareCanvas,
+    applyRemoteCanvas,
+    refreshRemoteCanvas,
+    hasUnsavedChanges,
+    flushBeforeMutation,
+    updateJob,
+    workspaceFailure,
+  };
   const agentContext: AgentContext = {
     store, get signal() { return accountLifetime.signal; }, get setupSignal() { return setupLifetime.signal; },
     pendingSelections, bumpSessionLoadSeq, staleSessionResponse, blockingAgentSessions, refreshRemoteCanvas, prepareCanvas,

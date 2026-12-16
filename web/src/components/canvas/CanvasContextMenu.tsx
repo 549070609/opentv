@@ -6,12 +6,12 @@ import RiFileCopyLine from 'open-design-ui/icons/file-copy-line';
 import RiGitBranchLine from 'open-design-ui/icons/git-branch-line';
 import RiLayoutGridLine from 'open-design-ui/icons/layout-grid-line';
 import RiPlayLine from 'open-design-ui/icons/play-line';
-import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import RiSpeedLine from 'open-design-ui/icons/speed-line';
-import RiStackLine from 'open-design-ui/icons/stack-line';
+import { DuplicateIcon } from '@/components/common/ToolIcons';
 import { Button } from 'open-design-ui/button';
 import { Divider } from 'open-design-ui/divider';
 import type { NodeType } from '@shared/types';
+import { getTranslations } from '@/i18n';
 import { detectClientPlatform, getModKeyLabel } from '../../utils/canvasInput';
 import { getNodeTypeIcon } from '../drawers/NodeListDrawer';
 
@@ -88,6 +88,8 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
   onDeleteEdge,
   onClose,
 }) => {
+  const { workspace } = getTranslations(isZh ? 'zh-CN' : 'en-US');
+  const showBatchRegenerate = staleCount > 1;
   const menuRef = useRef<HTMLDivElement>(null);
   const platform = detectClientPlatform();
   const isMac = platform === 'darwin';
@@ -120,7 +122,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
 
   const estimatedHeight =
     target.kind === 'pane'
-      ? 340 + (hasClipboard ? 32 : 0) + (staleCount > 0 ? 32 : 0)
+      ? 340 + (hasClipboard ? 32 : 0) + (showBatchRegenerate ? 32 : 0)
       : target.kind === 'node'
         ? 250
         : 84;
@@ -212,7 +214,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             <span className="otv-ctx-shortcut">{formatMod('0')}</span>
           </Button>
 
-          {staleCount > 0 && (
+          {showBatchRegenerate && (
             <>
               <Divider hairline="subtle" className="otv-ctx-divider" />
               <Button
@@ -225,10 +227,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
                 onClick={() => runAndClose(onRunStale)}
               >
                 <span className="otv-ctx-item-main">
-                  <RiRefreshLine size={13} className="otv-ctx-item-icon" aria-hidden="true" />
-                  <span>
-                    {isZh ? `刷新过期节点 (${staleCount})` : `Refresh Stale (${staleCount})`}
-                  </span>
+                  <span>{workspace.regenerateNodes(staleCount)}</span>
                 </span>
               </Button>
             </>
@@ -242,11 +241,6 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             <span className="otv-ctx-header-title" title={target.nodeLabel}>
               {target.nodeLabel}
             </span>
-            {target.isStale && (
-              <span className="otv-badge otv-badge-stale otv-ctx-stale-pill">
-                {isZh ? '需刷新' : 'Stale'}
-              </span>
-            )}
           </div>
 
           <Button
@@ -259,8 +253,8 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             onClick={() => runAndClose(() => onRunNode(target.nodeId))}
           >
             <span className="otv-ctx-item-main">
-              <RiPlayLine size={13} className="otv-ctx-item-icon" aria-hidden="true" />
-              <span>{isZh ? '运行此节点' : 'Run This Node'}</span>
+              {!target.isStale && <RiPlayLine size={13} className="otv-ctx-item-icon" aria-hidden="true" />}
+              <span>{target.isStale ? workspace.regenerate : isZh ? '运行此节点' : 'Run This Node'}</span>
             </span>
           </Button>
 
@@ -316,7 +310,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             onClick={() => runAndClose(() => onDuplicateNode(target.nodeId))}
           >
             <span className="otv-ctx-item-main">
-              <RiStackLine size={13} className="otv-ctx-item-icon" aria-hidden="true" />
+              <DuplicateIcon size={13} className="otv-ctx-item-icon" aria-hidden="true" />
               <span>{isZh ? '创建副本' : 'Duplicate'}</span>
             </span>
             <span className="otv-ctx-shortcut">{formatMod('D')}</span>

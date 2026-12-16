@@ -53,7 +53,7 @@ export type NormalizedAudioMode =
   | 'text-to-sfx'
   | 'text-to-music';
 
-export type NodeValidationLocale = 'zh-CN' | 'en-US';
+export type NodeValidationLocale = 'zh-CN' | 'en-US' | 'ja-JP' | 'ko-KR';
 
 export type NodeValidationReasonCode =
   | 'text_missing_input'
@@ -83,6 +83,7 @@ export type NodeValidationReasonCode =
   | 'audio_sfx_missing_prompt'
   | 'audio_bgm_missing_prompt'
   | 'editor_missing_media'
+  | 'media_input_cross_project'
   | 'media_input_missing'
   | 'media_input_empty'
   | 'media_input_corrupt';
@@ -232,6 +233,10 @@ const VALIDATION_MESSAGES: Record<
     zh: '剪辑器节点缺少上游视频或图片片段。',
     en: 'Editor node requires at least one upstream video or image clip.',
   },
+  media_input_cross_project: {
+    zh: '这个工具只能使用当前项目的素材。请在 OpenDesign TV 中将跨项目引用的素材复制到当前项目，改用副本后重试。',
+    en: 'This tool cannot use media from another project. In OpenDesign TV, copy the media into the current project, select the copy and try again.',
+  },
   media_input_missing: {
     zh: '上游输入素材文件不存在或已被移走，请重新上传或替换有效素材后重试。',
     en: 'An upstream input media file is missing on disk. Re-upload or replace it before running.',
@@ -250,9 +255,14 @@ export function formatMediaInputDiagnostics(
   diagnostics: readonly MediaInputDiagnostic[],
   locale: NodeValidationLocale = 'zh-CN',
 ): {
-  code: 'media_input_missing' | 'media_input_empty' | 'media_input_corrupt';
+  code: 'media_input_cross_project' | 'media_input_missing' | 'media_input_empty' | 'media_input_corrupt';
   message: string;
 } {
+  if (diagnostics.some(item => item.reason === 'cross_project')) {
+    const code = 'media_input_cross_project';
+    const { zh, en } = VALIDATION_MESSAGES[code];
+    return { code, message: zh + ' ' + en };
+  }
   const kindLabelZh: Record<MediaInputKind, string> = {
     image: '图片',
     video: '视频',
@@ -288,7 +298,7 @@ export function formatMediaInputDiagnostics(
   if (diagnostics.length === 1) {
     const diag = diagnostics[0];
     const label = diag.name?.trim() || mediaBaseName(diag.relativePath) || diag.relativePath;
-    if (locale === 'en-US') {
+    if (locale !== 'zh-CN') {
       const kindEn = kindLabelEn[diag.kind];
       const fileWord = diag.kind === 'audio' ? 'audio file' : kindEn;
       switch (diag.reason) {
@@ -346,7 +356,7 @@ export function formatMediaInputDiagnostics(
 
   const parts = diagnostics.map((diag) => {
     const label = diag.name?.trim() || mediaBaseName(diag.relativePath) || diag.relativePath;
-    if (locale === 'en-US') {
+    if (locale !== 'zh-CN') {
       const reasonText =
         diag.reason === 'empty'
           ? 'empty 0 bytes'
@@ -371,7 +381,7 @@ export function formatMediaInputDiagnostics(
   return {
     code,
     message:
-      locale === 'en-US'
+      locale !== 'zh-CN'
         ? `Invalid input media — replace before running: ${parts.join(', ')}.`
         : `以下输入素材无效，请先替换后再运行：${parts.join('、')}。`,
   };
@@ -382,7 +392,7 @@ function validationMessage(
   locale: NodeValidationLocale,
 ): string {
   const entry = VALIDATION_MESSAGES[code];
-  return locale === 'en-US' ? entry.en : entry.zh;
+  return locale !== 'zh-CN' ? entry.en : entry.zh;
 }
 
 export function imageReferenceModelError(
@@ -1486,7 +1496,7 @@ export function formatWorkflowValidationIssue(
   return {
     ...issue,
     message:
-      locale === 'en-US'
+      locale !== 'zh-CN'
         ? `Node "${label}": ${issue.message}`
         : `节点「${label}」：${issue.message}`,
   };

@@ -7,6 +7,7 @@ import { MissingAssetsDialog } from './modals/MissingAssetsDialog';
 import { api, ApiError, JobCancelledError } from '../api/client';
 import { useAppStore } from '../store/useAppStore';
 import { useI18n } from '../store/useI18n';
+import { trackUiClick } from '../tracking/tracert';
 
 export function ProjectDownload({ projectId, projectLabel, disabled, exportOptions }: {
   projectId: string;
@@ -22,7 +23,7 @@ export function ProjectDownload({ projectId, projectLabel, disabled, exportOptio
   const locale = useAppStore(s => s.locale);
   const pushToast = useAppStore(s => s.pushToast);
   const job = useAppStore(s => s.jobs.find(j => j.projectId === projectId && j.kind === 'export' && !j.finishedAt));
-  const label = locale === 'zh-CN' ? '下载项目包 (.opentv.zip)' : 'Download .opentv.zip';
+  const label = locale === 'zh-CN' ? '下载项目包 (.opendesign-tv.zip)' : 'Download .opendesign-tv.zip';
 
   async function download() {
     if (disabled) {
@@ -30,6 +31,9 @@ export function ProjectDownload({ projectId, projectLabel, disabled, exportOptio
       pushToast(locale === 'zh-CN' ? '请等画布保存后再打包。' : 'Wait for the canvas to finish saving before exporting.', 'warning');
       return;
     }
+    trackUiClick(projectLabel ? 'projects' : 'export_modal', 'download_bundle', {
+      work_id: projectId,
+    });
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);

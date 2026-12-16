@@ -10,8 +10,11 @@ import { Button } from 'open-design-ui/button';
 import { Divider } from 'open-design-ui/divider';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from 'open-design-ui/popover';
+import { pricingLabels } from '../../i18n/pricing';
 import { PortalContainer } from '../../productRoot';
 import { showAccountAction, showPricing, useAppStore } from '../../store/useAppStore';
+import { trackUiClick } from '../../tracking/tracert';
+import { useElementViewed } from '../../tracking/useElementViewed';
 import { useI18n } from '../../store/useI18n';
 import {
   formatCompactUsd,
@@ -20,6 +23,7 @@ import {
   formatWorkspaceOptionLabel,
   formatWorkspaceScope,
 } from '../../utils/accountBilling';
+import { canOpenPricingPage } from '../billing/Billing';
 import { ConfirmBillingWorkspace } from '../common/ConfirmBillingWorkspace';
 import { HostedBillingSummary } from '../common/HostedBillingSummary';
 import { SelectDropdown } from '../common/SelectDropdown';
@@ -33,6 +37,9 @@ export function GlobalAccountMenu() {
   const accountAction = useAppStore(showAccountAction);
   const pricing = useAppStore(showPricing);
   const standalone = useAppStore((s) => s.standalone);
+  const openPricingPage = useAppStore((s) => s.openPricingPage);
+  const showWallet = canOpenPricingPage(standalone);
+  const pricingLabel = showWallet ? pricingLabels[locale] : t.workspace.openMembership;
   const hostBalance = useAppStore((s) => (!s.standalone && s.billing.available ? s.billing.balance : null));
   const openModal = useAppStore((s) => s.openModal);
   const refreshAccount = useAppStore((s) => s.refreshAccount);
@@ -44,6 +51,14 @@ export function GlobalAccountMenu() {
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [billingBusy, setBillingBusy] = useState(false);
+
+  useElementViewed(
+    menuOpen,
+    menuOpen ? `canvas_header:billing:${project?.id ?? 'global'}` : null,
+    'canvas_header',
+    'billing_popover',
+    project?.id ? { work_id: project.id } : undefined,
+  );
 
   const isZh = locale === 'zh-CN';
   const scope = formatWorkspaceScope(accountStatus, isZh);
@@ -82,7 +97,17 @@ export function GlobalAccountMenu() {
 
   const openMembership = () => {
     setMenuOpen(false);
-    openModal('pricing', undefined, 'canvas_header_pricing');
+    if (showWallet) return openPricingPage('canvas_header_pricing');
+    trackUiClick('canvas_header', 'open_pricing', {
+      hook_id: 'canvas_header_pricing',
+      nav_target: standalone ? 'settings' : 'modal',
+      ...(project ? { work_id: project.id } : {}),
+    });
+    openModal(
+      standalone ? 'settings' : 'pricing',
+      standalone ? 'account' : undefined,
+      'canvas_header_pricing',
+    );
   };
 
   return (
@@ -95,11 +120,11 @@ export function GlobalAccountMenu() {
         icon={<RiVipDiamondLine size={13} aria-hidden="true" />}
         onClick={openMembership}
         disabled={!pricing}
-        title={pricing ? t.workspace.openMembership : t.app.hostBillingUnavailable}
-        aria-label={t.workspace.openMembership}
+        title={pricing ? pricingLabel : t.app.hostBillingUnavailable}
+        aria-label={pricingLabel}
         data-testid="open-pricing-btn"
       >
-        <span className="otv-row1-btn-label">{t.workspace.openMembership}</span>
+        <span className="otv-row1-btn-label">{pricingLabel}</span>
       </Button>
 
       {!accountStatus?.signedIn && (
@@ -119,7 +144,17 @@ export function GlobalAccountMenu() {
         </Button>
       )}
 
-      <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+      <Popover
+        open={menuOpen}
+        onOpenChange={(nextOpen) => {
+          if (nextOpen) {
+            trackUiClick('canvas_header', 'open_billing', {
+              ...(project ? { work_id: project.id } : {}),
+            });
+          }
+          setMenuOpen(nextOpen);
+        }}
+      >
         <PopoverTrigger
           render={
             <Button
@@ -140,9 +175,12 @@ export function GlobalAccountMenu() {
               {accountStatus?.signedIn && hostBalance ? (
                 <span className="otv-row1-cost-amount">{hostBalance}</span>
               ) : accountStatus?.signedIn && cloudBilling ? (
-                <span className="otv-row1-cost-amount">
-                  {formatCompactUsd(cloudBilling.balanceUsd)}
-                </span>
+                <>
+                  {scope.isTeam && <span className="otv-row1-team-name">{scope.shortBadge}</span>}
+                  <span className="otv-row1-cost-amount">
+                    {formatCompactUsd(cloudBilling.balanceUsd)}
+                  </span>
+                </>
               ) : (
                 <span className="otv-row1-cost-amount otv-row1-btn-label">
                   {formatUsd(projectSpendUsd)}
@@ -181,6 +219,9 @@ export function GlobalAccountMenu() {
                   aria-label={t.workspace.refreshBalance}
                   icon={<RiRefreshLine size={12} aria-hidden="true" />}
                   onClick={async () => {
+                    trackUiClick('canvas_header', 'refresh_balance', {
+                      ...(project ? { work_id: project.id } : {}),
+                    });
                     setBillingBusy(true);
                     await refreshAccount(true);
                     setBillingBusy(false);
@@ -205,7 +246,7 @@ export function GlobalAccountMenu() {
                   data-testid="canvas-popover-workspace-badge"
                 >
                   <RiBuilding2Line size={11} aria-hidden="true" />
-                  <span>
+                  <span className="otv-tab-label" title={scope.displayName}>
                     {scope.isTeam
                       ? `${t.workspace.teamPrefix} · ${scope.displayName}`
                       : scope.kindLabel}
@@ -246,6 +287,9 @@ export function GlobalAccountMenu() {
                   ariaLabel={t.workspace.switchWorkspace}
                   onValueChange={async (nextWorkspaceId) => {
                     if (!nextWorkspaceId || nextWorkspaceId === activeWorkspaceId) return;
+                    trackUiClick('canvas_header', 'switch_workspace', {
+                      ...(project ? { work_id: project.id } : {}),
+                    });
                     setBillingBusy(true);
                     const updated = await selectOpenDesignWorkspace(nextWorkspaceId);
                     setBillingBusy(false);
@@ -291,6 +335,9 @@ export function GlobalAccountMenu() {
               className="otv-row1-billing-action-btn"
               onClick={() => {
                 setMenuOpen(false);
+                trackUiClick('canvas_header', 'open_usage_settings', {
+                  ...(project ? { work_id: project.id } : {}),
+                });
                 openModal('settings', 'usage');
               }}
             >
@@ -303,6 +350,9 @@ export function GlobalAccountMenu() {
               className="otv-row1-billing-action-btn"
               onClick={() => {
                 setMenuOpen(false);
+                trackUiClick('canvas_header', 'open_account_settings', {
+                  ...(project ? { work_id: project.id } : {}),
+                });
                 openModal('settings', 'account');
               }}
             >
@@ -319,6 +369,10 @@ export function GlobalAccountMenu() {
               className="otv-nav-item"
               onClick={() => {
                 setMenuOpen(false);
+                trackUiClick('canvas_header', 'open_budget_models', {
+                  ...(project ? { work_id: project.id } : {}),
+                  trigger: 'account_menu',
+                });
                 openModal('settings', 'models');
               }}
             >

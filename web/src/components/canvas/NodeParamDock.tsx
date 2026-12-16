@@ -10,11 +10,11 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from 'react-dom';
 import { animateSpinner } from '@/utils/animateSpinner';
 import RiAddLine from 'open-design-ui/icons/add-line';
+import RiAiGenerate3dLine from 'open-design-ui/icons/ai-generate-3d-line';
 import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
 import RiAtLine from 'open-design-ui/icons/at-line';
 import RiBox3Line from 'open-design-ui/icons/box-3-line';
 import RiCheckLine from 'open-design-ui/icons/check-line';
-import RiClapperboardLine from 'open-design-ui/icons/clapperboard-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiCodeSSlashLine from 'open-design-ui/icons/code-s-slash-line';
 import RiCollapseDiagonalLine from 'open-design-ui/icons/collapse-diagonal-line';
@@ -25,29 +25,30 @@ import RiFileTextLine from 'open-design-ui/icons/file-text-line';
 import RiFilmLine from 'open-design-ui/icons/film-line';
 import RiFlashlightLine from 'open-design-ui/icons/flashlight-line';
 import RiImageLine from 'open-design-ui/icons/image-line';
-import RiLayoutGridLine from 'open-design-ui/icons/layout-grid-line';
+import RiLandscapeLine from 'open-design-ui/icons/landscape-line';
 import RiLink from 'open-design-ui/icons/link';
 import RiLoader4Line from 'open-design-ui/icons/loader-4-line';
 import RiLockLine from 'open-design-ui/icons/lock-line';
 import RiLoginBoxLine from 'open-design-ui/icons/login-box-line';
 import RiMagicLine from 'open-design-ui/icons/magic-line';
-import RiMicLine from 'open-design-ui/icons/mic-line';
 import RiMoreLine from 'open-design-ui/icons/more-line';
+import RiMovie2Line from 'open-design-ui/icons/movie-2-line';
 import RiMusic2Line from 'open-design-ui/icons/music-2-line';
-import RiPaletteLine from 'open-design-ui/icons/palette-line';
+import RiPulseLine from 'open-design-ui/icons/pulse-line';
 import RiPushpinLine from 'open-design-ui/icons/pushpin-line';
 import RiResetLeftLine from 'open-design-ui/icons/reset-left-line';
-import RiRhythmLine from 'open-design-ui/icons/rhythm-line';
-import RiScissorsCutLine from 'open-design-ui/icons/scissors-cut-line';
-import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
 import RiSunLine from 'open-design-ui/icons/sun-line';
-import RiText from 'open-design-ui/icons/text';
+import RiTextSnippet from 'open-design-ui/icons/text-snippet';
+import RiTimelineView from 'open-design-ui/icons/timeline-view';
+import RiTimeLine from 'open-design-ui/icons/time-line';
 import RiTranslate2 from 'open-design-ui/icons/translate-2';
 import RiUpload2Line from 'open-design-ui/icons/upload-2-line';
 import RiUserAddLine from 'open-design-ui/icons/user-add-line';
-import RiVideoLine from 'open-design-ui/icons/video-line';
+import RiVidicon2Line from 'open-design-ui/icons/vidicon-2-line';
 import RiVolumeMuteLine from 'open-design-ui/icons/volume-mute-line';
 import RiVolumeUpLine from 'open-design-ui/icons/volume-up-line';
+import { DirectorChairIcon } from '@/components/common/ToolIcons';
+import { GenerationModeIcon, type GenerationMode } from './GenerationModeIcon';
 import { Badge } from 'open-design-ui/badge';
 import { Button } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
@@ -114,6 +115,7 @@ import type {
   ModelModality,
   Stage3DState,
 } from '@shared/types';
+import { buildLocalCodingAgentModels } from '@shared/local-agent-models';
 import { api } from '@/api/client';
 import { modelKey, nodeModelId } from '../../platform/models';
 import { useAgentTextModels } from '../../store/useAgentTextModels';
@@ -124,11 +126,15 @@ import {
   resolveNodeModeSwitchPatch,
 } from './nodeModeSelection';
 import { useI18n } from '@/store/useI18n';
+import { queueCopy } from '@/i18n/video-orders';
 import { hasConfiguredByokProvider, isPaidMultimodalPlan } from '@/utils/monetization';
 import { buildWorkspacePath } from '@/router/paths';
 import { isHostChromeMode } from '@/utils/hostChrome';
 import { formatShortModelName } from '@/utils/nodeVisuals';
 import { activeVisualTake, measuredSpecs, outputDuration, requestSpecs } from '@/utils/takeSpecs';
+import { normalizeTrackingModelId, resolveTrackingBillingRoute } from '@shared/tracking-config';
+import { createTrackingEntryId, trackUiClick } from '@/tracking/tracert';
+import { useElementViewed } from '@/tracking/useElementViewed';
 import { ModelAvatar } from '../common/BrandIcons';
 import { MaterialVisualPreview } from '../common/MaterialVisualPreview';
 import { DockPresetsPopoverContent } from './DockPresetsPopover';
@@ -782,7 +788,14 @@ const Stage3DParamDock: React.FC<NodeParamDockProps> = ({
               type="button"
               variant="plain"
               className="otv-dock-inline-btn"
-              onClick={() => openModal('sculta-3d', stage.glbRelativePath)}
+              onClick={() => {
+                const pid = useAppStore.getState().activeProjectId;
+                trackUiClick('stage3d', 'open_sculta', {
+                  trigger: 'stage3d_dock',
+                  ...(pid ? { work_id: pid } : {}),
+                });
+                openModal('sculta-3d', stage.glbRelativePath);
+              }}
               title={isZh ? '查看或编辑建模代码' : 'View or edit modeling code'}
             >
               <RiCodeSSlashLine size={12} aria-hidden="true" />
@@ -814,7 +827,7 @@ const Stage3DParamDock: React.FC<NodeParamDockProps> = ({
                 dispatching ? (
                   <RiLoader4Line size={12} className="otv-spin" aria-hidden="true" />
                 ) : (
-                  <RiBox3Line size={12} aria-hidden="true" />
+                  <RiAiGenerate3dLine size={12} aria-hidden="true" />
                 )
               }
               onClick={() => void handleAskAgentBuild3D()}
@@ -870,6 +883,17 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   const refreshModels = useAppStore((s) => s.refreshModels);
   const refreshAccount = useAppStore((s) => s.refreshAccount);
   const providers = useAppStore((s) => s.providers);
+  const localAgents = useAppStore((s) => s.localAgents);
+  const allLocalAgents = useAppStore((s) => s.allLocalAgents);
+  const discoveredLocalAgents = allLocalAgents.length > 0 ? allLocalAgents : localAgents;
+  const localAgentTextModels = useMemo(
+    () => buildLocalCodingAgentModels(discoveredLocalAgents),
+    [discoveredLocalAgents],
+  );
+  const allLocalAgentTextModels = useMemo(
+    () => buildLocalCodingAgentModels(discoveredLocalAgents, { includeUnavailable: true }),
+    [discoveredLocalAgents],
+  );
   const plan = useAppStore(planLabel);
   const pricing = useAppStore(showPricing);
   const canLogin = useAppStore(s => s.canLogin);
@@ -896,6 +920,8 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   const connectNodes = useAppStore((s) => s.connectNodes);
   const deleteEdges = useAppStore((s) => s.deleteEdges);
   const runNode = useAppStore((s) => s.runNode);
+  const jobs = useAppStore((s) => s.jobs);
+  const cancelJob = useAppStore((s) => s.cancelJob);
   const stitchCanvas = useAppStore((s) => s.stitchCanvas);
   const openDirector3D = useAppStore((s) => s.openDirector3D);
   const openVideoEditor = useAppStore((s) => s.openVideoEditor);
@@ -924,7 +950,6 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   const [preOptimizePrompt, setPreOptimizePrompt] = useState<string | null>(null);
 
   const uploadRef = useRef<HTMLInputElement>(null);
-  const [selectedPrompt, setSelectedPrompt] = useState('');
   const promptEditorRef = useRef<PromptMentionEditorHandle>(null);
   const atTriggerActiveRef = useRef(false);
   const dockRef = useRef<HTMLDivElement>(null);
@@ -970,8 +995,10 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   useEffect(() => {
     if (openPopKind !== 'models') {
       setModelSearch('');
+    } else if (modelTab === 'text' && discoveredLocalAgents.length === 0) {
+      void useAppStore.getState().refreshAgents();
     }
-  }, [openPopKind]);
+  }, [openPopKind, modelTab, discoveredLocalAgents.length]);
 
   useEffect(() => {
     if (!promptExpanded || openPopKind) return;
@@ -1032,8 +1059,25 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   }, [openPopKind]);
 
   const isZh = locale === 'zh-CN';
+  const qCopy = queueCopy[locale];
   const allPresets = useMemo(() => [...userPresets, ...OFFICIAL_MATERIAL_PRESETS], [userPresets]);
-  const isRunning = node.data.status === 'running' || node.data.status === 'queued';
+  const isActive = node.data.status === 'running';
+  const isQueued = node.data.status === 'queued';
+  const isRunning = isActive || isQueued;
+  const queuedJob = useMemo(
+    () =>
+      isQueued
+        ? jobs.find(
+            (j) =>
+              j.nodeId === node.id &&
+              (!activeProjectId || j.projectId === activeProjectId) &&
+              (!activeCanvasId || j.canvasId === activeCanvasId) &&
+              j.status === 'queued' &&
+              j.cancellable !== false,
+          )
+        : undefined,
+    [isQueued, jobs, node.id, activeProjectId, activeCanvasId],
+  );
 
   const { textModels, selectedModelId } = useAgentTextModels('opentv-native', node.data.model);
   const nodeModality = getModalityForNode(node.type);
@@ -1042,11 +1086,19 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     if (nodeModality === 'audio') {
       return selectAudioNodeModel({ models, providers, accountStatus }, modelId, node.data.providerId);
     }
+    if (nodeModality === 'text') {
+      const localMatch = allLocalAgentTextModels.find(
+        (m) =>
+          (!node.data.providerId || m.providerId === node.data.providerId) &&
+          m.id === modelId,
+      );
+      if (localMatch) return localMatch;
+    }
     const candidates = models.filter(model => model.modality === nodeModality &&
       (!node.data.providerId || model.providerId === node.data.providerId));
     return candidates.find(model => model.id === modelId) ??
       candidates.find(model => model.aliases?.some(alias => alias.toLowerCase() === modelId?.toLowerCase()));
-  }, [models, modelId, nodeModality, node.data.providerId, providers, accountStatus]);
+  }, [models, allLocalAgentTextModels, modelId, nodeModality, node.data.providerId, providers, accountStatus]);
   const atlasHasApiKey = useMemo(
     () => providers.some((p) => p.kind === 'atlascloud' && p.enabled && p.hasApiKey),
     [providers],
@@ -1181,6 +1233,18 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
 
   const shortModelLabel = formatShortModelName(modelId, currentModel ? [currentModel] : []) || (isZh ? '选择模型' : 'Model');
 
+  const filteredLocalAgentModels = useMemo(() => {
+    if (modelTab !== 'text') return [];
+    const q = modelSearch.trim().toLowerCase();
+    if (!q) return localAgentTextModels;
+    return localAgentTextModels.filter(
+      (m) =>
+        m.displayName.toLowerCase().includes(q) ||
+        m.id.toLowerCase().includes(q) ||
+        (m.description ?? '').toLowerCase().includes(q),
+    );
+  }, [localAgentTextModels, modelTab, modelSearch]);
+
   const extendingVideo = node.type === 'video' && canonicalizeVideoMode(node.data.mode) === 'video-extend';
   const filteredModels = useMemo(() => {
     const q = modelSearch.trim().toLowerCase();
@@ -1206,36 +1270,36 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     });
   }, [models, textModels, modelTab, modelSearch, accountStatus?.signedIn, atlasHasApiKey, extendingVideo]);
 
-  const modeOptions = useMemo(() => {
+  const modeOptions = useMemo<Array<{ id: GenerationMode; label: string }>>(() => {
     if (node.type === 'video') {
       return [
-        { id: 'text-to-video', label: isZh ? '文生视频' : 'Text to Video', icon: <RiText size={13} aria-hidden="true" /> },
-        { id: 'image-to-video', label: isZh ? '首帧生视频' : 'First Frame', icon: <RiImageLine size={13} aria-hidden="true" /> },
-        { id: 'first-last-frame', label: isZh ? '首尾帧' : 'First & Last', icon: <RiFilmLine size={13} aria-hidden="true" /> },
-        { id: 'reference-to-video', label: isZh ? '全能参考' : 'Reference', icon: <RiSparkling2Line size={13} aria-hidden="true" /> },
-        { id: 'video-to-video', label: isZh ? '视频编辑' : 'Video Edit', icon: <RiVideoLine size={13} aria-hidden="true" /> },
-        { id: 'video-extend', label: isZh ? '视频续写' : 'Extend', icon: <RiClapperboardLine size={13} aria-hidden="true" /> },
-        { id: 'lipsync', label: isZh ? '唇形同步' : 'Lip-Sync', icon: <RiMicLine size={13} aria-hidden="true" /> },
-        { id: 'upscale', label: isZh ? '高清放大' : 'Upscale', icon: <RiExpandDiagonalLine size={13} aria-hidden="true" /> },
+        { id: 'text-to-video', label: isZh ? '文生视频' : 'Text to Video' },
+        { id: 'image-to-video', label: isZh ? '首帧生视频' : 'First Frame' },
+        { id: 'first-last-frame', label: isZh ? '首尾帧' : 'First & Last' },
+        { id: 'reference-to-video', label: isZh ? '全能参考' : 'Reference' },
+        { id: 'video-to-video', label: isZh ? '视频编辑' : 'Video Edit' },
+        { id: 'video-extend', label: isZh ? '视频续写' : 'Extend' },
+        { id: 'lipsync', label: isZh ? '唇形同步' : 'Lip-Sync' },
+        { id: 'upscale', label: isZh ? '高清放大' : 'Upscale' },
       ];
     }
     if (node.type === 'image') {
       return [
-        { id: 'text-to-image', label: isZh ? '文生图' : 'Text to Image', icon: <RiText size={13} aria-hidden="true" /> },
-        { id: 'image-to-image', label: isZh ? '参考编辑' : 'Image Edit', icon: <RiImageLine size={13} aria-hidden="true" /> },
-        { id: 'upscale', label: isZh ? '高清放大' : 'Upscale', icon: <RiExpandDiagonalLine size={13} aria-hidden="true" /> },
+        { id: 'text-to-image', label: isZh ? '文生图' : 'Text to Image' },
+        { id: 'image-to-image', label: isZh ? '参考编辑' : 'Image Edit' },
+        { id: 'upscale', label: isZh ? '高清放大' : 'Upscale' },
       ];
     }
     if (node.type === 'audio') {
       return [
-        { id: 'text-to-speech', label: isZh ? '语音配音' : 'Voiceover', icon: <RiMicLine size={13} aria-hidden="true" /> },
-        { id: 'text-to-sfx', label: isZh ? '场景音效' : 'SFX', icon: <RiRhythmLine size={13} aria-hidden="true" /> },
-        { id: 'text-to-music', label: isZh ? '背景音乐' : 'BGM', icon: <RiMusic2Line size={13} aria-hidden="true" /> },
+        { id: 'text-to-speech', label: isZh ? '语音配音' : 'Voiceover' },
+        { id: 'text-to-sfx', label: isZh ? '场景音效' : 'SFX' },
+        { id: 'text-to-music', label: isZh ? '背景音乐' : 'BGM' },
       ];
     }
     return [
-      { id: 'chat', label: isZh ? '文本生成' : 'Text Gen', icon: <RiText size={13} aria-hidden="true" /> },
-      { id: 'director', label: isZh ? '分镜导演' : 'Director', icon: <RiClapperboardLine size={13} aria-hidden="true" /> },
+      { id: 'chat', label: isZh ? '文本生成' : 'Text Gen' },
+      { id: 'director', label: isZh ? '分镜导演' : 'Director' },
     ];
   }, [node.type, isZh]);
 
@@ -1454,6 +1518,12 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   const handleRun = () => {
     setOpenPop(null);
     if (isRunning || runInFlightRef.current || isRunBlocked) return;
+    const pid = useAppStore.getState().activeProjectId;
+    trackUiClick('canvas_run', 'run_node', {
+      option_value: node.type,
+      trigger: 'node_dock',
+      ...(pid ? { work_id: pid } : {}),
+    });
     if (node.type !== 'editor') {
       const validationIssue = validateCanvasNodeInputs(canvas, node, {
         locale,
@@ -1472,6 +1542,11 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
           'audio_sfx_missing_prompt',
           'audio_bgm_missing_prompt',
         ]);
+        trackUiClick('canvas_run', 'run_blocked', {
+          option_value: validationIssue.code || 'validation',
+          trigger: 'run_node',
+          ...(pid ? { work_id: pid } : {}),
+        });
         pushToast(validationIssue.message, 'warning');
         if (promptFocusCodes.has(validationIssue.code)) {
           promptEditorRef.current?.focus();
@@ -1489,6 +1564,34 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     });
   };
 
+  const handleSelectTake = (index: number) => {
+    trackUiClick('node_dock', 'select_take', {
+      option_value: node.type,
+      ...(activeProjectId ? { work_id: activeProjectId } : {}),
+    });
+    void selectNodeTake(node.id, index);
+  };
+
+  const [pickerUpgradeEntryId, setPickerUpgradeEntryId] = useState<string>(() => createTrackingEntryId());
+  const showModelPickerUpgrade =
+    openPop?.kind === 'models' &&
+    !hasConfiguredByokProvider(providers) &&
+    Boolean(accountStatus?.signedIn) &&
+    modelTab !== 'text' &&
+    pricing &&
+    !isPaidMultimodalPlan(plan);
+  useElementViewed(
+    showModelPickerUpgrade,
+    showModelPickerUpgrade ? `model_picker_upgrade:${node.id}:${modelTab}` : null,
+    'model_picker',
+    'upgrade_cta',
+    {
+      hook_id: 'model_picker_upgrade',
+      entry_id: pickerUpgradeEntryId,
+      option_value: modelTab,
+      ...(activeProjectId ? { work_id: activeProjectId } : {}),
+    },
+  );
   const audioTrackRoleLabel =
     (node.data.audioTrackKind ?? (audioMode === 'text-to-music' ? 'bgm' : audioMode === 'text-to-sfx' ? 'sfx' : 'voiceover')) ===
     'bgm'
@@ -1520,7 +1623,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     ? resolveCanvasVideoMode(canvas, node)
     : undefined;
   const selectedMode = arkMode ?? node.data.mode;
-  const currentModeLabel = modeOptions.find((mode) => mode.id === selectedMode)?.label ?? modeOptions[0]?.label ?? '';
+  const displayedMode = modeOptions.find((mode) => mode.id === selectedMode) ?? modeOptions[0];
   const followsFirstFrame = arkMode === 'image-to-video' || arkMode === 'first-last-frame';
   const followsSourceVideo = node.type === 'video' && effectiveModel?.capabilities?.supportsOmniReferenceExtend &&
     canonicalizeVideoMode(selectedMode) === 'video-extend';
@@ -1835,6 +1938,9 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     [filteredRefAssets, attachedAssetPaths],
   );
 
+  const mentionGroupCount = [filteredAttachedThumbs, filteredRefNodes, filteredUnattachedAssets]
+    .filter(group => group.length > 0).length;
+
   const promptValue = isAudioNode ? audioEditorPrompt(node.data) : (node.data.prompt ?? '');
 
   const cancelHoverClose = useCallback(() => {
@@ -1944,17 +2050,19 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     [canvas?.edges, deleteEdges, isAudioNode, node.data.dialogueText, node.data.inputAssets, node.data.prompt, node.id, updateNode],
   );
   const promptLength = useMemo(
-    () => isAudioNode
-      ? Array.from(audioGenerationPrompt(node, canvas)).length
-      : computeVisiblePromptLength(promptValue, promptMentionRefs, isZh),
-    [isAudioNode, node, canvas, promptValue, promptMentionRefs, isZh],
+    () => computeVisiblePromptLength(promptValue, promptMentionRefs, isZh),
+    [promptValue, promptMentionRefs, isZh],
   );
-  const selectionLength = isAudioNode
-    ? Array.from(selectedPrompt).length
-    : computeVisiblePromptLength(selectedPrompt, promptMentionRefs, isZh);
+  const maxTextLength = effectiveModel?.capabilities?.maxTextLength;
+  const hasPromptLimit = maxTextLength !== undefined && Number.isSafeInteger(maxTextLength) && maxTextLength > 0;
+  // The audio quote also includes upstream text that isn't in this editor.
+  const billableLength = useMemo(
+    () => isAudioNode ? Array.from(audioGenerationPrompt(node, canvas)).length : promptLength,
+    [isAudioNode, node, canvas, promptLength],
+  );
   const costId = React.useId();
   const costLabel = useDockCostLabel({
-    node, canvas, models, modelId, model: effectiveModel, promptLength, atlasHasApiKey,
+    node, canvas, models, modelId, model: effectiveModel, promptLength: billableLength, atlasHasApiKey,
     blocked: isRunBlocked, catalogReady: nodeModelCheck.catalogState === 'ready',
   });
   const resolvedPopoverDirection = popoverDirection ?? (placement === 'top' ? 'down' : 'up');
@@ -2214,7 +2322,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 variant="primary"
                 size="xs"
                 data-testid="dock-open-director-3d-btn"
-                icon={<RiBox3Line size={13} aria-hidden="true" />}
+                icon={<DirectorChairIcon size={13} />}
                 onClick={() => openDirector3D(node.id)}
               >
                 <span>{isZh ? '打开 3D 导演台' : 'Open 3D Director'}</span>
@@ -2293,7 +2401,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
           <div className="otv-dock-workbench-header">
             <div className="otv-dock-workbench-badges">
               <span className="otv-badge otv-badge-accent">
-                <RiClapperboardLine size={11} aria-hidden="true" />
+                <RiTimelineView size={11} aria-hidden="true" />
                 <span>{ar} · {res}</span>
               </span>
               <span className="otv-badge">
@@ -2311,7 +2419,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 size="xs"
                 data-testid="dock-run-btn"
                 loading={isRunning}
-                icon={isRunning ? undefined : <RiFlashlightLine size={12} aria-hidden="true" />}
+                icon={isRunning ? undefined : <RiMovie2Line size={12} aria-hidden="true" />}
                 onClick={handleRun}
               >
                 <span>{isZh ? '直接合成' : 'Quick Stitch'}</span>
@@ -2321,7 +2429,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 variant="primary"
                 size="xs"
                 data-testid="dock-open-video-editor-btn"
-                icon={<RiScissorsCutLine size={13} aria-hidden="true" />}
+                icon={<RiTimelineView size={13} aria-hidden="true" />}
                 onClick={() => openVideoEditor(node.id)}
               >
                 <span>{isZh ? '打开剪辑工作台' : 'Open Video Editor'}</span>
@@ -2399,7 +2507,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 <TabsIndicator />
                 <TabsTrigger value="text-to-speech" className="flex-1">
                   <span className="otv-dock-audio-tab-inner">
-                    <RiMicLine size={12} aria-hidden="true" />
+                    <GenerationModeIcon mode="text-to-speech" size={12} />
                     <span>{isZh ? '配音旁白' : 'Voiceover'}</span>
                     <Badge size="sm" variant="info" className="otv-dock-audio-tag">
                       TTS
@@ -2408,7 +2516,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 </TabsTrigger>
                 <TabsTrigger value="text-to-music" className="flex-1">
                   <span className="otv-dock-audio-tab-inner">
-                    <RiMusic2Line size={12} aria-hidden="true" />
+                    <GenerationModeIcon mode="text-to-music" size={12} />
                     <span>{isZh ? '音乐配乐' : 'Music'}</span>
                     <Badge size="sm" variant="warning" className="otv-dock-audio-tag">
                       BGM
@@ -2417,7 +2525,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 </TabsTrigger>
                 <TabsTrigger value="text-to-sfx" className="flex-1">
                   <span className="otv-dock-audio-tab-inner">
-                    <RiRhythmLine size={12} aria-hidden="true" />
+                    <GenerationModeIcon mode="text-to-sfx" size={12} />
                     <span>{isZh ? '音效' : 'SFX'}</span>
                     <Badge size="sm" variant="neutral" className="otv-dock-audio-tag">
                       SFX
@@ -2672,13 +2780,13 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 className={cn('otv-dock-add-ref-btn', openPop?.kind === 'add-ref' && 'active')}
                 aria-expanded={openPop?.kind === 'add-ref'}
                 data-testid="dock-add-ref-btn"
-                aria-label={isZh ? '从画布连接参考节点' : 'Link canvas reference'}
+                aria-label={isZh ? '添加参考素材，上传文件或连接画布节点' : 'Add reference by uploading a file or linking a canvas node'}
                 onClick={() =>
                   setOpenPop((prev) => (prev?.kind === 'add-ref' ? null : { kind: 'add-ref' }))
                 }
               >
                 <RiLink size={12} aria-hidden="true" />
-                <span>{isZh ? '画布参考' : 'Canvas Ref'}</span>
+                <span>{isZh ? '画布参考' : 'Canvas Reference'}</span>
               </Button>
 
               {openPop?.kind === 'add-ref' && (
@@ -2764,7 +2872,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 data-dock-presets-trigger="true"
                 onClick={() => togglePresetsTab('camera')}
               >
-                <RiVideoLine size={12} aria-hidden="true" />
+                <RiVidicon2Line size={12} aria-hidden="true" />
                 <span>{isZh ? '运镜' : 'Camera'}</span>
               </Button>
             )}
@@ -2777,7 +2885,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 data-dock-presets-trigger="true"
                 onClick={() => togglePresetsTab('rhythm')}
               >
-                <RiSparkling2Line size={12} aria-hidden="true" />
+                <RiPulseLine size={12} aria-hidden="true" />
                 <span>{isZh ? '节奏' : 'Rhythm'}</span>
               </Button>
             )}
@@ -2797,7 +2905,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                     setOpenPop((prev) => (prev?.kind === 'presets' ? null : { kind: 'presets', tab: 'style' }));
                   }}
                 >
-                  <RiPaletteLine size={12} aria-hidden="true" />
+                  <RiTextSnippet size={12} aria-hidden="true" />
                   <span>{isZh ? '预设提示词' : 'Presets'}</span>
                   {activePresetCount > 0 && <span className="otv-dock-count-dot">{activePresetCount}</span>}
                 </Button>
@@ -2836,7 +2944,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
 
             {node.type === 'image' && activeImageScenario && (
               <span className="otv-dock-scenario-active-pill" data-testid="dock-active-scenario-pill">
-                <RiLayoutGridLine size={11} aria-hidden="true" />
+                <RiLandscapeLine size={11} aria-hidden="true" />
                 <span>{isZh ? activeImageScenario.labelZh : activeImageScenario.labelEn}</span>
                 <Button
                   type="button"
@@ -2881,8 +2989,8 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                       {(
                         [
                           { key: 'character', label: isZh ? '角色库' : 'Characters', icon: <RiUserAddLine size={13} aria-hidden="true" />, tab: 'character' as const },
-                          { key: 'camera', label: isZh ? '运镜' : 'Camera', icon: <RiVideoLine size={13} aria-hidden="true" />, tab: 'camera' as const },
-                          { key: 'rhythm', label: isZh ? '节奏' : 'Rhythm', icon: <RiSparkling2Line size={13} aria-hidden="true" />, tab: 'rhythm' as const },
+                          { key: 'camera', label: isZh ? '运镜' : 'Camera', icon: <RiVidicon2Line size={13} aria-hidden="true" />, tab: 'camera' as const },
+                          { key: 'rhythm', label: isZh ? '节奏' : 'Rhythm', icon: <RiPulseLine size={13} aria-hidden="true" />, tab: 'rhythm' as const },
                         ] as const
                       ).map((entry) => {
                         const pinned = pinnedVideoTools[entry.key];
@@ -2978,9 +3086,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                       }}
                     />
                   </div>
-                  {filteredAttachedThumbs.length === 0 &&
-                  filteredRefNodes.length === 0 &&
-                  filteredUnattachedAssets.length === 0 ? (
+                  {mentionGroupCount === 0 ? (
                     <div className="otv-dock-popover-empty">
                       {isZh ? '暂无可引用的节点或资产' : 'No nodes or assets available to reference'}
                     </div>
@@ -2988,9 +3094,11 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                     <div className="otv-dock-popover-scroll-tight">
                       {filteredAttachedThumbs.length > 0 && (
                         <>
-                          <div className="otv-mention-section-label">
-                            {isZh ? '当前参考素材' : 'Attached Refs'}
-                          </div>
+                          {mentionGroupCount > 1 && (
+                            <div className="otv-mention-section-label">
+                              {isZh ? '当前参考素材' : 'Attached References'}
+                            </div>
+                          )}
                           {filteredAttachedThumbs.map((item) => (
                             <Button
                               key={item.id}
@@ -3020,9 +3128,11 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                       )}
                       {filteredRefNodes.length > 0 && (
                         <>
-                          <div className="otv-mention-section-label">
-                            {isZh ? '画布节点' : 'Canvas Nodes'}
-                          </div>
+                          {mentionGroupCount > 1 && (
+                            <div className="otv-mention-section-label">
+                              {isZh ? '画布节点' : 'Canvas Nodes'}
+                            </div>
+                          )}
                           {filteredRefNodes.map((n) => {
                             const out = n.data.outputAssets?.[0];
                             const thumbUrl =
@@ -3059,9 +3169,11 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                       )}
                       {filteredUnattachedAssets.length > 0 && (
                         <>
-                          <div className="otv-mention-section-label">
-                            {isZh ? '项目素材库' : 'Project Assets'}
-                          </div>
+                          {mentionGroupCount > 1 && (
+                            <div className="otv-mention-section-label">
+                              {isZh ? '项目素材库' : 'Project Assets'}
+                            </div>
+                          )}
                           {filteredUnattachedAssets.map((a) => {
                             const thumbUrl =
                               a.kind === 'image'
@@ -3138,7 +3250,6 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
             expanded={promptExpanded}
             ariaLabel={isAudioNode ? (isZh ? '音频脚本与描述' : 'Audio prompt') : isZh ? '节点提示词' : 'Node prompt'}
             onChange={handlePromptChange}
-            onSelectionChange={setSelectedPrompt}
             onAtTrigger={handleAtTrigger}
             onSubmit={handleRun}
             onLocateNode={handleLocateNode}
@@ -3179,21 +3290,19 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                             : 'Describe frame, motion, or dialogue, type @ to reference nodes or assets (Cmd/Ctrl+Enter to run)…'
             }
           />
-          {(promptLength > 0 || isAudioNode) && (
-            <div className="otv-dock-prompt-meta">
-              {isAudioNode && !isRunBlocked && (
-                <span>{isZh ? '预估费用，实扣以结算为准' : 'Estimate only. Final charge may vary.'}</span>
-              )}
-              <span
-                className="otv-dock-char-count"
-                title={selectionLength
-                  ? (isZh ? '已选 / 总字数' : 'Selected / total characters')
-                  : (isZh ? '总字数' : 'Total characters')}
-              >
-                {selectionLength ? `${selectionLength}/${promptLength}` : promptLength}
-              </span>
-            </div>
-          )}
+          <div className="otv-dock-prompt-meta">
+            {isAudioNode && !isRunBlocked && (
+              <span>{isZh ? '预估费用，实扣以结算为准' : 'Estimate only. Final charge may vary.'}</span>
+            )}
+            <span
+              className="otv-dock-char-count"
+              title={hasPromptLimit
+                ? (isZh ? '已输入字数 / 字数上限' : 'Characters entered / limit')
+                : (isZh ? '已输入字数' : 'Characters entered')}
+            >
+              {hasPromptLimit ? `${promptLength}/${maxTextLength}` : promptLength}
+            </span>
+          </div>
         </div>
 
         {showNegative && (
@@ -3398,16 +3507,25 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                   <DockModelPickerContent
                     isZh={isZh}
                     modelTab={modelTab}
-                    onModelTabChange={setModelTab}
+                    onModelTabChange={(tab) => {
+                      setModelTab(tab);
+                      trackUiClick('node_dock', 'switch_model_tab', {
+                        option_value: tab,
+                        node_type: node.type,
+                      });
+                    }}
                     modelSearch={modelSearch}
                     onModelSearchChange={setModelSearch}
                     filteredModels={filteredModels}
+                    localAgentModels={filteredLocalAgentModels}
                     currentModel={currentModel}
                     canLogin={canLogin}
                     providers={providers}
                     accountStatus={accountStatus}
                     pricing={pricing}
                     plan={plan}
+                    upgradeEntryId={pickerUpgradeEntryId}
+                    onUpgradeEntryIdRotated={setPickerUpgradeEntryId}
                     onSignIn={() => {
                       setOpenPop(null);
                       void loginOpenDesign({ hookId: 'model_manager_signin' });
@@ -3416,7 +3534,17 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                       setOpenPop(null);
                       useAppStore.getState().openSettings('local-h3');
                     }}
+                    onOpenLocalAgentsSettings={() => {
+                      setOpenPop(null);
+                      useAppStore.getState().openSettings('local');
+                    }}
                     onSelectModel={(m) => {
+                      const route = resolveTrackingBillingRoute(m.providerId);
+                      const safeModel = normalizeTrackingModelId(m.id, route, m.providerId);
+                      trackUiClick('node_dock', 'select_model', {
+                        ...(safeModel ? { option_value: safeModel } : {}),
+                        ...(activeProjectId ? { work_id: activeProjectId } : {}),
+                      });
                       const nextPatch: Partial<CanvasNode['data']> = {
                         model: m.id,
                         providerId: m.providerId,
@@ -3475,8 +3603,8 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                   setOpenPop((prev) => (prev?.kind === 'modes' ? null : { kind: 'modes' }))
                 }
               >
-                {modeOptions.find((m) => m.id === selectedMode)?.icon ?? modeOptions[0]?.icon}
-                <span>{currentModeLabel}</span>
+                {displayedMode && <GenerationModeIcon mode={displayedMode.id} />}
+                <span>{displayedMode?.label}</span>
                 <RiArrowDownSLine size={11} className="otv-subtle" aria-hidden="true" />
               </Button>
               {openPop?.kind === 'modes' && (
@@ -3502,14 +3630,14 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                         key={m.id}
                         type="button"
                         variant="plain"
-                        className={cn('otv-mention-item', selectedMode === m.id && 'active')}
+                        className={cn('otv-mention-item', displayedMode?.id === m.id && 'active')}
                         onClick={() => handleSelectMode(m.id)}
                       >
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--od-space-6)' }}>
-                          {m.icon}
+                          <GenerationModeIcon mode={m.id} />
                           <span>{m.label}</span>
                         </span>
-                        {selectedMode === m.id && <RiCheckLine size={13} aria-hidden="true" />}
+                        {displayedMode?.id === m.id && <RiCheckLine size={13} aria-hidden="true" />}
                       </Button>
                     ))
                   ) : (
@@ -3621,7 +3749,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                           currentTake={currentTake}
                           cost={cost}
                           isRunning={isRunning}
-                          onSelectTake={(index) => void selectNodeTake(node.id, index)}
+                          onSelectTake={handleSelectTake}
                           allowedAspectRatios={allowedAspectRatios}
                           aspectLock={aspectLock}
                           allowedResolutions={allowedResolutions}
@@ -3652,7 +3780,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                           currentTake={currentTake}
                           cost={cost}
                           isRunning={isRunning}
-                          onSelectTake={(index) => void selectNodeTake(node.id, index)}
+                          onSelectTake={handleSelectTake}
                           allowedAspectRatios={allowedAspectRatios}
                           aspectLock={aspectLock}
                           allowedResolutions={allowedResolutions}
@@ -3686,7 +3814,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                                   className={cn('otv-chip', currentTake === index && 'active')}
                                   aria-pressed={currentTake === index}
                                   disabled={isRunning}
-                                  onClick={() => void selectNodeTake(node.id, index)}
+                                  onClick={() => handleSelectTake(index)}
                                 >
                                   v{index + 1}
                                 </Button>
@@ -3800,7 +3928,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                     setOpenPop((prev) => (prev?.kind === 'image-scenarios' ? null : { kind: 'image-scenarios' }))
                   }
                 >
-                  <RiLayoutGridLine size={13} aria-hidden="true" />
+                  <RiLandscapeLine size={13} aria-hidden="true" />
                 </Button>
 
                 {openPop?.kind === 'image-scenarios' && (
@@ -3931,70 +4059,105 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
             <span
               className={cn(
                 'otv-dock-run-wrap',
-                isRunning && 'is-running',
-                isRunBlocked && 'is-disabled',
+                isActive && 'is-running',
+                ((isQueued && !queuedJob) || (!isQueued && isRunBlocked)) && 'is-disabled',
               )}
               title={
-                conflict?.message ??
-                mediaIssue?.message ??
-                (voiceBlocked ? voiceLabel : undefined) ??
-                (invalidUpscale
-                  ? upscaleWarning
-                  : !nodeModelCheck.ready
-                    ? nodeModelCheck.reason
-                    : effectiveModelPresentation
-                      ? isZh
-                        ? `预计生成约 ${effectiveModelPresentation.etaLabel}`
-                        : `Est. ~${effectiveModelPresentation.etaLabel}`
-                      : undefined)
+                isQueued
+                  ? queuedJob
+                    ? qCopy.cancelQueueNoCharge
+                    : qCopy.queuedWaiting
+                  : conflict?.message ??
+                    mediaIssue?.message ??
+                    (voiceBlocked ? voiceLabel : undefined) ??
+                    (invalidUpscale
+                      ? upscaleWarning
+                      : !nodeModelCheck.ready
+                        ? nodeModelCheck.reason
+                        : effectiveModelPresentation
+                          ? isZh
+                            ? `预计生成约 ${effectiveModelPresentation.etaLabel}`
+                            : `Est. ~${effectiveModelPresentation.etaLabel}`
+                          : undefined)
               }
             >
-              {costLabel && <span id={costId} className="otv-dock-cost">{costLabel}</span>}
-              <Button
-                type="button"
-                aria-describedby={costLabel ? costId : undefined}
-                variant={isRunBlocked ? 'secondary' : 'primary'}
-                size="xs"
-                className="otv-dock-run-btn"
-                data-testid="dock-run-btn"
-                data-unavailable={isRunBlocked ? 'true' : undefined}
-                disabled={isRunBlocked}
-                loading={isRunning}
-                icon={
-                  isRunning
-                    ? undefined
-                    : isRunBlocked
-                      ? <RiLockLine size={12} aria-hidden="true" />
-                      : <RiFlashlightLine size={13} aria-hidden="true" />
-                }
-                onClick={handleRun}
-              >
-                <span>
-                  {conflict
-                    ? conflictAction
-                    : mediaIssue
-                      ? translations.workspace.replaceMedia
-                      : catalogPending
-                        ? catalogLabel
-                        : voiceBlocked && nodeModelCheck.ready
-                          ? voiceLabel
-                          : isRunBlocked
-                            ? !nodeModelCheck.ready && nodeModelCheck.requiresSignIn
-                              ? isZh
-                                ? '请先登录'
-                                : 'Sign in required'
-                              : isZh
-                                ? '当前不可用'
-                                : 'Unavailable'
-                            : embedded && (node.data.outputAssets?.length ?? 0) > 0
-                              ? isZh
-                                ? '更新生成'
-                                : 'Update'
-                              : isZh
-                                ? '生成'
-                                : 'Generate'}
-                </span>
-              </Button>
+              {!isRunning && costLabel && <span id={costId} className="otv-dock-cost">{costLabel}</span>}
+              {isQueued ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="xs"
+                  className="otv-dock-run-btn"
+                  data-testid="dock-run-btn"
+                  disabled={!queuedJob}
+                  title={queuedJob ? qCopy.cancelQueueNoCharge : qCopy.queuedWaiting}
+                  icon={
+                    queuedJob ? (
+                      <RiCloseLine size={12} aria-hidden="true" />
+                    ) : (
+                      <RiTimeLine size={12} aria-hidden="true" />
+                    )
+                  }
+                  onClick={() => {
+                    if (!queuedJob) return;
+                    trackUiClick('canvas_run', 'cancel_job', {
+                      option_value: queuedJob.kind,
+                      ...(activeProjectId ? { work_id: activeProjectId } : {}),
+                    });
+                    void cancelJob(queuedJob.id);
+                  }}
+                >
+                  <span>{queuedJob ? qCopy.cancelQueueShort : qCopy.queued}</span>
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  aria-describedby={!isRunning && costLabel ? costId : undefined}
+                  variant={isRunBlocked ? 'secondary' : 'primary'}
+                  size="xs"
+                  className="otv-dock-run-btn"
+                  data-testid="dock-run-btn"
+                  data-unavailable={isRunBlocked ? 'true' : undefined}
+                  disabled={isRunBlocked}
+                  loading={isActive}
+                  icon={
+                    isActive
+                      ? undefined
+                      : isRunBlocked
+                        ? <RiLockLine size={12} aria-hidden="true" />
+                        : <RiFlashlightLine size={13} aria-hidden="true" />
+                  }
+                  onClick={handleRun}
+                >
+                  <span>
+                    {isActive
+                      ? qCopy.generatingShort
+                      : conflict
+                        ? conflictAction
+                        : mediaIssue
+                          ? translations.workspace.replaceMedia
+                          : catalogPending
+                            ? catalogLabel
+                            : voiceBlocked && nodeModelCheck.ready
+                              ? voiceLabel
+                              : isRunBlocked
+                                ? !nodeModelCheck.ready && nodeModelCheck.requiresSignIn
+                                  ? isZh
+                                    ? '请先登录'
+                                    : 'Sign in required'
+                                  : isZh
+                                    ? '当前不可用'
+                                    : 'Unavailable'
+                                : embedded && (node.data.outputAssets?.length ?? 0) > 0
+                                  ? isZh
+                                    ? '更新生成'
+                                    : 'Update'
+                                  : isZh
+                                    ? '生成'
+                                    : 'Generate'}
+                  </span>
+                </Button>
+              )}
             </span>
           </div>
         </div>

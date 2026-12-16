@@ -1,3 +1,4 @@
+import type { UiLocale } from '../../shared/ui-preferences.ts';
 import { contextBridge, ipcRenderer } from 'electron';
 
 declare const __OPENTV_TEST_BUILD__: boolean;
@@ -34,8 +35,11 @@ export interface OpenTVDesktopBridge {
   readonly titleBarHeight: number;
   selectFolder: () => Promise<string | null>;
   getAppInfo: () => Promise<DesktopAppInfo>;
+  checkForUpdates: () => Promise<void>;
+  subscribeUpdateChecking: (callback: (checking: boolean) => void) => () => void;
   switchApiEnvironment?: (environment: 'prod' | 'test') => Promise<void>;
-  setTheme: (theme: 'light' | 'dark') => Promise<void>;
+  setLocale: (locale: UiLocale) => Promise<void>;
+  setTheme: (theme: 'light' | 'dark', themeSource?: 'light' | 'dark' | 'system') => Promise<void>;
   openExternal: (url: string) => Promise<{ ok: boolean; error?: string }>;
   openPath: (targetPath: string) => Promise<{ ok: boolean; error?: string }>;
   windowMinimize: () => Promise<void>;
@@ -50,6 +54,14 @@ const rawPlatform = typeof process !== 'undefined' ? process.platform : 'linux';
 const platform: DesktopPlatform =
   rawPlatform === 'darwin' || rawPlatform === 'win32' ? rawPlatform : 'linux';
 
+// Replay the current state if Settings opens after a menu check has started.
+let checking = false;
+const updateListeners = new Set<(checking: boolean) => void>();
+ipcRenderer.on('opentv:update-checking', (_event, value: boolean) => {
+  checking = value;
+  for (const listener of updateListeners) listener(checking);
+});
+
 const bridge: OpenTVDesktopBridge = {
   isDesktop: true,
   ...(__OPENTV_TEST_BUILD__ ? {
@@ -61,7 +73,14 @@ const bridge: OpenTVDesktopBridge = {
   titleBarHeight: platform === 'darwin' || platform === 'win32' ? 40 : 0,
   selectFolder: () => ipcRenderer.invoke('opentv:select-folder'),
   getAppInfo: () => ipcRenderer.invoke('opentv:get-app-info'),
-  setTheme: theme => ipcRenderer.invoke('opentv:set-theme', theme),
+  checkForUpdates: () => ipcRenderer.invoke('opentv:check-for-updates'),
+  subscribeUpdateChecking(callback) {
+    updateListeners.add(callback);
+    callback(checking);
+    return () => { updateListeners.delete(callback); };
+  },
+  setLocale: locale => ipcRenderer.invoke('opentv:set-locale', locale),
+  setTheme: (theme, themeSource) => ipcRenderer.invoke('opentv:set-theme', theme, themeSource),
   openExternal: url => ipcRenderer.invoke('opentv:open-external', url),
   openPath: targetPath => ipcRenderer.invoke('opentv:open-path', targetPath),
   windowMinimize: () => ipcRenderer.invoke('opentv:window-minimize'),

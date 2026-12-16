@@ -10,6 +10,7 @@ import RiImageLine from 'open-design-ui/icons/image-line';
 import RiMusic2Line from 'open-design-ui/icons/music-2-line';
 import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import RiSearchLine from 'open-design-ui/icons/search-line';
+import { ModelAssetIcon } from '@/components/common/ToolIcons';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
@@ -86,7 +87,7 @@ export function AssetsView() {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }} data-testid="assets-view">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-18)' }} data-testid="assets-view">
       <LazyStyle id="otv-assets-view" css={assetsViewCss} />
       <div className="otv-page-header">
         <div>
@@ -147,7 +148,7 @@ export function AssetsView() {
       </div>
 
       {filtered.length === 0 ? (
-        <div className="otv-card otv-card-pad" style={{ padding: 48, alignItems: 'center', gap: 10 }}>
+        <div className="otv-card otv-card-pad" style={{ padding: 'var(--od-space-48)', alignItems: 'center', gap: 'var(--od-space-10)' }}>
           <RiImageLine size={24} className="otv-subtle" />
           <p className="otv-muted" style={{ margin: 0 }}>
             {query.trim() || kindFilter !== 'all' ? t.assets.noMatches : t.assets.empty}
@@ -157,6 +158,7 @@ export function AssetsView() {
         <div className="otv-grid-4">
           {filtered.map((asset) => {
             const mediaUrl = api.getAssetFileUrl(asset.projectId, asset);
+            const FileIcon = asset.kind === 'model3d' ? ModelAssetIcon : RiFileTextLine;
             return (
               <div key={`${asset.projectId}:${asset.relativePath}`} className="otv-card otv-asset-card">
                 <div className="otv-media-stage">
@@ -184,7 +186,7 @@ export function AssetsView() {
                   )}
                   {asset.kind !== 'image' && asset.kind !== 'video' && asset.kind !== 'audio' && (
                     <div className="otv-script-stage">
-                      <RiFileTextLine size={20} className="otv-muted" />
+                      <FileIcon size={20} className="otv-muted" />
                       <div className="otv-script-lines" aria-hidden="true">
                         <span style={{ width: '82%' }} />
                         <span style={{ width: '64%' }} />
@@ -198,7 +200,7 @@ export function AssetsView() {
                     {asset.kind === 'video' && <RiFilmLine size={11} />}
                     {asset.kind === 'audio' && <RiMusic2Line size={11} />}
                     {asset.kind !== 'image' && asset.kind !== 'video' && asset.kind !== 'audio' && (
-                      <RiFileTextLine size={11} />
+                      <FileIcon size={11} />
                     )}
                     <span>{badgeLabel(asset)}</span>
                   </span>
@@ -208,7 +210,7 @@ export function AssetsView() {
                   <div
                     style={{
                       fontWeight: 600,
-                      fontSize: 12.5,
+                      fontSize: 'var(--od-text-md)',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
                       whiteSpace: 'nowrap',
@@ -217,11 +219,11 @@ export function AssetsView() {
                   >
                     {asset.name}
                   </div>
-                  <div className="otv-form-row" style={{ gap: 6 }}>
+                  <div className="otv-form-row" style={{ gap: 'var(--od-space-6)' }}>
                     <span
                       className="otv-subtle"
                       style={{
-                        fontSize: 11.5,
+                        fontSize: 'var(--od-text-xs)',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap',

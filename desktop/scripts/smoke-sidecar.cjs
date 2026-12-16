@@ -1,13 +1,14 @@
 const { execFileSync } = require('node:child_process');
-const { cpSync, existsSync, mkdtempSync, realpathSync, renameSync, rmSync } = require('node:fs');
+const { cpSync, mkdtempSync, realpathSync, renameSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
-const { basename, isAbsolute, join, relative, resolve, sep } = require('node:path');
+const { isAbsolute, join, relative, resolve, sep } = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 // Serialized below to run inside the packaged Electron, including on Windows.
 async function checkServer() {
   const { strictEqual } = await import('node:assert');
   const { execFileSync } = await import('node:child_process');
+  const { writeFile } = await import('node:fs/promises');
   const { join } = await import('node:path');
   const { startServer } = await import(process.argv[1]);
   const server = await startServer({
@@ -21,6 +22,23 @@ async function checkServer() {
     const ext = process.platform === 'win32' ? '.exe' : '';
     strictEqual(health.ffmpegPath, join(media, 'ffmpeg' + ext));
     strictEqual(health.ffprobePath, join(media, 'ffprobe' + ext));
+
+    const { samples } = await (await fetch(server.url + '/api/remake/samples')).json();
+    if (!samples.length) throw new Error('No built-in remake samples');
+    for (const sample of samples) {
+      const cover = await fetch(server.url + sample.coverUrl);
+      strictEqual(cover.status, 200, sample.coverUrl);
+      strictEqual(Buffer.from(await cover.arrayBuffer()).toString('hex', 0, 8), '89504e470d0a1a0a', sample.coverUrl);
+      const video = await fetch(server.url + sample.videoUrl);
+      strictEqual(video.status, 200, sample.videoUrl);
+      const file = join(process.cwd(), 'remake-sample.mp4');
+      await writeFile(file, new Uint8Array(await video.arrayBuffer()));
+      execFileSync(health.ffmpegPath, [
+        '-v', 'error', '-xerror', '-abort_on', 'empty_output', '-f', 'mov', '-i', file,
+        '-map', '0:v:0', '-frames:v', '1', '-f', 'null', '-',
+      ]);
+    }
+    console.log('Packaged remake covers and first video frames OK');
 
     // A valid H.264 stream can still have horizontal bands after vertical scaling.
     // Exercise stitchClips through the real API, then inspect all three planes.
@@ -131,19 +149,20 @@ function smoke(executable, resources) {
 }
 
 function smokeMac(app) {
-  const product = basename(app, '.app');
   const root = join(app, 'Contents');
-  const helper = product + ' Helper';
+  // Also run the full sidecar and MCP smoke through the pre-upgrade command.
+  const helper = 'OpenTV Helper';
   const binary = join(root, 'Frameworks', helper + '.app', 'Contents', 'MacOS', helper);
-  smoke(existsSync(binary) ? binary : join(root, 'MacOS', product), join(root, 'Resources'));
+  smoke(binary, join(root, 'Resources'));
 }
 
 // electron-builder afterPack, before signing.
-module.exports = ({ appOutDir, electronPlatformName, packager }) => {
+module.exports = async ({ appOutDir, electronPlatformName, packager }) => {
   require('./smoke-pi.cjs')({ appOutDir, electronPlatformName, packager });
   const product = packager.appInfo.productFilename;
   if (electronPlatformName === 'darwin') {
     const app = join(appOutDir, product + '.app');
+    await require('./mac-helpers.cjs')(app);
     // Apple scans nested archives. Drop only the two prebuilt iOS test tools,
     // keeping all OpenH264 build sources and notices for offline rebuilds.
     const archive = join(app, 'Contents/Resources/app-server/media/sources/openh264-source.tar.gz');

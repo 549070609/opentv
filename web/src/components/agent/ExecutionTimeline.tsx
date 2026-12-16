@@ -3,6 +3,9 @@ import { actionBlockMessage, generationLabel, mayUseCredits } from '@shared/agen
 import { getTranslations } from '@/i18n';
 import { AgentErrorNotice } from './AgentFeedback';
 import { api } from '../../api/client';
+import { trackUiClick } from '@/tracking/tracert';
+import { useElementViewed } from '@/tracking/useElementViewed';
+import RiBrainLine from 'open-design-ui/icons/brain-line';
 import RiFileSearchLine from 'open-design-ui/icons/file-search-line';
 import RiAlertLine from 'open-design-ui/icons/alert-line';
 import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
@@ -11,7 +14,6 @@ import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiCheckboxCircleLine from 'open-design-ui/icons/checkbox-circle-line';
 import RiCloseCircleLine from 'open-design-ui/icons/close-circle-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
-import RiCpuLine from 'open-design-ui/icons/cpu-line';
 import RiCrosshair2Line from 'open-design-ui/icons/crosshair-2-line';
 import RiFileCodeLine from 'open-design-ui/icons/file-code-line';
 import RiFileCopyLine from 'open-design-ui/icons/file-copy-line';
@@ -703,7 +705,7 @@ const ToolStepRow = React.memo<{
             </div>
           ) : null}
           {(ev.inputPreview || ev.outputPreview) && (
-            <details className="otv-tool-raw-details" open={ev.status === 'failed'}>
+            <details className="otv-tool-raw-details">
               <summary className="otv-tool-raw-summary">
                 <span>{isZh ? '查看技术详情' : 'View technical details'}</span>
                 <RiArrowDownSLine size={12} />
@@ -1132,7 +1134,7 @@ const UserMessageBubble = React.memo<{
                 ) : m.kind === 'entity' ? (
                   <RiUserLine size={10} aria-hidden="true" />
                 ) : m.kind === 'model' ? (
-                  <RiCpuLine size={10} aria-hidden="true" />
+                  <RiBrainLine size={10} aria-hidden="true" />
                 ) : m.kind === 'skill' ? (
                   <RiMagicLine size={10} aria-hidden="true" />
                 ) : (
@@ -1261,8 +1263,19 @@ export const ApprovalCard = React.memo<ApprovalCardProps>(({
   const seconds = Math.max(0, Math.ceil(((approval.expiresAt ?? 0) - openedAt - elapsed) / 1000));
   const display = useMemo(() => describeAgentApproval(approval, isZh), [approval, isZh]);
 
+  useElementViewed(true, `approval_card:${approval.id}`, 'agent_card', 'approval_card', {
+    work_id: projectId,
+    chat_id: sessionId,
+    option_value: approval.kind,
+  });
+
   const act = async (decision: 'approve' | 'deny' | 'session', alwaysAllow = false) => {
     if (busy || sending) return;
+    trackUiClick('agent_card', decision === 'deny' ? 'reject_tool' : 'approve_tool', {
+      option_value: alwaysAllow ? 'always_allow' : decision,
+      work_id: projectId,
+      chat_id: sessionId,
+    });
     setBusy(true);
     try {
       if (onApprove) {
@@ -1718,6 +1731,8 @@ const TimelineTurnBlock = React.memo<TimelineTurnBlockProps>(
               {assistant.choiceCard && (
                 <ChoiceCard
                   card={assistant.choiceCard}
+                  chatId={sessionId}
+                  turnId={turn.id}
                   isLatestTurn={isLastTurn}
                   submittedResponse={assistant.choiceCardResponse}
                   disabled={isSessionActive || hasPendingApproval}
@@ -2131,9 +2146,7 @@ export const ExecutionTimeline = React.memo<ExecutionTimelineProps>(({
             <div className="otv-recovery-msg" title={formattedError.detail}>
               {session.state === 'failed' && session.billing
                 ? <BillingNotice billing={session.billing} zh={isZh} />
-                : session.state === 'cancelled'
-                  ? session.error
-                  : formattedError.summary}
+                : formattedError.summary}
             </div>
             <div className="otv-recovery-actions">
               <Button

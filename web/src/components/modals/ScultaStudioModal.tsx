@@ -1,7 +1,7 @@
 import { animateSpinner } from '@/utils/animateSpinner';
+import { formatUserError } from '@/utils/errorDisplay';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import RiBox3Line from 'open-design-ui/icons/box-3-line';
-import RiCameraLine from 'open-design-ui/icons/camera-line';
 import RiCheckboxCircleLine from 'open-design-ui/icons/checkbox-circle-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiCpuLine from 'open-design-ui/icons/cpu-line';
@@ -10,6 +10,7 @@ import RiGridLine from 'open-design-ui/icons/grid-line';
 import RiImageLine from 'open-design-ui/icons/image-line';
 import RiLoader4Line from 'open-design-ui/icons/loader-4-line';
 import RiPlayLine from 'open-design-ui/icons/play-line';
+import RiScreenshot2Line from 'open-design-ui/icons/screenshot-2-line';
 import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
 import RiStackLine from 'open-design-ui/icons/stack-line';
 import RiSunLine from 'open-design-ui/icons/sun-line';
@@ -30,6 +31,7 @@ import {
 } from '@/components/canvas/GlbViewport';
 import { SelectDropdown } from '@/components/common/SelectDropdown';
 import { useAppStore } from '@/store/useAppStore';
+import { trackUiClick } from '@/tracking/tracert';
 
 export interface ScultaStudioModalProps {
   initialAssetPath?: string;
@@ -213,7 +215,7 @@ export const ScultaStudioModal: React.FC<ScultaStudioModalProps> = ({
     } catch (err) {
       if (err instanceof JobCancelledError) return;
       const msg = err instanceof Error ? err.message : String(err);
-      setBuildError(msg);
+      setBuildError(formatUserError(msg, isZh ? 'zh-CN' : 'en-US'));
       pushToast(isZh ? '3D 建模失败，请检查建模代码' : 'Could not build the 3D model. Check the code.', 'error');
     } finally {
       setBuilding(false);
@@ -672,7 +674,12 @@ export const ScultaStudioModal: React.FC<ScultaStudioModalProps> = ({
                       <RiPlayLine size={13} aria-hidden="true" />
                     )
                   }
-                  onClick={() => void handleBuild()}
+                  onClick={() => {
+                    trackUiClick('stage3d', 'build_scene', {
+                      ...(project?.id ? { work_id: project.id } : {}),
+                    });
+                    void handleBuild();
+                  }}
                   data-testid="sculta-build-btn"
                 >
                   <span>
@@ -913,7 +920,7 @@ export const ScultaStudioModal: React.FC<ScultaStudioModalProps> = ({
                     capturing === 'image' ? (
                       <RiLoader4Line ref={animateSpinner} size={13} className="otv-spin" aria-hidden="true" />
                     ) : (
-                      <RiCameraLine size={13} aria-hidden="true" />
+                      <RiScreenshot2Line size={13} aria-hidden="true" />
                     )
                   }
                   onClick={() => void handleCaptureToImageNode()}

@@ -1,22 +1,25 @@
 import { NodeToolbar, useStore } from '@xyflow/react';
 import RiDeleteBinLine from 'open-design-ui/icons/delete-bin-line';
-import RiExpandDiagonalLine from 'open-design-ui/icons/expand-diagonal-line';
-import RiFileCopyLine from 'open-design-ui/icons/file-copy-line';
 import RiGitBranchLine from 'open-design-ui/icons/git-branch-line';
 import RiPlayLine from 'open-design-ui/icons/play-line';
+import RiZoomInLine from 'open-design-ui/icons/zoom-in-line';
+import { DuplicateIcon } from '@/components/common/ToolIcons';
 import { IconButton } from 'open-design-ui/icon-button';
+import { getQueueCopy } from '@/i18n/video-orders';
 import { useAppStore } from '@/store/useAppStore';
 
 interface NodeActionsProps {
   id: string;
   busy: boolean;
+  queued?: boolean;
   hovered: boolean;
   runDisabledReason?: string;
   onPreview?: () => void;
 }
 
-export function NodeActions({ id, busy, hovered, runDisabledReason, onPreview }: NodeActionsProps) {
+export function NodeActions({ id, busy, queued = false, hovered, runDisabledReason, onPreview }: NodeActionsProps) {
   const zh = useAppStore(s => s.locale === 'zh-CN');
+  const qCopy = getQueueCopy(zh);
   const run = useAppStore(s => s.runNode);
   const branch = useAppStore(s => s.branchNode);
   const duplicate = useAppStore(s => s.duplicateNode);
@@ -54,16 +57,18 @@ export function NodeActions({ id, busy, hovered, runDisabledReason, onPreview }:
   if (offset === null || shift === null) return null;
 
   const actions = [
-    ...(onPreview ? [{ label: zh ? '放大预览' : 'Expand preview', icon: RiExpandDiagonalLine, click: onPreview }] : []),
+    ...(onPreview ? [{ label: zh ? '放大预览' : 'Expand preview', icon: RiZoomInLine, click: onPreview }] : []),
     {
       label: zh ? '运行此节点' : 'Run node',
-      title: runDisabledReason || (zh ? '运行此节点' : 'Run node'),
+      title: queued
+        ? qCopy.queuedWaiting
+        : (runDisabledReason || (zh ? '运行此节点' : 'Run node')),
       icon: RiPlayLine,
       click: () => run(id),
-      disabled: busy || Boolean(runDisabledReason),
+      disabled: busy || queued || Boolean(runDisabledReason),
     },
     { label: zh ? 'A/B 分支对比' : 'Branch A/B Compare', icon: RiGitBranchLine, click: () => branch(id) },
-    { label: zh ? '复制节点' : 'Duplicate', icon: RiFileCopyLine, click: () => duplicate(id) },
+    { label: zh ? '复制节点' : 'Duplicate', icon: DuplicateIcon, click: () => duplicate(id) },
     { label: zh ? '删除节点' : 'Delete', icon: RiDeleteBinLine, click: () => remove(id) },
   ];
 

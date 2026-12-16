@@ -7,7 +7,7 @@ import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
 import RiArrowRightLine from 'open-design-ui/icons/arrow-right-line';
 import RiChat3Line from 'open-design-ui/icons/chat-3-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
-import RiGitBranchLine from 'open-design-ui/icons/git-branch-line';
+import RiKanbanView from 'open-design-ui/icons/kanban-view';
 import RiHome4Line from 'open-design-ui/icons/home-4-line';
 import { Button } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
@@ -21,12 +21,15 @@ import { confirmCanvasLeave, showPricing, useAppStore } from '../../store/useApp
 import { useI18n } from '../../store/useI18n';
 import { isHostChromeMode } from '../../utils/hostChrome';
 import { useWindowChrome } from '../../utils/useWindowChrome';
+import { trackUiClick } from '../../tracking/tracert';
+import { useElementViewed } from '../../tracking/useElementViewed';
 import {
   OPENTV_GITHUB_REPOSITORY,
   peekRepositoryStars,
   readRepositoryStars,
   STARS_REFRESH_MS,
 } from '../../utils/githubRepository';
+import { canOpenPricingPage, WalletBalance } from '../billing/Billing';
 import { GlobalAccountMenu } from './GlobalAccountMenu';
 import { useProjectActions } from './ProjectActions';
 
@@ -62,12 +65,14 @@ function GitHubStarLink() {
     <a
       className="otv-github-stars"
       data-odui-component="link-button"
+      data-icon-tooltip-side="bottom"
       data-testid="github-stars-link"
       href={OPENTV_GITHUB_REPOSITORY}
       target="_blank"
       rel="noopener noreferrer"
       title={label}
       aria-label={label}
+      onClick={() => trackUiClick('project_tab_bar', 'open_github')}
     >
       <GitHubIcon size={15} aria-hidden="true" />
       <span className="otv-github-stars-count" aria-hidden="true">
@@ -96,11 +101,21 @@ export function ProjectTabBar() {
   const closeProjectTab = useAppStore((s) => s.closeProjectTab);
   const openModal = useAppStore((s) => s.openModal);
   const pricing = useAppStore(showPricing);
+  const openPricingPage = useAppStore(s => s.openPricingPage);
+  const inPortal = use(PortalContainer) !== undefined;
+  const showWallet = useAppStore(s => !inPortal && canOpenPricingPage(s.standalone));
 
   const parsedWorkspace = parseWorkspacePath(location.pathname);
   const hosted = Boolean(use(PortalContainer));
   const hostChrome = !hosted && isHostChromeMode();
   const windowChrome = useWindowChrome(hosted || hostChrome);
+  useElementViewed(
+    showAnnouncement,
+    showAnnouncement ? 'home_banner:promo' : null,
+    'home_banner',
+    'promo_banner',
+    { hook_id: 'home_banner_pricing' },
+  );
 
   const handleCloseTab = async (pid: string) => {
     if (useAppStore.getState().activeProjectId === pid && !await confirmCanvasLeave()) return;
@@ -112,6 +127,7 @@ export function ProjectTabBar() {
       void navigate('/');
     }
   };
+
 
   const tabBar = (
     <header
@@ -130,7 +146,10 @@ export function ProjectTabBar() {
             size="xs"
             className={cn('otv-tab-home-btn', Boolean(homeTab) && 'active')}
             aria-current={homeTab ? 'page' : undefined}
-            onClick={() => void navigate('/')}
+            onClick={() => {
+              trackUiClick('project_tab_bar', 'back_home');
+              void navigate('/');
+            }}
             title={t.app.backToCreate}
             aria-label={t.app.backToCreate}
             icon={<RiHome4Line size={14} aria-hidden="true" />}
@@ -167,7 +186,13 @@ export function ProjectTabBar() {
                 role="tab"
                 aria-selected={isActive}
                 className={cn('otv-tab-pill', isActive && 'active')}
-                onClick={() => navigateToProject(pid)}
+                onClick={() => {
+                  trackUiClick('project_tab_bar', 'switch_project_tab', {
+                    work_id: pid,
+                    trigger: 'tab',
+                  });
+                  navigateToProject(pid);
+                }}
                 style={{ cursor: 'pointer' }}
                 title={tabTooltip}
                 data-running={isRunning ? 'true' : undefined}
@@ -175,7 +200,7 @@ export function ProjectTabBar() {
                 {isRunning ? (
                   <span className="otv-tab-status-dot is-running" aria-hidden="true" />
                 ) : (
-                  <RiGitBranchLine size={12} aria-hidden="true" />
+                  <RiKanbanView size={12} aria-hidden="true" />
                 )}
                 {isActive ? (
                   <input
@@ -188,7 +213,10 @@ export function ProjectTabBar() {
                     onBlur={(event) => {
                       const name = event.currentTarget.value.trim() || proj.name;
                       event.currentTarget.value = name;
-                      if (name !== proj.name) void updateProject(pid, { name });
+                      if (name !== proj.name) {
+                        trackUiClick('canvas_header', 'rename_project', { work_id: pid });
+                        void updateProject(pid, { name });
+                      }
                     }}
                     onKeyDown={(event) => {
                       if (event.nativeEvent.isComposing) return;
@@ -206,6 +234,7 @@ export function ProjectTabBar() {
                   aria-label={`${t.app.close} ${proj.name}`}
                   onClick={(e) => {
                     e.stopPropagation();
+                    trackUiClick('project_tab_bar', 'close_project_tab', { work_id: pid });
                     void handleCloseTab(pid);
                   }}
                 >
@@ -248,11 +277,15 @@ export function ProjectTabBar() {
 
       <div className="otv-row1-right">
         {isHome && <GitHubStarLink />}
+        {showWallet && !parsedWorkspace && <WalletBalance />}
         <IconButton
           type="button"
           variant="ghost"
           size="xs"
-          onClick={() => openModal('settings', 'feedback')}
+          onClick={() => {
+            trackUiClick('project_tab_bar', 'open_feedback');
+            openModal('settings', 'feedback');
+          }}
           title={t.app.feedback}
           aria-label={t.app.feedback}
           icon={<RiChat3Line size={14} aria-hidden="true" />}
@@ -279,7 +312,11 @@ export function ProjectTabBar() {
               size="xs"
               disabled={!pricing}
               title={pricing ? undefined : t.app.hostBillingUnavailable}
-              onClick={() => openModal('pricing', undefined, 'home_banner_pricing')}
+              onClick={() => {
+                if (showWallet) return openPricingPage('home_banner_pricing');
+                trackUiClick('home_banner', 'open_pricing', { hook_id: 'home_banner_pricing' });
+                openModal('pricing', undefined, 'home_banner_pricing');
+              }}
             >
               {t.home.viewModels}
               <RiArrowRightLine size={13} aria-hidden="true" />
@@ -289,7 +326,10 @@ export function ProjectTabBar() {
             type="button"
             variant="ghost"
             size="xs"
-            onClick={dismissAnnouncement}
+            onClick={() => {
+              trackUiClick('home_banner', 'dismiss');
+              dismissAnnouncement();
+            }}
             aria-label={t.home.dismissBanner}
             data-testid="dismiss-banner"
             icon={<RiCloseLine size={14} aria-hidden="true" />}

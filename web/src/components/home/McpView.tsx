@@ -1,4 +1,5 @@
 import { useScopedTimeout } from '../common/useScopedTimeout';
+import { formatUserError } from '../../utils/errorDisplay';
 import { external, getHost } from '../../host';
 import { DEFAULT_MCP_URL, DEFAULT_OPENTV_PORT } from '@shared/ports';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -12,10 +13,12 @@ import RiEqualizerLine from 'open-design-ui/icons/equalizer-line';
 import RiErrorWarningLine from 'open-design-ui/icons/error-warning-line';
 import RiExternalLinkLine from 'open-design-ui/icons/external-link-line';
 import RiFileCopyLine from 'open-design-ui/icons/file-copy-line';
+import RiPlugLine from 'open-design-ui/icons/plug-line';
 import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import RiSearchLine from 'open-design-ui/icons/search-line';
 import RiShieldCheckLine from 'open-design-ui/icons/shield-check-line';
-import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
+import RiWrenchLine from 'open-design-ui/icons/wrench-line';
+import { OverwriteConfigIcon } from '@/components/common/ToolIcons';
 import { Alert } from 'open-design-ui/alert';
 import { Button } from 'open-design-ui/button';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
@@ -28,6 +31,8 @@ import {
 } from '../../api/client';
 import { useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
+import { normalizeTrackingHostId } from '@shared/tracking-config';
+import { trackUiClick } from '../../tracking/tracert';
 import { McpClientAvatar } from '../common/BrandIcons';
 import { LazyStyle } from '../common/LazyStyle';
 import mcpHubCss from './mcp-hub.css?inline';
@@ -79,7 +84,7 @@ const TOOL_ZH_SUMMARY: Record<string, { summary: string; keywords: string }> = {
     keywords: '打开 预览 浏览器 跳转 聚焦 画布 preview studio',
   },
   opentv_export_project: {
-    summary: '将项目画布、剧本与本地素材打包导出为便携式 .opentv.zip 归档。',
+    summary: '将项目画布、剧本与本地素材打包导出为便携式 .opendesign-tv.zip 归档。',
     keywords: '导出 打包 归档 zip 迁移 分享 项目',
   },
   opentv_list_canvases: {
@@ -279,7 +284,7 @@ export function McpView() {
     }
     if (!isZh) return rawReason;
     const parts: string[] = [];
-    if (rawReason.includes('older OpenTV path')) parts.push('受管启动器指向旧版路径');
+    if (rawReason.includes('Managed launcher points to an older')) parts.push('受管启动器指向旧版路径');
     if (rawReason.includes('no longer exists')) parts.push('运行时路径已失效');
     if (rawReason.includes('main macOS app binary')) parts.push('需升级为 Helper 静默运行时');
     if (rawReason.includes('current managed launcher')) parts.push('配置未指向当前受管启动器');
@@ -327,6 +332,11 @@ export function McpView() {
     }
 
     if (copied) {
+      if (id !== 'starter-prompt' && !id.startsWith('prompt-') && !id.startsWith('opentv://')) {
+        trackUiClick('mcp_hub', 'copy_config', {
+          option_value: normalizeTrackingHostId(id.replace(/^(?:cmd|plugin)-/, '')),
+        });
+      }
       setCopiedId(id);
       schedule(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
     } else {
@@ -338,13 +348,16 @@ export function McpView() {
   };
 
   const runMcpSelfCheck = async () => {
+    trackUiClick('mcp_hub', 'run_self_check');
     setCheckingMcp(true);
     setMcpCheckError(null);
     try {
       const result = await api.checkMcpConnection('both');
       setMcpCheck(result);
     } catch (error) {
-      setMcpCheckError(error instanceof Error ? error.message : String(error));
+      setMcpCheckError(
+        formatUserError(error instanceof Error ? error.message : String(error), isZh ? 'zh-CN' : 'en-US'),
+      );
     } finally {
       setCheckingMcp(false);
     }
@@ -469,6 +482,9 @@ export function McpView() {
   const activeClient = sortedClients.find((c) => c.id === activeClientId) ?? sortedClients[0];
   const activeConn = activeClient?.connection;
   const activeConnStatus = activeConn?.status ?? 'not_installed';
+  const SetupIcon = activeConnStatus === 'outdated'
+    ? RiWrenchLine
+    : activeConnStatus === 'connected' ? RiRefreshLine : RiPlugLine;
   const activeIsNativePlugin = Boolean(activeClient?.nativePlugin && dshMode === 'plugin');
   const activeStatusKey = activeClient ? `${activeClient.id}:${setupTransport}` : '';
   const activeFeedback = activeStatusKey ? hostInstallStatus[activeStatusKey] : undefined;
@@ -519,7 +535,11 @@ export function McpView() {
     syncingAll;
 
   const installToHost = async (client: McpClientConfig, options?: { force?: boolean }) => {
+    setUserPickedClient(true);
     const hostId = client.hostId ?? client.id;
+    trackUiClick('mcp_hub', 'install_host', {
+      option_value: normalizeTrackingHostId(hostId),
+    });
     const statusKey = `${client.id}:${setupTransport}`;
     setInstallingHostId(client.id);
     setSyncNotice(null);
@@ -571,7 +591,11 @@ export function McpView() {
   };
 
   const uninstallFromHost = async (client: McpClientConfig) => {
+    setUserPickedClient(true);
     const hostId = client.hostId ?? client.id;
+    trackUiClick('mcp_hub', 'uninstall_host', {
+      option_value: normalizeTrackingHostId(hostId),
+    });
     const statusKey = `${client.id}:${setupTransport}`;
     setUninstallingHostId(client.id);
     setSyncNotice(null);
@@ -581,7 +605,9 @@ export function McpView() {
         ...prev,
         [statusKey]: {
           ok: true,
-          message: isZh ? `已断开 ${client.name}。` : `Disconnected ${client.name}.`,
+          message: isZh
+            ? `已断开 ${client.name}，下次启动客户端不会再自动重连。`
+            : `Disconnected ${client.name}. Desktop launch will not auto-reconnect it.`,
         },
       }));
       await refreshMcpConfig();
@@ -599,6 +625,7 @@ export function McpView() {
   };
 
   const syncAllHosts = async () => {
+    trackUiClick('mcp_hub', 'sync_all');
     setSyncingAll(true);
     setSyncNotice(null);
     try {
@@ -608,8 +635,8 @@ export function McpView() {
         setSyncNotice({
           ok: false,
           message: isZh
-            ? '请先将 OpenTV.app 移至「应用程序」后重试同步。'
-            : 'Move OpenTV.app to /Applications and relaunch before syncing.',
+            ? '请先将 OpenDesign TV.app移至「应用程序」并重新打开，再重试同步。'
+            : 'Move OpenDesign TV.app to /Applications and relaunch before syncing.',
         });
       } else if (s.synced) {
         setSyncNotice({
@@ -758,8 +785,8 @@ export function McpView() {
           }
           description={
             isZh
-              ? '请先将 OpenTV.app 拖入「应用程序 (/Applications)」并重新打开，再连接本地 Agent。'
-              : 'Move OpenTV.app to /Applications and relaunch before connecting local Agents.'
+              ? '请先将 OpenDesign TV.app拖入「应用程序 (/Applications)」并重新打开，再连接本地 Agent。'
+              : 'Move OpenDesign TV.app to /Applications and relaunch before connecting local Agents.'
           }
         />
       )}
@@ -963,6 +990,20 @@ export function McpView() {
                         : 'An unmanaged "opentv" entry exists and was left untouched.'}
                     </div>
                   )}
+                  {activeConnStatus === 'connected' && activeConn?.autoConnected && (
+                    <div className="otv-mcp-note" data-testid="mcp-autoconnect-note">
+                      {isZh
+                        ? '已在启动客户端时自动接入 MCP 与内置技能；如需关闭可点击「断开」，后续不会再自动重连。'
+                        : 'Auto-connected MCP and bundled skills on desktop launch. Click Disconnect to opt out of future auto-connect.'}
+                    </div>
+                  )}
+                  {activeConnStatus === 'not_installed' && activeConn?.dismissed && (
+                    <div className="otv-mcp-note" data-testid="mcp-dismissed-note">
+                      {isZh
+                        ? '已手动断开，客户端启动时不会再自动重连；随时可点击下方重新连接。'
+                        : 'Manually disconnected. Desktop launch will not auto-reconnect until you connect again.'}
+                    </div>
+                  )}
                   {isManualOnly && activeConnStatus !== 'external_conflict' && (
                     <div className="otv-mcp-note">
                       {isZh
@@ -980,7 +1021,7 @@ export function McpView() {
                         size="sm"
                         loading={installingHostId === activeClient.id}
                         disabled={anyHostBusy || Boolean(mcpConfig?.translocated)}
-                        icon={installingHostId === activeClient.id ? undefined : <RiDownload2Line size={14} aria-hidden="true" />}
+                        icon={installingHostId === activeClient.id ? undefined : <OverwriteConfigIcon size={14} />}
                         onClick={() => void installToHost(activeClient, { force: true })}
                         data-testid="mcp-conflict-overwrite-btn"
                       >
@@ -993,7 +1034,7 @@ export function McpView() {
                         size="sm"
                         loading={installingHostId === activeClient.id}
                         disabled={anyHostBusy || Boolean(mcpConfig?.translocated)}
-                        icon={installingHostId === activeClient.id ? undefined : <RiDownload2Line size={14} aria-hidden="true" />}
+                        icon={installingHostId === activeClient.id ? undefined : <SetupIcon size={14} aria-hidden="true" />}
                         onClick={() => void installToHost(activeClient)}
                         data-testid="mcp-install-host-btn"
                       >
@@ -1119,6 +1160,7 @@ export function McpView() {
                                 size="xs"
                                 loading={installingHostId === activeClient.id}
                                 disabled={anyHostBusy}
+                                icon={installingHostId === activeClient.id ? undefined : <OverwriteConfigIcon size={12} />}
                                 onClick={() => void installToHost(activeClient, { force: true })}
                                 data-testid="mcp-conflict-overwrite-btn"
                               >
@@ -1161,7 +1203,7 @@ export function McpView() {
                         variant="outline"
                         size="xs"
                         className="otv-mcp-copy-btn"
-                        icon={copiedId === 'starter-prompt' ? <RiCheckLine size={12} aria-hidden="true" /> : <RiSparkling2Line size={12} aria-hidden="true" />}
+                        icon={copiedId === 'starter-prompt' ? <RiCheckLine size={12} aria-hidden="true" /> : <RiFileCopyLine size={12} aria-hidden="true" />}
                         onClick={() => void copyText('starter-prompt', starterPrompt)}
                         data-testid="mcp-starter-prompt-copy"
                       >
@@ -1617,7 +1659,7 @@ export function McpView() {
                             type="button"
                             variant="secondary"
                             size="sm"
-                            icon={copiedId === `prompt-${res.uri}` ? <RiCheckLine size={12} aria-hidden="true" /> : <RiSparkling2Line size={12} aria-hidden="true" />}
+                            icon={copiedId === `prompt-${res.uri}` ? <RiCheckLine size={12} aria-hidden="true" /> : <RiFileCopyLine size={12} aria-hidden="true" />}
                             onClick={() => void copyText(`prompt-${res.uri}`, promptText)}
                           >
                             <span>

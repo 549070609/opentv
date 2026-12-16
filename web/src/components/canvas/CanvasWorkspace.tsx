@@ -55,6 +55,7 @@ import {
   computeQuickSpawnPosition,
   findDownstreamNodeIds,
   getDefaultNodeDimensions,
+  getDirectorBranches,
   getStaleNodeIds,
 } from '@shared/canvas-graph';
 import {
@@ -81,6 +82,8 @@ import { navigateApp } from '@/router/navigation';
 import { buildWorkspacePath } from '@/router/paths';
 import { confirmCanvasLeave, previewDefaultNodeAspectRatio, useAppStore } from '@/store/useAppStore';
 import { PortalContainer } from '@/productRoot';
+import { trackUiClick } from '@/tracking/tracert';
+import { useElementViewed } from '@/tracking/useElementViewed';
 import { isHostChromeMode } from '@/utils/hostChrome';
 import { setAgentOpenOriginRect } from '@/utils/workspaceLayoutPrefs';
 import { AgentBubbleOrb } from '../agent/AgentBubbleOrb';
@@ -425,6 +428,14 @@ const CanvasInner: React.FC = () => {
   const evaluateNodeAvailability = useNodeAvailabilityEvaluator(true);
   const canvasEdges = canvas?.edges ?? [];
 
+  useElementViewed(
+    Boolean(canvas && canvasNodes.length === 0),
+    canvas && canvasNodes.length === 0 ? `empty_canvas:${canvas.projectId}:${canvas.id}` : null,
+    'canvas_empty_state',
+    'guide_cards',
+    activeProjectId ? { work_id: activeProjectId } : undefined,
+  );
+
   // Auto-fallback unsupported template/external models on image/video nodes:
   // Image -> GPT Image 2.6, Video -> HappyWan (never touches explicit opendesign:* / BYOK / specialized pins).
   const autoReboundRef = useRef<Set<string>>(new Set());
@@ -575,7 +586,7 @@ const CanvasInner: React.FC = () => {
     };
   }, [invalidNode?.id]);
 
-  const staleCount = useMemo(() => getStaleNodeIds(canvasNodes).length, [canvasNodes]);
+  const staleIds = useMemo(() => getStaleNodeIds(canvasNodes), [canvasNodes]);
 
   const workflowDisabledReasonFor = useCallback(
     (targetIds?: string[]): string | undefined => {
@@ -601,10 +612,6 @@ const CanvasInner: React.FC = () => {
       return undefined;
     },
     [evaluateNodeAvailability, canvas, canvasMediaHealth, locale, activeEntities],
-  );
-  const staleRunDisabledReason = useMemo(
-    () => workflowDisabledReasonFor(getStaleNodeIds(canvasNodes)),
-    [canvasNodes, workflowDisabledReasonFor],
   );
   const selectedRunDisabledReason = useMemo(
     () => workflowDisabledReasonFor(selectedNodeIds),
@@ -1135,6 +1142,12 @@ const CanvasInner: React.FC = () => {
           targetHandle: opt.targetHandle ?? safeAnchorHandle,
         });
       }
+      const pid = useAppStore.getState().activeProjectId;
+      trackUiClick('canvas_create', 'add_node', {
+        option_value: opt.nodeType,
+        trigger: 'quick_connect',
+        ...(pid ? { work_id: pid } : {}),
+      });
       setQuickConnect(null);
     },
     [quickConnect, nodesById, canvasNodes, addNode],
@@ -1949,6 +1962,11 @@ const CanvasInner: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [dockAnchor.needsRoom, selectedHeight, viewport]);
 
+  const directorBranches = useMemo(
+    () => getDirectorBranches(canvasNodes, canvasEdges),
+    [canvasNodes, canvasEdges],
+  );
+
   const pendingConnect = useMemo<PendingConnectState | null>(
     () =>
       quickConnect && quickConnect.origin === 'port-click'
@@ -1965,9 +1983,10 @@ const CanvasInner: React.FC = () => {
     () => ({
       activeConnect,
       pendingConnect,
+      directorBranches,
       onPortQuickAdd: handlePortQuickAdd,
     }),
-    [activeConnect, pendingConnect, handlePortQuickAdd],
+    [activeConnect, pendingConnect, directorBranches, handlePortQuickAdd],
   );
 
   const quickConnectDraftPath = useMemo(() => {
@@ -2119,7 +2138,7 @@ const CanvasInner: React.FC = () => {
               screenY: e.clientY - rect.top,
               flowX: Math.round(flowPos.x),
               flowY: Math.round(flowPos.y),
-              runStaleDisabledReason: staleRunDisabledReason,
+              runStaleDisabledReason: staleIds.length > 1 ? workflowDisabledReasonFor(staleIds) : undefined,
             });
           }}
           onNodeContextMenu={(e, node) => {
@@ -2180,8 +2199,16 @@ const CanvasInner: React.FC = () => {
         >
           <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--otv-dot-color)" />
           {minimapVisible && (
-            <MiniMap className="otv-minimap" pannable zoomable
-              style={singleSelectedNode && (stageWidth < 640 || stageHeight < 600) ? { width: 112, height: 84 } : undefined} />
+            <MiniMap
+              className="otv-minimap"
+              pannable
+              zoomable
+              ariaLabel={isZh ? '小地图导航：点击定位，拖动平移画布' : 'MiniMap: click to center, drag to pan'}
+              maskStrokeColor="var(--otv-focus)"
+              maskStrokeWidth={2}
+              onClick={(_event, point) => void reactFlow.setCenter(point.x, point.y, { zoom: reactFlow.getZoom() })}
+              style={singleSelectedNode && (stageWidth < 640 || stageHeight < 600) ? { width: 112, height: 84 } : undefined}
+            />
           )}
           {quickConnect?.origin === 'drag-blank' &&
             quickConnect.draftLine &&
@@ -2224,7 +2251,12 @@ const CanvasInner: React.FC = () => {
                   variant="plain"
                   className="otv-empty-card"
                   title={isZh ? '打开侧边栏资产库并上传本地文件' : 'Open Asset Library to upload local files'}
-                  onClick={() => requestAssetDrawerTab('local')}
+                  onClick={() => {
+                    trackUiClick('project_import', 'link_folder', {
+                      ...(activeProjectId ? { work_id: activeProjectId } : {}),
+                    });
+                    requestAssetDrawerTab('local');
+                  }}
                 >
                   <span className="otv-empty-card-icon">
                     <RiFolderAddLine size={20} aria-hidden="true" />
@@ -2239,7 +2271,14 @@ const CanvasInner: React.FC = () => {
                   variant="plain"
                   className="otv-empty-card"
                   title={isZh ? '文生图、图生图与角色参考图' : 'Text-to-image, edits & reference frames'}
-                  onClick={() => spawnNodeAtCenter('image')}
+                  onClick={() => {
+                    trackUiClick('canvas_create', 'add_node', {
+                      option_value: 'image',
+                      trigger: 'empty_guide',
+                      ...(activeProjectId ? { work_id: activeProjectId } : {}),
+                    });
+                    spawnNodeAtCenter('image');
+                  }}
                 >
                   <span className="otv-empty-card-icon">
                     <RiImageAddLine size={20} aria-hidden="true" />
@@ -2254,7 +2293,14 @@ const CanvasInner: React.FC = () => {
                   variant="plain"
                   className="otv-empty-card"
                   title={isZh ? '首帧、首尾帧与参考图生成视频' : 'Animate keyframes and references into video'}
-                  onClick={() => spawnNodeAtCenter('video')}
+                  onClick={() => {
+                    trackUiClick('canvas_create', 'add_node', {
+                      option_value: 'video',
+                      trigger: 'empty_guide',
+                      ...(activeProjectId ? { work_id: activeProjectId } : {}),
+                    });
+                    spawnNodeAtCenter('video');
+                  }}
                 >
                   <span className="otv-empty-card-icon">
                     <RiVideoLine size={20} aria-hidden="true" />
@@ -2269,7 +2315,14 @@ const CanvasInner: React.FC = () => {
                   variant="plain"
                   className="otv-empty-card"
                   title={isZh ? '角色配音、环境音效与背景配乐' : 'Voiceover, sound effects & background music'}
-                  onClick={() => spawnNodeAtCenter('audio')}
+                  onClick={() => {
+                    trackUiClick('canvas_create', 'add_node', {
+                      option_value: 'audio',
+                      trigger: 'empty_guide',
+                      ...(activeProjectId ? { work_id: activeProjectId } : {}),
+                    });
+                    spawnNodeAtCenter('audio');
+                  }}
                 >
                   <span className="otv-empty-card-icon">
                     <RiRhythmLine size={20} aria-hidden="true" />
@@ -2312,7 +2365,12 @@ const CanvasInner: React.FC = () => {
             isZh={isZh}
             runDisabledReason={selectedRunDisabledReason}
             onAlign={(mode) => alignSelectedNodes(mode, measuredRef.current)}
-            onRunSelected={() => void runWorkflow({ nodeIds: selectedNodeIds })}
+            onRunSelected={() => {
+              trackUiClick('canvas_run', 'run_selected', {
+                ...(activeProjectId ? { work_id: activeProjectId } : {}),
+              });
+              void runWorkflow({ nodeIds: selectedNodeIds });
+            }}
             onDuplicateSelected={() => duplicateSelectedNodes(selectedNodeIds)}
             onDeleteSelected={() => deleteNodes(selectedNodeIds)}
             onClearSelection={() => selectNode(null)}
@@ -2372,6 +2430,11 @@ const CanvasInner: React.FC = () => {
                     variant="plain"
                     className="otv-mention-item"
                     onClick={() => {
+                      trackUiClick('canvas_create', 'add_node', {
+                        option_value: item.type,
+                        trigger: 'spawn_picker',
+                        ...(activeProjectId ? { work_id: activeProjectId } : {}),
+                      });
                       addNode(item.type, { position: { x: spawnPicker.flowX, y: spawnPicker.flowY } });
                       setSpawnPicker(null);
                     }}
@@ -2477,13 +2540,33 @@ const CanvasInner: React.FC = () => {
             stageHeight={stageHeight}
             isZh={isZh}
             hasClipboard={Boolean(clipboard && clipboard.nodes.length > 0)}
-            staleCount={staleCount}
-            onAddNode={(type, flowX, flowY) => addNode(type, { position: { x: flowX, y: flowY } })}
+            staleCount={staleIds.length}
+            onAddNode={(type, flowX, flowY) => {
+              trackUiClick('canvas_create', 'add_node', {
+                option_value: type,
+                trigger: 'context_menu',
+                ...(activeProjectId ? { work_id: activeProjectId } : {}),
+              });
+              addNode(type, { position: { x: flowX, y: flowY } });
+            }}
             onPaste={(flowX, flowY) => pasteClipboardNodes({ x: flowX, y: flowY })}
             onAutoLayout={handleAutoLayout}
             onFitView={() => void reactFlow.fitView({ padding: 0.2, duration: 250 })}
-            onRunStale={() => void runStaleNodes()}
-            onRunNode={(nodeId) => void runNode(nodeId)}
+            onRunStale={() => {
+              trackUiClick('canvas_run', 'run_stale', {
+                ...(activeProjectId ? { work_id: activeProjectId } : {}),
+              });
+              void runStaleNodes();
+            }}
+            onRunNode={(nodeId) => {
+              const target = nodesById.get(nodeId);
+              trackUiClick('canvas_run', 'run_node', {
+                ...(target?.type ? { option_value: target.type } : {}),
+                trigger: 'context_menu',
+                ...(activeProjectId ? { work_id: activeProjectId } : {}),
+              });
+              void runNode(nodeId);
+            }}
             onRunFromNode={(nodeId) => void runFromNode(nodeId)}
             onBranchNode={(nodeId) => branchNode(nodeId)}
             onDuplicateNode={(nodeId) => duplicateNode(nodeId)}
@@ -2521,6 +2604,7 @@ const CanvasInner: React.FC = () => {
 
         {/* Bottom-Left Floating Toolbar */}
         <CanvasBottomBar
+          workflowDisabledReasonFor={workflowDisabledReasonFor}
           activeTool={activeTool}
           zoomPercent={Math.round(viewport.zoom * 100)}
           onSetZoom={(z, immediate) => void reactFlow.zoomTo(z, { duration: immediate ? 0 : 200 })}

@@ -17,8 +17,15 @@ import type {
 } from './agent-types.ts';
 import type { LinkBilling } from './link-billing.ts';
 import type { NodeStylePresets } from './node-presets.ts';
+import type {
+  UiCanvasInputMode,
+  UiCanvasScrollbarMode,
+  UiLocale,
+  UiThemeMode,
+} from './ui-preferences.ts';
 
 export * from './agent-types.ts';
+export * from './local-h3-types.ts';
 export type { NodeStylePresets };
 
 export type NodeType =
@@ -31,7 +38,7 @@ export type NodeType =
   | 'audio'
   | 'stage3d';
 
-export type NodeStatus = 'idle' | 'queued' | 'running' | 'completed' | 'error';
+export type NodeStatus = 'idle' | 'waiting' | 'queued' | 'running' | 'completed' | 'error';
 
 export type ModelModality = 'text' | 'image' | 'video' | 'audio';
 
@@ -87,6 +94,11 @@ export interface TakeUsage {
 
 export interface VideoOrder {
   id: string;
+  /** Each item in a batch has its own order but shares the execution receipt. */
+  jobId?: string;
+  /** Server-only receipt. Always rebuild the authenticated request from the current account. */
+  taskUrl?: string;
+  waitTimedOut?: boolean;
   taskId: string;
   workspaceId?: string;
   accountHash: string;
@@ -154,6 +166,8 @@ export interface NodeTake {
   providerId?: string;
   voiceId?: string;
   inputFingerprint?: string;
+  /** Ordered media content hashes, independent of generated file names and take IDs. */
+  outputDigest?: string;
   /** Submitted settings for this take, independent of the editable node. */
   mode?: string;
   outscale?: number;
@@ -359,6 +373,7 @@ export interface EditorTimelineClip {
   transitionIn?: EditorTransitionType;
   transitionDurationSec?: number;
   sourceNodeId?: string;
+  sourceProjectId?: string;
   thumbnailUrl?: string;
 }
 
@@ -381,6 +396,7 @@ export interface EditorTimelineState {
 }
 
 export interface AdaptProductionSettings {
+  videoModelMode?: 'auto' | 'fixed';
   autoFilmReview?: boolean;
   autoRetake?: boolean;
   directVideo?: boolean;
@@ -619,7 +635,8 @@ export type ProviderKind =
   | 'openai-compatible'
   | 'fal'
   | 'wavespeed'
-  | 'local-video';
+  | 'local-video'
+  | 'local-agent';
 
 export interface ProviderConfig {
   id: string;
@@ -853,6 +870,12 @@ export interface UserSettingsConfig {
   defaultAspectRatio?: AspectRatio;
   defaultResolution?: '720p' | '1080p';
   customAgentModels?: Record<string, string[]>;
+  theme?: UiThemeMode;
+  locale?: UiLocale;
+  canvasInputMode?: UiCanvasInputMode;
+  canvasScrollbarMode?: UiCanvasScrollbarMode;
+  canvasMinimapVisible?: boolean;
+  drawerPinned?: boolean;
 }
 
 export interface AgentToolCall {
@@ -1008,13 +1031,23 @@ export interface WorkflowJob {
   workflowJobId?: string;
   videoDispatch?: { status: 'submitting' | 'stopped'; workspaceId?: string };
   videoTask?: Pick<VideoOrder, 'taskId' | 'workspaceId' | 'status' | 'actualCostUsd'>;
+  /** Monotonic executor update sequence so delayed HTTP poll snapshots never overwrite newer state transitions. */
+  seq?: number;
+  /** Number of unfinished videos ahead of this waiter in the shared workspace queue. */
+  queueAhead?: number;
+  /** Structured queueing reason for localized frontend copy. */
+  queueReason?: 'video_slot' | 'workflow';
+  /** Timestamp when active generation/cloud processing began (excluding local queue wait). */
+  runningStartedAt?: string;
+  /** Breakdown of queued vs dispatched child jobs when cancelling a workflow job. */
+  cancelledSummary?: { cancelledQueued: number; stoppedDispatched: number };
   id: string;
   projectId: string;
   canvasId: string;
   nodeId?: string;
   kind: 'node' | 'workflow' | 'stitch' | 'director' | 'extract-entities' | 'export' | 'import' | 'template-project' | 'template-canvas' | 'asset-copy' | 'asset-upload' | 'sculta-build' | 'sculta-render' | 'agent-compact' | 'agent-message';
   cancellable?: boolean;
-  status: 'queued' | 'running' | 'completed' | 'error' | 'cancelled';
+  status: 'queued' | 'running' | 'waiting' | 'completed' | 'error' | 'cancelled';
   progress: number;
   message?: string;
   startedAt: string;
@@ -1115,47 +1148,6 @@ export interface ScultaBuildResult {
   durationMs: number;
   lintSummary?: string;
   stdout?: string;
-}
-
-export type LocalH3EngineKind = 'freevideo' | 'comfyui' | 'sglang' | 'h3c' | 'cloud-fallback';
-
-export interface LocalH3HardwareInfo {
-  platform: 'darwin' | 'win32' | 'linux';
-  arch: string;
-  cpuModel?: string;
-  totalRamGb: number;
-  freeDiskGb: number;
-  gpuVendor: 'nvidia' | 'apple' | 'amd' | 'intel' | 'unknown';
-  gpuName?: string;
-  vramGb?: number;
-  appleSilicon: boolean;
-  computeCapability?: string;
-}
-
-export interface LocalH3ServiceInfo {
-  engine: Exclude<LocalH3EngineKind, 'cloud-fallback'>;
-  running: boolean;
-  installed: boolean;
-  weightsReady?: boolean;
-  cachedGb?: number;
-  lowDisk?: boolean;
-  endpoint?: string;
-  binaryPath?: string;
-  detail?: string;
-}
-
-export interface LocalH3DoctorReport {
-  checkedAt: string;
-  hardware: LocalH3HardwareInfo;
-  services: LocalH3ServiceInfo[];
-  recommendedEngine: LocalH3EngineKind;
-  canRunLocally: boolean;
-  summary: string;
-  setupCommand: string;
-  startCommand: string;
-  cnSetupCommand: string;
-  activeEndpoint?: string;
-  activeEngine?: Exclude<LocalH3EngineKind, 'cloud-fallback'>;
 }
 
 export type ProjectArchiveMode = 'full' | 'lightweight';

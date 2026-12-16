@@ -7,13 +7,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { checkPricing } from '../e2e/pricing.mjs';
 import puppeteer from 'puppeteer-core';
 
 const unpacked = fileURLToPath(new URL('../release/linux-unpacked/', import.meta.url));
 const home = await mkdtemp(path.join(os.tmpdir(), 'opentv smoke-'));
-const executable = path.join(home, 'OpenTV', 'opentv');
+const executable = path.join(home, 'OpenDesign TV', 'opentv');
 const projects = path.join(home, 'projects');
-const mediaDir = path.join(home, 'OpenTV', 'resources', 'app-server', 'media');
+const mediaDir = path.join(home, 'OpenDesign TV', 'resources', 'app-server', 'media');
 const media = !process.argv.includes('--missing');
 const override = process.argv.includes('--media');
 const candidate = process.env.OPENTV_API_ENV === 'test';
@@ -169,10 +170,16 @@ async function launch(previous) {
     });
     const mcp = await check.json();
     assert.ok(mcp.http?.ok && mcp.stdio?.ok, JSON.stringify(mcp));
+    await checkPricing(page);
     await page.click('[data-testid="home-import-menu"]');
     await page.waitForSelector('[data-testid="link-folder-btn"]', { visible: true });
     await page.click('[data-testid="link-folder-btn"]');
     await page.waitForSelector('[data-testid="link-folder-modal"] .otv-modal-body button');
+    const version = await page.evaluate(async () => (await window.__OPENTV_DESKTOP__.getAppInfo()).appVersion);
+    assert.equal(health.version, version);
+    await page.goto(origin + '/settings/about');
+    await page.waitForFunction(expected =>
+      document.querySelector('.otv-sc-about-hero .otv-sc-pill')?.textContent === 'v' + expected, {}, version);
     await checkAccount(page, origin);
     await page.goto(origin + '/settings/privacy');
     await page.waitForFunction(ready => (ready ? /FFmpeg Ready|FFmpeg 已就绪/ : /FFmpeg missing|缺少 FFmpeg/)

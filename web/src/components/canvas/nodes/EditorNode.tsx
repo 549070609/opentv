@@ -1,18 +1,19 @@
 import { animateSpinner } from '@/utils/animateSpinner';
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { NodeProps } from '@xyflow/react';
-import RiClapperboardLine from 'open-design-ui/icons/clapperboard-line';
 import RiClosedCaptioningLine from 'open-design-ui/icons/closed-captioning-line';
 import RiFilmLine from 'open-design-ui/icons/film-line';
 import RiLoader4Line from 'open-design-ui/icons/loader-4-line';
+import RiMovie2Line from 'open-design-ui/icons/movie-2-line';
 import RiPauseLine from 'open-design-ui/icons/pause-line';
 import RiPlayLine from 'open-design-ui/icons/play-line';
 import RiRefreshLine from 'open-design-ui/icons/refresh-line';
-import RiScissorsCutLine from 'open-design-ui/icons/scissors-cut-line';
 import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
+import RiTimelineView from 'open-design-ui/icons/timeline-view';
 import { Button } from 'open-design-ui/button';
 import type { CanvasNodeData, EditorTimelineState } from '@shared/types';
 import { api } from '@/api/client';
+import { checkTimelineSources, missingClipMessage } from '@/components/workbenches/videoeditor/timelinePreflight';
 import {
   buildInitialTimelineFromCanvas,
   buildExportTimeline,
@@ -149,10 +150,31 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
         ? `${videoAssets.length} 视频 · ${imageAssets.length} 图片 · ${audioAssets.length} 音轨`
         : `${videoAssets.length} video · ${imageAssets.length} image · ${audioAssets.length} audio`;
 
-  const handleStitch = (e: React.MouseEvent) => {
+  const [checkingSources, setCheckingSources] = useState(false);
+  const sourceCheck = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => sourceCheck.current?.abort(), [activeProjectId, canvas?.id, id, savedTimeline]);
+
+  const handleStitch = async (e: React.MouseEvent) => {
     e.stopPropagation();
     ensureSelected();
     if (savedTimeline && savedTimeline.clips.some((c) => c.track === 'video')) {
+      const controller = new AbortController();
+      sourceCheck.current = controller;
+      setCheckingSources(true);
+      try {
+        const { affected } = await checkTimelineSources(activeProjectId, savedTimeline, controller.signal);
+        if (affected.length) {
+          pushToast(missingClipMessage(affected, savedTimeline.fps, isZh), 'error');
+          return;
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          pushToast(isZh ? '无法检查素材文件，请重试' : 'Could not check source files. Please retry.', 'error');
+        }
+        return;
+      } finally {
+        setCheckingSources(false);
+      }
       const compacted = buildExportTimeline(savedTimeline);
       void stitchCanvas({
         nodeId: id,
@@ -336,7 +358,7 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
                 type="button"
                 variant="plain"
                 className="otv-video-hud-btn"
-                disabled={isRunning || !hasRenderableClips}
+                disabled={isRunning || checkingSources || !hasRenderableClips}
                 title={
                   hasRenderableClips
                     ? isZh
@@ -366,7 +388,7 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
                 data-testid="open-video-editor-btn"
                 onClick={handleOpenWorkbench}
               >
-                <RiClapperboardLine size={11} aria-hidden="true" />
+                <RiTimelineView size={11} aria-hidden="true" />
                 <span>{isZh ? '打开剪辑工作台' : 'Open Editor'}</span>
               </Button>
             </div>
@@ -383,7 +405,7 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
         >
           <div className="otv-editor-empty-head">
             <div className="otv-editor-empty-icon">
-              <RiClapperboardLine size={19} aria-hidden="true" />
+              <RiTimelineView size={19} aria-hidden="true" />
             </div>
             <div className="otv-editor-empty-summary">{trackSummary}</div>
           </div>
@@ -427,7 +449,7 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
               variant="primary"
               size="sm"
               data-testid="open-video-editor-btn"
-              icon={<RiClapperboardLine size={13} aria-hidden="true" />}
+              icon={<RiTimelineView size={13} aria-hidden="true" />}
               onClick={handleOpenWorkbench}
             >
               <span>{isZh ? '打开剪辑工作台' : 'Open Video Editor'}</span>
@@ -438,9 +460,9 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
                 type="button"
                 variant="secondary"
                 size="sm"
-                loading={isRunning}
-                disabled={isRunning}
-                icon={isRunning ? undefined : <RiScissorsCutLine size={12} aria-hidden="true" />}
+                loading={isRunning || checkingSources}
+                disabled={isRunning || checkingSources}
+                icon={isRunning ? undefined : <RiMovie2Line size={12} aria-hidden="true" />}
                 onClick={handleStitch}
               >
                 <span>{isZh ? '快速合成' : 'Quick Stitch'}</span>

@@ -33,6 +33,8 @@ import {
   resolveDefaultExportAspectRatio,
   type ExportAspectRatio,
 } from './exportPlan';
+import { createTrackingEntryId, trackUiClick } from '../../tracking/tracert';
+import { useElementViewed } from '../../tracking/useElementViewed';
 
 function time(seconds: number) {
   return [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
@@ -78,15 +80,39 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
       return false;
     }
   });
+  const [upgradeEntryId, setUpgradeEntryId] = useState<string>(() => createTrackingEntryId());
+  const [modalViewKey] = useState<string>(() => `export_modal:${initialTab}:${createTrackingEntryId()}`);
+  const [upgradeViewKey] = useState<string>(() => `export_upgrade:${upgradeEntryId}`);
   const showFirstExportUpgrade =
     Boolean(result) && !upgradeDismissed && !isPaidMultimodalPlan(plan);
+  useElementViewed(Boolean(project), modalViewKey, 'export_modal', 'modal', {
+    option_value: initialTab,
+    ...(project?.id ? { work_id: project.id } : {}),
+  });
+  useElementViewed(Boolean(project) && showFirstExportUpgrade, upgradeViewKey, 'export_modal', 'upgrade_banner', {
+    hook_id: 'export_first_upgrade',
+    entry_id: upgradeEntryId,
+    ...(project?.id ? { work_id: project.id } : {}),
+  });
   const dismissFirstExportUpgrade = () => {
+    trackUiClick('export_modal', 'dismiss_upgrade', {
+      hook_id: 'export_first_upgrade',
+      entry_id: upgradeEntryId,
+      ...(project?.id ? { work_id: project.id } : {}),
+    });
     setUpgradeDismissed(true);
     try {
       localStorage.setItem('opentv.firstExportUpgradeDismissed', '1');
     } catch {
       // ignore storage errors
     }
+  };
+  const closeWithTracking = () => {
+    trackUiClick('export_modal', 'dismiss', {
+      option_value: tab,
+      ...(project?.id ? { work_id: project.id } : {}),
+    });
+    close();
   };
 
   useEffect(() => {
@@ -134,10 +160,14 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
   const canvasCount = project.canvases?.length ?? (canvas ? 1 : 0);
   const assetCount = allAssets.length;
   const bundleStem = fileStem(project.name) || project.id;
-  const bundleFilename = `${bundleStem}.opentv.zip`;
+  const bundleFilename = `${bundleStem}.opendesign-tv.zip`;
 
   const handleExport = async () => {
     if (busy || blocked) return;
+    trackUiClick('export_modal', 'start_stitch', {
+      option_value: destination === 'local' ? 'local' : 'editor_node',
+      work_id: project.id,
+    });
     setBusy(true);
     setFailed(false);
     try {
@@ -178,7 +208,7 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
         <div className="otv-modal-header">
           <Dialog.Title className="otv-modal-title" id="export-title">{modalTitle}</Dialog.Title>
           <IconButton type="button" variant="ghost" size="xs" aria-label={t.app.close} disabled={busy}
-            icon={<RiCloseLine size={16} aria-hidden="true" />} onClick={close} />
+            icon={<RiCloseLine size={16} aria-hidden="true" />} onClick={closeWithTracking} />
         </div>
         <div className="otv-modal-body">
           <div className="otv-export-tabs">
@@ -269,6 +299,9 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
                             <AttributedOutboundLink
                               targetKind="billing_plan"
                               hookId="export_first_upgrade"
+                              entryId={upgradeEntryId}
+                              onEntryIdRotated={setUpgradeEntryId}
+                              workId={project.id}
                               area="export_modal"
                               element="export_first_upgrade"
                               recommendedPlan="plus"
@@ -368,7 +401,7 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
                     <RiBox2Line size={16} />
                   </span>
                   <strong className="otv-export-bundle-name" title={project.name}>{project.name}</strong>
-                  <span className="otv-badge">.opentv.zip</span>
+                  <span className="otv-badge">.opendesign-tv.zip</span>
                 </div>
 
                 <div className="otv-export-bundle-meta">
@@ -469,16 +502,16 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
                   <RiUpload2Line size={14} aria-hidden="true" />
                   <span>
                     {zh
-                      ? '接收方导入方式：创作 → + → 导入项目包 (.opentv.zip)，或前往 项目 → 导入项目包 (.opentv.zip)。'
-                      : 'How to open: Create → + → Import Bundle (.opentv.zip), or Projects → Import Bundle (.opentv.zip).'}
+                      ? '接收方导入方式：创作 → + → 导入项目包 (.opendesign-tv.zip)，或前往 项目 → 导入项目包 (.opendesign-tv.zip)。'
+                      : 'How to open: Create → + → Import Bundle (.opendesign-tv.zip), or Projects → Import Bundle (.opendesign-tv.zip).'}
                   </span>
                 </p>
                 <p className="otv-export-bundle-note">
                   <RiBox2Line size={14} aria-hidden="true" />
                   <span>
                     {zh
-                      ? '接收方也可直接将 .opentv.zip 文件拖入 OpenTV 窗口完成导入。'
-                      : 'Recipients can also drag and drop a .opentv.zip file anywhere into OpenTV to import.'}
+                      ? '接收方也可直接将 .opendesign-tv.zip 文件拖入 OpenDesign TV 窗口完成导入。'
+                      : 'Recipients can also drag and drop a .opendesign-tv.zip file anywhere into OpenDesign TV to import.'}
                   </span>
                 </p>
               </div>
@@ -504,7 +537,7 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
                 <Button type="button" variant="primary" size="sm" onClick={close}>{zh ? '完成' : 'Done'}</Button>
               ) : (
                 <>
-                  <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={close}>
+                  <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={closeWithTracking}>
                     {sources.length ? (zh ? '取消' : 'Cancel') : (zh ? '返回画布' : 'Back to canvas')}
                   </Button>
                   <Button type="button" variant="primary" size="sm" data-testid="export-confirm"
@@ -519,7 +552,7 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
               <span className="otv-muted otv-export-bundle-filename" title={bundleFilename}>
                 {bundleFilename}
               </span>
-              <Button type="button" variant="secondary" size="sm" onClick={close}>
+              <Button type="button" variant="secondary" size="sm" onClick={closeWithTracking}>
                 {t.app.close}
               </Button>
               <ProjectDownload
@@ -533,14 +566,19 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
     </Dialog.Popup>
   );
 
+  const dismissDialog = () => {
+    if (result) close();
+    else closeWithTracking();
+  };
+
   return (
-    <Dialog.Root open disablePointerDismissal={busy} onOpenChange={open => { if (!open && !busy) close(); }}>
+    <Dialog.Root open disablePointerDismissal={busy} onOpenChange={open => { if (!open && !busy) dismissDialog(); }}>
       <LazyStyle id="export-modal" css={exportModalCss} />
       <Dialog.Portal container={use(PortalContainer)}>
         <Dialog.Viewport
           className="otv-modal-backdrop"
           data-testid="export-modal"
-          onClick={event => { if (!busy && event.target === event.currentTarget) close(); }}
+          onClick={event => { if (!busy && event.target === event.currentTarget) dismissDialog(); }}
         >
           {popup}
         </Dialog.Viewport>

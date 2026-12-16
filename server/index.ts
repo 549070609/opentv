@@ -1,3 +1,6 @@
+import { rechargeRoutes } from './recharge.ts';
+import { goPricing } from './go-pricing.ts';
+import { getOpenTvPricingConfig } from './pricing-cms.ts';
 import { createAdaptorServer } from '@hono/node-server';
 import { randomUUID } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
@@ -14,7 +17,14 @@ import { mcpArgs, REPO_ROOT } from './paths.ts';
 import { Hono, type Context } from 'hono';
 import { basePath } from 'hono/route';
 import { bodyLimit } from 'hono/body-limit';
-import { createDiagnosticsZip } from './diagnostics.ts';
+import {
+  classifyDiagnosticError,
+  createDiagnosticsZip,
+  diagnosticsDownloadFilename,
+  DiagnosticsRecorder,
+  healthVersion,
+  type DiagnosticSubsystems,
+} from './diagnostics.ts';
 import { OPENTV_STARS_REPOSITORY, readGithubStars } from './github-stars.ts';
 import { optimizeNodePrompt, translateNodePrompt } from './prompt-optimizer.ts';
 import { withApiEnvironment } from '../shared/api-environment.ts';
@@ -29,6 +39,7 @@ import type {
   AssetRole,
   CanvasDocument,
   CanvasNode,
+  EditorTimelineClip,
   EditorTimelineState,
   ImportedBlockedNode,
   LocalAgentInfo,
@@ -56,11 +67,13 @@ import { AgentRuntime, readSwitchedAgentModel, type SendAgentMessageInput } from
 import { closeEventStreamOnAbort, emitEvent, eventBus } from './events.ts';
 import { checkHttpMcpEndpoint, checkStdioMcpTransport } from './mcp/doctor.ts';
 import {
+  bootstrapDetectedMcpHosts,
   inspectMcpHostStatuses,
   McpSetupError,
   OPENTV_INSTALLER_APP_VERSION,
   resolveExternalNodeRuntime,
   setupMcpHost,
+  shouldAutoConnectMcpOnStartup,
   syncInstalledMcpHosts,
   uninstallMcpHost,
 } from './mcp/hosts.ts';
@@ -72,10 +85,11 @@ import {
   writeRuntimeState,
 } from './mcp/runtime-state.ts';
 import {
+  buildEditorSrt,
   buildSrtFromCues,
-  buildSrtFromShots,
   ffmpegMedia,
   getMediaToolStatus,
+  type MediaProbeResult,
   type StitchAudioInput,
   type StitchClipInput,
   type SubtitleCue,
@@ -97,8 +111,10 @@ import { exportProjectZip, importProjectZip, MAX_ARCHIVE_BYTES, streamProjectZip
 import { extractProjectEntities } from './projects/entities.ts';
 import {
   inferAssetKindFromFilename,
+  isCanonicalProjectId,
   mimeTypeFromFilename,
   ProjectStore,
+  type UserDataScope,
   clientProject,
 } from './projects/store.ts';
 import { loadGraphModels, normalizeCanvasMedia } from './projects/account-models.ts';
@@ -142,6 +158,10 @@ import {
   type OpenTvTrackerOptions,
 } from './tracking.ts';
 import { injectTrackingRuntimeConfigIntoHtml } from '../shared/tracking-config.ts';
+import {
+  injectUiPreferencesIntoHtml,
+  parseUiPreferenceSource,
+} from '../shared/ui-preferences.ts';
 import { registerRemakeRoutes } from './remake/routes.ts';
 import { RemakeService } from './remake/service.ts';
 import { AdaptService } from './remake/adapt.ts';
@@ -177,6 +197,9 @@ export interface ServerOptions {
   // Standalone owns the entire local store. A hosted adapter must supply
   // authorization before sharing a backend between users.
   canAccessProject?: (request: Request, projectId: string) => boolean;
+  // Resolve both IDs from an authenticated host session. Missing identity
+  // hides private libraries, including unowned standalone data.
+  getUserDataScope?: (request: Request) => UserDataScope | undefined;
   port?: number;
   host?: string;
   projectsDir?: string;
@@ -373,7 +396,7 @@ export async function createServer(
     options.webDistDir ?? path.join(REPO_ROOT, 'web', 'dist'),
   );
 
-  const store = new ProjectStore(options.projectsDir);
+  const store = new ProjectStore(options.projectsDir, { hosted: !!options.canAccessProject });
   await store.ensureRoot();
   const templateStore = new TemplateStore(options.templatesPath, options.prismCatalog);
   const skillStore =
@@ -405,16 +428,20 @@ export async function createServer(
 
   // Capture only the validated, consented identity at submission. A queued
   // turn may run after the user has switched accounts or left the page.
-  function turnReporter(request: Request): SendAgentMessageInput['onTurnFinished'] {
+  function turnTelemetry(request: Request): Pick<SendAgentMessageInput, 'onTurnFinished' | 'trackingContext'> {
     try {
-      if (!tracker.isActive()) return;
       const attribution = extractRequestTrackingContext(request);
-      if (attribution.dnt) return;
+      if (!tracker.isActive() || attribution.dnt) {
+        return { trackingContext: attribution };
+      }
       const userId = (options.tracking?.getUserId ?? getCachedAccountUserId)() ?? null;
       const ctx = { ...attribution, userId };
-      return result => tracker.trackTurnFinished({ ...result, ctx });
+      return {
+        trackingContext: ctx,
+        onTurnFinished: result => tracker.trackTurnFinished({ ...result, ctx }),
+      };
     } catch {
-      return;
+      return {};
     }
   }
 
@@ -422,6 +449,7 @@ export async function createServer(
     store,
     createWorkflowProviderAdapter(providers),
     options.jobLimits,
+    tracker,
   );
 
   await cleanAbandonedExports(options.jobLimits?.tempRoot);
@@ -436,11 +464,25 @@ export async function createServer(
   const shouldWriteRuntimeState =
     options.writeRuntimeState ?? process.env.OPENTV_WRITE_RUNTIME_STATE === '1';
   const runtimeStatePath = options.runtimeStatePath ?? resolveRuntimeStatePath();
+  let startupMcpReady: Promise<void> = Promise.resolve();
+  const waitForStartupMcpReady = async (timeoutMs = 2_000): Promise<void> => {
+    let waitTimer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      startupMcpReady,
+      new Promise<void>((resolve) => {
+        waitTimer = setTimeout(resolve, timeoutMs);
+        waitTimer.unref?.();
+      }),
+    ]).finally(() => {
+      if (waitTimer) clearTimeout(waitTimer);
+    });
+  };
   const agentRuntime = new AgentRuntime({
     projectStore: store,
     providers,
     executor,
     templateStore,
+    tracker,
     skillStore,
     mcpUrl: localMcpUrl(host, configuredPort || DEFAULT_OPENTV_PORT),
     repoRoot: REPO_ROOT,
@@ -448,6 +490,40 @@ export async function createServer(
 
   const app = new Hono();
   const api = new Hono();
+  const diagnosticsRecorder = new DiagnosticsRecorder(150);
+
+  // Capture sanitized HTTP 4xx/5xx telemetry into the in-memory diagnostics ring buffer.
+  api.use('*', async (c, next) => {
+    const startedAt = Date.now();
+    await next();
+    const status = c.res.status;
+    if (status < 400) return;
+    let code: unknown;
+    let errorText: unknown;
+    const contentType = c.res.headers.get('content-type') ?? '';
+    if (contentType.includes('application/json')) {
+      try {
+        const cloned = await c.res.clone().json() as Record<string, unknown>;
+        code = cloned?.code;
+        errorText = cloned?.error;
+      } catch {
+        // Ignore unparseable error payloads.
+      }
+    }
+    const classified = classifyDiagnosticError(
+      typeof errorText === 'string' ? `HTTP ${status} ${errorText}` : `HTTP ${status}`,
+    );
+    diagnosticsRecorder.record({
+      scope: 'http',
+      method: c.req.method,
+      route: c.req.path,
+      status,
+      durationMs: Date.now() - startedAt,
+      code,
+      errorCategory: classified.category,
+    });
+  });
+
   const agentModels = createAgentService({
     link: createLink(() => providers.getAgentLinkProfile()),
   });
@@ -456,18 +532,35 @@ export async function createServer(
 
   // Global error handler
   app.onError((err, c) => {
+    const recordServerError = (status: number, code?: unknown) => {
+      const classified = classifyDiagnosticError(err instanceof Error ? `HTTP ${status} ${err.message}` : `HTTP ${status}`);
+      diagnosticsRecorder.record({
+        scope: 'server_error',
+        method: c.req.method,
+        route: c.req.path,
+        status,
+        code,
+        errorName: err instanceof Error ? err.constructor?.name || err.name : 'Error',
+        errorCategory: classified.category,
+        stack: err instanceof Error ? err.stack : undefined,
+      });
+    };
     if (err instanceof VideoRecoveryAccessError) {
+      recordServerError(err.status, 'video_recovery_access');
       return c.json({ error: err.message, code: 'video_recovery_access' }, err.status);
     }
     const failure = operationFailure(err);
     if (failure) {
       const { status, ...details } = failure;
+      recordServerError(status, (details as { code?: unknown }).code);
       return c.json({ error: err.message, ...details }, status);
     }
     if (err instanceof ProjectSchemaError) {
+      recordServerError(400, 'project_schema_error');
       return c.json({ error: err.message }, 400);
     }
     if (err instanceof McpSetupError) {
+      recordServerError(err.statusCode, err.code);
       return c.json(
         {
           error: err.message,
@@ -477,6 +570,7 @@ export async function createServer(
       );
     }
     if (err instanceof SkillStoreError) {
+      recordServerError(err.statusCode, err.code);
       return c.json(
         {
           error: err.message,
@@ -491,6 +585,7 @@ export async function createServer(
       : message.includes('Unsafe') || message.includes('Invalid') || message.includes('Cannot')
         ? 400
         : 500;
+    recordServerError(status);
     return c.json({ error: message }, status);
   });
 
@@ -500,7 +595,7 @@ export async function createServer(
     const media = await getMediaToolStatus();
     return c.json({
       ok: true,
-      version: '0.1.0',
+      version: healthVersion(),
       projectsDir: store.projectsRoot,
       ...media,
     });
@@ -521,8 +616,22 @@ export async function createServer(
   });
 
   const allowed = (c: Context, id: string) => options.canAccessProject?.(c.req.raw, id) ?? true;
+  // File lookups normalize project IDs, whereas event and job filters compare them verbatim.
+  const canReadProject = (c: Context, id: string) => isCanonicalProjectId(id) && allowed(c, id);
+  if (options.canAccessProject) {
+    app.use('*', (c, next) => store.withUserDataScope(options.getUserDataScope?.(c.req.raw), next));
+    // These entry points discover projects without a project ID in the route.
+    const scopeProjects = (c: Context, next: () => Promise<void>) =>
+      store.withProjectAccess(id => canReadProject(c, id), next);
+    api.on('GET', ['/projects', '/assets', '/analytics/usage', '/agent/tasks'], scopeProjects);
+    api.on('POST', ['/projects', '/projects/link', '/projects/import', '/projects/from-template'], scopeProjects);
+    app.use('/api/remake/*', scopeProjects);
+  }
   api.use('/projects/:id/*', async (c, next) => {
-    if (!allowed(c, c.req.param('id'))) return c.notFound();
+    // Hono also matches creation endpoints as :id. Neither has an existing project.
+    if (c.req.method === 'POST' && ['import', 'from-template'].some(route =>
+      c.req.path === `${basePath(c)}/projects/${route}`)) return next();
+    if (!canReadProject(c, c.req.param('id'))) return c.notFound();
     await next();
   });
   // Electron keeps the renderer alive until its sidecar has stopped. End
@@ -616,7 +725,7 @@ export async function createServer(
     return c.json({ projects: projects.map(clientProject), warnings: warnings.size ? [...warnings] : undefined });
   });
 
-  api.post('/projects', async (c) => {
+  api.post('/projects', c => store.withProjectCreation(async () => {
     const body = (await c.req.json().catch(() => ({}))) as {
       id?: string;
       name?: string;
@@ -668,14 +777,20 @@ export async function createServer(
     });
 
     tracker.trackWorkCreated({
-      source: body.rootDir?.trim() ? 'link_folder' : 'blank',
+      workId: result.project.id,
+      source: body.rootDir?.trim()
+        ? 'link_folder'
+        : body.initialPrompt?.trim()
+          ? 'home_prompt'
+          : 'blank',
       kind: result.project.kind,
       aspectRatio: result.project.aspectRatio,
+      caller: 'ui',
       ctx: extractRequestTrackingContext(c.req.raw),
     });
 
     return c.json({ ...result, project: clientProject(result.project) }, 201);
-  });
+  }));
 
   api.post('/projects/link', async (c) => {
     const body = (await c.req.json()) as {
@@ -701,9 +816,11 @@ export async function createServer(
       payload: { project: result.project },
     });
     tracker.trackWorkCreated({
+      workId: result.project.id,
       source: 'link_folder',
       kind: result.project.kind,
       aspectRatio: result.project.aspectRatio,
+      caller: 'ui',
       ctx: extractRequestTrackingContext(c.req.raw),
     });
     return c.json({ ...result, project: clientProject(result.project) }, 201);
@@ -737,10 +854,10 @@ export async function createServer(
     if (buffer.length > MAX_ARCHIVE_BYTES) return c.json({ error: 'Archive too large' }, 413);
     const ctx = extractRequestTrackingContext(c.req.raw);
     return jobs.run(c, { kind: 'import', message: '正在导入项目包' }, async ({ progress }) => {
-      const result = await importProjectZip(store, buffer, {
+      const result = await store.withProjectCreation(() => importProjectZip(store, buffer, {
         name: customName,
         onProgress: percent => progress(percent, percent < 70 ? '正在解压项目包' : '正在保存项目'),
-      });
+      }));
       progress(90, '正在注册项目');
       if (options.enableWatcher !== false) {
         watcher.watchProject(result.project);
@@ -751,9 +868,11 @@ export async function createServer(
         payload: { project: result.project },
       });
       tracker.trackWorkCreated({
+        workId: result.project.id,
         source: 'import_zip',
         kind: result.project.kind,
         aspectRatio: result.project.aspectRatio,
+        caller: 'ui',
         ctx,
       });
       let blockedNodes: ImportedBlockedNode[] | undefined;
@@ -950,16 +1069,17 @@ export async function createServer(
     } else if (rawIncludeSessions === '1' || rawIncludeSessions === 'true') {
       exportOpts.includeSessions = true;
     }
+    const canAccessProject = (id: string) => allowed(c, id);
     const ctx = extractRequestTrackingContext(c.req.raw);
     return jobs.run(c, { kind: 'export', projectId, cancellable: true, message: '正在打包项目' }, async ({ jobId, progress, signal }) => {
       const startedAt = Date.now();
       try {
         let result;
         if (jobId) {
-          const { filename, stream } = await streamProjectZip(store, projectId, percent => progress(percent, '正在压缩项目'), exportOpts);
+          const { filename, stream } = await streamProjectZip(store, projectId, percent => progress(percent, '正在压缩项目'), exportOpts, canAccessProject);
           result = await jobs.archive(jobId, projectId, filename, stream, signal);
         } else {
-          const { buffer, filename } = await exportProjectZip(store, projectId, exportOpts);
+          const { buffer, filename } = await exportProjectZip(store, projectId, exportOpts, canAccessProject);
           result = new Response(new Uint8Array(buffer), {
             headers: {
               'Content-Type': 'application/zip',
@@ -969,13 +1089,25 @@ export async function createServer(
           });
         }
         tracker.trackExportFinished({
-          exportKind: 'project_zip', durationMs: Date.now() - startedAt, outcome: 'success', ctx,
+          workId: projectId,
+          exportKind: 'project_zip',
+          format: 'zip',
+          caller: 'ui',
+          durationMs: Date.now() - startedAt,
+          outcome: 'success',
+          ctx,
         });
         return result;
       } catch (error) {
         tracker.trackExportFinished({
-          exportKind: 'project_zip', durationMs: Date.now() - startedAt,
-          outcome: signal.aborted ? 'cancelled' : 'failure', error, ctx,
+          workId: projectId,
+          exportKind: 'project_zip',
+          format: 'zip',
+          caller: 'ui',
+          durationMs: Date.now() - startedAt,
+          outcome: signal.aborted ? 'cancelled' : 'failure',
+          error,
+          ctx,
         });
         throw error;
       }
@@ -1192,7 +1324,7 @@ export async function createServer(
     if (typeof sourceProjectId !== 'string' || !sourceProjectId || !isSafeRelativeAssetPath(relativePath)) {
       return c.json({ error: 'A source project and a relative asset path are required' }, 400);
     }
-    if (!allowed(c, sourceProjectId)) return c.notFound();
+    if (!canReadProject(c, sourceProjectId)) return c.notFound();
     const source = (await store.listProjectAssets(sourceProjectId))
       .find((item) => item.relativePath === relativePath);
     if (!source) return c.json({ error: 'Source asset not found' }, 404);
@@ -1445,8 +1577,10 @@ export async function createServer(
       });
     }
 
-    const nodeStream = createReadStream(absPath);
-    const webStream = Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>;
+    // Hono dispatches HEAD to this GET handler. Do not open an unread media stream.
+    const webStream = c.req.method === 'HEAD'
+      ? null
+      : Readable.toWeb(createReadStream(absPath)) as ReadableStream<Uint8Array>;
     return new Response(webStream, {
       status: 200,
       headers: {
@@ -1458,7 +1592,7 @@ export async function createServer(
     });
   });
 
-  app.get('/api/projects/:id/media/probe', async (c) => {
+  api.get('/projects/:id/media/probe', async (c) => {
     const projectId = c.req.param('id');
     const relPath = c.req.query('path')?.trim() || '';
     if (!relPath) {
@@ -1555,7 +1689,7 @@ export async function createServer(
     return assetResponse(c, result);
   });
 
-  async function checkRun(projectId: string, canvasId: string, scope: ReturnType<typeof parseWorkflowScope>, revision: unknown) {
+  async function checkRun(c: Context, projectId: string, canvasId: string, scope: ReturnType<typeof parseWorkflowScope>, revision: unknown) {
     if (!revision || typeof revision !== 'string') throw new NodeValidationError('Check the canvas revision again.');
     const { models, warnings } = await providers.listModelsWithWarnings({ refresh: true });
     const canvas = await store.getCanvas(projectId, canvasId);
@@ -1564,13 +1698,13 @@ export async function createServer(
       (n.data.model?.startsWith('opendesign:') || n.data.providerId === 'opendesign-account'))) {
       throw new NodeValidationError('模型列表加载失败，请重新检查。 Refresh the model list and try again.');
     }
-    const review = await reviewRun(store, projectId, canvasId, scope, revision, models);
+    const review = await reviewRun(store, projectId, canvasId, scope, revision, models, id => canReadProject(c, id));
     return { review, models };
   }
 
-  async function checkedSelection(projectId: string, canvasId: string, scope: ReturnType<typeof parseWorkflowScope>,
+  async function checkedSelection(c: Context, projectId: string, canvasId: string, scope: ReturnType<typeof parseWorkflowScope>,
     revision: unknown, confirmation: RunConfirmation) {
-    const { review, models } = await checkRun(projectId, canvasId, scope, revision);
+    const { review, models } = await checkRun(c, projectId, canvasId, scope, revision);
     const canvas = await store.getCanvas(projectId, canvasId);
     if (canvas.revision !== revision) throw new NodeValidationError('The canvas changed. Review it again.');
     return confirmRun(review, confirmation, canvas, models, await store.getProject(projectId));
@@ -1581,7 +1715,7 @@ export async function createServer(
     let scope;
     try { scope = parseWorkflowScope(body); }
     catch { return c.json({ error: 'Invalid run scope' }, 400); }
-    const { review } = await checkRun(c.req.param('id'), c.req.param('cid'), scope, body.expectedRevision);
+    const { review } = await checkRun(c, c.req.param('id'), c.req.param('cid'), scope, body.expectedRevision);
     return c.json(review);
   });
 
@@ -1597,10 +1731,10 @@ export async function createServer(
       typeof rawBody.idempotencyKey === 'string' ? rawBody.idempotencyKey.trim() : undefined;
     const headerIdempotencyKey = c.req.header('idempotency-key')?.trim() || undefined;
     const idempotencyKey = headerIdempotencyKey || bodyIdempotencyKey || undefined;
-    const { idempotencyKey: _ignoredKey, expectedRevision, expectedVideoSpecs, confirmation, ...overrides } = rawBody;
+    const { idempotencyKey: _ignoredKey, expectedRevision, expectedVideoSpecs, confirmation, confirmedVideoOrderId, ...overrides } = rawBody;
     if (confirmation !== undefined) {
       if (Object.keys(overrides).length) throw new NodeValidationError('Review overrides separately.');
-      const checked = await checkedSelection(projectId, canvasId, { nodeIds: [nodeId] }, expectedRevision, confirmation as RunConfirmation);
+      const checked = await checkedSelection(c, projectId, canvasId, { nodeIds: [nodeId] }, expectedRevision, confirmation as RunConfirmation);
       Object.assign(overrides, checked.overrides.get(nodeId));
     }
     if (expectedRevision !== undefined && typeof expectedRevision !== 'string') {
@@ -1608,44 +1742,22 @@ export async function createServer(
     }
     const ctx = extractRequestTrackingContext(c.req.raw);
     return jobs.run(c, { kind: 'node', projectId, canvasId, nodeId, cancellable: true }, async ({ jobId, signal }) => {
-      const startedAt = Date.now();
-
-      try {
-        const result = await executor.runNode(projectId, canvasId, nodeId, {
-          checkAccount: accountCheck(c.req.header('X-OpenTV-Account-Scope')),
-          jobId,
-          idempotencyKey,
-          expectedRevision,
-          expectedVideoSpecs: expectedVideoSpecs as ExpectedVideoSpecs | undefined,
-          overrides: Object.keys(overrides).length > 0 ? overrides : undefined,
-          signal,
-        });
-        const outcome =
-          result.job.status === 'cancelled'
-            ? 'cancelled'
-            : result.job.status === 'error'
-              ? 'failure'
-              : 'success';
-        tracker.trackGenerationFinished({
-          nodeType: result.node.type,
-          model: result.node.data.model,
-          durationMs: Date.now() - startedAt,
-          estimatedCostUsd: result.node.data.lastCostUsd ?? result.job.totalCostUsd,
-          outcome,
-          ...(outcome !== 'success' && result.job.error ? { error: result.job.error } : {}),
+      return executor.runNode(projectId, canvasId, nodeId, {
+        canAccessProject: id => canReadProject(c, id),
+        checkAccount: accountCheck(c.req.header('X-OpenTV-Account-Scope')),
+        jobId,
+        idempotencyKey,
+        expectedRevision,
+        expectedVideoSpecs: expectedVideoSpecs as ExpectedVideoSpecs | undefined,
+        confirmedVideoOrderId: typeof confirmedVideoOrderId === 'string' ? confirmedVideoOrderId : undefined,
+        overrides: Object.keys(overrides).length > 0 ? overrides : undefined,
+        signal,
+        tracking: {
           ctx,
-        });
-        return result;
-      } catch (error) {
-        if (error instanceof NodeValidationError) throw error;
-        tracker.trackGenerationFinished({
-          durationMs: Date.now() - startedAt,
-          outcome: signal.aborted ? 'cancelled' : 'failure',
-          error,
-          ctx,
-        });
-        throw error;
-      }
+          caller: 'ui',
+          runScope: 'single_node',
+        },
+      });
     });
   });
 
@@ -1673,6 +1785,7 @@ export async function createServer(
       index,
       expectedRevision,
       selectionSeq,
+      id => canReadProject(c, id),
     );
     return c.json(result);
   });
@@ -1700,50 +1813,28 @@ export async function createServer(
       return c.json({ error: 'Invalid expectedRevision' }, 400);
     }
     const checked = body.confirmation !== undefined
-      ? await checkedSelection(projectId, canvasId, scope, body.expectedRevision, body.confirmation)
+      ? await checkedSelection(c, projectId, canvasId, scope, body.expectedRevision, body.confirmation)
       : undefined;
     const idempotencyKey =
       c.req.header('idempotency-key')?.trim() || body.idempotencyKey?.trim() || undefined;
     const ctx = extractRequestTrackingContext(c.req.raw);
     return jobs.run(c, { kind: 'workflow', projectId, canvasId, cancellable: true }, async ({ jobId, signal }) => {
-      const startedAt = Date.now();
-      try {
-        const result = await executor.runWorkflow(projectId, canvasId, {
-          checkAccount: accountCheck(c.req.header('X-OpenTV-Account-Scope')),
-          jobId,
-          idempotencyKey,
-          ...(checked ? { nodeIds: checked.nodeIds, reviewedOverrides: checked.overrides } : scope),
-          expectedRevision: body.expectedRevision,
-          expectedVideoSpecs: body.expectedVideoSpecs,
-          concurrency: body.concurrency,
-          stopOnError: checked ? true : body.stopOnError,
-          signal,
-        });
-        const outcome =
-          result.job.status === 'cancelled'
-            ? 'cancelled'
-            : result.job.status === 'error'
-              ? 'failure'
-              : 'success';
-        tracker.trackWorkflowRunFinished({
-          totalNodes: body.nodeIds?.length ?? result.canvas.nodes.length,
-          durationMs: Date.now() - startedAt,
-          outcome,
-          ...(outcome !== 'success' && result.job.error ? { error: result.job.error } : {}),
+      return executor.runWorkflow(projectId, canvasId, {
+        canAccessProject: id => canReadProject(c, id),
+        checkAccount: accountCheck(c.req.header('X-OpenTV-Account-Scope')),
+        jobId,
+        idempotencyKey,
+        ...(checked ? { nodeIds: checked.nodeIds, reviewedOverrides: checked.overrides } : scope),
+        expectedRevision: body.expectedRevision,
+        expectedVideoSpecs: body.expectedVideoSpecs,
+        concurrency: body.concurrency,
+        stopOnError: checked ? true : body.stopOnError,
+        signal,
+        tracking: {
           ctx,
-        });
-        return result;
-      } catch (error) {
-        if (error instanceof NodeValidationError) throw error;
-        tracker.trackWorkflowRunFinished({
-          totalNodes: body.nodeIds?.length ?? 0,
-          durationMs: Date.now() - startedAt,
-          outcome: signal.aborted ? 'cancelled' : 'failure',
-          error,
-          ctx,
-        });
-        throw error;
-      }
+          caller: 'ui',
+        },
+      });
     });
   });
 
@@ -1768,16 +1859,21 @@ export async function createServer(
 
     const stitchCtx = extractRequestTrackingContext(c.req.raw);
     return jobs.run(c, { kind: 'stitch', projectId, canvasId, nodeId: body.nodeId, cancellable: true, message: '正在准备合成' }, async ({ jobId: submittedId, signal, progress }) => {
+      const stitchStartedMs = Date.now();
+      let stitchTracked = false;
+      const absClips: StitchClipInput[] = [];
+      const sourceProbes = new Map<string, MediaProbeResult>();
+      let resolvedSrt = body.subtitlesSrt;
+      try {
       const project = await store.getProject(projectId);
       let canvas = await store.getCanvas(projectId, canvasId);
 
       const timeline = body.timeline;
-      const absClips: StitchClipInput[] = [];
       let absAudios: StitchAudioInput[] = [];
       let editorSettings: ReturnType<typeof editorRenderSettings> | undefined;
       const useEditorCaptions = body.burnSubtitles !== false && timeline?.burnSubtitles !== false;
-      let resolvedSrt = body.subtitlesSrt;
       let subtitleCues: SubtitleCue[] | undefined = body.subtitles;
+      let storyboardShots: Parameters<typeof buildEditorSrt>[0] = [];
 
       if (timeline) {
         const videoTimelineClips = [...timeline.clips]
@@ -1790,10 +1886,14 @@ export async function createServer(
           return Response.json({ error }, { status: 400 });
         }
 
+        const resolveClipPath = (clip: EditorTimelineClip) => {
+          const owner = clip.sourceProjectId || projectId;
+          if (!canReadProject(c, owner)) throw new Error('Asset not found');
+          return store.resolveAssetAbsolutePath(owner, clip.assetPath);
+        };
+
         for (const cl of videoTimelineClips) {
-          const abs = path.isAbsolute(cl.assetPath)
-            ? cl.assetPath
-            : await store.resolveAssetAbsolutePath(projectId, cl.assetPath);
+          const abs = await resolveClipPath(cl);
           absClips.push({
             path: abs,
             trimStartSec: cl.trimStartSec,
@@ -1813,9 +1913,7 @@ export async function createServer(
 
         for (const cl of timeline.clips) {
           if (cl.track === 'video' || cl.muted) continue;
-          const abs = path.isAbsolute(cl.assetPath)
-            ? cl.assetPath
-            : await store.resolveAssetAbsolutePath(projectId, cl.assetPath);
+          const abs = await resolveClipPath(cl);
           const role: 'voiceover' | 'bgm' | 'sfx' =
             cl.track === 'audio-bgm' ? 'bgm' : cl.track === 'audio-sfx' ? 'sfx' : 'voiceover';
           absAudios.push({
@@ -1842,7 +1940,9 @@ export async function createServer(
           if (submittedId) throw new NodeValidationError(error, 'editor_missing_media');
           return Response.json({ error }, { status: 400 });
         }
-        const resolved = await executor.resolveEditorStitchInputs(project, canvas, body.nodeId, signal);
+        const resolved = await executor.resolveEditorStitchInputs(
+          project, canvas, body.nodeId, signal, id => canReadProject(c, id),
+        );
         editorSettings = editorRenderSettings(resolved.editorNode.data, project.aspectRatio);
         absClips.push(...resolved.clips);
         const explicitEmptyAudio = Array.isArray(body.audioPaths) && body.audioPaths.length === 0;
@@ -1850,10 +1950,7 @@ export async function createServer(
         // Explicit subtitle inputs (including an empty list) replace automatic editor captions.
         if (useEditorCaptions && body.generateSrt !== false
           && resolvedSrt === undefined && subtitleCues === undefined && resolved.shots.length) {
-          resolvedSrt = buildSrtFromShots(
-            resolved.shots,
-            absClips.map((c) => c.durationSec ?? 5),
-          );
+          resolvedSrt = await buildEditorSrt(resolved.shots, absClips, signal, sourceProbes);
         }
       } else {
         const hasExplicitClips = Array.isArray(body.clipPaths);
@@ -1915,6 +2012,15 @@ export async function createServer(
           }
         });
         const allCanvasShots = canvas.nodes.flatMap((n) => n.data.scriptShots ?? []);
+        if (!body.nodeId && (body.generateSrt || body.burnSubtitles) && allCanvasShots.length) {
+          // Match bound shots in export order. Keep silent slots so later cues start on their clip.
+          const bound = new Map(allCanvasShots.filter(shot => shot.videoNodeId).map(shot => [shot.videoNodeId, shot]));
+          storyboardShots = clipRelPaths.map((rel, index) => {
+            const shot = bound.get(videoNodeByPath.get(rel));
+            const positional = allCanvasShots[index];
+            return shot ?? (positional && !positional.videoNodeId ? positional : {});
+          });
+        }
         const audioNodeIdToClipIndex = new Map<string, number>();
         for (let sIdx = 0; sIdx < allCanvasShots.length; sIdx++) {
           const shot = allCanvasShots[sIdx];
@@ -1964,8 +2070,10 @@ export async function createServer(
                 }),
               );
 
+        // The legacy path-list API has no source ID. Only standalone callers
+        // can supply absolute paths outside the current project's assets.
         for (const rel of clipRelPaths) {
-          const abs = path.isAbsolute(rel)
+          const abs = !options.canAccessProject && path.isAbsolute(rel)
             ? rel
             : await store.resolveAssetAbsolutePath(projectId, rel);
           absClips.push({ path: abs });
@@ -1978,7 +2086,7 @@ export async function createServer(
           volume?: number;
         }> = [];
         for (const entry of audioRelPaths) {
-          const abs = path.isAbsolute(entry.path)
+          const abs = !options.canAccessProject && path.isAbsolute(entry.path)
             ? entry.path
             : await store.resolveAssetAbsolutePath(projectId, entry.path);
           rawAudios.push({
@@ -2042,12 +2150,8 @@ export async function createServer(
       if (!resolvedSrt && subtitleCues?.length) {
         resolvedSrt = buildSrtFromCues(subtitleCues);
       }
-      // Only a whole-canvas stitch may discover subtitles outside the selected editor or timeline.
-      if (!body.nodeId && !timeline && !resolvedSrt && (body.generateSrt || body.burnSubtitles)) {
-        const shots = canvas.nodes.flatMap((n) => n.data.scriptShots ?? []);
-        if (shots.length > 0) {
-          resolvedSrt = buildSrtFromShots(shots);
-        }
+      if (!resolvedSrt && storyboardShots.length) {
+        resolvedSrt = await buildEditorSrt(storyboardShots, absClips, signal, sourceProbes);
       }
 
       const jobId = submittedId ?? `stitch-${randomUUID()}`;
@@ -2061,14 +2165,13 @@ export async function createServer(
         emitEvent({ type: 'job:progress', projectId, canvasId, nodeId: body.nodeId, jobId, payload: { job } });
       }
 
-      const stitchStartedMs = Date.now();
-
       let stitched;
       try {
         stitched = await ffmpegMedia.stitchClips({
           signal,
           onProgress: percent => progress(percent, '正在合成视频…', percent < 95),
           clips: absClips,
+          sourceProbes,
           audioTracks: absAudios,
           outputPath: absOutputPath,
           width: dims.width,
@@ -2085,8 +2188,12 @@ export async function createServer(
           signal.throwIfAborted();
         }
       } catch (error) {
+        stitchTracked = true;
         tracker.trackExportFinished({
+          workId: projectId,
           exportKind: 'video_stitch',
+          format: 'mp4',
+          caller: 'ui',
           durationMs: Date.now() - stitchStartedMs,
           outcome: signal.aborted ? 'cancelled' : 'failure',
           clipCount: absClips.length,
@@ -2247,8 +2354,12 @@ export async function createServer(
         emitEvent({ type: 'job:progress', projectId, canvasId, nodeId: body.nodeId, jobId, payload: { job: completedJob } });
       }
 
+      stitchTracked = true;
       tracker.trackExportFinished({
+        workId: projectId,
         exportKind: 'video_stitch',
+        format: 'mp4',
+        caller: 'ui',
         durationMs: Date.now() - stitchStartedMs,
         outcome: 'success',
         clipCount: absClips.length,
@@ -2257,6 +2368,23 @@ export async function createServer(
       });
 
       return { job: completedJob, asset, canvas };
+      } catch (error) {
+        if (!stitchTracked) {
+          tracker.trackExportFinished({
+            workId: projectId,
+            exportKind: 'video_stitch',
+            format: 'mp4',
+            caller: 'ui',
+            durationMs: Date.now() - stitchStartedMs,
+            outcome: signal.aborted ? 'cancelled' : 'failure',
+            clipCount: absClips.length,
+            hasSubtitles: Boolean(resolvedSrt || body.subtitles?.length),
+            error,
+            ctx: stitchCtx,
+          });
+        }
+        throw error;
+      }
     });
   });
 
@@ -2301,8 +2429,14 @@ export async function createServer(
       undefined;
     const locale = c.req.query('locale') || undefined;
     const refresh = c.req.query('refresh') === '1' || c.req.query('refresh') === 'true';
-    const templates = await templateStore.listTemplates(category, { locale, refresh });
-    return c.json({ templates });
+    const { templates, syncError } = await templateStore.captureListTemplatesSync(() =>
+      templateStore.listTemplates(category, { locale, refresh }),
+    );
+    return c.json(
+      refresh && syncError ? { templates, syncError } : { templates },
+      200,
+      refresh ? { 'Cache-Control': 'no-store' } : undefined,
+    );
   });
 
   api.get('/templates/status', async (c) => {
@@ -2343,14 +2477,14 @@ export async function createServer(
     };
     const ctx = extractRequestTrackingContext(c.req.raw);
     return jobs.run(c, { kind: 'template-project', message: '正在载入模板', cancellable: true }, async ({ signal, progress }) => {
-      const result = await templateStore.instantiateProject(
+      const result = await store.withProjectCreation(() => templateStore.instantiateProject(
         store,
         body.templateId,
         {
           name: body.name, locale: body.locale, providers, signal,
           onPersist: () => progress(70, '正在保存模板', false),
         },
-      );
+      ));
       if (options.enableWatcher !== false) {
         watcher.watchProject(result.project);
       }
@@ -2360,10 +2494,13 @@ export async function createServer(
         payload: { project: result.project },
       });
       tracker.trackWorkCreated({
+        workId: result.project.id,
         source: 'template',
         kind: result.project.kind,
-        templateId: body.templateId,
+        templateId: result.template.id,
+        isOfficialTemplate: result.template.source !== 'custom',
         aspectRatio: result.project.aspectRatio,
+        caller: 'ui',
         ctx,
       });
       return result;
@@ -2377,6 +2514,7 @@ export async function createServer(
       name?: string;
       locale?: string;
     };
+    const ctx = extractRequestTrackingContext(c.req.raw);
     return jobs.run(c, { kind: 'template-canvas', projectId, message: '正在载入模板', cancellable: true }, async ({ signal, progress }) => {
       const result = await templateStore.instantiateCanvas(
         store,
@@ -2398,6 +2536,16 @@ export async function createServer(
         projectId,
         canvasId: result.canvas.id,
         payload: { canvas: result.canvas },
+      });
+      tracker.trackWorkCreated({
+        workId: projectId,
+        source: 'template',
+        kind: project.kind,
+        templateId: result.template.id,
+        isOfficialTemplate: result.template.source !== 'custom',
+        aspectRatio: project.aspectRatio,
+        caller: 'ui',
+        ctx,
       });
       return result;
     }, 201);
@@ -2569,18 +2717,50 @@ export async function createServer(
     if (!body?.code?.trim()) {
       return c.json({ error: 'Sculta-Pipe code is required.' }, 400);
     }
+    const ctx = extractRequestTrackingContext(c.req.raw);
     return jobs.run(c, { kind: 'sculta-build', projectId, canvasId: body.canvasId, cancellable: true, message: '正在处理 3D 模型' }, async ({ signal, progress }) => {
-      return buildScultaAsset(store, projectId, {
-        signal,
-        onPersist: () => progress(90, '正在保存素材', false),
-        name: body.name,
-        code: body.code,
-        unit: body.unit,
-        views: body.views,
-        strict: body.strict,
-        drawBlueprint: body.drawBlueprint,
-        canvasId: body.canvasId,
-      });
+      const startedAt = Date.now();
+      try {
+        const result = await buildScultaAsset(store, projectId, {
+          signal,
+          onPersist: () => progress(90, '正在保存素材', false),
+          name: body.name,
+          code: body.code,
+          unit: body.unit,
+          views: body.views,
+          strict: body.strict,
+          drawBlueprint: body.drawBlueprint,
+          canvasId: body.canvasId,
+        });
+        tracker.trackGenerationFinished({
+          workId: projectId,
+          nodeType: 'stage3d',
+          model: 'sculta-3d',
+          modelProvider: 'sculta',
+          billingRoute: 'local',
+          caller: 'ui',
+          runScope: 'single_node',
+          durationMs: Date.now() - startedAt,
+          outcome: 'success',
+          ctx,
+        });
+        return result;
+      } catch (error) {
+        tracker.trackGenerationFinished({
+          workId: projectId,
+          nodeType: 'stage3d',
+          model: 'sculta-3d',
+          modelProvider: 'sculta',
+          billingRoute: 'local',
+          caller: 'ui',
+          runScope: 'single_node',
+          durationMs: Date.now() - startedAt,
+          outcome: signal.aborted ? 'cancelled' : 'failure',
+          error,
+          ctx,
+        });
+        throw error;
+      }
     }, 201);
   });
 
@@ -2595,15 +2775,47 @@ export async function createServer(
     if (!body?.glbRelativePath?.trim()) {
       return c.json({ error: 'glbRelativePath is required.' }, 400);
     }
+    const ctx = extractRequestTrackingContext(c.req.raw);
     return jobs.run(c, { kind: 'sculta-render', projectId, canvasId: body.canvasId, cancellable: true, message: '正在处理 3D 模型' }, async ({ signal, progress }) => {
-      return renderScultaGlbView(store, projectId, {
-        signal,
-        onPersist: () => progress(90, '正在保存素材', false),
-        glbRelativePath: body.glbRelativePath,
-        views: body.views,
-        outputName: body.outputName,
-        canvasId: body.canvasId,
-      });
+      const startedAt = Date.now();
+      try {
+        const result = await renderScultaGlbView(store, projectId, {
+          signal,
+          onPersist: () => progress(90, '正在保存素材', false),
+          glbRelativePath: body.glbRelativePath,
+          views: body.views,
+          outputName: body.outputName,
+          canvasId: body.canvasId,
+        });
+        tracker.trackGenerationFinished({
+          workId: projectId,
+          nodeType: 'stage3d',
+          model: 'sculta-3d',
+          modelProvider: 'sculta',
+          billingRoute: 'local',
+          caller: 'ui',
+          runScope: 'single_node',
+          durationMs: Date.now() - startedAt,
+          outcome: 'success',
+          ctx,
+        });
+        return result;
+      } catch (error) {
+        tracker.trackGenerationFinished({
+          workId: projectId,
+          nodeType: 'stage3d',
+          model: 'sculta-3d',
+          modelProvider: 'sculta',
+          billingRoute: 'local',
+          caller: 'ui',
+          runScope: 'single_node',
+          durationMs: Date.now() - startedAt,
+          outcome: signal.aborted ? 'cancelled' : 'failure',
+          error,
+          ctx,
+        });
+        throw error;
+      }
     });
   });
 
@@ -2716,7 +2928,11 @@ export async function createServer(
         }
       }
     }
-    const settings = await providers.updateUserSettings(body);
+    const uiPreferenceSource = parseUiPreferenceSource(c.req.header('X-OpenTV-Settings-Source'));
+    const settings = await providers.updateUserSettings(
+      body,
+      uiPreferenceSource ? { uiPreferenceSource } : undefined,
+    );
     if (body.telemetryEnabled !== undefined) {
       tracker.setTelemetryEnabled(Boolean(settings.telemetryEnabled));
     }
@@ -2726,22 +2942,67 @@ export async function createServer(
     return c.json({ settings });
   });
 
-  api.get('/diagnostics/export', async (c) => {
-    const [media, agents] = await Promise.all([
+  async function handleDiagnosticsExport(c: Context, clientPayload?: unknown) {
+    const [media, agents, sculta, catalogStatus] = await Promise.all([
       getMediaToolStatus(),
       discoverLocalAgents({ refresh: false }),
+      getScultaStatus().catch(() => null),
+      templateStore.getCatalogStatus().catch(() => null),
     ]);
     const visible = executor.listJobs().filter(job =>
       job.kind !== 'import' && job.kind !== 'template-project' && allowed(c, job.projectId));
-    const buf = await createDiagnosticsZip(providers, media, agents, visible);
+    const subsystems: DiagnosticSubsystems = {
+      ...(sculta ? { scultaAvailable: sculta.available, scultaMode: sculta.mode } : {}),
+      ...(catalogStatus
+        ? {
+            templatesSource:
+              catalogStatus.mode === 'off'
+                ? 'local'
+                : catalogStatus.usingSnapshot
+                  ? 'cache'
+                  : catalogStatus.prismCount > 0
+                    ? 'prism'
+                    : 'bundled',
+            templatesCount: catalogStatus.prismCount || catalogStatus.repositoryCount,
+            templatesSyncOk: !catalogStatus.lastError,
+          }
+        : {}),
+      ...(process.platform === 'darwin'
+        ? { appTranslocated: process.execPath.includes('/AppTranslocation/') }
+        : {}),
+    };
+    const buf = await createDiagnosticsZip(providers, media, agents, visible, {
+      events: diagnosticsRecorder.list(),
+      subsystems,
+      client: clientPayload,
+    });
+    const filename = diagnosticsDownloadFilename();
     return new Response(new Uint8Array(buf), {
       headers: {
         'Content-Type': 'application/zip',
-        'Content-Disposition': 'attachment; filename="opentv-diagnostics.zip"',
+        'Content-Disposition': `attachment; filename="${filename}"`,
+        'Access-Control-Expose-Headers': 'Content-Disposition',
         'Cache-Control': 'no-store',
       },
     });
-  });
+  }
+
+  api.get('/diagnostics/export', async (c) => handleDiagnosticsExport(c));
+
+  api.post(
+    '/diagnostics/export',
+    bodyLimit({ maxSize: 64 * 1024 }),
+    async (c) => {
+      let clientPayload: unknown;
+      try {
+        const body = await c.req.json() as { client?: unknown };
+        clientPayload = body?.client;
+      } catch {
+        clientPayload = undefined;
+      }
+      return handleDiagnosticsExport(c, clientPayload);
+    },
+  );
 
   // ==================== LOCAL AGENTS & SESSIONS ====================
 
@@ -2884,7 +3145,7 @@ export async function createServer(
     if (!body) return c.json({ error: 'Invalid agent request.' }, 400);
     const result = await agentRuntime.startTurn(projectId, sessionId, {
       ...body,
-      onTurnFinished: turnReporter(c.req.raw),
+      ...turnTelemetry(c.req.raw),
     });
     return c.json(result);
   });
@@ -2938,7 +3199,7 @@ export async function createServer(
     const session = await agentRuntime.enqueueMessage(
       c.req.param('id'),
       c.req.param('sid'),
-      { ...body, onTurnFinished: turnReporter(c.req.raw) },
+      { ...body, ...turnTelemetry(c.req.raw) },
     );
     return c.json({ session });
   });
@@ -3001,15 +3262,19 @@ export async function createServer(
   });
 
   api.post('/projects/:id/agent/sessions/:sid/feedback', async (c) => {
+    const projectId = c.req.param('id');
+    const sessionId = c.req.param('sid');
     const body = (await c.req.json()) as {
       messageId: string;
       rating: AgentTurnFeedback['rating'];
       reasons?: string[];
       note?: string;
     };
+    const priorSession = await agentRuntime.getSession(projectId, sessionId);
+    const hadPriorRating = Boolean(priorSession?.turnFeedback?.[body.messageId]);
     const session = await agentRuntime.rateTurn(
-      c.req.param('id'),
-      c.req.param('sid'),
+      projectId,
+      sessionId,
       body.messageId,
       {
         rating: body.rating,
@@ -3018,6 +3283,20 @@ export async function createServer(
       },
     );
     if (!session) return c.json({ error: 'Session not found' }, 404);
+    if (body.rating === 'positive' || body.rating === 'negative') {
+      tracker.trackFeedbackSubmitted({
+        feedbackId: `${sessionId}:${body.messageId}`,
+        feedbackScene: 'turn',
+        action: hadPriorRating ? 'update' : 'rate',
+        rating: body.rating,
+        reasonTags: body.reasons,
+        hasNote: Boolean(body.note?.trim()),
+        workId: projectId,
+        chatId: sessionId,
+        turnId: body.messageId,
+        ctx: extractRequestTrackingContext(c.req.raw),
+      });
+    }
     return c.json({ session });
   });
 
@@ -3081,7 +3360,7 @@ export async function createServer(
     const body = readAgentInput(raw, projectId);
     if (!body) return c.json({ error: 'Invalid agent request.' }, 400);
     const input = await agentRuntime.validateMessage(projectId, sessionId, {
-      ...body, onTurnFinished: turnReporter(c.req.raw),
+      ...body, ...turnTelemetry(c.req.raw),
     });
     const asyncReceipt = c.req.query('wait') === '0' || c.req.query('async') === '1';
     const stagePrompt = !asyncReceipt && typeof raw.stagePrompt === 'string' ? raw.stagePrompt : undefined;
@@ -3202,6 +3481,8 @@ export async function createServer(
     if (body.host !== undefined && typeof body.host !== 'string') {
       return c.json({ error: 'host must be a string' }, 400);
     }
+    // Let startup finish any already-planned bundled copies before replacing an installation.
+    await startupMcpReady;
     const result = await skillStore.installSkillsToHost({
       skillIds,
       host: body.host ?? 'agents',
@@ -3282,6 +3563,8 @@ export async function createServer(
       host?: string;
       force?: boolean;
     };
+    // Let startup finish any already-planned bundled copies before replacing an installation.
+    await startupMcpReady;
     const result = await skillStore.installSkillsToHost({
       skillIds: id === 'all' ? undefined : [id],
       host: body.host ?? 'agents',
@@ -3299,6 +3582,7 @@ export async function createServer(
   });
 
   api.get('/mcp/config', async (c) => {
+    await waitForStartupMcpReady();
     const origin = resolveRequestOrigin(c.req.raw, currentBaseUrl);
     const resources = await listMcpResourceCatalogAsync(skillStore);
     const baseConfig = getClientConfigs(origin, REPO_ROOT, resources);
@@ -3314,6 +3598,9 @@ export async function createServer(
       availableSkills: statusReport.availableSkills,
       appVersion: statusReport.appVersion,
       lastSyncedAt: statusReport.lastSyncedAt,
+      lastAutoConnectAt: statusReport.lastAutoConnectAt,
+      autoConnectedHosts: statusReport.autoConnectedHosts,
+      dismissedHosts: statusReport.dismissedHosts,
       hostStatuses: statusReport.hosts,
       clients: baseConfig.clients.map((client) => ({
         ...client,
@@ -3441,11 +3728,17 @@ export async function createServer(
   });
 
   registerProductCovers(api, webDistDir);
+  app.route(standaloneApiPrefix + '/billing', rechargeRoutes(() => providers.getAccountStatus()));
+  api.get('/pricing/go', async c => c.json(await goPricing()));
+  api.get('/pricing/config', async c => {
+    c.header('Cache-Control', 'no-store');
+    return c.json(await getOpenTvPricingConfig({ locale: c.req.query('locale') }));
+  });
   app.route(standaloneApiPrefix, api);
   app.route(hostedApiPrefix, api);
 
-  const remakeService = new RemakeService(store, providers);
-  const adaptService = new AdaptService(store, providers, remakeService);
+  const remakeService = new RemakeService(store, providers, tracker);
+  const adaptService = new AdaptService(store, providers, remakeService, { tracker });
   const watchCreatedProject = async (projectId: string) => {
     if (options.enableWatcher !== false) {
       const project = await store.getProject(projectId).catch(() => null);
@@ -3455,6 +3748,7 @@ export async function createServer(
 
   app.all('/mcp', async (c) => {
     return handleMcpHttp(c.req.raw, {
+      canAccessProject: options.canAccessProject ? id => canReadProject(c, id) : undefined,
       eventsShutdown: eventsShutdown.signal,
       store,
       executor,
@@ -3473,6 +3767,7 @@ export async function createServer(
     providers,
     remakeService,
     adaptService,
+    tracker,
     onProjectCreated: watchCreatedProject,
   });
 
@@ -3562,7 +3857,7 @@ export async function createServer(
     const missingDistDetail = hasPublicOrigin
       ? 'Web UI build not found.'
       : `Web UI build not found at <code>${escapedDistDir}</code>. Run <code>npm run build</code> or <code>npm run dev</code>.`;
-    const missingDistHtml = `<!doctype html><html><body style="font-family:sans-serif;padding:32px;background:#0d0d0f;color:#eee"><h2>OpenTV Server Running</h2><p>${missingDistDetail}</p></body></html>`;
+    const missingDistHtml = `<!doctype html><html><body style="font-family:sans-serif;padding:32px;background:#0d0d0f;color:#eee"><h2>OpenDesign TV Server Running</h2><p>${missingDistDetail}</p></body></html>`;
 
     if (!hasDist || !existsSync(indexPath)) {
       return new Response(missingDistHtml, {
@@ -3590,6 +3885,8 @@ export async function createServer(
     if (hasPublicOrigin) {
       html = html.replaceAll('https://opendesign.tv', publicOrigin!);
     }
+    const uiPreferencesBootstrap = await providers.getBootstrappedUiPreferences();
+    html = injectUiPreferencesIntoHtml(html, uiPreferencesBootstrap);
     html = injectTrackingRuntimeConfigIntoHtml(withApiEnvironment(html), tracker.getBrowserRuntimeConfig());
     return new Response(html, {
       status: 200,
@@ -3642,17 +3939,37 @@ export async function createServer(
         },
         runtimeStatePath,
       ).catch(() => undefined);
-      void syncInstalledMcpHosts({
+      const mcpStartupOptions = {
         repoRoot: REPO_ROOT,
         projectsDir: store.projectsRoot,
         appVersion: OPENTV_INSTALLER_APP_VERSION,
-      }).catch(() => undefined);
+      };
+      startupMcpReady = (async () => {
+        if (shouldAutoConnectMcpOnStartup()) {
+          await bootstrapDetectedMcpHosts({
+            ...mcpStartupOptions,
+            endpoint: localMcpUrl(targetHost, actualPort),
+          }).catch((error) => {
+            console.warn(
+              '[opentv-mcp] Startup auto-connect skipped:',
+              error instanceof Error ? error.message : String(error),
+            );
+          });
+        }
+        await syncInstalledMcpHosts(mcpStartupOptions).catch((error) => {
+          console.warn(
+            '[opentv-mcp] Startup host sync skipped:',
+            error instanceof Error ? error.message : String(error),
+          );
+        });
+      })();
     }
     return { port: actualPort, url: currentBaseUrl };
   };
 
   const close = async (): Promise<void> => {
     eventsShutdown.abort();
+    await waitForStartupMcpReady();
     await agentRuntime.close();
     cancelPendingLogin();
     watcher.closeAll();

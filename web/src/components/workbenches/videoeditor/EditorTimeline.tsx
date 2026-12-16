@@ -8,7 +8,6 @@ import RiClosedCaptioningLine from 'open-design-ui/icons/closed-captioning-line'
 import RiDeleteBinLine from 'open-design-ui/icons/delete-bin-line';
 import RiEyeLine from 'open-design-ui/icons/eye-line';
 import RiEyeOffLine from 'open-design-ui/icons/eye-off-line';
-import RiFileCopyLine from 'open-design-ui/icons/file-copy-line';
 import RiFilmLine from 'open-design-ui/icons/film-line';
 import RiFullscreenLine from 'open-design-ui/icons/fullscreen-line';
 import RiImageLine from 'open-design-ui/icons/image-line';
@@ -19,10 +18,12 @@ import RiVolumeMuteLine from 'open-design-ui/icons/volume-mute-line';
 import RiVolumeUpLine from 'open-design-ui/icons/volume-up-line';
 import RiZoomInLine from 'open-design-ui/icons/zoom-in-line';
 import RiZoomOutLine from 'open-design-ui/icons/zoom-out-line';
+import { DuplicateIcon } from '@/components/common/ToolIcons';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Slider } from 'open-design-ui/slider';
 import { cn } from 'open-design-ui/cn';
+import { timelineThumbnailUrl } from '@shared/asset-urls';
 import { api } from '@/api/client';
 import { useAppStore } from '@/store/useAppStore';
 import type {
@@ -59,6 +60,7 @@ export type EditorSelection =
 
 export interface EditorTimelineProps {
   timeline: EditorTimelineState;
+  missingClipIds: ReadonlySet<string>;
   playheadSec: number;
   selection: EditorSelection;
   canUndo: boolean;
@@ -96,6 +98,7 @@ const TRANSITION_LABELS_ZH: Record<string, string> = {
 
 export const EditorTimeline: React.FC<EditorTimelineProps> = ({
   timeline,
+  missingClipIds,
   playheadSec,
   selection,
   canUndo,
@@ -116,6 +119,12 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
   const subtitleTrackHidden = timeline.burnSubtitles === false;
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
+  useEffect(() => {
+    if (selection?.kind === 'clip' && missingClipIds.has(selection.id)) {
+      scrollContainerRef.current?.querySelector('.otv-ve-clip.is-selected.is-missing')
+        ?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    }
+  }, [selection, missingClipIds]);
   const rulerLaneRef = useRef<HTMLDivElement>(null);
   const timelineRef = useRef(timeline);
   timelineRef.current = timeline;
@@ -678,6 +687,10 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
 
   const playheadLeftPx = Math.round(playheadSec * pxPerSec);
 
+  const clipLabel = (clip: EditorTimelineClip) => missingClipIds.has(clip.id)
+    ? `${isZh ? '缺少素材' : 'Missing media'} · ${clip.label} (${clip.assetPath})`
+    : clip.label;
+
   const renderAudioClip = (clip: EditorTimelineClip) => {
     const isSelected = selection?.kind === 'clip' && selection.id === clip.id;
     const widthPx = Math.max(28, Math.round(clip.durationSec * pxPerSec));
@@ -694,6 +707,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
         className={cn(
           'otv-ve-clip',
           'otv-ve-clip-audio',
+          missingClipIds.has(clip.id) && 'is-missing',
           clip.track === 'audio-bgm' && 'is-bgm',
           clip.track === 'audio-sfx' && 'is-sfx',
           clip.muted && 'is-muted',
@@ -712,7 +726,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
             onSelect({ kind: 'clip', id: clip.id });
           }
         }}
-        title={`${clip.label} (${clip.durationSec.toFixed(1)}s)`}
+        title={`${clipLabel(clip)} (${clip.durationSec.toFixed(1)}s)`}
       >
         <div
           className="otv-ve-trim-handle is-left"
@@ -723,7 +737,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
         <div className="otv-ve-clip-body">
           <div className="otv-ve-audio-head">
             <span className="otv-ve-clip-tag">{roleLabel}</span>
-            <span className="otv-ve-clip-title">{clip.label}</span>
+            <span className="otv-ve-clip-title">{clipLabel(clip)}</span>
             <span className="otv-ve-clip-meta">
               {clip.muted ? (isZh ? '静音' : 'Muted') : `${volPct}%`}
             </span>
@@ -778,7 +792,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
             variant="ghost"
             size="xs"
             disabled={!selectedClip && !selectedSubtitle}
-            icon={<RiFileCopyLine size={13} aria-hidden="true" />}
+            icon={<DuplicateIcon size={13} aria-hidden="true" />}
             title={isZh ? '复制选中项' : 'Duplicate selected'}
             onClick={handleDuplicateSelected}
           >
@@ -843,7 +857,8 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
         <div className="otv-ve-tl-tools">
           <Button
             type="button"
-            variant={snapEnabled ? 'secondary' : 'ghost'}
+            variant="ghost"
+            className="otv-editor-toggle"
             size="xs"
             icon={<RiAnchorLine size={13} aria-hidden="true" />}
             aria-pressed={snapEnabled}
@@ -965,7 +980,9 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
               <div className="otv-ve-track-actions">
                 <IconButton
                   type="button"
-                  variant={isTrackMuted(['video']) ? 'secondary' : 'ghost'}
+                  variant="ghost"
+                  className="otv-editor-toggle"
+                  aria-pressed={isTrackMuted(['video'])}
                   size="xs"
                   aria-label={isZh ? '视频轨静音开关' : 'Toggle video track mute'}
                   title={isZh ? '静音原片音频' : 'Mute video track audio'}
@@ -1020,6 +1037,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
                     className={cn(
                       'otv-ve-clip',
                       'otv-ve-clip-video',
+                      missingClipIds.has(clip.id) && 'is-missing',
                       clip.muted && 'is-muted',
                       widthPx < 72 && 'is-compact',
                       isSelected && 'is-selected',
@@ -1036,7 +1054,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
                         onSelect({ kind: 'clip', id: clip.id });
                       }
                     }}
-                    title={`${clip.label} · ${clip.durationSec.toFixed(1)}s`}
+                    title={`${clipLabel(clip)} · ${clip.durationSec.toFixed(1)}s`}
                   >
                     <div
                       className="otv-ve-trim-handle is-left"
@@ -1053,10 +1071,11 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
                     <div className="otv-ve-clip-body">
                       <div className="otv-ve-clip-thumb">
                         {(() => {
-                          const thumbSrc = api.getAssetFileUrl(
-                            activeProjectId,
-                            clip.thumbnailUrl || clip.assetPath,
-                          );
+                          const thumbSrc = api.getAssetFileUrl(activeProjectId, {
+                            relativePath: clip.assetPath,
+                            url: timelineThumbnailUrl(clip),
+                            sourceProjectId: clip.sourceProjectId,
+                          });
                           if (thumbSrc && clip.kind === 'image') {
                             return <img src={thumbSrc} alt="" draggable={false} />;
                           }
@@ -1071,7 +1090,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
                         })()}
                       </div>
                       <div className="otv-ve-clip-info">
-                        <span className="otv-ve-clip-title">{clip.label}</span>
+                        <span className="otv-ve-clip-title">{clipLabel(clip)}</span>
                         <div className="otv-ve-clip-badges">
                           <span className="otv-ve-clip-badge">{clip.durationSec.toFixed(1)}s</span>
                           {clip.speed && clip.speed !== 1 && (
@@ -1105,7 +1124,8 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
               <div className="otv-ve-track-actions">
                 <IconButton
                   type="button"
-                  variant={subtitleTrackHidden ? 'secondary' : 'ghost'}
+                  variant="ghost"
+                  className="otv-editor-toggle"
                   size="xs"
                   aria-label={isZh ? '显示并导出字幕' : 'Show and export subtitles'}
                   aria-pressed={!subtitleTrackHidden}
@@ -1200,7 +1220,9 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
               <div className="otv-ve-track-actions">
                 <IconButton
                   type="button"
-                  variant={isTrackMuted(['audio-vo']) ? 'secondary' : 'ghost'}
+                  variant="ghost"
+                  className="otv-editor-toggle"
+                  aria-pressed={isTrackMuted(['audio-vo'])}
                   size="xs"
                   aria-label={isZh ? '配音轨静音开关' : 'Toggle voiceover track mute'}
                   title={isZh ? '静音配音轨' : 'Mute voiceover track'}
@@ -1244,7 +1266,9 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
               <div className="otv-ve-track-actions">
                 <IconButton
                   type="button"
-                  variant={isTrackMuted(['audio-bgm', 'audio-sfx']) ? 'secondary' : 'ghost'}
+                  variant="ghost"
+                  className="otv-editor-toggle"
+                  aria-pressed={isTrackMuted(['audio-bgm', 'audio-sfx'])}
                   size="xs"
                   aria-label={isZh ? '配乐音效轨静音开关' : 'Toggle BGM/SFX track mute'}
                   title={isZh ? '静音配乐/音效轨' : 'Mute BGM/SFX track'}

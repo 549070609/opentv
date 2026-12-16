@@ -3,6 +3,7 @@ import RiAddLine from 'open-design-ui/icons/add-line';
 import RiClapperboardLine from 'open-design-ui/icons/clapperboard-line';
 import RiDeleteBinLine from 'open-design-ui/icons/delete-bin-line';
 import RiFileCopyLine from 'open-design-ui/icons/file-copy-line';
+import RiFolderAddLine from 'open-design-ui/icons/folder-add-line';
 import RiFolderOpenLine from 'open-design-ui/icons/folder-open-line';
 import RiSearchLine from 'open-design-ui/icons/search-line';
 import RiStackLine from 'open-design-ui/icons/stack-line';
@@ -17,6 +18,7 @@ import { ProjectDownload } from '../ProjectDownload';
 import { buildWorkspacePath } from '../../router/paths';
 import { useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
+import { trackUiClick } from '../../tracking/tracert';
 import { ProjectCover, useProjectCovers } from './CardCover';
 
 export function ProjectsView() {
@@ -106,7 +108,7 @@ export function ProjectsView() {
         <div className="otv-bundle-drop-overlay" aria-hidden="true">
           <div className="otv-bundle-drop-pill">
             <RiUpload2Line size={16} aria-hidden="true" />
-            <span>{locale === 'zh-CN' ? '松开以导入 .opentv.zip 项目包' : 'Drop .opentv.zip bundle to import'}</span>
+            <span>{locale === 'zh-CN' ? '松开以导入 .opendesign-tv.zip 项目包' : 'Drop .opendesign-tv.zip bundle to import'}</span>
           </div>
         </div>
       )}
@@ -119,8 +121,11 @@ export function ProjectsView() {
             variant="secondary"
             size="sm"
             aria-description={t.home.linkFolder}
-            icon={<RiFolderOpenLine size={14} aria-hidden="true" />}
-            onClick={() => openModal('link-folder')}
+            icon={<RiFolderAddLine size={14} aria-hidden="true" />}
+            onClick={() => {
+              trackUiClick('project_import', 'link_folder', { page: 'projects' });
+              openModal('link-folder');
+            }}
           >
             <span>{t.home.projectActions.linkFolder}</span>
           </Button>
@@ -131,14 +136,17 @@ export function ProjectsView() {
             aria-description={importing ? undefined : t.home.projectActions.importHint}
             icon={<RiUpload2Line size={14} aria-hidden="true" />}
             disabled={!!importing}
-            onClick={() => fileRef.current?.click()}
+            onClick={() => {
+              trackUiClick('project_import', 'import_zip', { page: 'projects' });
+              fileRef.current?.click();
+            }}
           >
             <span>{importing ? `ZIP · ${importing.progress}%` : t.home.projectActions.importBundle}</span>
           </Button>
           <input
             ref={fileRef}
             type="file"
-            accept=".zip,.opentv.zip"
+            accept=".zip,.opendesign-tv.zip,.opentv.zip"
             style={{ display: 'none' }}
             onChange={async (e) => {
               const f = e.target.files?.[0];
@@ -155,7 +163,10 @@ export function ProjectsView() {
             aria-description={t.app.newProject}
             icon={<RiAddLine size={14} aria-hidden="true" />}
             disabled={busy}
-            onClick={() => void handleQuickNew()}
+            onClick={() => {
+              trackUiClick('project_create', 'create_blank', { page: 'projects', trigger: 'projects_new_btn' });
+              void handleQuickNew();
+            }}
           >
             <span>{t.home.projectActions.newProject}</span>
           </Button>
@@ -210,7 +221,7 @@ export function ProjectsView() {
           ))}
         </div>
       ) : filtered.length === 0 ? (
-        <div className="otv-card otv-card-pad" style={{ padding: 48, alignItems: 'center', gap: 10 }}>
+        <div className="otv-card otv-card-pad" style={{ padding: 'var(--od-space-48)', alignItems: 'center', gap: 'var(--od-space-10)' }}>
           <RiClapperboardLine size={24} className="otv-subtle" />
           <p className="otv-muted" style={{ margin: 0 }}>{projects.length ? t.home.noMatches : t.home.noProjects}</p>
         </div>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import RiArrowRightUpLine from 'open-design-ui/icons/arrow-right-up-line';
 import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
@@ -9,6 +9,7 @@ import RiVipDiamondLine from 'open-design-ui/icons/vip-diamond-line';
 import { Button } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
 import { IconButton } from 'open-design-ui/icon-button';
+import type { OpenTvHookId } from '@shared/tracking-config';
 import { membership } from '../../i18n/membership';
 import { canManageWorkspaceBilling, formatPlanTierLabel, pendingPlanLabel } from '../../utils/accountBilling';
 import { isPaidMultimodalPlan } from '../../utils/monetization';
@@ -17,6 +18,8 @@ import { useI18n } from '../../store/useI18n';
 import { AttributedOutboundLink } from '../common/AttributedOutboundLink';
 import { ConfirmBillingWorkspace } from '../common/ConfirmBillingWorkspace';
 import { WorkspaceBillingActions } from '../common/WorkspaceBillingActions';
+import { createTrackingEntryId, trackUiClick } from '../../tracking/tracert';
+import { useElementViewed } from '../../tracking/useElementViewed';
 
 type BillingInterval = 'year' | 'month';
 
@@ -90,16 +93,47 @@ const PLAN_TIERS: readonly TierSpec[] = [
   },
 ];
 
-export function PricingModal() {
+export function PricingModal({ triggerHookId }: { triggerHookId?: OpenTvHookId } = {}) {
   const t = useI18n();
   const locale = useAppStore((s) => s.locale);
   const copy = membership[locale];
   const isZh = locale === 'zh-CN';
   const accountStatus = useAppStore((s) => s.accountStatus);
   const standalone = useAppStore((s) => s.standalone);
+  const activeProjectId = useAppStore((s) => s.activeProjectId);
   const loginOpenDesign = useAppStore((s) => s.loginOpenDesign);
   const closeModal = useAppStore((s) => s.closeModal);
   const openModal = useAppStore((s) => s.openModal);
+  const [entryId, setEntryId] = useState<string>(() => createTrackingEntryId());
+  const [viewKey] = useState<string>(() => `pricing_modal:${entryId}`);
+  const effectiveHookId: OpenTvHookId = triggerHookId ?? 'pricing_modal_plans';
+
+  useElementViewed(true, viewKey, 'pricing_modal', 'modal', {
+    hook_id: effectiveHookId,
+    entry_id: entryId,
+    ...(activeProjectId ? { work_id: activeProjectId } : {}),
+  });
+
+  const handleDismiss = useCallback(() => {
+    trackUiClick('pricing_modal', 'dismiss', {
+      hook_id: effectiveHookId,
+      entry_id: entryId,
+      ...(activeProjectId ? { work_id: activeProjectId } : {}),
+    });
+    closeModal();
+  }, [activeProjectId, closeModal, effectiveHookId, entryId]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        handleDismiss();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [handleDismiss]);
 
   const [interval, setInterval] = useState<BillingInterval>('year');
 
@@ -120,7 +154,7 @@ export function PricingModal() {
   );
 
   return (
-    <div className="otv-modal-backdrop" onClick={closeModal} data-testid="pricing-modal">
+    <div className="otv-modal-backdrop" onClick={handleDismiss} data-testid="pricing-modal">
       <div className="otv-modal otv-modal-membership" onClick={(e) => e.stopPropagation()}>
         <div className="otv-modal-header">
           <div className="otv-pricing-header-lead">
@@ -134,7 +168,7 @@ export function PricingModal() {
             type="button"
             variant="ghost"
             size="sm"
-            onClick={closeModal}
+            onClick={handleDismiss}
             aria-label={t.app.close}
             icon={<RiCloseLine size={16} aria-hidden="true" />}
           />
@@ -287,6 +321,8 @@ export function PricingModal() {
                     <AttributedOutboundLink
                       targetKind={signedIn ? 'billing_plan' : 'pricing'}
                       hookId={signedIn ? 'pricing_modal_upgrade' : 'pricing_modal_plans'}
+                      entryId={entryId}
+                      onEntryIdRotated={setEntryId}
                       area="pricing_modal"
                       element={signedIn ? 'open_upgrade' : 'open_pricing'}
                       recommendedPlan={planSpec.id}

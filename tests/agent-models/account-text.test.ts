@@ -700,10 +700,18 @@ test('browser login selects Link for the agent and canvas and both billing error
   });
   const picker = await page.waitForSelector('.otv-param-dock .otv-dock-footer-controls .otv-dock-inline-btn');
   await picker!.evaluate(button => (button as HTMLButtonElement).click());
-  await page.waitForSelector('.otv-dock-popover .otv-mention-item');
-  const labels = await page.$$eval('.otv-dock-popover .otv-mention-item', rows => rows.map(row => row.textContent));
-  assert.equal(labels.length, 2);
-  assert.ok(labels.every(label => label?.includes('opendesign:')));
+  await page.waitForSelector('.otv-dock-popover .otv-mention-item[data-model-group="cloud"]');
+  const cloudLabels = await page.$$eval(
+    '.otv-dock-popover .otv-mention-item[data-model-group="cloud"]',
+    rows => rows.map(row => row.textContent),
+  );
+  assert.equal(cloudLabels.length, 2);
+  assert.ok(cloudLabels.every(label => label?.includes('opendesign:')));
+  const localAgentLabels = await page.$$eval(
+    '.otv-dock-popover .otv-mention-item[data-model-group="local-agent"]',
+    rows => rows.map(row => row.textContent),
+  );
+  assert.equal(localAgentLabels.length, 4);
   assert.equal(state.chats, 2);
   assert.ok(await page.$(`${card} a[href="https://go.open-design.ai/"]`));
   await page.click('.otv-session-trigger-btn');
@@ -1017,8 +1025,8 @@ test('model picker keeps search visible and restores the selected model in a lon
   await page.waitForSelector('[data-testid="home-composer-input"]');
   assert.equal(await page.$('.otv-row1-start button'), null);
   await page.hover('[data-testid="home-composer-launch"]:disabled');
-  await page.waitForSelector('[role="tooltip"]:popover-open');
-  assert.match(await page.$eval('[role="tooltip"]', el => el.textContent!), /立即创作|Start Creating/);
+  const launchTip = await page.waitForSelector('[role="tooltip"]:popover-open');
+  assert.match(await launchTip!.evaluate(el => el.textContent!), /立即创作|Start Creating/);
   await page.focus('[data-testid="home-composer-input"]');
   await page.keyboard.press('Tab');
   await page.waitForFunction(() => /导入本地文件|Import local files/.test(

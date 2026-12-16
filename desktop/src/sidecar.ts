@@ -1,3 +1,4 @@
+import { macHelperNames } from '../../shared/mac-helpers.ts';
 import { API_ENV, desktopEnvironment } from '../../shared/api-environment.ts';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
@@ -31,10 +32,7 @@ export function resolveSidecarRuntimeBinary(options: {
     if (path.basename(macOsDir) === 'MacOS') {
       const appName = path.basename(normalized);
       const frameworksDir = path.resolve(macOsDir, '..', 'Frameworks');
-      const helperNames = appName === 'Electron'
-        ? ['Electron Helper']
-        : [`${appName} Helper`, 'Electron Helper'];
-      for (const helper of helperNames) {
+      for (const helper of macHelperNames(appName)) {
         const candidate = path.join(frameworksDir, `${helper}.app`, 'Contents', 'MacOS', helper);
         if (exists(candidate)) {
           return candidate;
@@ -155,7 +153,7 @@ export async function waitForServerHealth(
 
   while (Date.now() < deadline) {
     if (options.isAlive && !options.isAlive()) {
-      throw new Error('OpenTV backend process exited before becoming healthy.');
+      throw new Error('OpenDesign TV backend process exited before becoming healthy.');
     }
     try {
       const response = await fetch(`${origin}/api/health`, {
@@ -170,7 +168,7 @@ export async function waitForServerHealth(
     await new Promise(resolve => setTimeout(resolve, waitMs));
   }
 
-  throw new Error(`OpenTV backend did not become ready within ${Math.round(timeoutMs / 1000)}s.`);
+  throw new Error(`OpenDesign TV backend did not become ready within ${Math.round(timeoutMs / 1000)}s.`);
 }
 
 export class DesktopSidecarManager {
@@ -179,6 +177,7 @@ export class DesktopSidecarManager {
   readonly projectsDir: string;
   readonly preferredPort: number;
   readonly appVersion?: string;
+  readonly isPackaged: boolean;
   private child: ChildProcess | null = null;
   private stopping = false;
   private exitedUnexpectedly = false;
@@ -191,11 +190,13 @@ export class DesktopSidecarManager {
     projectsDir: string;
     preferredPort?: number;
     appVersion?: string;
+    isPackaged?: boolean;
   }) {
     this.appRoot = options.appRoot;
     this.packaged = Boolean(options.packaged);
     this.projectsDir = options.projectsDir;
     this.appVersion = options.appVersion?.trim() || undefined;
+    this.isPackaged = options.isPackaged ?? true;
     const envPort = Number.parseInt(process.env.OPENTV_PORT || process.env.PORT || '', 10);
     this.preferredPort =
       options.preferredPort ??
@@ -233,7 +234,7 @@ export class DesktopSidecarManager {
     const compiled = path.join(this.appRoot, 'server', 'index.mjs');
     const serverEntry = existsSync(compiled) ? compiled : path.join(this.appRoot, 'server', 'index.ts');
     if (!existsSync(serverEntry)) {
-      throw new Error(`OpenTV server entry not found at ${serverEntry}`);
+      throw new Error(`OpenDesign TV server entry not found at ${serverEntry}`);
     }
 
     const { port } = await resolvePreferredPort('127.0.0.1', this.preferredPort);
@@ -270,6 +271,7 @@ export class DesktopSidecarManager {
         OPENTV_CONFIG_PATH: path.join(desktopEnvironment.candidate.home, 'config.json'),
       } : {}),
       OPENTV_DESKTOP_APP: '1',
+      OPENTV_DESKTOP_PACKAGED: this.packaged ? '1' : '0',
       OPENTV_WRITE_RUNTIME_STATE: '1',
       OPENTV_PARENT_PID: String(process.pid),
       ...(discoveredInstallMarker
@@ -277,6 +279,7 @@ export class DesktopSidecarManager {
         : {}),
       ...(this.appVersion ? { OPENTV_APP_VERSION: this.appVersion } : {}),
       ...(isTranslocated ? { OPENTV_APP_TRANSLOCATED: '1' } : {}),
+      ...(!this.isPackaged && !process.env.OPENTV_TRACERT_ENV?.trim() ? { OPENTV_DEV_MODE: '1' } : {}),
     };
 
     const nodeBin = resolveSidecarRuntimeBinary({ env });

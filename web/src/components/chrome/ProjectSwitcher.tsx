@@ -1,10 +1,11 @@
 import { use, type ReactElement } from 'react';
 import RiAddLine from 'open-design-ui/icons/add-line';
-import RiFolderOpenLine from 'open-design-ui/icons/folder-open-line';
-import RiGitBranchLine from 'open-design-ui/icons/git-branch-line';
+import RiFolderAddLine from 'open-design-ui/icons/folder-add-line';
+import RiKanbanView from 'open-design-ui/icons/kanban-view';
 import { PortalContainer } from '../../productRoot';
 import { useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
+import { trackUiClick } from '../../tracking/tracert';
 import {
   Dropdown,
   DropdownContent,
@@ -28,7 +29,12 @@ export function ProjectSwitcher({ trigger, creating, handleQuickNew, navigateToP
   const projects = useAppStore(s => s.projects);
   const openModal = useAppStore(s => s.openModal);
   return (
-    <Dropdown defaultOpen={defaultOpen}>
+    <Dropdown
+      defaultOpen={defaultOpen}
+      onOpenChange={(open) => {
+        if (open) trackUiClick('project_tab_bar', 'open_project_switcher');
+      }}
+    >
       <DropdownTrigger render={trigger} />
       <DropdownContent
         container={use(PortalContainer)}
@@ -40,13 +46,19 @@ export function ProjectSwitcher({ trigger, creating, handleQuickNew, navigateToP
           data-testid="tab-add-project-btn"
           disabled={creating}
           icon={<RiAddLine size={14} aria-hidden="true" />}
-          onClick={() => void handleQuickNew()}
+          onClick={() => {
+            trackUiClick('project_create', 'create_blank', { trigger: 'project_switcher' });
+            void handleQuickNew();
+          }}
         >
           {t.app.newProject}
         </DropdownItem>
         <DropdownItem
-          icon={<RiFolderOpenLine size={14} aria-hidden="true" />}
-          onClick={() => openModal('link-folder')}
+          icon={<RiFolderAddLine size={14} aria-hidden="true" />}
+          onClick={() => {
+            trackUiClick('project_import', 'link_folder', { trigger: 'project_switcher' });
+            openModal('link-folder');
+          }}
         >
           {t.home.linkFolder}
         </DropdownItem>
@@ -58,8 +70,14 @@ export function ProjectSwitcher({ trigger, creating, handleQuickNew, navigateToP
               {projects.slice(0, 8).map((p) => (
                 <DropdownItem
                   key={p.id}
-                  icon={<RiGitBranchLine size={13} aria-hidden="true" />}
-                  onClick={() => navigateToProject(p.id)}
+                  icon={<RiKanbanView size={13} aria-hidden="true" />}
+                  onClick={() => {
+                    trackUiClick('project_tab_bar', 'switch_project_tab', {
+                      work_id: p.id,
+                      trigger: 'project_switcher',
+                    });
+                    navigateToProject(p.id);
+                  }}
                 >
                   <span className="otv-tab-label">{p.name}</span>
                 </DropdownItem>

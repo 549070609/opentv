@@ -307,6 +307,25 @@ const speechRows = [
   },
 ];
 
+test('media models expose only declared positive character limits for the main prompt', () => {
+  const limit = (kind: string, row: Record<string, unknown>) =>
+    normalizeOpenDesignRow({ kind, model: 'example', ...row })?.capabilities?.maxTextLength;
+  assert.equal(limit('video', { limits: { max_prompt_length: 2000 } }), 2000);
+  assert.equal(limit('image', { input_schema: { properties: { prompt: { maxLength: 800 } } } }), 800);
+  assert.equal(limit('audio_music', {
+    input_schema: { properties: { parameters: { properties: { prompt: { maxLength: 600 } } } } },
+  }), 600);
+  assert.equal(limit('audio_speech', {
+    input_schema: { properties: { parameters: { properties: { text: { maxLength: 512 } } } } },
+    limits: { max_prompt_length: 1024 },
+  }), 512);
+  assert.equal(limit('audio_sound_effects', { limits: { max_prompt_length: 250 } }), 250);
+  assert.equal(limit('image', { input_schema: { properties: { negative_prompt: { maxLength: 50 } } } }), undefined);
+  for (const value of [undefined, null, 0, -2, 3.5, '500']) {
+    assert.equal(limit('video', { limits: { max_prompt_length: value } }), undefined);
+  }
+});
+
 test('OPEND-7130: model picker reconciles both voice fields using speech schemas and catalog defaults', () => {
   const [eleven, byteplus] = speechRows.map(row => normalizeOpenDesignRow(row)!);
   assert.deepEqual(eleven.capabilities?.voices, ['el1', 'el2']);
@@ -966,6 +985,9 @@ async function checkExtensionBinding(t: TestContext, mediaStatus: number) {
   const { studio, project, canvas, page, choose, canvasUrl } = await startCatalogCanvas(runtime, home, providers, executablePath);
   await page.goto(canvasUrl, { waitUntil: 'networkidle2' });
   await choose('.otv-rail-btn', '全部功能');
+  await page.waitForSelector('.otv-tool-list .otv-menu-item-title');
+  const tools = await page.$$eval('.otv-tool-list .otv-menu-item-title', titles => titles.map(el => el.textContent?.trim()));
+  assert.equal(tools.filter(title => title === '视频续写').length, 1, 'Show one Extend action in All Tools');
   await Promise.all([
     page.waitForResponse(response => response.request().method() === 'PUT' &&
       response.request().postData()?.includes('"mode":"video-extend"') === true),

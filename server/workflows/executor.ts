@@ -1,4 +1,5 @@
-import { captureRunInputs, fingerprint as reviewFingerprint, takeFingerprint } from './run-review.ts';
+import { resolveInputAsset, unresolvedInputReason, type ProjectAccess } from '../projects/source-access.ts';
+import { captureRunInputs, fingerprint as reviewFingerprint, takeFingerprints } from './run-review.ts';
 import type { RunChoice } from '../../shared/run-review.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -11,7 +12,7 @@ import { captureEnding, filmSequence, noteEnding, priorState, productionSequence
 import type { TakeReviewer } from '../remake/take-observer.ts';
 import { reviewKeyframes, type FrameReview, type FrameReviewer } from '../remake/keyframe-review.ts';
 import { ExecutionReceipt, ExecutionRevision, isGuarded, type ExecutionOptions } from './execution-guard.ts';
-import { MissingProviderCredentialsError, VideoRecoveryAccessError } from '../providers/errors.ts';
+import { MissingProviderCredentialsError, VideoPendingError } from '../providers/errors.ts';
 import { atlasUpscalerId } from '../../shared/atlas-upscaler.ts';
 import { ensureNonOverlappingLayout, getDefaultNodeDimensions, markDownstreamStale } from '../../shared/canvas-graph.ts';
 import { canonicalizeVideoMode } from '../../shared/model-capabilities.ts';
@@ -51,12 +52,20 @@ import type {
   VideoOrder,
 } from '../../shared/types.ts';
 import { LinkError } from '../providers/link.ts';
-import { OpenDesignMediaError, type BeforeVideoDispatch, type VideoReceipt } from '../providers/opendesign.ts';
+import {
+  OpenDesignMediaError,
+  VideoSubmissionUnknownError,
+  type BeforeVideoDispatch,
+  type VideoQueueStateEvent,
+  type VideoReceipt,
+} from '../providers/opendesign.ts';
+import { getOpenDesignVideoQueue } from '../providers/opendesign-video-queue.ts';
 import { castVoices, compatibleVoice, speechVoices } from '../../shared/speech-voices.ts';
 import { emitEvent } from '../events.ts';
 import {
-  buildSrtFromShots,
+  buildEditorSrt,
   ffmpegMedia,
+  type MediaProbeResult,
 } from '../media/ffmpeg.ts';
 import { enrichAssetRefsWithDimensions } from '../media/image-dimensions.ts';
 import { assertValidMediaInputs, type MediaInputCheckItem } from '../media/validate-media.ts';
@@ -66,6 +75,20 @@ import {
   reconcileAudioNodeModelUpdate,
 } from '../projects/account-models.ts';
 import { CanvasRevisionConflictError, type ProjectStore } from '../projects/store.ts';
+import {
+  resolveTrackingBillingRoute,
+  type TrackingCaller,
+  type TrackingRunScope,
+} from '../../shared/tracking-config.ts';
+import type { OpenTvTracker, RequestTrackingContext } from '../tracking.ts';
+
+export interface ExecutionTrackingContext {
+  ctx?: RequestTrackingContext;
+  caller?: TrackingCaller;
+  chatId?: string;
+  turnId?: string;
+  runScope?: TrackingRunScope;
+}
 
 export interface GeneratedMediaOutput {
   buffer: Buffer;
@@ -164,8 +187,12 @@ export interface ProviderGatewayLike extends AudioModelSource {
   }>;
 
   recoverVideo?(order: VideoOrder, update: (status: 'succeeded' | 'failed', cost?: number) => Promise<void>): Promise<Buffer | undefined>;
+  isOpenDesignVideo?(node: CanvasNode, signal?: AbortSignal): Promise<boolean>;
   generateVideo(input: {
     beforeDispatch?: BeforeVideoDispatch;
+    onDispatchRejected?: () => void;
+    onTerminalError?: (error: unknown) => void;
+    onQueueState?: (state: VideoQueueStateEvent) => Promise<void> | void;
     requiredProviderId?: string;
     onReceipt?: (receipt: VideoReceipt) => Promise<void>;
     onProgress?: (progress: number, message?: string) => void;
@@ -186,6 +213,10 @@ export interface ProviderGatewayLike extends AudioModelSource {
     nodeMode?: string;
     seed?: number;
     idempotencyKey?: string;
+    queueTicket?: number;
+    queueMaxConcurrency?: number;
+    queueAbortSignal?: AbortSignal;
+    onQueueEntered?: () => void;
     signal?: AbortSignal;
   }): Promise<{
     outputs: GeneratedMediaOutput[];
@@ -217,8 +248,16 @@ export interface ProviderGatewayLike extends AudioModelSource {
 }
 
 export interface RunNodeOptions extends ExecutionOptions {
+  confirmedVideoOrderId?: string;
+  canAccessProject?: ProjectAccess;
   expectedVideoSpecs?: ExpectedVideoSpecs;
   workflowJobId?: string;
+  preRegistered?: boolean;
+  queueTicket?: number;
+  queueMaxConcurrency?: number;
+  queueAbortSignal?: AbortSignal;
+  onQueueEntered?: () => void;
+  onTerminalError?: (error: unknown) => void;
   videoRuns?: Map<string, { count: number; fingerprint: string; job: WorkflowJob }>;
   videoVersionLimit?: number;
   jobId?: string;
@@ -227,6 +266,7 @@ export interface RunNodeOptions extends ExecutionOptions {
   autoCreateWorkflow?: boolean;
   signal?: AbortSignal;
   beginStitchCommit?: () => () => void;
+  tracking?: ExecutionTrackingContext;
   frameReview?: FrameReview;
   reportDirection?: (message: string) => void;
   overrides?: {
@@ -245,6 +285,7 @@ export interface RunNodeOptions extends ExecutionOptions {
 }
 
 export interface RunWorkflowOptions extends ExecutionOptions {
+  canAccessProject?: ProjectAccess;
   expectedVideoSpecs?: ExpectedVideoSpecs;
   reviewedOverrides?: ReadonlyMap<string, RunChoice>;
   onWorkflowStarted?: (jobId: string) => void;
@@ -256,6 +297,7 @@ export interface RunWorkflowOptions extends ExecutionOptions {
   nodeIds?: string[];
   concurrency?: number;
   stopOnError?: boolean;
+  tracking?: ExecutionTrackingContext;
 }
 
 // Use the same provider for preflight and generation without mutating the stored node.
@@ -483,10 +525,60 @@ function parseShotsFromLlm(raw: string): {
 
 export { NodeValidationError };
 
+function outstandingVideoOrder(project: ProjectMetadata, canvasId: string, nodeId: string) {
+  return project.videoOrders?.findLast(order => order.canvasId === canvasId && order.nodeId === nodeId &&
+    (order.status === 'pending' || order.status === 'succeeded'));
+}
+
+// Keep the existing manual recovery requirement for settled guarded downloads.
+// A timeout can also be settled if a previous status check failed to download.
+function recoveringJobId(order?: VideoOrder) {
+  return order && (order.status === 'pending' || order.waitTimedOut) ? order.jobId ?? order.id : undefined;
+}
+
 function cancellationMessage(job?: WorkflowJob) {
   return job?.videoTask || job?.videoDispatch
     ? '仅停止本地等待，仍可能扣费 / Stopped locally. Charges may still apply.'
     : '已取消';
+}
+
+function hasNodeOutput(node: CanvasNode): boolean {
+  return Boolean(
+    (node.data.outputAssets && node.data.outputAssets.length > 0) ||
+      (typeof node.data.outputText === 'string' && node.data.outputText.length > 0),
+  );
+}
+
+function settledIdleStatus(node: CanvasNode): NodeStatus {
+  return hasNodeOutput(node) ? 'completed' : 'idle';
+}
+
+type CanvasTransitionKind = 'transient' | 'reconcile' | 'node_output' | 'graph_mutation';
+
+interface CanvasTransition {
+  toRevision: string;
+  kind: CanvasTransitionKind;
+  touchedNodeIds: ReadonlySet<string>;
+  runId?: string;
+}
+
+const TRANSIENT_NODE_DATA_KEYS = new Set([
+  'status',
+  'lastJobId',
+  'lastDurationMs',
+  'errorMessage',
+  'errorCode',
+  'stale',
+  'staleReason',
+  'staleSince',
+  'adaptFrameReview',
+]);
+
+function classifyNodeStatusPatch(_status: NodeStatus, extra: Partial<CanvasNode['data']>): CanvasTransitionKind {
+  for (const key of Object.keys(extra)) {
+    if (!TRANSIENT_NODE_DATA_KEYS.has(key)) return 'node_output';
+  }
+  return 'transient';
 }
 
 export interface JobRetention {
@@ -502,15 +594,148 @@ export class WorkflowExecutor {
 
   private store: ProjectStore;
   private providers: ProviderGatewayLike;
+  private tracker?: OpenTvTracker;
   private jobs: Map<string, WorkflowJob> = new Map();
   private cancelledJobs: Set<string> = new Set();
   private abortControllers: Map<string, AbortController> = new Map();
   private activeNodeJobs: Map<string, string> = new Map();
+  private nodeAttemptCounts: Map<string, number> = new Map();
+  private readonly canvasWriteQueues = new Map<string, Promise<void>>();
+  private readonly canvasTransitions = new Map<string, Map<string, CanvasTransition>>();
+  private jobSeq = 0;
 
-  constructor(store: ProjectStore, providers: ProviderGatewayLike, retention: JobRetention = {}) {
+  constructor(
+    store: ProjectStore,
+    providers: ProviderGatewayLike,
+    retention: JobRetention = {},
+    tracker?: OpenTvTracker,
+  ) {
     this.retention = retention;
     this.store = store;
     this.providers = providers;
+    this.tracker = tracker;
+  }
+
+  private canvasScopeKey(projectId: string, canvasId: string): string {
+    return `${projectId}:${canvasId}`;
+  }
+
+  private hasActiveJobsOnCanvas(projectId: string, canvasId: string): boolean {
+    const prefix = `${projectId}:${canvasId}:`;
+    for (const key of this.activeNodeJobs.keys()) {
+      if (key.startsWith(prefix)) return true;
+    }
+    return false;
+  }
+
+  private withCanvasWriteQueue<T>(projectId: string, canvasId: string, fn: () => Promise<T>): Promise<T> {
+    const key = this.canvasScopeKey(projectId, canvasId);
+    const prev = this.canvasWriteQueues.get(key) ?? Promise.resolve();
+    const next = prev.catch(() => undefined).then(fn);
+    const tail = next.then(() => undefined, () => undefined);
+    this.canvasWriteQueues.set(key, tail);
+    return next.finally(() => {
+      if (this.canvasWriteQueues.get(key) === tail) {
+        this.canvasWriteQueues.delete(key);
+      }
+    });
+  }
+
+  private recordCanvasTransition(
+    projectId: string,
+    canvasId: string,
+    fromRevision: string | undefined,
+    toRevision: string | undefined,
+    kind: CanvasTransitionKind,
+    touchedNodeIds: Iterable<string>,
+    runId?: string,
+  ): void {
+    if (!fromRevision || !toRevision || fromRevision === toRevision) return;
+    const key = this.canvasScopeKey(projectId, canvasId);
+    let ledger = this.canvasTransitions.get(key);
+    if (!ledger) {
+      ledger = new Map();
+      this.canvasTransitions.set(key, ledger);
+    }
+    ledger.set(fromRevision, {
+      toRevision,
+      kind,
+      touchedNodeIds: new Set(touchedNodeIds),
+      runId,
+    });
+    while (ledger.size > 64) {
+      const oldest = ledger.keys().next().value;
+      if (oldest === undefined) break;
+      ledger.delete(oldest);
+    }
+  }
+
+  private computeProtectedNodeIds(canvas: CanvasDocument, targetNodeIds: Iterable<string>): Set<string> {
+    const incoming = new Map<string, string[]>();
+    for (const edge of canvas.edges) {
+      const list = incoming.get(edge.target) ?? [];
+      list.push(edge.source);
+      incoming.set(edge.target, list);
+    }
+    const protectedIds = new Set<string>(targetNodeIds);
+    const stack = [...protectedIds];
+    while (stack.length > 0) {
+      const current = stack.pop()!;
+      for (const source of incoming.get(current) ?? []) {
+        if (!protectedIds.has(source)) {
+          protectedIds.add(source);
+          stack.push(source);
+        }
+      }
+    }
+    return protectedIds;
+  }
+
+  private canFastForwardRevision(
+    projectId: string,
+    canvasId: string,
+    fromRevision: string,
+    toRevision: string,
+    scope: {
+      runId: string;
+      targetNodeIds: ReadonlySet<string>;
+      protectedNodeIds: ReadonlySet<string>;
+      transientOnly?: boolean;
+    },
+  ): boolean {
+    if (fromRevision === toRevision) return true;
+    const ledger = this.canvasTransitions.get(this.canvasScopeKey(projectId, canvasId));
+    if (!ledger) return false;
+    let current = fromRevision;
+    const visited = new Set<string>([current]);
+    for (let steps = 0; steps < 64; steps++) {
+      const hop = ledger.get(current);
+      if (!hop) return false;
+      if (hop.kind === 'graph_mutation') return false;
+      if (hop.kind === 'reconcile') {
+        current = hop.toRevision;
+        if (current === toRevision) return true;
+        if (visited.has(current)) return false;
+        visited.add(current);
+        continue;
+      }
+      if (scope.transientOnly && hop.kind !== 'transient') return false;
+      if (hop.kind === 'node_output' && hop.runId !== scope.runId) {
+        for (const id of hop.touchedNodeIds) {
+          if (scope.protectedNodeIds.has(id)) return false;
+        }
+      }
+      if (hop.kind === 'transient' && hop.runId !== scope.runId) {
+        for (const id of hop.touchedNodeIds) {
+          if (scope.targetNodeIds.has(id)) return false;
+        }
+      }
+      current = hop.toRevision;
+      if (current === toRevision) return true;
+      if (visited.has(current)) return false;
+      visited.add(current);
+    }
+    return false;
   }
 
   listJobs(projectId?: string): WorkflowJob[] {
@@ -530,24 +755,46 @@ export class WorkflowExecutor {
 
   cancelJob(jobId: string): boolean {
     const job = this.jobs.get(jobId);
-    if (!job || job.cancellable === false || job.status === 'completed' || job.status === 'error' || job.status === 'cancelled') {
+    if (!job || job.cancellable === false || (job.status !== 'queued' && job.status !== 'running')) {
       return false;
     }
-    const video = job.kind === 'workflow'
-      ? [...this.jobs.values()].find(child => child.workflowJobId === jobId && !child.finishedAt &&
-          (child.videoDispatch || child.videoTask))
-      : job;
+    const activeChildren = job.kind === 'workflow'
+      ? [...this.jobs.values()].filter(child => child.workflowJobId === jobId && !child.finishedAt)
+      : [];
+    const dispatchedChildren = activeChildren.filter(child => Boolean(child.videoDispatch || child.videoTask));
+    const queuedChildren = activeChildren.filter(child => child.status === 'queued' && !child.videoDispatch && !child.videoTask);
+    const video = job.kind === 'workflow' ? dispatchedChildren[0] : job;
     this.cancelledJobs.add(jobId);
     const controller = this.abortControllers.get(jobId);
     if (controller && !controller.signal.aborted) {
       controller.abort(new Error('Job cancelled by user'));
     }
+    if (job.kind === 'workflow') {
+      for (const child of activeChildren) {
+        this.cancelledJobs.add(child.id);
+        const childCtrl = this.abortControllers.get(child.id);
+        if (childCtrl && !childCtrl.signal.aborted) {
+          childCtrl.abort(new Error('Workflow cancelled by user'));
+        }
+      }
+    }
     const updated: WorkflowJob = {
       ...job,
+      seq: ++this.jobSeq,
       status: 'cancelled',
       finishedAt: new Date().toISOString(),
+      queueAhead: undefined,
+      queueReason: undefined,
       videoTask: video?.videoTask,
       videoDispatch: video?.videoDispatch && { ...video.videoDispatch, status: 'stopped' },
+      ...(job.kind === 'workflow'
+        ? {
+            cancelledSummary: {
+              cancelledQueued: queuedChildren.length,
+              stoppedDispatched: dispatchedChildren.length,
+            },
+          }
+        : {}),
       message: cancellationMessage(video),
     };
     this.jobs.set(jobId, updated);
@@ -612,17 +859,18 @@ export class WorkflowExecutor {
       if (job.finishedAt) this.retain(job.id);
       return current;
     }
-    if (job.finishedAt) this.retain(job.id);
-    this.jobs.set(job.id, job);
+    const stamped: WorkflowJob = { ...job, seq: ++this.jobSeq };
+    if (stamped.finishedAt) this.retain(stamped.id);
+    this.jobs.set(stamped.id, stamped);
     emitEvent({
       type: 'job:progress',
-      projectId: job.projectId,
-      canvasId: job.canvasId,
-      nodeId: job.nodeId,
-      jobId: job.id,
-      payload: { job },
+      projectId: stamped.projectId,
+      canvasId: stamped.canvasId,
+      nodeId: stamped.nodeId,
+      jobId: stamped.id,
+      payload: { job: stamped },
     });
-    return job;
+    return stamped;
   }
 
   private nodeExecutionKey(projectId: string, canvasId: string, nodeId: string): string {
@@ -679,52 +927,77 @@ export class WorkflowExecutor {
     if (stuckIds.length === 0) return canvas;
 
     const stuckSet = new Set(stuckIds);
-    const { canvas: repaired } = await this.store.mutateCanvas(
+    const { canvas: repaired } = await this.withCanvasWriteQueue(
       canvas.projectId,
       canvas.id,
-      (latest) => ({
-        patch: {
-          nodes: latest.nodes.map((n) => {
-            if (
-              !stuckSet.has(n.id) ||
-              (n.data.status !== 'running' && n.data.status !== 'queued') ||
-              this.isNodeRunning(latest.projectId, latest.id, n.id)
-            ) {
-              return n;
-            }
-            const lastJob = n.data.lastJobId ? this.jobs.get(n.data.lastJobId) : undefined;
-            if (lastJob?.status === 'error') {
+      async () => {
+        let beforeRev: string | undefined;
+        const result = await this.store.mutateCanvas<string[]>(
+          canvas.projectId,
+          canvas.id,
+          (latest) => {
+            beforeRev = latest.revision;
+            const repairedIds: string[] = [];
+            const nextNodes = latest.nodes.map((n) => {
+              if (
+                !stuckSet.has(n.id) ||
+                (n.data.status !== 'running' && n.data.status !== 'queued') ||
+                this.isNodeRunning(latest.projectId, latest.id, n.id)
+              ) {
+                return n;
+              }
+              repairedIds.push(n.id);
+              const lastJob = n.data.lastJobId ? this.jobs.get(n.data.lastJobId) : undefined;
+              if (lastJob?.status === 'error') {
+                return {
+                  ...n,
+                  data: {
+                    ...n.data,
+                    status: 'error' as NodeStatus,
+                    errorMessage: lastJob.error || lastJob.message || n.data.errorMessage,
+                  },
+                };
+              }
+              if (lastJob?.status === 'completed') {
+                return {
+                  ...n,
+                  data: {
+                    ...n.data,
+                    status: 'completed' as NodeStatus,
+                    errorMessage: undefined,
+                  },
+                };
+              }
               return {
                 ...n,
                 data: {
                   ...n.data,
-                  status: 'error' as NodeStatus,
-                  errorMessage: lastJob.error || lastJob.message || n.data.errorMessage,
-                },
-              };
-            }
-            if (lastJob?.status === 'completed') {
-              return {
-                ...n,
-                data: {
-                  ...n.data,
-                  status: 'completed' as NodeStatus,
+                  status: settledIdleStatus(n),
                   errorMessage: undefined,
                 },
               };
+            });
+            if (repairedIds.length === 0) {
+              return { patch: {}, meta: [] };
             }
             return {
-              ...n,
-              data: {
-                ...n.data,
-                status: 'idle' as NodeStatus,
-                errorMessage: undefined,
-              },
+              patch: { nodes: nextNodes },
+              meta: repairedIds,
             };
-          }),
-        },
-        meta: undefined,
-      }),
+          },
+        );
+        if (result.meta.length > 0) {
+          this.recordCanvasTransition(
+            canvas.projectId,
+            canvas.id,
+            beforeRev,
+            result.canvas.revision,
+            'reconcile',
+            result.meta,
+          );
+        }
+        return result;
+      },
     );
     return repaired;
   }
@@ -733,42 +1006,65 @@ export class WorkflowExecutor {
     projectId: string,
     canvasId: string,
     nodeId: string,
-    status: NodeStatus,
+    status: NodeStatus | ((existing: CanvasNode) => NodeStatus),
     extra: Partial<CanvasNode['data']> = {},
     expectedJobId?: string,
     revision = new ExecutionRevision(),
+    runId?: string,
   ): Promise<CanvasDocument> {
-    const { canvas, meta: updatedNode } = await revision.write(expectedRevision => this.store.mutateCanvas<CanvasNode | null>(
-      projectId,
-      canvasId,
-      (latest) => {
-        const idx = latest.nodes.findIndex((n) => n.id === nodeId);
-        if (idx === -1) {
-          throw new Error(`Node not found: ${nodeId}`);
-        }
-        const existing = latest.nodes[idx];
-        if (
-          expectedJobId &&
-          existing.data.lastJobId &&
-          existing.data.lastJobId !== expectedJobId
-        ) {
-          return { patch: {}, meta: null };
-        }
-        const merged: CanvasNode = {
-          ...existing,
-          data: {
-            ...existing.data,
-            status,
-            errorCode: undefined,
-            ...extra,
+    const { canvas, meta } = await this.withCanvasWriteQueue(projectId, canvasId, async () => {
+      let beforeRev: string | undefined;
+      let transitionKind: CanvasTransitionKind = 'transient';
+      const result = await revision.write(expectedRevision =>
+        this.store.mutateCanvas<{ updatedNode: CanvasNode | null; resolvedStatus?: NodeStatus }>(
+          projectId,
+          canvasId,
+          (latest) => {
+            beforeRev = latest.revision;
+            const idx = latest.nodes.findIndex((n) => n.id === nodeId);
+            if (idx === -1) {
+              throw new Error(`Node not found: ${nodeId}`);
+            }
+            const existing = latest.nodes[idx];
+            if (
+              expectedJobId &&
+              existing.data.lastJobId &&
+              existing.data.lastJobId !== expectedJobId
+            ) {
+              return { patch: {}, meta: { updatedNode: null } };
+            }
+            const resolvedStatus = typeof status === 'function' ? status(existing) : status;
+            transitionKind = classifyNodeStatusPatch(resolvedStatus, extra);
+            const merged: CanvasNode = {
+              ...existing,
+              data: {
+                ...existing.data,
+                status: resolvedStatus,
+                errorCode: undefined,
+                ...extra,
+              },
+            };
+            const nodes = [...latest.nodes];
+            nodes[idx] = merged;
+            return { patch: { nodes }, meta: { updatedNode: merged, resolvedStatus } };
           },
-        };
-        const nodes = [...latest.nodes];
-        nodes[idx] = merged;
-        return { patch: { nodes }, meta: merged };
-      },
-      { expectedRevision },
-    ));
+          { expectedRevision },
+        ),
+      );
+      if (result.meta.updatedNode) {
+        this.recordCanvasTransition(
+          projectId,
+          canvasId,
+          beforeRev,
+          result.canvas.revision,
+          transitionKind,
+          [nodeId],
+          runId,
+        );
+      }
+      return result;
+    });
+    const updatedNode = meta.updatedNode;
     if (updatedNode) {
       emitEvent({
         type: 'node:updated',
@@ -787,12 +1083,98 @@ export class WorkflowExecutor {
     return canvas;
   }
 
+  private async setNodesTransientStatus(
+    projectId: string,
+    canvasId: string,
+    updates: ReadonlyMap<
+      string,
+      {
+        status: NodeStatus | ((existing: CanvasNode) => NodeStatus);
+        extra?: Partial<CanvasNode['data']>;
+        expectedJobId?: string;
+      }
+    >,
+    revision = new ExecutionRevision(),
+    runId?: string,
+  ): Promise<CanvasDocument> {
+    if (updates.size === 0) return this.store.getCanvas(projectId, canvasId);
+    const { canvas, meta: updatedNodes } = await this.withCanvasWriteQueue(projectId, canvasId, async () => {
+      let beforeRev: string | undefined;
+      const result = await revision.write(expectedRevision =>
+        this.store.mutateCanvas<CanvasNode[]>(
+          projectId,
+          canvasId,
+          (latest) => {
+            beforeRev = latest.revision;
+            const changed: CanvasNode[] = [];
+            const nodes = latest.nodes.map((existing) => {
+              const spec = updates.get(existing.id);
+              if (!spec) return existing;
+              if (
+                spec.expectedJobId &&
+                existing.data.lastJobId &&
+                existing.data.lastJobId !== spec.expectedJobId
+              ) {
+                return existing;
+              }
+              const nextStatus = typeof spec.status === 'function' ? spec.status(existing) : spec.status;
+              const merged: CanvasNode = {
+                ...existing,
+                data: {
+                  ...existing.data,
+                  status: nextStatus,
+                  errorCode: undefined,
+                  ...(spec.extra ?? {}),
+                },
+              };
+              changed.push(merged);
+              return merged;
+            });
+            return { patch: changed.length > 0 ? { nodes } : {}, meta: changed };
+          },
+          { expectedRevision },
+        ),
+      );
+      if (result.meta.length > 0) {
+        this.recordCanvasTransition(
+          projectId,
+          canvasId,
+          beforeRev,
+          result.canvas.revision,
+          'transient',
+          result.meta.map((n) => n.id),
+          runId,
+        );
+      }
+      return result;
+    });
+    if (updatedNodes.length > 0) {
+      for (const node of updatedNodes) {
+        emitEvent({
+          type: 'node:updated',
+          projectId,
+          canvasId,
+          nodeId: node.id,
+          payload: { node },
+        });
+      }
+      emitEvent({
+        type: 'canvas:updated',
+        projectId,
+        canvasId,
+        payload: { canvas },
+      });
+    }
+    return canvas;
+  }
+
   private async propagateDownstreamStale(
     projectId: string,
     canvas: CanvasDocument,
     sourceNodeId: string,
     reason: string,
     revision = new ExecutionRevision(),
+    runId?: string,
   ): Promise<{ canvas: CanvasDocument; staleIds: string[] }> {
     const preview = markDownstreamStale(
       canvas.nodes,
@@ -804,23 +1186,45 @@ export class WorkflowExecutor {
       return { canvas, staleIds: [] };
     }
 
-    const { canvas: updatedCanvas, meta: staleIds } = await revision.write(expectedRevision => this.store.mutateCanvas(
+    const { canvas: updatedCanvas, meta: staleIds } = await this.withCanvasWriteQueue(
       projectId,
       canvas.id,
-      (latestCanvas) => {
-        const marked = markDownstreamStale(
-          latestCanvas.nodes,
-          latestCanvas.edges,
-          [sourceNodeId],
-          reason,
+      async () => {
+        let beforeRev: string | undefined;
+        const result = await revision.write(expectedRevision =>
+          this.store.mutateCanvas(
+            projectId,
+            canvas.id,
+            (latestCanvas) => {
+              beforeRev = latestCanvas.revision;
+              const marked = markDownstreamStale(
+                latestCanvas.nodes,
+                latestCanvas.edges,
+                [sourceNodeId],
+                reason,
+              );
+              return {
+                patch: marked.staleIds.length > 0 ? { nodes: marked.nodes } : {},
+                meta: marked.staleIds,
+              };
+            },
+            { expectedRevision },
+          ),
         );
-        return {
-          patch: marked.staleIds.length > 0 ? { nodes: marked.nodes } : {},
-          meta: marked.staleIds,
-        };
+        if (result.meta.length > 0) {
+          this.recordCanvasTransition(
+            projectId,
+            canvas.id,
+            beforeRev,
+            result.canvas.revision,
+            'transient',
+            result.meta,
+            runId,
+          );
+        }
+        return result;
       },
-      { expectedRevision },
-    ));
+    );
 
     for (const staleId of staleIds) {
       const staleNode = updatedCanvas.nodes.find((n) => n.id === staleId);
@@ -853,6 +1257,7 @@ export class WorkflowExecutor {
     canvas: CanvasDocument,
     node: CanvasNode,
     plannedUpstreamNodeIds?: ReadonlySet<string>,
+    canAccessProject?: ProjectAccess,
   ): Promise<{
     promptSnippets: string[];
     refImagePaths: string[];
@@ -876,10 +1281,7 @@ export class WorkflowExecutor {
       if (!relativePath) return;
       const displayLabel = label?.trim() || path.basename(relativePath);
       try {
-        const abs = await this.store.resolveAssetAbsolutePath(
-          owner,
-          relativePath,
-        );
+        const abs = await resolveInputAsset(this.store, owner, relativePath, canAccessProject);
         if (!existsSync(abs)) {
           missingRef = true;
           missingMediaItems.push({
@@ -895,14 +1297,14 @@ export class WorkflowExecutor {
           refImagePaths.push(abs);
           pathMeta.set(abs, { label: displayLabel, relativePath });
         }
-      } catch {
+      } catch (error) {
         missingRef = true;
         missingMediaItems.push({
           absPath: relativePath,
           kind: 'image',
           label: displayLabel,
           relativePath,
-          forcedReason: 'unreadable',
+          forcedReason: unresolvedInputReason(error),
         });
       }
     };
@@ -963,6 +1365,7 @@ export class WorkflowExecutor {
     canvas: CanvasDocument,
     node: CanvasNode,
     plannedUpstreamNodeIds?: ReadonlySet<string>,
+    canAccessProject?: ProjectAccess,
   ): Promise<{
     promptParts: string[];
     shots: EditorShot[];
@@ -1157,9 +1560,8 @@ export class WorkflowExecutor {
     for (const entry of imageEntries) {
       const displayLabel = entry.ref.name?.trim() || path.basename(entry.ref.relativePath);
       try {
-        const abs = await this.store.resolveAssetAbsolutePath(
-          entry.ref.sourceProjectId || projectId,
-          entry.ref.relativePath,
+        const abs = await resolveInputAsset(
+          this.store, entry.ref.sourceProjectId || projectId, entry.ref.relativePath, canAccessProject,
         );
         if (!existsSync(abs)) {
           missingDirectImages.push({
@@ -1178,13 +1580,13 @@ export class WorkflowExecutor {
           targetHandle: entry.targetHandle,
           orderIdx: entry.orderIdx,
         });
-      } catch {
+      } catch (error) {
         missingDirectImages.push({
           absPath: entry.ref.relativePath,
           kind: 'image',
           label: displayLabel,
           relativePath: entry.ref.relativePath,
-          forcedReason: 'unreadable',
+          forcedReason: unresolvedInputReason(error),
         });
       }
     }
@@ -1212,9 +1614,8 @@ export class WorkflowExecutor {
     for (const entry of videoAssets) {
       const displayLabel = entry.ref.name?.trim() || path.basename(entry.ref.relativePath);
       try {
-        const abs = await this.store.resolveAssetAbsolutePath(
-          entry.ref.sourceProjectId || projectId,
-          entry.ref.relativePath,
+        const abs = await resolveInputAsset(
+          this.store, entry.ref.sourceProjectId || projectId, entry.ref.relativePath, canAccessProject,
         );
         if (!existsSync(abs)) {
           missingVideos.push({
@@ -1238,13 +1639,13 @@ export class WorkflowExecutor {
           path: abs,
           durationSec: clipDuration,
         });
-      } catch {
+      } catch (error) {
         missingVideos.push({
           absPath: entry.ref.relativePath,
           kind: 'video',
           label: displayLabel,
           relativePath: entry.ref.relativePath,
-          forcedReason: 'unreadable',
+          forcedReason: unresolvedInputReason(error),
         });
       }
     }
@@ -1314,9 +1715,8 @@ export class WorkflowExecutor {
       const displayLabel = entry.ref.name?.trim() || path.basename(entry.ref.relativePath);
       if (omittedAudio.has(entry.node.id)) continue;
       try {
-        const abs = await this.store.resolveAssetAbsolutePath(
-          entry.ref.sourceProjectId || projectId,
-          entry.ref.relativePath,
+        const abs = await resolveInputAsset(
+          this.store, entry.ref.sourceProjectId || projectId, entry.ref.relativePath, canAccessProject,
         );
         if (!existsSync(abs)) {
           missingAudios.push({
@@ -1348,13 +1748,13 @@ export class WorkflowExecutor {
           ...(clipIndex !== undefined ? { clipIndex } : {}),
           volume: role === 'bgm' ? 0.25 : 1.0,
         });
-      } catch {
+      } catch (error) {
         missingAudios.push({
           absPath: entry.ref.relativePath,
           kind: 'audio',
           label: displayLabel,
           relativePath: entry.ref.relativePath,
-          forcedReason: 'unreadable',
+          forcedReason: unresolvedInputReason(error),
         });
       }
     }
@@ -1373,6 +1773,7 @@ export class WorkflowExecutor {
       canvas,
       node,
       plannedUpstreamNodeIds,
+      canAccessProject,
     );
     for (const [abs, meta] of consistency.pathMeta) {
       if (!pathMeta.has(abs)) pathMeta.set(abs, meta);
@@ -1408,6 +1809,7 @@ export class WorkflowExecutor {
     canvas: CanvasDocument,
     editorNodeId: string,
     signal?: AbortSignal,
+    canAccessProject?: ProjectAccess,
   ): Promise<{
     editorNode: CanvasNode;
     clips: Array<{ path: string; durationSec?: number }>;
@@ -1424,7 +1826,7 @@ export class WorkflowExecutor {
     if (!editorNode) {
       throw new NodeValidationError(`Node not found: ${editorNodeId}`);
     }
-    const upstream = await this.collectUpstreamInputs(project, canvas, editorNode);
+    const upstream = await this.collectUpstreamInputs(project, canvas, editorNode, undefined, canAccessProject);
     if (upstream.unreadyUpstreamVideoNodes.length > 0) {
       const labels = upstream.unreadyUpstreamVideoNodes.map((u) => `「${u.label}」`).join('、');
       throw new NodeValidationError(
@@ -1588,6 +1990,7 @@ export class WorkflowExecutor {
     effectiveNode: CanvasNode,
     plannedUpstreamNodeIds?: ReadonlySet<string>,
     signal?: AbortSignal,
+    canAccessProject?: ProjectAccess,
   ) {
     const conflict = lipsyncInputConflict(canvas, effectiveNode, 'zh-CN', plannedUpstreamNodeIds);
     if (conflict) throw new NodeValidationError(conflict.message, conflict.code);
@@ -1596,6 +1999,7 @@ export class WorkflowExecutor {
       canvas,
       effectiveNode,
       plannedUpstreamNodeIds,
+      canAccessProject,
     );
     const combinedPrompt = await this.composePrompt(
       effectiveNode,
@@ -1723,7 +2127,7 @@ export class WorkflowExecutor {
   private async recordVideoOrder(projectId: string, order: VideoOrder) {
     const project = await this.store.addProjectCost(projectId, order.take.costUsd ?? 0, order);
     if (order.status === 'failed') {
-      await new ExecutionReceipt(project.rootDir, order.canvasId, order.nodeId).clearIfPending(order.id);
+      await new ExecutionReceipt(project.rootDir, order.canvasId, order.nodeId).clearIfPending(order.jobId ?? order.id);
     }
     emitEvent({ type: 'project:updated', projectId, payload: { project } });
   }
@@ -1735,7 +2139,7 @@ export class WorkflowExecutor {
     const { canvasId, nodeId } = order;
     const receipt = new ExecutionReceipt(project.rootDir, canvasId, nodeId);
     if (order.status === 'saved' || order.status === 'failed') {
-      if (order.status === 'failed') await receipt.clearIfPending(order.id);
+      if (order.status === 'failed') await receipt.clearIfPending(order.jobId ?? order.id);
       else await receipt.finishRecovered(order.id, order.completionDigest);
       return { status: order.status };
     }
@@ -1743,37 +2147,54 @@ export class WorkflowExecutor {
     if (this.activeNodeJobs.has(key)) throw new NodeValidationError('Video node busy / 视频节点正在运行');
     this.activeNodeJobs.set(key, order.id);
     try {
-      const buffer = await this.providers.recoverVideo(order, async (status, cost) => {
-        order.status = status;
-        order.actualCostUsd = cost;
-        order.take.costUsd = cost ?? order.take.costUsd;
-        await this.recordVideoOrder(projectId, order);
-      });
-      if (!buffer) return { status: order.status };
-      const current = await this.store.getCanvas(projectId, canvasId);
-      const node = current.nodes.find(item => item.id === nodeId && item.type === 'video');
-      if (!node) throw new NodeValidationError('Original video node unavailable / 原视频节点不存在');
-      const history = node.data.takeHistory ?? [];
-      let canvas = current;
-      if (!history.some(take => take.id === order.take.id)) {
-        const { outputAssets, outputMetadataSource } = await this.saveVideoOutputs(projectId, canvasId, nodeId, order.take,
-          [{ buffer, mimeType: 'video/mp4' }]);
-        canvas = await this.setNodeStatus(projectId, canvasId, nodeId, 'completed', {
-          ...(order.take.durationSec !== undefined ? { durationSec: order.take.durationSec } : {}),
-          ...(order.take.resolution !== undefined ? { resolution: order.take.resolution } : {}),
-          outputAssets, takeHistory: [...history, { ...order.take, outputMetadataSource, outputAssets }], activeTakeIndex: history.length,
-          lastCostUsd: order.take.costUsd, errorMessage: undefined, stale: false,
-          staleReason: undefined, staleSince: undefined,
-        }, undefined, new ExecutionRevision(current.revision));
-        canvas = (await this.propagateDownstreamStale(projectId, canvas, nodeId, '上游视频已更新')).canvas;
-        emitEvent({ type: 'canvas:updated', projectId, canvasId, payload: { canvas } });
-      }
-      await receipt.finishRecovered(order.id, order.completionDigest);
-      await this.recordVideoOrder(projectId, { ...order, status: 'saved' });
-      return { status: 'saved', canvas };
+      return await this.restoreVideoOrder(project, order, new ExecutionRevision());
     } finally {
       this.activeNodeJobs.delete(key);
     }
+  }
+
+  private async restoreVideoOrder(project: ProjectMetadata, order: VideoOrder, revision: ExecutionRevision, signal?: AbortSignal) {
+    if (!this.providers.recoverVideo) throw new NodeValidationError('Video recovery unavailable / 暂时无法查询视频订单');
+    const { canvasId, nodeId } = order;
+    const projectId = project.id;
+    const receipt = new ExecutionReceipt(project.rootDir, canvasId, nodeId);
+    const buffer = await this.providers.recoverVideo(order, async (status, cost) => {
+      order.status = status;
+      order.actualCostUsd = cost;
+      order.take.costUsd = cost ?? order.take.costUsd;
+      await this.recordVideoOrder(projectId, order);
+    });
+    if (!buffer) {
+      if (order.status === 'failed') {
+        const canvas = await this.setNodeStatus(projectId, canvasId, nodeId, 'error', {
+          errorMessage: `Cloud video task ${order.taskId} failed. / 云端视频任务（${order.taskId}）未成功。`,
+        }, order.jobId ?? order.id, revision);
+        return { status: order.status, canvas };
+      }
+      return { status: order.status };
+    }
+    signal?.throwIfAborted();
+    const current = await this.store.getCanvas(projectId, canvasId);
+    const node = current.nodes.find(item => item.id === nodeId && item.type === 'video');
+    if (!node) throw new NodeValidationError('Original video node unavailable / 原视频节点不存在');
+    const history = node.data.takeHistory ?? [];
+    let canvas = current;
+    if (!history.some(take => take.id === order.take.id)) {
+      const { outputAssets, outputMetadataSource } = await this.saveVideoOutputs(projectId, canvasId, nodeId, order.take,
+        [{ buffer, mimeType: 'video/mp4' }]);
+      canvas = await this.setNodeStatus(projectId, canvasId, nodeId, 'completed', {
+        ...(order.take.durationSec !== undefined ? { durationSec: order.take.durationSec } : {}),
+        ...(order.take.resolution !== undefined ? { resolution: order.take.resolution } : {}),
+        outputAssets, takeHistory: [...history, { ...order.take, outputMetadataSource, outputAssets }], activeTakeIndex: history.length,
+        lastCostUsd: order.take.costUsd, errorMessage: undefined, stale: false,
+        staleReason: undefined, staleSince: undefined,
+      }, undefined, revision);
+      canvas = (await this.propagateDownstreamStale(projectId, canvas, nodeId, '上游视频已更新', revision)).canvas;
+      emitEvent({ type: 'canvas:updated', projectId, canvasId, payload: { canvas } });
+    }
+    await receipt.finishRecovered(order.jobId ?? order.id, order.completionDigest);
+    await this.recordVideoOrder(projectId, { ...order, status: 'saved' });
+    return { status: 'saved', canvas };
   }
 
   async runNode(
@@ -1798,11 +2219,40 @@ export class WorkflowExecutor {
     const project = await this.store.getProject(projectId);
     let canvas = await this.store.getCanvas(projectId, canvasId);
     const guarded = isGuarded(options);
-    const revision = workflowRevision ?? new ExecutionRevision(options.expectedRevision ?? (guarded ? canvas.revision : undefined));
+    const runId = options.workflowJobId ?? options.jobId ?? `node-${randomUUID()}`;
     const readCanvas = () => this.store.getCanvas(project.id, canvas.id);
-    if (!workflowRevision && options.expectedRevision !== undefined && options.expectedRevision !== canvas.revision) {
-      throw new CanvasRevisionConflictError(options.expectedRevision, canvas.revision ?? '');
+    let effectiveExpectedRevision = options.expectedRevision;
+    const nodeTargetSet = new Set([nodeId]);
+    const nodeProtectedSet = this.computeProtectedNodeIds(canvas, nodeTargetSet);
+    if (!workflowRevision && effectiveExpectedRevision !== undefined && effectiveExpectedRevision !== canvas.revision) {
+      if (
+        canvas.revision &&
+        this.canFastForwardRevision(project.id, canvas.id, effectiveExpectedRevision, canvas.revision, {
+          runId,
+          targetNodeIds: nodeTargetSet,
+          protectedNodeIds: nodeProtectedSet,
+          transientOnly: !this.hasActiveJobsOnCanvas(project.id, canvas.id),
+        })
+      ) {
+        effectiveExpectedRevision = canvas.revision;
+      } else {
+        throw new CanvasRevisionConflictError(effectiveExpectedRevision, canvas.revision ?? '');
+      }
     }
+    // For unguarded (GUI) runs, expectedRevision guards launch only; mid-run writes
+    // rely on mutateCanvas + expectedJobId so concurrent node runs or unrelated edits
+    // never drop finished assets with a CanvasRevisionConflictError.
+    const revision =
+      workflowRevision ??
+      new ExecutionRevision(
+        guarded ? (effectiveExpectedRevision ?? canvas.revision) : undefined,
+        (expected, current) =>
+          this.canFastForwardRevision(project.id, canvas.id, expected, current, {
+            runId,
+            targetNodeIds: nodeTargetSet,
+            protectedNodeIds: nodeProtectedSet,
+          }),
+      );
     if (options.authorizedNodeIds && !options.authorizedNodeIds.includes(nodeId)) {
       throw new NodeValidationError(`Node is outside the authorized scope: ${nodeId}`);
     }
@@ -1817,33 +2267,83 @@ export class WorkflowExecutor {
       targetNode,
       options.overrides as Record<string, unknown> | undefined,
     ), options);
-    const { upstream, combinedPrompt: plannedPrompt, videoMode, firstFramePath, lastFramePath } = await this.prepareAndValidateNodeInputs(
+    // Recovery uses the submitted take. A draft may have lost its prompt,
+    // references or model since the gateway accepted the order.
+    const accepted = targetNode.type === 'video' ? outstandingVideoOrder(project, canvas.id, nodeId) : undefined;
+    const inputs = accepted ? undefined : await this.prepareAndValidateNodeInputs(
       project,
       canvas,
       effectiveNode,
       undefined,
       options.signal,
+      options.canAccessProject,
     );
-    const reader: TakeReviewer | undefined = !guarded && project.adaptationMeta && project.tags?.includes('adaptation') &&
+    const reader: TakeReviewer | undefined = !accepted && !guarded && project.adaptationMeta && project.tags?.includes('adaptation') &&
       !options.overrides?.model && !options.overrides?.mode && this.providers.reviewVideo
       ? input => this.providers.reviewVideo!({ ...input, checkAccount: options.checkAccount }) : undefined;
     const state = reader && (effectiveNode.type === 'video' || effectiveNode.type === 'image')
       ? priorState(canvas, nodeId) : undefined;
+    const plannedPrompt = inputs?.combinedPrompt ?? accepted?.take.prompt ?? '';
     const combinedPrompt = state ? plannedPrompt + '\n' + state.prompt : plannedPrompt;
-    const validationContext = this.buildModelValidationContext(
-      effectiveNode,
-      upstream,
-      project,
-      videoMode,
-      firstFramePath,
-      lastFramePath,
-    );
+    const validationContext = inputs ? this.buildModelValidationContext(
+      effectiveNode, inputs.upstream, project, inputs.videoMode, inputs.firstFramePath, inputs.lastFramePath,
+    ) : {};
+    const preStartMs = Date.now();
+    const attemptKey = `${project.id}:${canvas.id}:${targetNode.id}`;
+    let committedAttemptNo: number | undefined;
+    const emitGenerationFinished = (input: {
+      nodeType: CanvasNode['type'];
+      model?: string;
+      modelProvider?: string;
+      durationMs: number;
+      estimatedCostUsd?: number;
+      outcome: 'success' | 'failure' | 'cancelled';
+      error?: unknown;
+    }) => {
+      if (!this.tracker) return;
+      if (committedAttemptNo === undefined) {
+        committedAttemptNo =
+          Math.max(targetNode.data.takeHistory?.length ?? 0, this.nodeAttemptCounts.get(attemptKey) ?? 0) + 1;
+        this.nodeAttemptCounts.set(attemptKey, committedAttemptNo);
+      }
+      this.tracker.trackGenerationFinished({
+        workId: project.id,
+        chatId: options.tracking?.chatId,
+        turnId: options.tracking?.turnId,
+        nodeType: input.nodeType,
+        model: input.model,
+        modelProvider: input.modelProvider,
+        billingRoute: resolveTrackingBillingRoute(input.modelProvider),
+        attemptNo: committedAttemptNo,
+        caller: options.tracking?.caller ?? 'ui',
+        runScope: options.tracking?.runScope ?? 'single_node',
+        durationMs: input.durationMs,
+        ...(input.estimatedCostUsd !== undefined ? { estimatedCostUsd: input.estimatedCostUsd } : {}),
+        outcome: input.outcome,
+        ...(input.error !== undefined ? { error: input.error } : {}),
+        ctx: options.tracking?.ctx,
+      });
+    };
     if (requiredProviderId) validationContext.requireProvider = true;
-    await this.providers.validateMediaBindings?.(
-      [effectiveNode],
-      options.signal,
-      new Map([[effectiveNode.id, validationContext]]),
-    );
+    try {
+      if (inputs) await this.providers.validateMediaBindings?.(
+        [effectiveNode],
+        options.signal,
+        new Map([[effectiveNode.id, validationContext]]),
+      );
+    } catch (error) {
+      if (!(error instanceof NodeValidationError) && !(error instanceof CanvasRevisionConflictError)) {
+        emitGenerationFinished({
+          nodeType: effectiveNode.type,
+          model: effectiveNode.data.model,
+          modelProvider: effectiveNode.data.providerId,
+          durationMs: Date.now() - preStartMs,
+          outcome: options.signal?.aborted ? 'cancelled' : 'failure',
+          error,
+        });
+      }
+      throw error;
+    }
 
     // Reuse only an unchanged target in this turn. Unrelated canvas edits can
     // advance the revision, so return the current canvas with the original job.
@@ -1851,32 +2351,41 @@ export class WorkflowExecutor {
     const previous = videos?.get(nodeId);
     const fingerprint = (node: CanvasNode) => createHash('sha256').update(JSON.stringify([
       node.data, Object.entries(options.overrides ?? {}).sort(([a], [b]) => a.localeCompare(b)),
-      requiredProviderId, project.aspectRatio, combinedPrompt, firstFramePath, lastFramePath,
-      upstream.referenceImagePaths, upstream.videoClipPaths[0]?.path, upstream.audioTracks[0]?.path,
+      requiredProviderId, project.aspectRatio, combinedPrompt, inputs?.firstFramePath, inputs?.lastFramePath,
+      inputs?.upstream.referenceImagePaths, inputs?.upstream.videoClipPaths[0]?.path, inputs?.upstream.audioTracks[0]?.path,
     ])).digest('hex');
-    if (previous && previous.count >= (options.videoVersionLimit ?? 1)
-      && previous.fingerprint === fingerprint(targetNode)) {
+    const recoveredFingerprint = (node: CanvasNode) => {
+      const { takeHistory, activeTakeIndex, ...draft } = node.data;
+      return createHash('sha256').update(JSON.stringify([
+        takeHistory?.[activeTakeIndex ?? -1], draft, options.overrides, requiredProviderId,
+      ])).digest('hex');
+    };
+    if (!accepted && previous && previous.count >= (options.videoVersionLimit ?? 1)
+      && previous.fingerprint === (previous.job.videoTask?.status === 'saved' ? recoveredFingerprint(targetNode) : fingerprint(targetNode))) {
       options.signal?.throwIfAborted();
       return { node: targetNode, canvas, job: previous.job };
     }
 
-    const reviewInputs = effectiveNode.type === 'image' || effectiveNode.type === 'video'
-      ? await captureRunInputs(this.store, project, canvas, effectiveNode).catch(() => undefined)
+    const reviewInputs = !accepted && (effectiveNode.type === 'image' || effectiveNode.type === 'video')
+      ? await captureRunInputs(this.store, project, canvas, effectiveNode, options.canAccessProject).catch(() => undefined)
       : undefined;
     const jobId = options.jobId ?? `job-${randomUUID()}`;
     const nodeExecKey = this.nodeExecutionKey(project.id, canvas.id, nodeId);
     const receipt = new ExecutionReceipt(project.rootDir, canvas.id, nodeId, options.idempotencyKey?.trim());
-    if (guarded) await receipt.check();
     const priorPending = guarded ? undefined : await receipt.pendingJob();
-    if (this.cancelledJobs.has(jobId)) throw new Error('Job cancelled');
+    const preRegisteredOwned = Boolean(options.preRegistered && this.activeNodeJobs.get(nodeExecKey) === jobId);
+    if (!preRegisteredOwned && this.cancelledJobs.has(jobId)) throw new Error('Job cancelled');
     const active = this.activeNodeJobs.get(nodeExecKey);
-    if (active && targetNode.type === 'video') {
-      throw new NodeValidationError('Video already running. No new order placed. / 视频正在生成，未重复下单。');
+    if (active && !(options.preRegistered && active === jobId)) {
+      if (targetNode.type === 'video') {
+        throw new NodeValidationError('Video already running. No new order placed. / 视频正在生成，未重复下单。');
+      }
+      if (guarded || !options.jobId || this.managed.has(jobId)) {
+        throw new NodeValidationError(`Node ${nodeId} is already running as job ${active}. Check that job before retrying.`);
+      }
     }
-    if (active && (guarded || !options.jobId || this.managed.has(jobId))) {
-      throw new NodeValidationError(`Node ${nodeId} is already running as job ${active}. Check that job before retrying.`);
-    }
-    const startedAt = new Date().toISOString();
+    const existingPreJob = preRegisteredOwned ? this.jobs.get(jobId) : undefined;
+    const startedAt = existingPreJob?.startedAt ?? new Date().toISOString();
     const startMs = Date.now();
     const controller = this.abortControllers.get(jobId) ?? new AbortController();
     this.abortControllers.set(jobId, controller);
@@ -1897,18 +2406,24 @@ export class WorkflowExecutor {
       }
     }
 
-    let job = this.upsertJob({
-      id: jobId,
-      projectId: project.id,
-      canvasId: canvas.id,
-      nodeId,
-      workflowJobId: options.workflowJobId,
-      kind: targetNode.type === 'director' ? 'director' : targetNode.type === 'editor' ? 'stitch' : 'node',
-      status: 'running',
-      progress: 10,
-      message: `正在执行 ${targetNode.data.label || targetNode.type}...`,
-      startedAt,
-    });
+    const deferVideoRunning = targetNode.type === 'video' && Boolean(this.providers.checksDispatch);
+    let job: WorkflowJob = existingPreJob && deferVideoRunning
+      ? existingPreJob
+      : this.upsertJob({
+          id: jobId,
+          projectId: project.id,
+          canvasId: canvas.id,
+          nodeId,
+          workflowJobId: options.workflowJobId,
+          kind: targetNode.type === 'director' ? 'director' : targetNode.type === 'editor' ? 'stitch' : 'node',
+          cancellable: true,
+          status: deferVideoRunning ? 'queued' : 'running',
+          progress: deferVideoRunning ? 0 : 10,
+          ...(deferVideoRunning
+            ? { queueReason: 'video_slot' as const, message: '等待视频并发位…' }
+            : { runningStartedAt: startedAt, message: `正在执行 ${targetNode.data.label || targetNode.type}...` }),
+          startedAt,
+        });
 
     const reportDirection = (message: string) => {
       job = this.upsertJob({ ...job, message });
@@ -1916,7 +2431,14 @@ export class WorkflowExecutor {
     };
     let claimed = false;
     let dispatched = false;
-    let started = false;
+    let started = preRegisteredOwned;
+    let currentNodeVisualStatus: NodeStatus = preRegisteredOwned
+      ? 'queued'
+      : deferVideoRunning
+        ? 'queued'
+        : 'running';
+    let usedModel = effectiveNode.data.model;
+    let usedProviderId = effectiveNode.data.providerId;
     const checkCurrent = async () => {
       await options.checkLogin?.();
       await revision.check(readCanvas);
@@ -1930,29 +2452,81 @@ export class WorkflowExecutor {
       if (submission) job = this.upsertJob({ ...job, videoDispatch: { status: 'submitting', ...submission } });
     };
     try {
+      if (controller.signal.aborted || this.cancelledJobs.has(jobId)) {
+        throw new Error('Job cancelled');
+      }
+      if (options.queueAbortSignal?.aborted) {
+        throw options.queueAbortSignal.reason ?? new Error('Job cancelled');
+      }
+      // Re-read under the node lock. A retry is a status read only, even if
+      // the user changed the prompt, model or batch size after the timeout.
+      if (targetNode.type === 'video') {
+        const latest = await this.store.getProject(project.id);
+        const order = outstandingVideoOrder(latest, canvas.id, nodeId);
+        if (accepted && order?.id !== accepted.id) {
+          throw new NodeValidationError('Video order changed. Check Jobs again. / 视频订单已变化，请重新核对任务队列。');
+        }
+        if (order) {
+          if (guarded) await receipt.check(recoveringJobId(order));
+          await checkCurrent();
+          const { taskId, workspaceId, status, actualCostUsd } = order;
+          job = this.upsertJob({ ...job, videoTask: { taskId, workspaceId, status, actualCostUsd } });
+          const result = await this.restoreVideoOrder(latest, order, revision, controller.signal);
+          if (result.status === 'failed') {
+            throw new NodeValidationError(`Cloud task ${taskId} failed. No new order placed. / 云端任务（${taskId}）未成功，未重复下单。`);
+          }
+          if (!result.canvas) throw new VideoPendingError(taskId, !!order.waitTimedOut);
+          if (guarded) await receipt.rememberRecovery(jobId);
+          canvas = result.canvas;
+          const node = canvas.nodes.find(n => n.id === nodeId)!;
+          job = this.upsertJob({
+            ...job, status: 'completed', progress: 100, message: '已取回原视频 / Original video recovered',
+            videoTask: { taskId, workspaceId, status: 'saved', actualCostUsd: order.actualCostUsd },
+            totalCostUsd: order.take.costUsd, finishedAt: new Date().toISOString(),
+          });
+          videos?.set(nodeId, { count: (previous?.count ?? 0) + 1, fingerprint: recoveredFingerprint(node), job });
+          return { node, canvas, job };
+        }
+        const last = latest.videoOrders?.findLast(o => o.canvasId === canvas.id && o.nodeId === nodeId);
+        if (options.confirmedVideoOrderId && options.confirmedVideoOrderId !== last?.id) {
+          throw new NodeValidationError('Video order changed. Check Jobs again. / 视频订单已变化，请重新核对任务队列。');
+        }
+        if (last?.waitTimedOut && (guarded || options.confirmedVideoOrderId !== last.id)) {
+          if (guarded) await receipt.check();
+          throw new NodeValidationError('Confirm a new order on the video node. Another charge may apply. / 请在视频节点确认重新下单，可能重复扣费。');
+        }
+      }
+      if (!inputs) throw new NodeValidationError('Video order unavailable / 视频订单不可用');
+      const { upstream, videoMode, firstFramePath, lastFramePath } = inputs;
       if (guarded) {
+        await receipt.check();
         await receipt.claim(jobId);
         claimed = true;
       }
-      canvas = await this.setNodeStatus(project.id, canvas.id, nodeId, 'running', {
-        lastJobId: jobId,
-        errorMessage: undefined,
-        ...(options.frameReview || effectiveNode.data.adaptFrameReview
-          ? { adaptFrameReview: options.frameReview } : {}),
-        stale: false,
-        staleReason: undefined,
-        staleSince: undefined,
-      }, undefined, revision);
+      const initialVisualStatus: NodeStatus = deferVideoRunning ? 'queued' : 'running';
+      if (!preRegisteredOwned || initialVisualStatus !== currentNodeVisualStatus || options.frameReview || effectiveNode.data.adaptFrameReview) {
+        canvas = await this.setNodeStatus(project.id, canvas.id, nodeId, initialVisualStatus, {
+          lastJobId: jobId,
+          errorMessage: undefined,
+          ...(options.frameReview || effectiveNode.data.adaptFrameReview
+            ? { adaptFrameReview: options.frameReview } : {}),
+          stale: false,
+          staleReason: undefined,
+          staleSince: undefined,
+        }, undefined, revision, runId);
+        currentNodeVisualStatus = initialVisualStatus;
+      }
       started = true;
       if (controller.signal.aborted || this.cancelledJobs.has(jobId)) {
         throw new Error('Job cancelled');
+      }
+      if (options.queueAbortSignal?.aborted) {
+        throw options.queueAbortSignal.reason ?? new Error('Job cancelled');
       }
 
       const currentNode = canvas.nodes.find((n) => n.id === nodeId)!;
 
       let costUsd = 0;
-      let usedModel = effectiveNode.data.model;
-      let usedProviderId = effectiveNode.data.providerId;
       const updatePatch: Partial<CanvasNode['data']> = {};
       const modeLower = (effectiveNode.data.mode || '').toLowerCase();
       const executionIdempotencyKey =
@@ -1976,7 +2550,7 @@ export class WorkflowExecutor {
             providerId: effectiveNode.data.providerId,
             prompt: combinedPrompt,
             systemPrompt:
-              '你是 OpenTV 资深影视创意文案，请输出精炼、画面感强的提示词或故事梗概。',
+              '你是 OpenDesign TV 资深影视创意文案，请输出精炼、画面感强的提示词或故事梗概。',
             signal: controller.signal,
           });
           updatePatch.outputText = res.text;
@@ -2057,7 +2631,7 @@ export class WorkflowExecutor {
           providerId: effectiveNode.data.providerId,
           prompt: `请作为 AI 导演把以下剧情拆解为 3 个紧凑、戏剧冲突强烈的分镜，并给出角色一致的英文视觉提示词与中文配音台词：\n\n${combinedPrompt}${refNote}\n\n严格返回 JSON：{"title":"短剧分镜","shots":[{"index":1,"title":"镜头标题","scene":"场景描述","camera":"镜头运动","visualPrompt":"consistent cinematic English prompt","motionPrompt":"dynamic I2V motion prompt","dialogue":"角色台词","durationSec":5}]}`,
           systemPrompt:
-            '你是 OpenTV AI 导演台。只返回严格合法的 JSON 对象，包含 title 和 shots 数组。',
+            '你是 OpenDesign TV AI 导演台。只返回严格合法的 JSON 对象，包含 title 和 shots 数组。',
           responseFormatJson: true,
           signal: controller.signal,
         });
@@ -2258,68 +2832,16 @@ export class WorkflowExecutor {
         let totalVideoCost = 0;
         let hasVideoProviderCost = false;
         const extraTakes: NodeTake[] = [];
-        // Before placing a fresh paid video order, reconcile any unresolved pending/succeeded
-        // order for this node so retries backfill completed results instead of double-ordering.
-        let recoveredRes: Awaited<ReturnType<ProviderGatewayLike['generateVideo']>> | undefined;
-        if (this.providers.recoverVideo) {
-          const latestProject = await this.store.getProject(project.id).catch(() => project);
-          const outstanding = [...(latestProject.videoOrders ?? [])]
-            .reverse()
-            .find((o) => o.canvasId === canvas.id && o.nodeId === nodeId && (o.status === 'pending' || o.status === 'succeeded'));
-          if (outstanding) {
-            job = this.upsertJob({
-              ...job,
-              progress: Math.max(job.progress ?? 10, 20),
-              message: `正在按任务 ID（${outstanding.taskId}）核对并恢复上一次视频订单...`,
-            });
-            try {
-              const recoveredBuf = await this.providers.recoverVideo(outstanding, async (status, cost) => {
-                outstanding.status = status;
-                outstanding.actualCostUsd = cost;
-                outstanding.take.costUsd = cost ?? outstanding.take.costUsd;
-                await this.recordVideoOrder(project.id, outstanding);
-              });
-              if (recoveredBuf) {
-                videoOrder = { ...outstanding, status: 'succeeded' };
-                usedModel = outstanding.take.modelId || requestedModel;
-                usedProviderId = outstanding.take.providerId || 'opendesign-account';
-                resolvedTakeDurationSec = outstanding.take.durationSec ?? durationSec;
-                resolvedTakeResolution = outstanding.take.resolution ?? resolvedTakeResolution;
-                recoveredRes = {
-                  outputs: [{ buffer: recoveredBuf, mimeType: 'video/mp4' }],
-                  model: usedModel || '',
-                  providerId: usedProviderId,
-                  costUsd: outstanding.actualCostUsd ?? outstanding.take.costUsd ?? 0,
-                };
-              } else if (outstanding.status === 'pending') {
-                throw new NodeValidationError(
-                  `Previous video order (${outstanding.taskId}) is still pending confirmation on the server. No duplicate order was placed — wait a moment and retry or click Recover to backfill the result. 上一次视频订单（${outstanding.taskId}）仍在云端处理或待确认中，本次未重复下单或扣费，请稍后重试或点击恢复订单以回填结果。`,
-                );
-              }
-            } catch (recoverErr) {
-              if (recoverErr instanceof VideoRecoveryAccessError) {
-                // Order belongs to a different account/workspace; do not block the current account.
-              } else {
-                throw recoverErr;
-              }
-            }
-          }
-        }
-
+        const sharedQueueTicket =
+          options.queueTicket ?? (batchCount > 1 ? getOpenDesignVideoQueue().allocateTicket() : undefined);
         for (let batchIdx = 0; batchIdx < batchCount; batchIdx++) {
-          const useRecovered = batchIdx === 0 && recoveredRes !== undefined;
-          dispatched = !useRecovered && !this.providers.checksDispatch;
-          const batchSeed =
-            effectiveNode.data.seed !== undefined
-              ? effectiveNode.data.seed + batchIdx
-              : undefined;
-          const res = useRecovered
-            ? recoveredRes!
-            : await this.providers.generateVideo({
+          dispatched = !this.providers.checksDispatch;
+          const batchSeed = effectiveNode.data.seed !== undefined ? effectiveNode.data.seed + batchIdx : undefined;
+          const orderId = batchIdx === batchCount - 1 ? jobId : `${jobId}-b${batchIdx}`;
+          const res = await this.providers.generateVideo({
             beforeDispatch: async (submission, spec) => {
               if (!spec) {
-                if (batchIdx === 0) return beforeDispatch(submission);
-                return;
+                return beforeDispatch(submission);
               }
               // The catalog can change between confirmation and the actual gateway request.
               if (options.expectedVideoSpecs) {
@@ -2335,24 +2857,97 @@ export class WorkflowExecutor {
               submittedVideoSpec = { durationSec: resolvedTakeDurationSec, resolution: resolvedTakeResolution };
               if (options.overrides?.durationSec === undefined) updatePatch.durationSec = resolvedTakeDurationSec;
               if (options.overrides?.resolution === undefined) updatePatch.resolution = resolvedTakeResolution;
-              if (batchIdx === 0) await beforeDispatch(submission);
+              await beforeDispatch(submission);
             },
-            onReceipt: batchCount === 1 || batchIdx === batchCount - 1
-              ? async event => {
-                  const { modelId, estimatedCostUsd, ...task } = event;
-                  const { taskId, workspaceId, status, actualCostUsd } = task;
-                  const take = {
-                    id: `take-${jobId}`, createdAt: startedAt, modelId, providerId: 'opendesign-account',
-                    prompt: combinedPrompt, aspectRatio, durationSec: resolvedTakeDurationSec, resolution: resolvedTakeResolution,
-                    costUsd: actualCostUsd ?? estimatedCostUsd,
-                  };
-                  job = this.upsertJob({ ...job, videoDispatch: undefined, videoTask: { taskId, workspaceId, status, actualCostUsd } });
-                  await setVideoOrder({
-                    ...task, id: jobId, canvasId: canvas.id, nodeId, take,
-                    completionDigest: guarded ? receipt.completionDigest : undefined,
-                  });
+            onDispatchRejected: () => {
+              dispatched = false;
+              if (job.videoDispatch) {
+                job = this.upsertJob({ ...job, videoDispatch: undefined });
+              }
+            },
+            onTerminalError: options.onTerminalError,
+            onQueueState: async (qState) => {
+              if (qState.status === 'queued') {
+                const ahead = qState.queueAhead;
+                job = this.upsertJob({
+                  ...job,
+                  status: 'queued',
+                  progress: 0,
+                  runningStartedAt: undefined,
+                  videoDispatch: undefined,
+                  videoTask: undefined,
+                  queueAhead: ahead,
+                  queueReason: qState.queueReason ?? 'video_slot',
+                  message:
+                    ahead !== undefined && ahead > 0
+                      ? `等待视频并发位（前方 ${ahead} 个）`
+                      : '等待视频并发位…',
+                });
+                if (currentNodeVisualStatus !== 'queued') {
+                  currentNodeVisualStatus = 'queued';
+                  canvas = await this.setNodeStatus(
+                    project.id,
+                    canvas.id,
+                    nodeId,
+                    'queued',
+                    {
+                      lastJobId: jobId,
+                      errorMessage: undefined,
+                      stale: false,
+                      staleReason: undefined,
+                      staleSince: undefined,
+                    },
+                    jobId,
+                    revision,
+                    runId,
+                  );
                 }
-              : undefined,
+                return;
+              }
+              const runningAt = job.runningStartedAt ?? new Date().toISOString();
+              job = this.upsertJob({
+                ...job,
+                status: 'running',
+                runningStartedAt: runningAt,
+                progress: Math.max(job.progress ?? 0, 10),
+                queueAhead: undefined,
+                queueReason: undefined,
+                message: `正在执行 ${targetNode.data.label || targetNode.type}...`,
+              });
+              if (currentNodeVisualStatus !== 'running') {
+                currentNodeVisualStatus = 'running';
+                canvas = await this.setNodeStatus(
+                  project.id,
+                  canvas.id,
+                  nodeId,
+                  'running',
+                  {
+                    lastJobId: jobId,
+                    errorMessage: undefined,
+                    stale: false,
+                    staleReason: undefined,
+                    staleSince: undefined,
+                  },
+                  jobId,
+                  revision,
+                  runId,
+                );
+              }
+            },
+            onReceipt: async event => {
+              const { modelId, estimatedCostUsd, ...task } = event;
+              const { taskId, workspaceId, status, actualCostUsd } = task;
+              const take = {
+                id: `take-${orderId}`, createdAt: startedAt, modelId, providerId: 'opendesign-account',
+                prompt: combinedPrompt, aspectRatio, durationSec: resolvedTakeDurationSec, resolution: resolvedTakeResolution,
+                mode: validationContext.mode, costUsd: actualCostUsd ?? estimatedCostUsd,
+              };
+              job = this.upsertJob({ ...job, videoDispatch: undefined, videoTask: { taskId, workspaceId, status, actualCostUsd } });
+              await setVideoOrder({
+                ...task, id: orderId, jobId, canvasId: canvas.id, nodeId, take,
+                completionDigest: guarded ? receipt.completionDigest : undefined,
+              });
+            },
             model: requestedModel,
             ...mediaRoute,
             prompt: videoPrompt,
@@ -2373,6 +2968,10 @@ export class WorkflowExecutor {
             nodeMode: modeLower,
             seed: batchSeed,
             idempotencyKey: batchCount > 1 ? `${executionIdempotencyKey}-b${batchIdx}` : executionIdempotencyKey,
+            queueTicket: sharedQueueTicket,
+            queueMaxConcurrency: options.queueMaxConcurrency,
+            queueAbortSignal: options.queueAbortSignal,
+            onQueueEntered: batchIdx === 0 ? options.onQueueEntered : undefined,
             onProgress: (pct, msg) => {
               job = this.upsertJob({
                 ...job,
@@ -2401,7 +3000,23 @@ export class WorkflowExecutor {
           const batchRefs = savedVideo.outputAssets;
           savedRefs.push(...batchRefs);
 
-          if (batchIdx < batchCount - 1 && batchRefs.length > 0) {
+          if (batchIdx < batchCount - 1 && videoOrder) {
+            // Commit paid items before starting the next one so a later timeout
+            // leaves exactly one recoverable order and no lost takes.
+            const history = canvas.nodes.find(n => n.id === nodeId)?.data.takeHistory ?? [];
+            canvas = await this.setNodeStatus(project.id, canvas.id, nodeId, 'running', {
+              takeHistory: [...history, { ...videoOrder.take, outputAssets: batchRefs, outputMetadataSource: videoMetadataSource }],
+              activeTakeIndex: history.length, outputAssets: batchRefs,
+            }, jobId, revision);
+            await this.recordVideoOrder(project.id, { ...videoOrder, status: 'saved' });
+            videoOrder = undefined;
+            job = this.upsertJob({
+              ...job,
+              videoDispatch: undefined,
+              videoTask: undefined,
+              runningStartedAt: undefined,
+            });
+          } else if (batchIdx < batchCount - 1 && batchRefs.length > 0) {
             extraTakes.push({
               id: `take-${randomUUID().slice(0, 6)}`,
               createdAt: new Date().toISOString(),
@@ -2431,13 +3046,11 @@ export class WorkflowExecutor {
           const observed = await noteEnding(canvas, nodeId, ref, file, reader, controller.signal);
           if (observed) updatePatch.adaptContinuity = { ...observed, sourceAssetId: state?.source.id };
         }
-        costUsd =
-          videoOrder?.take.costUsd ??
-          (hasVideoProviderCost
-            ? totalVideoCost
-            : usedModel
-              ? computeEstimatedCostUsd(usedModel, { durationSec }) * batchCount
-              : 0);
+        costUsd = hasVideoProviderCost
+          ? totalVideoCost
+          : usedModel
+            ? computeEstimatedCostUsd(usedModel, { durationSec }) * batchCount
+            : 0;
       } else if (effectiveNode.type === 'audio') {
         const audioMode = normalizeAudioMode(
           effectiveNode.data.mode,
@@ -2559,12 +3172,10 @@ export class WorkflowExecutor {
         const absOutputPath = path.join(project.rootDir, relativePath);
 
         const adaptation = effectiveNode.id === 'adapt-editor';
+        const sourceProbes = new Map<string, MediaProbeResult>();
         const subtitlesSrt =
           upstream.shots.length > 0
-            ? buildSrtFromShots(
-                upstream.shots,
-                clips.map((c) => c.durationSec ?? 5),
-              )
+            ? await buildEditorSrt(upstream.shots, clips, controller.signal, sourceProbes)
             : undefined;
 
         const stitched = await ffmpegMedia.stitchClips({
@@ -2577,6 +3188,7 @@ export class WorkflowExecutor {
             controller.signal.throwIfAborted();
           },
           clips,
+          sourceProbes,
           audioTracks: upstream.audioTracks,
           outputPath: absOutputPath,
           width: settings.width,
@@ -2671,9 +3283,9 @@ export class WorkflowExecutor {
           ? { durationSec: resolvedTakeDurationSec }
           : {}),
         prompt: combinedPrompt,
-        costUsd: extraTakes.length > 0 && costUsd !== undefined
+        costUsd: videoOrder?.take.costUsd ?? (extraTakes.length > 0 && costUsd !== undefined
           ? Math.max(0, costUsd - extraTakes.reduce((sum, t) => sum + (t.costUsd ?? 0), 0))
-          : costUsd,
+          : costUsd),
         durationMs,
         ...(updatePatch.outputText !== undefined
           ? { textContent: updatePatch.outputText }
@@ -2682,12 +3294,21 @@ export class WorkflowExecutor {
           ? { outputAssets: updatePatch.outputAssets }
           : {}),
       };
-      if (reviewInputs && updatePatch.outputAssets?.length) {
-        const inputFingerprint = reviewFingerprint(reviewInputs, submittedVideoSpec);
-        take.inputFingerprint = await takeFingerprint(this.store, project.id, inputFingerprint, updatePatch.outputAssets)
-          .catch(() => undefined);
-      }
       const nextTakes = [...(latestNode.data.takeHistory ?? []), ...extraTakes, take];
+      if (updatePatch.outputAssets?.length) {
+        const inputs = reviewInputs ? reviewFingerprint(reviewInputs, submittedVideoSpec) : undefined;
+        const fingerprints = await takeFingerprints(this.store, project.id, inputs, updatePatch.outputAssets, options.canAccessProject)
+          .catch(() => undefined);
+        if (fingerprints) Object.assign(take, fingerprints);
+        // Older takes have no digest. Backfill only the active comparison, never the full history.
+        const index = latestNode.data.activeTakeIndex ?? (latestNode.data.takeHistory?.length ?? 0) - 1;
+        const prior = latestNode.data.takeHistory?.[index];
+        if (take.outputDigest && prior?.outputAssets?.length && !prior.outputDigest) {
+          const previous = await takeFingerprints(this.store, project.id, undefined, prior.outputAssets, options.canAccessProject)
+            .catch(() => undefined);
+          if (previous) nextTakes[index] = { ...prior, outputDigest: previous.outputDigest };
+        }
+      }
       updatePatch.takeHistory = nextTakes;
       updatePatch.activeTakeIndex = nextTakes.length - 1;
       if (!latestNode.data.model && !options.overrides?.model && usedModel) {
@@ -2713,6 +3334,7 @@ export class WorkflowExecutor {
         },
         jobId,
         revision,
+        runId,
       );
 
       const nodeLabel = latestNode.data.label || effectiveNode.type;
@@ -2722,6 +3344,7 @@ export class WorkflowExecutor {
         nodeId,
         `上游节点「${nodeLabel}」已更新`,
         revision,
+        runId,
       );
       if (stalePropagated.staleIds.length > 0) {
         canvas = stalePropagated.canvas;
@@ -2750,17 +3373,41 @@ export class WorkflowExecutor {
         ...job,
         status: 'completed',
         progress: 100,
+        queueAhead: undefined,
+        queueReason: undefined,
         message: '生成完成',
         totalCostUsd: costUsd,
         finishedAt: new Date().toISOString(),
       });
 
       const finalNode = canvas.nodes.find((n) => n.id === nodeId)!;
+      const finalProviderId = usedProviderId ?? finalNode.data.providerId;
+      const finalOutcome =
+        job.status === 'cancelled'
+          ? 'cancelled'
+          : job.status === 'error'
+            ? 'failure'
+            : 'success';
+      emitGenerationFinished({
+        nodeType: finalNode.type,
+        model: usedModel ?? finalNode.data.model,
+        modelProvider: finalProviderId,
+        durationMs,
+        estimatedCostUsd: finalNode.data.lastCostUsd ?? job.totalCostUsd,
+        outcome: finalOutcome,
+        ...(finalOutcome !== 'success' && job.error ? { error: job.error } : {}),
+      });
       videos?.set(nodeId, { count: (previous?.count ?? 0) + 1, fingerprint: fingerprint(finalNode), job });
       return { node: finalNode, canvas, job };
     } catch (error) {
+      const queueStopped = Boolean(
+        options.queueAbortSignal?.aborted &&
+        error === options.queueAbortSignal.reason &&
+        !dispatched &&
+        !videoOrder,
+      );
       const isCancelled =
-        this.cancelledJobs.has(jobId) || controller.signal.aborted;
+        this.cancelledJobs.has(jobId) || controller.signal.aborted || queueStopped;
       if (job.videoDispatch) {
         job = this.upsertJob({ ...job, videoDispatch: isCancelled ? { ...job.videoDispatch, status: 'stopped' } : undefined });
       }
@@ -2776,7 +3423,7 @@ export class WorkflowExecutor {
         ? (error instanceof OpenDesignMediaError ? error.limitCode : undefined) ?? error.billing?.code
           ?? (error.status === 401 ? 'auth_expired' : error.status === 429 ? 'rate_limited' : undefined)
         : undefined;
-      if (claimed && (!dispatched || error instanceof MissingProviderCredentialsError || rejected)) {
+      if (claimed && ((!dispatched && !videoOrder) || error instanceof MissingProviderCredentialsError || rejected)) {
         await receipt.release();
       }
       if (started && !(error instanceof CanvasRevisionConflictError)) {
@@ -2784,9 +3431,9 @@ export class WorkflowExecutor {
           project.id,
           canvas.id,
           nodeId,
-          isCancelled ? 'idle' : 'error',
+          isCancelled ? settledIdleStatus : error instanceof VideoPendingError ? 'waiting' : 'error',
           {
-            errorMessage: isCancelled ? undefined : msg,
+            errorMessage: isCancelled || error instanceof VideoPendingError ? undefined : msg,
             errorCode: isCancelled ? undefined : rejectionCode,
             lastDurationMs: Date.now() - startMs,
             stale: false,
@@ -2795,17 +3442,30 @@ export class WorkflowExecutor {
           },
           jobId,
           revision,
+          runId,
         ).catch(() => undefined);
-        if (rejected && failed?.revision && !isCancelled) options.onRejected?.(failed.revision);
+        if (rejected && failed?.revision && !isCancelled) options.onRejected?.(failed.revision, failed);
       }
       this.upsertJob({
         ...job,
-        status: isCancelled ? 'cancelled' : 'error',
+        status: isCancelled ? 'cancelled' : error instanceof VideoPendingError ? 'waiting' : 'error',
         progress: 100,
-        ...(isCancelled ? {} : { error: msg }),
+        queueAhead: undefined,
+        queueReason: undefined,
+        ...(isCancelled || error instanceof VideoPendingError ? {} : { error: msg }),
         message: msg,
         finishedAt: new Date().toISOString(),
       });
+      if (!(error instanceof NodeValidationError) && !(error instanceof CanvasRevisionConflictError)) {
+        emitGenerationFinished({
+          nodeType: effectiveNode.type,
+          model: usedModel ?? effectiveNode.data.model,
+          modelProvider: usedProviderId ?? effectiveNode.data.providerId,
+          durationMs: Date.now() - startMs,
+          outcome: isCancelled ? 'cancelled' : 'failure',
+          error,
+        });
+      }
       throw error;
     } finally {
       releaseStitchCommit?.();
@@ -2826,6 +3486,7 @@ export class WorkflowExecutor {
     takeIndex: number,
     expectedRevision?: string,
     selectionSeq?: number,
+    canAccessProject?: ProjectAccess,
   ): Promise<{ node: CanvasNode; canvas: CanvasDocument; ignored?: boolean }> {
     const canvas = await this.store.getCanvas(projectId, canvasId);
     const seqKey = this.nodeExecutionKey(projectId, canvas.id, nodeId);
@@ -2870,7 +3531,7 @@ export class WorkflowExecutor {
         }
         const enrichedOutputs = await enrichAssetRefsWithDimensions(
           {
-            resolveAssetAbsolutePath: (pid, rel) => this.store.resolveAssetAbsolutePath(pid, rel),
+            resolveAssetAbsolutePath: (pid, rel) => resolveInputAsset(this.store, pid, rel, canAccessProject),
             probeVideoDimensions: async (absPath) => {
               const probe = await ffmpegMedia.probeMedia(absPath);
               return probe.width > 0 && probe.height > 0
@@ -3155,12 +3816,24 @@ export class WorkflowExecutor {
       undefined,
       { newNodeIds: new Set(newNodes.map((n) => n.id)) },
     );
-    const result = await revision.write(async expectedRevision => ({
-      canvas: await this.store.updateCanvas(projectId, canvasId, {
-        nodes: laidOutAllNodes,
-        edges: [...canvas.edges, ...newEdges],
-      }, { expectedRevision }),
-    }));
+    const result = await this.withCanvasWriteQueue(projectId, canvasId, async () => {
+      const beforeRev = canvas.revision;
+      const saved = await revision.write(async expectedRevision => ({
+        canvas: await this.store.updateCanvas(projectId, canvasId, {
+          nodes: laidOutAllNodes,
+          edges: [...canvas.edges, ...newEdges],
+        }, { expectedRevision }),
+      }));
+      this.recordCanvasTransition(
+        projectId,
+        canvasId,
+        beforeRev,
+        saved.canvas.revision,
+        'graph_mutation',
+        [directorNode.id, ...newNodes.map((n) => n.id)],
+      );
+      return saved;
+    });
     return result.canvas;
   }
 
@@ -3227,6 +3900,7 @@ export class WorkflowExecutor {
     canvasId?: string,
     options: RunWorkflowOptions = {},
   ): Promise<{ canvas: CanvasDocument; job: WorkflowJob }> {
+    const wfStartMs = Date.now();
     const project = await this.store.getProject(projectId);
     const initialCanvas = await this.store.getCanvas(projectId, canvasId);
     // Validate the scope before any deduplication. Never expand a missing selection.
@@ -3240,11 +3914,53 @@ export class WorkflowExecutor {
         .filter(n => !direct || n.type !== 'image' || !/^adapt-(?:char-\d+|scene-\d+|shot-\d+-img)$/.test(n.id))
         .filter(n => guarded || n.data.status !== 'completed' || !(n.data.outputText || n.data.outputAssets?.length))
         .map(n => n.id)) : undefined;
-    if (options.expectedRevision !== undefined && options.expectedRevision !== initialCanvas.revision) {
-      throw new CanvasRevisionConflictError(options.expectedRevision, initialCanvas.revision ?? '');
-    }
-    const revision = new ExecutionRevision(options.expectedRevision ?? (guarded ? initialCanvas.revision : undefined));
     const known = new Set(initialCanvas.nodes.map(n => n.id));
+    const activeWorkflowTargets = new Set<string>(targetIds ?? known);
+    let activeWorkflowProtected = this.computeProtectedNodeIds(initialCanvas, activeWorkflowTargets);
+    const releaseCancelledChildFromScope = (cancelledId: string) => {
+      if (!activeWorkflowTargets.has(cancelledId)) return;
+      const outgoing = new Map<string, string[]>();
+      for (const edge of initialCanvas.edges) {
+        const list = outgoing.get(edge.source) ?? [];
+        list.push(edge.target);
+        outgoing.set(edge.source, list);
+      }
+      const stack = [cancelledId];
+      while (stack.length > 0) {
+        const cur = stack.pop()!;
+        if (!activeWorkflowTargets.delete(cur)) continue;
+        for (const target of outgoing.get(cur) ?? []) {
+          if (activeWorkflowTargets.has(target)) stack.push(target);
+        }
+      }
+      activeWorkflowProtected = this.computeProtectedNodeIds(initialCanvas, activeWorkflowTargets);
+    };
+    const runId = options.jobId ?? `wf-${randomUUID()}`;
+    let effectiveExpectedRevision = options.expectedRevision;
+    if (effectiveExpectedRevision !== undefined && effectiveExpectedRevision !== initialCanvas.revision) {
+      if (
+        initialCanvas.revision &&
+        this.canFastForwardRevision(project.id, initialCanvas.id, effectiveExpectedRevision, initialCanvas.revision, {
+          runId,
+          targetNodeIds: activeWorkflowTargets,
+          protectedNodeIds: activeWorkflowProtected,
+          transientOnly: !this.hasActiveJobsOnCanvas(project.id, initialCanvas.id),
+        })
+      ) {
+        effectiveExpectedRevision = initialCanvas.revision;
+      } else {
+        throw new CanvasRevisionConflictError(effectiveExpectedRevision, initialCanvas.revision ?? '');
+      }
+    }
+    const revision = new ExecutionRevision(
+      guarded ? (effectiveExpectedRevision ?? initialCanvas.revision) : undefined,
+      (expected, current) =>
+        this.canFastForwardRevision(project.id, initialCanvas.id, expected, current, {
+          runId,
+          targetNodeIds: activeWorkflowTargets,
+          protectedNodeIds: activeWorkflowProtected,
+        }),
+    );
     for (const id of targetIds ?? known) {
       if (!known.has(id)) throw new NodeValidationError(`Node not found: ${id}`);
       if (options.authorizedNodeIds && !options.authorizedNodeIds.includes(id)) {
@@ -3252,7 +3968,9 @@ export class WorkflowExecutor {
       }
       if (guarded) {
         const key = options.idempotencyKey?.trim();
-        await new ExecutionReceipt(project.rootDir, initialCanvas.id, id, key ? `${key}:${id}` : undefined).check();
+        const order = outstandingVideoOrder(project, initialCanvas.id, id);
+        await new ExecutionReceipt(project.rootDir, initialCanvas.id, id, key ? `${key}:${id}` : undefined)
+          .check(recoveringJobId(order));
       }
     }
     const scheduled = isAdaptation && !guarded && project.adaptationMeta && this.providers.reviewVideo
@@ -3265,9 +3983,10 @@ export class WorkflowExecutor {
 
     // A stale selection can invalidate every take. Refresh once for this run's
     // scope, including downstream video, before charging for any upstream asset.
+    const recovering = (node: CanvasNode) => node.type === 'video' && outstandingVideoOrder(project, initialCanvas.id, node.id);
     if (isAdaptation && totalNodes && this.providers.preflightAdaptationMedia) {
-      const selected = levels.flat().map(node => bindExecutionProvider(node, options).node);
-      await this.providers.preflightAdaptationMedia(selected, options.signal);
+      const selected = levels.flat().filter(node => !recovering(node)).map(node => bindExecutionProvider(node, options).node);
+      if (selected.length) await this.providers.preflightAdaptationMedia(selected, options.signal);
       await revision.check(() => this.store.getCanvas(project.id, initialCanvas.id));
     }
 
@@ -3279,6 +3998,7 @@ export class WorkflowExecutor {
         (_, index) => level.slice(index * concurrency, (index + 1) * concurrency)));
       for (const batch of batches) {
         for (const original of batch) {
+          if (recovering(original)) continue;
           const requested = applyNodeOverrides(original, { ...options.reviewedOverrides?.get(original.id) });
           const { node, requiredProviderId } = bindExecutionProvider(requested, options);
           try {
@@ -3288,6 +4008,7 @@ export class WorkflowExecutor {
               node,
               planned,
               options.signal,
+              options.canAccessProject,
             );
             validatedNodes.push(node);
             const context = this.buildModelValidationContext(node, upstream, project, videoMode, firstFramePath, lastFramePath);
@@ -3312,11 +4033,32 @@ export class WorkflowExecutor {
         }
         for (const node of batch) planned.add(node.id);
       }
-      await this.providers.validateMediaBindings?.(validatedNodes, options.signal, validationContexts);
+      try {
+        if (validatedNodes.length) await this.providers.validateMediaBindings?.(validatedNodes, options.signal, validationContexts);
+      } catch (error) {
+        if (!(error instanceof NodeValidationError) && !(error instanceof CanvasRevisionConflictError)) {
+          this.tracker?.trackWorkflowRunFinished({
+            workId: project.id,
+            chatId: options.tracking?.chatId,
+            turnId: options.tracking?.turnId,
+            caller: options.tracking?.caller ?? 'ui',
+            totalNodes,
+            executedNodes: 0,
+            succeededNodes: 0,
+            failedNodes: 0,
+            cancelledNodes: 0,
+            durationMs: Date.now() - wfStartMs,
+            outcome: options.signal?.aborted ? 'cancelled' : 'failure',
+            error,
+            ctx: options.tracking?.ctx,
+          });
+        }
+        throw error;
+      }
     }
 
     if (options.jobId && this.cancelledJobs.has(options.jobId)) throw new Error('Job cancelled');
-    const jobId = options.jobId ?? `wf-${randomUUID()}`;
+    const jobId = runId;
     const workflowIdempotencyKey = options.idempotencyKey?.trim() || jobId;
     const startedAt = new Date().toISOString();
     const wfController = this.abortControllers.get(jobId) ?? new AbortController();
@@ -3329,10 +4071,12 @@ export class WorkflowExecutor {
       projectId: project.id,
       canvasId: initialCanvas.id,
       kind: 'workflow',
+      cancellable: true,
       status: 'running',
       progress: 0,
       message: `开始运行工作流（共 ${totalNodes} 个节点）`,
       startedAt,
+      runningStartedAt: startedAt,
     });
 
     options.onWorkflowStarted?.(job.id);
@@ -3345,10 +4089,25 @@ export class WorkflowExecutor {
         message: '画布中没有可运行的节点',
         finishedAt: new Date().toISOString(),
       });
+      this.tracker?.trackWorkflowRunFinished({
+        workId: project.id,
+        chatId: options.tracking?.chatId,
+        turnId: options.tracking?.turnId,
+        caller: options.tracking?.caller ?? 'ui',
+        totalNodes: 0,
+        executedNodes: 0,
+        succeededNodes: 0,
+        failedNodes: 0,
+        cancelledNodes: 0,
+        durationMs: Date.now() - wfStartMs,
+        outcome: 'success',
+        ctx: options.tracking?.ctx,
+      });
       return { canvas: initialCanvas, job };
     }
 
     const unavailable = new Set<string>();
+    const recoveredVideos = new Set<string>();
     const failures: string[] = [];
     const incoming = new Map<string, string[]>();
     for (const edge of scheduled.edges) {
@@ -3356,7 +4115,11 @@ export class WorkflowExecutor {
       sources.push(edge.source);
       incoming.set(edge.target, sources);
     }
-    let completedCount = 0;
+    let executedNodes = 0;
+    let succeededNodes = 0;
+    let failedNodes = 0;
+    let cancelledNodes = 0;
+    let firstFailureError: unknown;
     let totalCostUsd = 0;
     // Parallel editors can overlap. Keep the workflow locked until the last
     // editor has attached its final asset to the canvas.
@@ -3369,6 +4132,28 @@ export class WorkflowExecutor {
     };
 
     try {
+      // Upfront stale-error clearing across all target levels so waiting downstream
+      // nodes never display stale red borders or error strips while earlier nodes run.
+      const allPlannedIds = new Set(levels.flat().map((n) => n.id));
+      const latestAtStart = await this.store.getCanvas(project.id, initialCanvas.id);
+      const staleErrorClearMap = new Map<
+        string,
+        { status: (existing: CanvasNode) => NodeStatus; extra: Partial<CanvasNode['data']> }
+      >();
+      for (const n of latestAtStart.nodes) {
+        if (!allPlannedIds.has(n.id)) continue;
+        if (this.activeNodeJobs.has(this.nodeExecutionKey(project.id, initialCanvas.id, n.id))) continue;
+        if (n.data.status === 'error' || n.data.errorMessage || n.data.errorCode) {
+          staleErrorClearMap.set(n.id, {
+            status: (existing) => (existing.data.status === 'error' ? settledIdleStatus(existing) : existing.data.status),
+            extra: { errorMessage: undefined, errorCode: undefined },
+          });
+        }
+      }
+      if (staleErrorClearMap.size > 0) {
+        await this.setNodesTransientStatus(project.id, initialCanvas.id, staleErrorClearMap, revision, jobId);
+      }
+
       for (const level of levels) {
         if (this.cancelledJobs.has(jobId) || signal.aborted) {
           throw new Error('工作流已取消');
@@ -3377,21 +4162,21 @@ export class WorkflowExecutor {
         for (const node of level) {
           signal.throwIfAborted();
           // Propagate a failed dependency through the graph, even if a prior take exists.
-          if (incoming.get(node.id)?.some(id => unavailable.has(id))) {
+          if (!recovering(node) && incoming.get(node.id)?.some(id => unavailable.has(id))) {
             unavailable.add(node.id);
             await this.setNodeStatus(project.id, initialCanvas.id, node.id, 'error', {
               errorMessage: '上游节点未完成，已跳过。请先重试失败的上游节点。',
-            }, undefined, revision);
+            }, undefined, revision, jobId);
           } else {
             ready.push(node);
           }
         }
         const reviews = new Map<string, FrameReview>();
         if (isAdaptation && !direct && project.adaptationMeta && this.providers.reviewFrames &&
-            ready.some(n => n.type === 'video') && !guarded) {
+            ready.some(n => n.type === 'video' && !recovering(n)) && !guarded) {
           const current = await this.store.getCanvas(project.id, initialCanvas.id);
           await revision.check(async () => current);
-          const videoIds = new Set(ready.filter(n => n.type === 'video').map(n => n.id));
+          const videoIds = new Set(ready.filter(n => n.type === 'video' && !recovering(n)).map(n => n.id));
           await options.checkAccount?.();
           const findings = await reviewKeyframes(
             current, videoIds, rel => this.store.resolveAssetAbsolutePath(project.id, rel),
@@ -3410,28 +4195,182 @@ export class WorkflowExecutor {
             failures.push(problem);
             await this.setNodeStatus(project.id, initialCanvas.id, id, 'error', {
               adaptFrameReview: review, errorMessage: problem,
-            }, undefined, revision);
+            }, undefined, revision, jobId);
             if (stopOnError) throw new Error(problem);
           }
           ready = ready.filter(n => !unavailable.has(n.id));
         }
+        if (ready.length === 0) continue;
+
         // Text-to-video takes in the same topological level have no
         // frame dependency. Keep the bounded workflow pool and OD rate-limit handling.
         const hasSerialVideoModel = isAdaptation && !direct && ready.some(
           (n) => n.type === 'video' && (n.data.model ?? '').startsWith('opendesign:'),
         );
         const levelConcurrency = hasSerialVideoModel ? 1 : concurrency;
-        for (let i = 0; i < ready.length; i += levelConcurrency) {
-          signal.throwIfAborted();
-          const batch = ready.slice(i, i + levelConcurrency);
-          let rejected = false;
-          const results = await Promise.allSettled(
-            batch.map((node) =>
-              this.runNode(project.id, initialCanvas.id, node.id, {
+        const isAdaptationImageBatch =
+          isAdaptation &&
+          !guarded &&
+          ready.length > 1 &&
+          ready.every(
+            (n) =>
+              n.type === 'image' &&
+              Boolean(n.data.model?.startsWith('opendesign:')) &&
+              n.data.model === ready[0].data.model,
+          );
+
+        const directOdVideoIds = new Set<string>();
+        const directVideoTickets = new Map<string, number>();
+        if (!hasSerialVideoModel && this.providers.checksDispatch && this.providers.isOpenDesignVideo) {
+          const odQueue = getOpenDesignVideoQueue();
+          for (const node of ready) {
+            if (node.type !== 'video') continue;
+            const bound = bindExecutionProvider(
+              applyNodeOverrides(node, { ...options.reviewedOverrides?.get(node.id) }),
+              options,
+            ).node;
+            if (await this.providers.isOpenDesignVideo(bound, signal)) {
+              directOdVideoIds.add(node.id);
+              directVideoTickets.set(node.id, odQueue.allocateTicket());
+            }
+          }
+        }
+
+        // Pre-register every non-busy ready node in the level as `'queued'` with its own
+        // cancellable WorkflowJob and activeNodeJobs lock so waiting cards clear stale errors
+        // immediately, expose per-node cancel `×`, and survive canvas reconcile/merge.
+        type PreRegEntry = {
+          node: CanvasNode;
+          jobId: string;
+          nodeExecKey: string;
+          controller: AbortController;
+          onParentAbort: () => void;
+          onPreCancel: () => void;
+          startedRun: boolean;
+        };
+        const preRegistered = new Map<string, PreRegEntry>();
+        const queuePatch = new Map<string, { status: NodeStatus; extra: Partial<CanvasNode['data']> }>();
+        for (const node of ready) {
+          const nodeExecKey = this.nodeExecutionKey(project.id, initialCanvas.id, node.id);
+          if (this.activeNodeJobs.has(nodeExecKey)) continue;
+          const childJobId = `job-${randomUUID()}`;
+          const childController = new AbortController();
+          const onParentAbort = () => childController.abort(signal.reason);
+          if (signal.aborted) {
+            childController.abort(signal.reason);
+          } else {
+            signal.addEventListener('abort', onParentAbort, { once: true });
+          }
+          this.abortControllers.set(childJobId, childController);
+          this.activeNodeJobs.set(nodeExecKey, childJobId);
+          this.upsertJob({
+            id: childJobId,
+            projectId: project.id,
+            canvasId: initialCanvas.id,
+            nodeId: node.id,
+            workflowJobId: jobId,
+            kind: node.type === 'director' ? 'director' : node.type === 'editor' ? 'stitch' : 'node',
+            cancellable: true,
+            status: 'queued',
+            progress: 0,
+            queueReason: node.type === 'video' ? 'video_slot' : 'workflow',
+            message: node.type === 'video' ? '等待视频并发位…' : '排队等待中…',
+            startedAt: new Date().toISOString(),
+          });
+          const entry: PreRegEntry = {
+            node,
+            jobId: childJobId,
+            nodeExecKey,
+            controller: childController,
+            onParentAbort,
+            onPreCancel: () => {
+              const isChildOnlyUserCancel =
+                this.cancelledJobs.has(childJobId) &&
+                !this.cancelledJobs.has(jobId) &&
+                !signal.aborted;
+              if (!isChildOnlyUserCancel) {
+                return;
+              }
+              // Drop the cancelled shot (and skipped downstream targets) from this workflow's
+              // revision scope immediately so manually re-running it never triggers 409 on siblings.
+              releaseCancelledChildFromScope(node.id);
+              if (entry.startedRun) {
+                return;
+              }
+              if (this.activeNodeJobs.get(nodeExecKey) === childJobId) {
+                this.activeNodeJobs.delete(nodeExecKey);
+              }
+              this.abortControllers.delete(childJobId);
+              void this.setNodeStatus(
+                project.id,
+                initialCanvas.id,
+                node.id,
+                settledIdleStatus,
+                { errorMessage: undefined, errorCode: undefined },
+                childJobId,
+                revision,
+                jobId,
+              ).catch(() => undefined);
+            },
+            startedRun: false,
+          };
+          childController.signal.addEventListener('abort', entry.onPreCancel, { once: true });
+          preRegistered.set(node.id, entry);
+          queuePatch.set(node.id, {
+            status: 'queued',
+            extra: {
+              lastJobId: childJobId,
+              errorMessage: undefined,
+              errorCode: undefined,
+              stale: false,
+              staleReason: undefined,
+              staleSince: undefined,
+            },
+          });
+        }
+        if (queuePatch.size > 0) {
+          await this.setNodesTransientStatus(project.id, initialCanvas.id, queuePatch, revision, jobId);
+        }
+
+        const stopQueuedController = new AbortController();
+        const siblingStopReason = new Error('Workflow stopped due to sibling error');
+        let rejected = false;
+        let lastRejectedCanvas: CanvasDocument | undefined;
+        let pendingThrow: unknown;
+        let hasPendingThrow = false;
+        const settledErrorsByNode = new Map<string, unknown>();
+
+        const runSingleReadyNode = async (node: CanvasNode, onQueueEntered?: () => void) => {
+          const preReg = preRegistered.get(node.id);
+          if (preReg) {
+            if (this.cancelledJobs.has(preReg.jobId) && !this.cancelledJobs.has(jobId) && !signal.aborted) {
+              preReg.startedRun = true;
+              releaseCancelledChildFromScope(node.id);
+              cancelledNodes += 1;
+              unavailable.add(node.id);
+              onQueueEntered?.();
+              return;
+            }
+            if (stopQueuedController.signal.aborted || signal.aborted) {
+              onQueueEntered?.();
+              return;
+            }
+            preReg.startedRun = true;
+          }
+          try {
+            const res = await this.runNode(
+              project.id,
+              initialCanvas.id,
+              node.id,
+              {
                 guarded,
+                canAccessProject: options.canAccessProject,
                 expectedVideoSpecs: options.expectedVideoSpecs,
                 checkLogin: options.checkLogin,
-                onRejected: () => { rejected = true; },
+                onRejected: (_rev, failedCanvas) => {
+                  rejected = true;
+                  if (failedCanvas) lastRejectedCanvas = failedCanvas;
+                },
                 checkAccount: options.checkAccount,
                 authorizedNodeIds: options.authorizedNodeIds,
                 requiredProviderId: options.requiredProviderId,
@@ -3441,48 +4380,220 @@ export class WorkflowExecutor {
                 autoCreateWorkflow: false,
                 frameReview: reviews.get(node.id),
                 reportDirection: message => { job = this.upsertJob({ ...job, message }); },
-                signal,
+                jobId: preReg?.jobId,
+                preRegistered: Boolean(preReg),
+                signal: preReg ? preReg.controller.signal : signal,
+                queueAbortSignal: stopQueuedController.signal,
+                onQueueEntered,
+                onTerminalError: (err) => {
+                  const childCancelled = Boolean(
+                    preReg &&
+                    this.cancelledJobs.has(preReg.jobId) &&
+                    !this.cancelledJobs.has(jobId) &&
+                    !signal.aborted,
+                  );
+                  if (childCancelled) return;
+                  const workspaceFatal =
+                    (err instanceof OpenDesignMediaError || err instanceof LinkError) &&
+                    (err.status === 401 || err.status === 402);
+                  if (stopOnError || workspaceFatal || err instanceof CanvasRevisionConflictError) {
+                    if (!stopQueuedController.signal.aborted) stopQueuedController.abort(siblingStopReason);
+                  }
+                },
+                queueTicket: directVideoTickets.get(node.id),
+                queueMaxConcurrency: directOdVideoIds.has(node.id) ? levelConcurrency : undefined,
                 idempotencyKey: `${workflowIdempotencyKey}:${node.id}`,
                 workflowJobId: jobId,
                 beginStitchCommit,
-              }, revision),
-            ),
-          );
-          signal.throwIfAborted();
-          // A sibling can finish after a rejection. Advance only from the last
-          // committed write in this batch, never from a fresh canvas read.
-          if (rejected && revision.current) options.onRejected?.(revision.current);
-          for (const [index, res] of results.entries()) {
-            if (res.status === 'fulfilled') {
-              completedCount += 1;
-              totalCostUsd += res.value.node.data.lastCostUsd ?? 0;
-            } else if (stopOnError || res.reason instanceof CanvasRevisionConflictError) {
-              throw res.reason;
-            } else {
-              const node = batch[index];
+                tracking: {
+                  ctx: options.tracking?.ctx,
+                  caller: options.tracking?.caller ?? 'ui',
+                  chatId: options.tracking?.chatId,
+                  turnId: options.tracking?.turnId,
+                  runScope: 'workflow',
+                },
+              },
+              revision,
+            );
+            executedNodes += 1;
+            succeededNodes += 1;
+            if (res.job.videoTask?.status === 'saved') recoveredVideos.add(res.node.id);
+            totalCostUsd += res.node.data.lastCostUsd ?? 0;
+            job = this.upsertJob({
+              ...job,
+              progress: Math.round((succeededNodes / totalNodes) * 100),
+              message: `已完成 ${succeededNodes}/${totalNodes} 个节点`,
+              totalCostUsd: Number(totalCostUsd.toFixed(5)),
+            });
+          } catch (reason) {
+            settledErrorsByNode.set(node.id, reason);
+            const childUserCancelled = Boolean(
+              preReg &&
+              this.cancelledJobs.has(preReg.jobId) &&
+              !this.cancelledJobs.has(jobId) &&
+              !signal.aborted,
+            );
+            const reasonIsAbort = reason instanceof Error && reason.name === 'AbortError';
+            const stoppedBySibling = Boolean(
+              stopQueuedController.signal.aborted &&
+              !signal.aborted &&
+              !childUserCancelled &&
+              reason === siblingStopReason,
+            );
+            if (childUserCancelled) {
+              // Individual child cancel skips only direct downstream dependents; siblings keep running.
+              releaseCancelledChildFromScope(node.id);
+              cancelledNodes += 1;
               unavailable.add(node.id);
-              const message = res.reason instanceof Error ? res.reason.message : String(res.reason);
+              return;
+            }
+            if (stoppedBySibling) {
+              cancelledNodes += 1;
+              return;
+            }
+            const wfCancelled = this.cancelledJobs.has(jobId) || signal.aborted || reasonIsAbort;
+            if (wfCancelled) {
+              cancelledNodes += 1;
+              if (!hasPendingThrow) {
+                pendingThrow = reason;
+                hasPendingThrow = true;
+              }
+              return;
+            }
+            executedNodes += 1;
+            failedNodes += 1;
+            if (firstFailureError === undefined) firstFailureError = reason;
+            const workspaceFatal =
+              (reason instanceof OpenDesignMediaError || reason instanceof LinkError) &&
+              (reason.status === 401 || reason.status === 402);
+            let adaptationPauseError: Error | undefined;
+            if (isAdaptation) {
+              if (
+                node.type === 'video' &&
+                (reason instanceof VideoSubmissionUnknownError ||
+                  (reason instanceof Error && /video submission and charge unknown/i.test(reason.message)))
+              ) {
+                adaptationPauseError = new Error('视频提交和扣费状态未知，已暂停后续拍摄。请先核对工作区订单。');
+              } else if (
+                reason instanceof OpenDesignMediaError &&
+                (reason.billing?.code ?? reason.limitCode) === 'tier_limit_exceeded'
+              ) {
+                adaptationPauseError = new Error('当前工作区套餐不含此模型。请在「模型与声音设置」更换模型，已完成的素材会保留。');
+              } else if (node.type === 'video') {
+                const orders = (await this.store.getProject(project.id).catch(() => project)).videoOrders;
+                if (orders?.some((o) => o.canvasId === initialCanvas.id && o.nodeId === node.id && o.status === 'pending')) {
+                  adaptationPauseError = new Error('视频订单待确认，已暂停后续拍摄。请先查询原订单。');
+                }
+              }
+            }
+            if (
+              stopOnError ||
+              workspaceFatal ||
+              adaptationPauseError ||
+              reason instanceof VideoPendingError ||
+              reason instanceof CanvasRevisionConflictError
+            ) {
+              if (!stopQueuedController.signal.aborted) stopQueuedController.abort(siblingStopReason);
+              if (!hasPendingThrow) {
+                pendingThrow = adaptationPauseError ?? reason;
+                hasPendingThrow = true;
+              }
+            } else {
+              unavailable.add(node.id);
+              const message = reason instanceof Error ? reason.message : String(reason);
               failures.push(`${node.data.label} · ${message}`);
             }
+          } finally {
+            onQueueEntered?.();
           }
+        };
 
-          // A full preparation batch failed on the same upstream. Keep later
-          // shots pending instead of submitting the same broken model repeatedly.
-          if (isAdaptation && !guarded && batch.length > 1 &&
-              batch.every(n => n.type === 'image' && n.data.model?.startsWith('opendesign:') &&
-                n.data.model === batch[0].data.model) &&
-              results.every(r => r.status === 'rejected' && r.reason instanceof Error &&
-                /server_busy|provider_error|unknown or unavailable model/i.test(r.reason.message))) {
-            throw new Error('本批生图请求均未成功，已暂停后续生成。请稍后重试或在「模型与声音设置」更换生图模型。');
+        try {
+          if (isAdaptationImageBatch) {
+            for (let i = 0; i < ready.length; i += levelConcurrency) {
+              signal.throwIfAborted();
+              const batch = ready.slice(i, i + levelConcurrency);
+              await Promise.all(batch.map((node) => runSingleReadyNode(node)));
+              if (hasPendingThrow) break;
+              signal.throwIfAborted();
+              // A full preparation batch failed on the same upstream. Keep later
+              // shots pending instead of submitting the same broken model repeatedly.
+              if (
+                batch.length > 1 &&
+                batch.every((n) => {
+                  const err = settledErrorsByNode.get(n.id);
+                  return err instanceof Error && /server_busy|provider_error|unknown or unavailable model/i.test(err.message);
+                })
+              ) {
+                throw new Error('本批生图请求均未成功，已暂停后续生成。请稍后重试或在「模型与声音设置」更换生图模型。');
+              }
+            }
+          } else {
+            const directVideos = ready.filter((n) => directOdVideoIds.has(n.id));
+            const pooledNodes = ready.filter((n) => !directOdVideoIds.has(n.id));
+            // Enter OpenDesign video queue in strict level order so Shot 1 always claims
+            // the first slot ahead of Shot 2..N instead of racing on local disk pre-reads.
+            let prevQueueEntry = Promise.resolve();
+            const directPromises = directVideos.map((node) => {
+              const waitTurn = prevQueueEntry;
+              const entered = Promise.withResolvers<void>();
+              prevQueueEntry = entered.promise;
+              return waitTurn.then(() => runSingleReadyNode(node, () => entered.resolve()));
+            });
+            let nextPoolIndex = 0;
+            const workerCount = Math.min(levelConcurrency, pooledNodes.length);
+            const poolWorkers = Array.from({ length: workerCount }, async () => {
+              while (nextPoolIndex < pooledNodes.length) {
+                if (signal.aborted || stopQueuedController.signal.aborted || hasPendingThrow) break;
+                const node = pooledNodes[nextPoolIndex++];
+                await runSingleReadyNode(node);
+              }
+            });
+            await Promise.all([...directPromises, ...poolWorkers]);
           }
-
-          job = this.upsertJob({
-            ...job,
-            progress: Math.round((completedCount / totalNodes) * 100),
-            message: `已完成 ${completedCount}/${totalNodes} 个节点`,
-            totalCostUsd: Number(totalCostUsd.toFixed(5)),
-          });
+        } finally {
+          const cleanupPatch = new Map<
+            string,
+            { status: (existing: CanvasNode) => NodeStatus; extra: Partial<CanvasNode['data']>; expectedJobId: string }
+          >();
+          for (const entry of preRegistered.values()) {
+            signal.removeEventListener('abort', entry.onParentAbort);
+            entry.controller.signal.removeEventListener('abort', entry.onPreCancel);
+            if (this.activeNodeJobs.get(entry.nodeExecKey) === entry.jobId) {
+              this.activeNodeJobs.delete(entry.nodeExecKey);
+              this.abortControllers.delete(entry.jobId);
+              const existingJob = this.jobs.get(entry.jobId);
+              if (existingJob && !existingJob.finishedAt) {
+                this.upsertJob({
+                  ...existingJob,
+                  status: 'cancelled',
+                  progress: 100,
+                  queueAhead: undefined,
+                  queueReason: undefined,
+                  videoDispatch: undefined,
+                  message: '已取消',
+                  finishedAt: new Date().toISOString(),
+                });
+              }
+              cleanupPatch.set(entry.node.id, {
+                status: settledIdleStatus,
+                extra: { errorMessage: undefined, errorCode: undefined },
+                expectedJobId: entry.jobId,
+              });
+            }
+          }
+          if (cleanupPatch.size > 0) {
+            await this.setNodesTransientStatus(project.id, initialCanvas.id, cleanupPatch, revision, jobId).catch(() => undefined);
+          }
         }
+
+        // A sibling can finish after a rejection. Advance only from the last
+        // committed write in this level, never from a fresh canvas read.
+        if (rejected && revision.current) options.onRejected?.(revision.current, lastRejectedCanvas);
+        if (hasPendingThrow) {
+          throw pendingThrow;
+        }
+        signal.throwIfAborted();
       }
 
       let finalCanvas = await this.store.getCanvas(project.id, initialCanvas.id);
@@ -3496,7 +4607,11 @@ export class WorkflowExecutor {
         };
         const nodes = await repairOnce({
           project, canvas: finalCanvas, store: this.store, providers: this.providers,
-          selected: targetIds ?? known, key: workflowIdempotencyKey, signal, check, asRef: toAssetRef,
+          // Checking a paid order cannot authorize an automatic paid retake.
+          selected: new Set([...(targetIds ?? known)].filter(id => !recoveredVideos.has(id))),
+          key: workflowIdempotencyKey, signal, check, asRef: toAssetRef,
+          tracker: this.tracker,
+          tracking: options.tracking,
           report: message => { job = this.upsertJob({ ...job, progress: 98, message }); },
           bill: async cost => {
             totalCostUsd += cost;
@@ -3507,10 +4622,24 @@ export class WorkflowExecutor {
         if (nodes) {
           await check();
           job = this.upsertJob({ ...job, cancellable: false });
-          const result = await revision.write(expectedRevision =>
-            this.store.mutateCanvas(project.id, initialCanvas.id, () => ({
-              patch: { nodes }, meta: undefined,
-            }), { expectedRevision }));
+          const result = await this.withCanvasWriteQueue(project.id, initialCanvas.id, async () => {
+            let beforeRev: string | undefined;
+            const saved = await revision.write(expectedRevision =>
+              this.store.mutateCanvas(project.id, initialCanvas.id, (latest) => {
+                beforeRev = latest.revision;
+                return { patch: { nodes }, meta: undefined };
+              }, { expectedRevision }));
+            this.recordCanvasTransition(
+              project.id,
+              initialCanvas.id,
+              beforeRev,
+              saved.canvas.revision,
+              'graph_mutation',
+              nodes.map((n) => n.id),
+              jobId,
+            );
+            return saved;
+          });
           finalCanvas = result.canvas;
           emitEvent({ type: 'canvas:updated', projectId: project.id, canvasId: finalCanvas.id, payload: { canvas: finalCanvas } });
         }
@@ -3522,11 +4651,32 @@ export class WorkflowExecutor {
       job = this.upsertJob({
         ...job,
         status: error ? 'error' : 'completed',
-        progress: Math.round((completedCount / totalNodes) * 100),
+        progress: Math.round((succeededNodes / totalNodes) * 100),
         error,
-        message: error ?? `工作流执行完成 (${completedCount}/${totalNodes})`,
+        message: error ?? `工作流执行完成 (${succeededNodes}/${totalNodes})`,
         totalCostUsd: Number(totalCostUsd.toFixed(5)),
         finishedAt: new Date().toISOString(),
+      });
+      const wfOutcome: 'success' | 'failure' | 'cancelled' =
+        failedNodes > 0
+          ? 'failure'
+          : succeededNodes === 0 && cancelledNodes > 0
+            ? 'cancelled'
+            : 'success';
+      this.tracker?.trackWorkflowRunFinished({
+        workId: project.id,
+        chatId: options.tracking?.chatId,
+        turnId: options.tracking?.turnId,
+        caller: options.tracking?.caller ?? 'ui',
+        totalNodes,
+        executedNodes,
+        succeededNodes,
+        failedNodes,
+        cancelledNodes,
+        durationMs: Date.now() - wfStartMs,
+        outcome: wfOutcome,
+        ...(failedNodes > 0 ? { error: firstFailureError } : {}),
+        ctx: options.tracking?.ctx,
       });
       return { canvas: finalCanvas, job };
     } catch (error) {
@@ -3539,12 +4689,29 @@ export class WorkflowExecutor {
           : String(error);
       this.upsertJob({
         ...job,
-        status: isCancelled ? 'cancelled' : 'error',
-        progress: Math.round((completedCount / totalNodes) * 100),
-        ...(isCancelled ? {} : { error: msg }),
+        status: isCancelled ? 'cancelled' : error instanceof VideoPendingError ? 'waiting' : 'error',
+        progress: Math.round((succeededNodes / totalNodes) * 100),
+        ...(isCancelled || error instanceof VideoPendingError ? {} : { error: msg }),
         message: msg,
         finishedAt: new Date().toISOString(),
       });
+      if (!(error instanceof NodeValidationError) && !(error instanceof CanvasRevisionConflictError)) {
+        this.tracker?.trackWorkflowRunFinished({
+          workId: project.id,
+          chatId: options.tracking?.chatId,
+          turnId: options.tracking?.turnId,
+          caller: options.tracking?.caller ?? 'ui',
+          totalNodes,
+          executedNodes,
+          succeededNodes,
+          failedNodes,
+          cancelledNodes,
+          durationMs: Date.now() - wfStartMs,
+          outcome: isCancelled ? 'cancelled' : 'failure',
+          error,
+          ctx: options.tracking?.ctx,
+        });
+      }
       throw error;
     } finally {
       this.abortControllers.delete(jobId);

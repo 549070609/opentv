@@ -13,6 +13,7 @@ import RiLogoutBoxRLine from 'open-design-ui/icons/logout-box-r-line';
 import RiMultiImageLine from 'open-design-ui/icons/multi-image-line';
 import RiPaletteLine from 'open-design-ui/icons/palette-line';
 import RiPlugLine from 'open-design-ui/icons/plug-line';
+import RiPriceTag3Line from 'open-design-ui/icons/price-tag-3-line';
 import RiPuzzleLine from 'open-design-ui/icons/puzzle-line';
 import RiQuestionLine from 'open-design-ui/icons/question-line';
 import RiSettings3Line from 'open-design-ui/icons/settings-3-line';
@@ -31,7 +32,10 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { preloadHomeTab } from '../../router/lazyPages';
 import { homeTabToPath, pathToHomeTab } from '../../router/paths';
 import { showAccountAction, planLabel, showPricing, useAppStore, type HomeTab } from '../../store/useAppStore';
+import { pricingLabels } from '../../i18n/pricing';
 import { useI18n } from '../../store/useI18n';
+import { trackUiClick } from '../../tracking/tracert';
+import { canOpenPricingPage, useDisplayedWallet } from '../billing/Billing';
 import { isHostChromeMode } from '../../utils/hostChrome';
 import { formatWorkspaceScope } from '../../utils/accountBilling';
 import { OpenTvMark } from '../common/OpenTvMark';
@@ -90,8 +94,13 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
   const logoutOpenDesign = useAppStore((s) => s.logoutOpenDesign);
   const openModal = useAppStore((s) => s.openModal);
   const pricing = useAppStore(showPricing);
+  const openPricingPage = useAppStore(s => s.openPricingPage);
   const plan = useAppStore(planLabel);
   const standalone = useAppStore(s => s.standalone);
+
+  const wallet = useDisplayedWallet();
+  const showWallet = canOpenPricingPage(standalone, hostChrome);
+  const pricingLabel = showWallet ? pricingLabels[locale] : t.app.memberCenter;
 
   const [showUserMenu, setShowUserMenu] = useState(false);
 
@@ -167,6 +176,12 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                 data-testid={`nav-${item.id}`}
                 onMouseEnter={() => void preloadHomeTab(item.id)}
                 onFocus={() => void preloadHomeTab(item.id)}
+                onClick={() =>
+                  trackUiClick('sidebar', 'nav_item', {
+                    option_value: item.id,
+                    nav_target: item.id,
+                  })
+                }
               >
                 <Icon size={15} />
                 <span>{item.label}</span>
@@ -185,6 +200,12 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                 data-testid={`nav-${item.id}`}
                 onMouseEnter={() => void preloadHomeTab(item.id)}
                 onFocus={() => void preloadHomeTab(item.id)}
+                onClick={() =>
+                  trackUiClick('sidebar', 'nav_item', {
+                    option_value: item.id,
+                    nav_target: item.id,
+                  })
+                }
               >
                 <Icon size={15} />
                 <span>{item.label}</span>
@@ -200,27 +221,48 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
             data-testid="nav-usage"
             onMouseEnter={() => void preloadHomeTab('usage')}
             onFocus={() => void preloadHomeTab('usage')}
+            onClick={() =>
+              trackUiClick('sidebar', 'nav_item', {
+                option_value: 'usage',
+                nav_target: 'usage',
+              })
+            }
           >
             <RiCoinsLine size={15} />
             <span>{t.app.creditsCost}</span>
           </NavLink>
-          <Button
-            type="button"
-            variant="plain"
-            className="otv-nav-item otv-nav-item--member"
-            disabled={!pricing}
-            title={pricing ? undefined : t.app.hostBillingUnavailable}
-            data-testid="sidebar-pricing-btn"
-            onClick={() => openModal('pricing', undefined, 'sidebar_pricing')}
-          >
-            <span className="otv-nav-item--member-left">
-              <RiVipDiamondLine size={15} />
-              <span>{t.app.memberCenter}</span>
-            </span>
-            {!accountPlan && standalone && (
-              <span className="otv-member-micro-pill">{accountStatus?.signedIn ? 'CLOUD' : '1/10'}</span>
-            )}
-          </Button>
+          {showWallet ? (
+            <NavLink
+              to={homeTabToPath('pricing')}
+              className={({ isActive }) => `otv-nav-item ${isActive ? 'active' : ''}`}
+              data-testid="nav-pricing"
+              onClick={() => openPricingPage('sidebar_pricing', true)}
+            >
+              <RiPriceTag3Line size={15} />
+              <span>{pricingLabel}</span>
+            </NavLink>
+          ) : (
+            <Button
+              type="button"
+              variant="plain"
+              className="otv-nav-item otv-nav-item--member"
+              disabled={!pricing}
+              title={pricing ? undefined : t.app.hostBillingUnavailable}
+              data-testid="sidebar-pricing-btn"
+              onClick={() => {
+                trackUiClick('sidebar', 'open_pricing', { hook_id: 'sidebar_pricing' });
+                openModal('pricing', undefined, 'sidebar_pricing');
+              }}
+            >
+              <span className="otv-nav-item--member-left">
+                <RiVipDiamondLine size={15} />
+                <span>{t.app.memberCenter}</span>
+              </span>
+              {!accountPlan && standalone && (
+                <span className="otv-member-micro-pill">{accountStatus?.signedIn ? 'CLOUD' : '1/10'}</span>
+              )}
+            </Button>
+          )}
 
           {!accountStatus?.signedIn && (
             <Button
@@ -240,7 +282,13 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
 
           <Divider hairline="subtle" className="my-1.5 otv-sidebar-divider" />
 
-          <Popover open={showUserMenu} onOpenChange={setShowUserMenu}>
+          <Popover
+            open={showUserMenu}
+            onOpenChange={(nextOpen) => {
+              if (nextOpen) trackUiClick('sidebar', 'open_account_menu');
+              setShowUserMenu(nextOpen);
+            }}
+          >
             <div className="otv-sidebar-account">
               <PopoverTrigger
                 render={
@@ -263,7 +311,15 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                       </span>
                       {accountPlan && <span className="otv-sidebar-plan" title={accountPlan}>{accountPlan}</span>}
                     </span>
-                    <SidebarUsage balance={accountStatus?.signedIn ? accountStatus.billing?.balanceUsd : undefined} />
+                    <SidebarUsage
+                      balance={
+                        accountStatus?.signedIn
+                          ? showWallet && wallet
+                            ? wallet.balanceCents / 100
+                            : accountStatus.billing?.balanceUsd
+                          : undefined
+                      }
+                    />
                   </Button>
                 }
               />
@@ -298,7 +354,10 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                 <DarkMode
                   size="sm"
                   value={theme}
-                  onValueChange={(mode) => setTheme(mode)}
+                  onValueChange={(mode) => {
+                    trackUiClick('sidebar', 'switch_theme', { option_value: mode });
+                    setTheme(mode);
+                  }}
                   aria-label={isZh ? '切换主题模式' : 'Switch theme mode'}
                   labels={
                     isZh
@@ -318,7 +377,10 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                     type="button"
                     variant="plain"
                     className={`otv-locale-segment-btn ${locale === 'zh-CN' ? 'active' : ''}`}
-                    onClick={() => setLocale('zh-CN')}
+                    onClick={() => {
+                      trackUiClick('sidebar', 'switch_locale', { option_value: 'zh-CN' });
+                      setLocale('zh-CN');
+                    }}
                     data-testid="locale-zh-btn"
                   >
                     中文
@@ -327,7 +389,10 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                     type="button"
                     variant="plain"
                     className={`otv-locale-segment-btn ${locale === 'en-US' ? 'active' : ''}`}
-                    onClick={() => setLocale('en-US')}
+                    onClick={() => {
+                      trackUiClick('sidebar', 'switch_locale', { option_value: 'en-US' });
+                      setLocale('en-US');
+                    }}
                     data-testid="locale-en-btn"
                   >
                     EN
@@ -345,11 +410,13 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                   data-testid="sidebar-membership-btn"
                   onClick={() => {
                     setShowUserMenu(false);
-                    openModal('pricing');
+                    if (showWallet) return openPricingPage('sidebar_pricing');
+                    trackUiClick('sidebar', 'open_pricing', { hook_id: 'sidebar_pricing' });
+                    openModal('pricing', undefined, 'sidebar_pricing');
                   }}
                 >
                   <RiVipDiamondLine size={14} style={{ color: 'var(--otv-member-ink)' }} aria-hidden="true" />
-                  <span>{t.app.memberCenter}</span>
+                  <span>{pricingLabel}</span>
                 </Button>
               )}
               <Button
@@ -359,6 +426,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                 data-testid="sidebar-settings-btn"
                 onClick={() => {
                   setShowUserMenu(false);
+                  trackUiClick('sidebar', 'open_settings', { option_value: 'models' });
                   openModal('settings', 'models');
                 }}
               >
@@ -372,6 +440,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                 data-testid="sidebar-shortcuts-btn"
                 onClick={() => {
                   setShowUserMenu(false);
+                  trackUiClick('sidebar', 'open_shortcuts');
                   openModal('shortcuts');
                 }}
               >
@@ -385,6 +454,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                 data-testid="sidebar-feedback-btn"
                 onClick={() => {
                   setShowUserMenu(false);
+                  trackUiClick('sidebar', 'open_feedback');
                   openModal('settings', 'feedback');
                 }}
               >
@@ -443,7 +513,14 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                     size="md"
                     onMouseEnter={() => void preloadHomeTab(item.id)}
                     onFocus={() => void preloadHomeTab(item.id)}
-                    onClick={() => void navigate(homeTabToPath(item.id))}
+                    onClick={() => {
+                      trackUiClick('sidebar', 'nav_item', {
+                        option_value: item.id,
+                        nav_target: item.id,
+                        trigger: 'host_pills',
+                      });
+                      void navigate(homeTabToPath(item.id));
+                    }}
                   >
                     <Icon size={13} aria-hidden="true" />
                     <span>{item.label}</span>
@@ -469,7 +546,10 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
         title={isZh ? '帮助与反馈' : 'Help & Feedback'}
         aria-label={isZh ? '帮助与反馈' : 'Help & Feedback'}
         icon={<RiQuestionLine size={16} aria-hidden="true" />}
-        onClick={() => openModal('help')}
+        onClick={() => {
+          trackUiClick('sidebar', 'open_help');
+          openModal('help');
+        }}
       />
     </div>
   );

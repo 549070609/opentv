@@ -2,12 +2,12 @@ import React, { useMemo, useState } from 'react';
 import type { NodeProps } from '@xyflow/react';
 import RiBox3Line from 'open-design-ui/icons/box-3-line';
 import RiCodeSSlashLine from 'open-design-ui/icons/code-s-slash-line';
-import RiExpandDiagonalLine from 'open-design-ui/icons/expand-diagonal-line';
 import RiFileTextLine from 'open-design-ui/icons/file-text-line';
 import RiLoader4Line from 'open-design-ui/icons/loader-4-line';
+import RiNodeTree from 'open-design-ui/icons/node-tree';
 import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
-import RiStackLine from 'open-design-ui/icons/stack-line';
 import RiSunLine from 'open-design-ui/icons/sun-line';
+import { DirectorChairIcon } from '@/components/common/ToolIcons';
 import { Button } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
 import type {
@@ -20,6 +20,7 @@ import type {
 } from '@shared/types';
 import { api } from '@/api/client';
 import { useAppStore } from '@/store/useAppStore';
+import { trackUiClick } from '@/tracking/tracert';
 import './Stage3DNode.css';
 import { NodeFrame } from './NodeFrame';
 
@@ -405,9 +406,15 @@ export const Stage3DNode: React.FC<NodeProps> = ({ id, data, selected }) => {
             variant="primary"
             size="sm"
             className="otv-stage3d-open-btn"
-            onClick={() => openDirector3D(id)}
+            onClick={() => {
+              const pid = useAppStore.getState().activeProjectId;
+              trackUiClick('stage3d', 'open_director_3d', {
+                ...(pid ? { work_id: pid } : {}),
+              });
+              openDirector3D(id);
+            }}
             data-testid="open-director-3d-btn"
-            icon={<RiExpandDiagonalLine size={13} aria-hidden="true" />}
+            icon={<DirectorChairIcon size={13} />}
           >
             <span>{isZh ? '打开 3D 导演台' : 'Open 3D Director Desk'}</span>
           </Button>
@@ -420,12 +427,18 @@ export const Stage3DNode: React.FC<NodeProps> = ({ id, data, selected }) => {
             variant="secondary"
             size="xs"
             disabled={syncing || !project}
-            onClick={handleQuickSyncCameras}
+            onClick={() => {
+              const pid = useAppStore.getState().activeProjectId;
+              trackUiClick('stage3d', 'sync_cameras', {
+                ...(pid ? { work_id: pid } : {}),
+              });
+              void handleQuickSyncCameras();
+            }}
             icon={
               syncing ? (
                 <RiLoader4Line size={12} className="otv-spin" aria-hidden="true" />
               ) : (
-                <RiStackLine size={12} aria-hidden="true" />
+                <RiNodeTree size={12} aria-hidden="true" />
               )
             }
           >
@@ -436,7 +449,14 @@ export const Stage3DNode: React.FC<NodeProps> = ({ id, data, selected }) => {
             type="button"
             variant="secondary"
             size="xs"
-            onClick={() => openModal('sculta-3d', stage.glbRelativePath)}
+            onClick={() => {
+              const pid = useAppStore.getState().activeProjectId;
+              trackUiClick('stage3d', 'open_sculta', {
+                trigger: 'stage3d_node',
+                ...(pid ? { work_id: pid } : {}),
+              });
+              openModal('sculta-3d', stage.glbRelativePath);
+            }}
             icon={<RiCodeSSlashLine size={12} aria-hidden="true" />}
           >
             <span>{isZh ? '建模代码' : 'Modeling Code'}</span>

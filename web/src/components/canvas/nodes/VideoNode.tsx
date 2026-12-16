@@ -10,9 +10,10 @@ import { Button } from 'open-design-ui/button';
 import { Slider } from 'open-design-ui/slider';
 import { normalizeVideoMode } from '@shared/node-validation';
 import type { CanvasNodeData } from '@shared/types';
-import { getMaterialCategoryIcon } from '@/components/common/MaterialVisualPreview';
 import { useMediaScrubber } from '@/components/common/useMediaScrubber';
+import { GenerationModeIcon } from '../GenerationModeIcon';
 import { resolveNodeModeSwitchPatch } from '@/components/canvas/nodeModeSelection';
+import { videoOrders } from '@/i18n/video-orders';
 import { useAppStore } from '@/store/useAppStore';
 import { formatMediaTime } from '@/utils/mediaPlayback';
 import {
@@ -101,9 +102,19 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const selectNode = useAppStore((s) => s.selectNode);
   const isZh = locale === 'zh-CN';
 
+  const order = useAppStore(s => s.getActiveProject()?.videoOrders?.findLast(o =>
+    o.canvasId === s.activeCanvasId && o.nodeId === id && o.waitTimedOut &&
+    (o.status === 'pending' || o.status === 'succeeded')));
+  const recoverVideoOrder = useAppStore(s => s.recoverVideoOrder);
+  const [checking, setChecking] = useState(false);
+  const copy = videoOrders[locale];
   const take = activeVisualTake(nodeData);
   const output = nodeData.outputAssets?.[0];
   const { url: videoUrl, retryPreview } = useMediaPreviewUrl(activeProjectId, id, nodeData);
+  const videoSrc =
+    videoUrl && !videoUrl.startsWith('data:') && !videoUrl.includes('#')
+      ? `${videoUrl}#t=0.001`
+      : videoUrl;
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileDuration = outputDuration(nodeData) ?? 0;
 
@@ -200,22 +211,18 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const quickTryItems: Array<{
     mode: 'image-to-video' | 'first-last-frame' | 'reference-to-video';
     label: string;
-    icon: React.ReactNode;
   }> = [
     {
       mode: 'first-last-frame',
       label: isZh ? '首尾帧生成视频' : 'First & Last Frame',
-      icon: getMaterialCategoryIcon('camera', 13),
     },
     {
       mode: 'image-to-video',
       label: isZh ? '首帧生成视频' : 'First Frame to Video',
-      icon: getMaterialCategoryIcon('composition', 13),
     },
     {
       mode: 'reference-to-video',
       label: isZh ? '参考图生视频' : 'Reference to Video',
-      icon: getMaterialCategoryIcon('rhythm', 13),
     },
   ];
   const activeVideoMode = nodeData.mode ? normalizeVideoMode(nodeData.mode) : '';
@@ -233,6 +240,21 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
       eyebrowRight={eyebrowRight}
       layoutSignature={`${width}:${cssAspect}`}
     >
+      {order && nodeData.status !== 'running' && (
+        <div role="status" className="nodrag" style={{ padding: 'var(--od-space-12)', overflowWrap: 'anywhere', fontSize: 'var(--od-text-sm)' }}>
+          <div>{order.status === 'pending' ? copy.timedOut : copy.ready}</div>
+          <div className="otv-muted">{order.taskId}</div>
+          <Button type="button" size="sm" variant="secondary" disabled={checking}
+            data-testid="check-video-task"
+            onClick={async e => {
+              e.stopPropagation();
+              setChecking(true);
+              try { await recoverVideoOrder(order.id); } finally { setChecking(false); }
+            }}>
+            {order.status === 'pending' ? copy.query : copy.recover}
+          </Button>
+        </div>
+      )}
       {videoUrl ? (
         <div
           className="otv-media-stage otv-video-stage"
@@ -245,7 +267,7 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
           <video
             key={videoUrl}
             ref={videoRef}
-            src={videoUrl}
+            src={videoSrc}
             muted={muted}
             playsInline
             loop
@@ -293,7 +315,7 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
                     applyQuickMode(item.mode);
                   }}
                 >
-                  {item.icon}
+                  <GenerationModeIcon mode={item.mode} />
                   <span className="otv-empty-try-label">{item.label}</span>
                   <RiArrowRightSLine size={12} className="otv-empty-try-arrow" aria-hidden="true" />
                 </Button>

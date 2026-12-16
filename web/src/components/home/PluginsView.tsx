@@ -1,26 +1,28 @@
 import { useScopedTimeout } from '../common/useScopedTimeout';
 import { useRef, useState } from 'react';
+import RiFileCopyLine from 'open-design-ui/icons/file-copy-line';
+import RiFolderAddLine from 'open-design-ui/icons/folder-add-line';
 import RiFolderTransferLine from 'open-design-ui/icons/folder-transfer-line';
 import RiBox3Line from 'open-design-ui/icons/box-3-line';
 import RiCheckLine from 'open-design-ui/icons/check-line';
-import RiClapperboardLine from 'open-design-ui/icons/clapperboard-line';
 import RiFileTextLine from 'open-design-ui/icons/file-text-line';
 import RiFileZipLine from 'open-design-ui/icons/file-zip-line';
-import RiFolderOpenLine from 'open-design-ui/icons/folder-open-line';
 import RiGlobeLine from 'open-design-ui/icons/globe-line';
 import RiMagicLine from 'open-design-ui/icons/magic-line';
-import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
+import RiMovieAiLine from 'open-design-ui/icons/movie-ai-line';
+import { ComicIcon } from '@/components/common/ToolIcons';
 import { Button } from 'open-design-ui/button';
 import { Link, useNavigate } from 'react-router';
 import { buildWorkspacePath } from '../../router/paths';
 import { useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
+import { trackUiClick } from '../../tracking/tracert';
 import { LazyStyle } from '@/components/common/LazyStyle';
 import pluginsViewCss from './plugins-view.css?inline';
 
 interface BuiltInSkillItem {
   id: string;
-  icon: typeof RiSparkling2Line;
+  icon: React.ComponentType<{ size: number; className?: string }>;
   titleZh: string;
   titleEn: string;
   descZh: string;
@@ -42,7 +44,7 @@ const BUILT_IN_SKILLS: BuiltInSkillItem[] = [
   },
   {
     id: 'opentv-short-drama',
-    icon: RiClapperboardLine,
+    icon: RiMovieAiLine,
     titleZh: '9:16 竖屏短剧',
     titleEn: '9:16 Vertical Short Drama',
     descZh: '3 秒黄金钩子开场、角色一致性、低成本视频生成与竖屏字幕安全区排版。',
@@ -52,7 +54,7 @@ const BUILT_IN_SKILLS: BuiltInSkillItem[] = [
   },
   {
     id: 'opentv-comic-drama',
-    icon: RiSparkling2Line,
+    icon: ComicIcon,
     titleZh: '国风 / 二次元漫剧',
     titleEn: 'Motion Comic Playbook',
     descZh: '小说或脚本拆解、角色定妆表、条漫分镜帧与动态视频旁白成片。',
@@ -199,7 +201,7 @@ export function PluginsView() {
                     type="button"
                     variant="secondary"
                     size="sm"
-                    icon={copiedId === skill.id ? <RiCheckLine size={12} aria-hidden="true" /> : <RiSparkling2Line size={12} aria-hidden="true" />}
+                    icon={copiedId === skill.id ? <RiCheckLine size={12} aria-hidden="true" /> : <RiFileCopyLine size={12} aria-hidden="true" />}
                     onClick={() => void copyPrompt(skill.id, promptText)}
                   >
                     <span>
@@ -229,7 +231,7 @@ export function PluginsView() {
             <div className="otv-plugins-ext-body">
               <div className="otv-plugins-ext-title-row">
                 <strong className="otv-plugins-ext-title">
-                  {isZh ? '本地文件夹同步 & .opentv.zip' : 'Local Folder Sync & .opentv.zip'}
+                  {isZh ? '本地文件夹同步 & .opendesign-tv.zip' : 'Local Folder Sync & .opendesign-tv.zip'}
                 </strong>
                 <span className="otv-badge otv-badge-success">
                   {isZh ? '已启用' : 'Active'}
@@ -237,8 +239,8 @@ export function PluginsView() {
               </div>
               <div className="otv-plugins-ext-desc">
                 {isZh
-                  ? '挂载任意本地目录实时双向同步画布与素材，或导入单文件 .opentv.zip 项目包。'
-                  : 'Mount any local folder for live canvas/asset sync, or import a portable .opentv.zip archive.'}
+                  ? '挂载任意本地目录实时双向同步画布与素材，或导入单文件 .opendesign-tv.zip 项目包。'
+                  : 'Mount any local folder for live canvas/asset sync, or import a portable .opendesign-tv.zip archive.'}
               </div>
             </div>
           </div>
@@ -248,8 +250,11 @@ export function PluginsView() {
               type="button"
               variant="primary"
               size="lg"
-              icon={<RiFolderOpenLine size={14} aria-hidden="true" />}
-              onClick={() => openModal('link-folder')}
+              icon={<RiFolderAddLine size={14} aria-hidden="true" />}
+              onClick={() => {
+                trackUiClick('project_import', 'link_folder', { page: 'plugins' });
+                openModal('link-folder');
+              }}
               data-testid="plugins-link-folder-btn"
             >
               <span>{t.home.linkFolder}</span>
@@ -260,7 +265,10 @@ export function PluginsView() {
               size="lg"
               loading={importingZip}
               icon={importingZip ? undefined : <RiFileZipLine size={14} aria-hidden="true" />}
-              onClick={() => zipInputRef.current?.click()}
+              onClick={() => {
+                trackUiClick('project_import', 'import_zip', { page: 'plugins' });
+                zipInputRef.current?.click();
+              }}
               data-testid="plugins-import-zip-btn"
             >
               <span>{t.home.importZip}</span>
@@ -268,7 +276,7 @@ export function PluginsView() {
             <input
               ref={zipInputRef}
               type="file"
-              accept=".zip,.opentv.zip"
+              accept=".zip,.opendesign-tv.zip,.opentv.zip"
               hidden
               onChange={(e) => {
                 void handleZipImport(e.currentTarget.files?.[0]);

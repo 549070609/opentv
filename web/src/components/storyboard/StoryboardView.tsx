@@ -1,5 +1,6 @@
 import { activeVisualTake, measuredSpecs } from '@/utils/takeSpecs';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { formatUserError } from '@/utils/errorDisplay';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
 import RiArrowLeftLine from 'open-design-ui/icons/arrow-left-line';
@@ -13,22 +14,23 @@ import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiCrosshair2Line from 'open-design-ui/icons/crosshair-2-line';
 import RiDeleteBinLine from 'open-design-ui/icons/delete-bin-line';
 import RiDownload2Line from 'open-design-ui/icons/download-2-line';
-import RiExpandDiagonalLine from 'open-design-ui/icons/expand-diagonal-line';
-import RiFileCopyLine from 'open-design-ui/icons/file-copy-line';
 import RiFilmLine from 'open-design-ui/icons/film-line';
 import RiGitBranchLine from 'open-design-ui/icons/git-branch-line';
 import RiImageLine from 'open-design-ui/icons/image-line';
 import RiLoader4Line from 'open-design-ui/icons/loader-4-line';
 import RiMicLine from 'open-design-ui/icons/mic-line';
 import RiMoreLine from 'open-design-ui/icons/more-line';
+import RiMovie2Line from 'open-design-ui/icons/movie-2-line';
 import RiMusic2Line from 'open-design-ui/icons/music-2-line';
 import RiPlayLine from 'open-design-ui/icons/play-line';
 import RiRhythmLine from 'open-design-ui/icons/rhythm-line';
-import RiScissorsCutLine from 'open-design-ui/icons/scissors-cut-line';
 import RiSearchLine from 'open-design-ui/icons/search-line';
 import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
+import RiTimeLine from 'open-design-ui/icons/time-line';
 import RiUpload2Line from 'open-design-ui/icons/upload-2-line';
 import RiVidiconLine from 'open-design-ui/icons/vidicon-line';
+import RiZoomInLine from 'open-design-ui/icons/zoom-in-line';
+import { DuplicateIcon } from '@/components/common/ToolIcons';
 import { ASSET_UPLOAD_ACCEPT, inferAspectRatioFromDimensions } from '@shared/asset-drop';
 import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
@@ -41,6 +43,8 @@ import { MediaLightbox } from '@/components/canvas/MediaLightbox';
 import { NodeParamDock } from '@/components/canvas/NodeParamDock';
 import { buildWorkspacePath, storyboardAdaptReturnPath } from '@/router/paths';
 import { useAppStore } from '@/store/useAppStore';
+import { queueCopy } from '@/i18n/video-orders';
+import { trackUiClick } from '@/tracking/tracert';
 import { formatShortModelName, openMediaLightbox } from '@/utils/nodeVisuals';
 import { AudioPreviewStage } from './AudioPreviewStage';
 import {
@@ -83,6 +87,7 @@ export const StoryboardView: React.FC = () => {
   const pushToast = useAppStore((s) => s.pushToast);
 
   const isZh = locale === 'zh-CN';
+  const qCopy = queueCopy[locale];
   const assets = activeProjectId ? projectAssets[activeProjectId] ?? [] : [];
   const nodes = canvas?.nodes ?? [];
   const entities = project?.entities ?? [];
@@ -109,8 +114,10 @@ export const StoryboardView: React.FC = () => {
   const [uploading, setUploading] = useState(false);
 
   const [titleDraft, setTitleDraft] = useState('');
+  const [takesOverflow, setTakesOverflow] = useState({ left: false, right: false });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const takesRowRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (activeProjectId) {
@@ -437,9 +444,10 @@ export const StoryboardView: React.FC = () => {
           <div className="otv-sb-audio-list">
             {audio.map((item) => {
               const isSelected = selectedItem?.id === item.id;
-              const isBusy = item.status === 'running' || item.status === 'queued';
+              const isQueued = item.status === 'queued';
+              const isActive = item.status === 'running';
               return (
-                <div key={item.id} className={cn('otv-sb-audio-row', isSelected && 'active')}>
+                <div key={item.id} className={cn('otv-sb-audio-row', !compact && 'has-chat-action', isSelected && 'active')}>
                   <Button
                     type="button"
                     variant="plain"
@@ -447,12 +455,14 @@ export const StoryboardView: React.FC = () => {
                     onClick={() => navigateSelection(item.id)}
                   >
                     <span className="otv-sb-audio-row-main">
-                      {isBusy ? (
+                      {isActive ? (
                         <RiLoader4Line size={13} className="otv-spin" aria-hidden="true" />
+                      ) : isQueued ? (
+                        <RiTimeLine size={13} className="otv-subtle" aria-hidden="true" />
                       ) : (
                         renderAudioIcon(item.audioRole)
                       )}
-                      <span className="otv-sb-audio-row-title">{item.title}</span>
+                      <span className="otv-sb-audio-row-title" title={item.title}>{item.title}</span>
                     </span>
                     <span className="otv-sb-audio-row-dur">{formatAudioClock(item.durationSec)}</span>
                   </Button>
@@ -533,7 +543,9 @@ export const StoryboardView: React.FC = () => {
             {images.map((item) => {
               const url = resolveUrl(item);
               const isSelected = selectedItem?.id === item.id;
-              const isBusy = item.status === 'running' || item.status === 'queued';
+              const isQueued = item.status === 'queued';
+              const isActive = item.status === 'running';
+              const isBusy = isActive || isQueued;
               return (
                 <div key={item.id} className={cn('otv-sb-tile', isSelected && 'active')}>
                   <Button
@@ -545,18 +557,24 @@ export const StoryboardView: React.FC = () => {
                     <div className="otv-sb-thumb-box">
                       {url ? (
                         <img src={url} alt={item.title} loading="lazy" />
-                      ) : isBusy ? (
+                      ) : isActive ? (
                         <RiLoader4Line size={18} className="otv-spin" aria-hidden="true" />
+                      ) : isQueued ? (
+                        <RiTimeLine size={18} className="otv-subtle" aria-hidden="true" />
                       ) : (
                         <RiImageLine size={18} className="otv-subtle" aria-hidden="true" />
                       )}
                       {isBusy && url && (
                         <span className="otv-sb-media-pill-tl">
-                          <RiLoader4Line size={11} className="otv-spin" aria-hidden="true" />
+                          {isQueued ? (
+                            <RiTimeLine size={11} aria-hidden="true" />
+                          ) : (
+                            <RiLoader4Line size={11} className="otv-spin" aria-hidden="true" />
+                          )}
                         </span>
                       )}
                     </div>
-                    <span className="otv-sb-tile-title">{item.title}</span>
+                    <span className="otv-sb-tile-title" title={item.title}>{item.title}</span>
                   </Button>
                   <Button
                     type="button"
@@ -630,7 +648,8 @@ export const StoryboardView: React.FC = () => {
             {videos.map((item) => {
               const url = resolveUrl(item);
               const isSelected = selectedItem?.id === item.id;
-              const isBusy = item.status === 'running' || item.status === 'queued';
+              const isQueued = item.status === 'queued';
+              const isActive = item.status === 'running';
               const durLabel = formatVideoDuration(item.durationSec, isZh);
               const resLabel = item.width && item.height ? `${item.width} × ${item.height}` : '';
               return (
@@ -649,8 +668,10 @@ export const StoryboardView: React.FC = () => {
                             <RiPlayLine size={14} />
                           </span>
                         </>
-                      ) : isBusy ? (
+                      ) : isActive ? (
                         <RiLoader4Line size={20} className="otv-spin" aria-hidden="true" />
+                      ) : isQueued ? (
+                        <RiTimeLine size={20} className="otv-subtle" aria-hidden="true" />
                       ) : (
                         <RiFilmLine size={20} className="otv-subtle" aria-hidden="true" />
                       )}
@@ -660,7 +681,7 @@ export const StoryboardView: React.FC = () => {
                       {durLabel && <span className="otv-sb-media-pill-tr">{durLabel}</span>}
                       {resLabel && !compact && <span className="otv-sb-media-pill-bl">{resLabel}</span>}
                     </div>
-                    <span className="otv-sb-tile-title">{item.title}</span>
+                    <span className="otv-sb-tile-title" title={item.title}>{item.title}</span>
                   </Button>
                   <Button
                     type="button"
@@ -683,13 +704,52 @@ export const StoryboardView: React.FC = () => {
   const selectedTakes = selectedItem?.node?.data.takeHistory ?? [];
   const selectedTakeIndex =
     selectedItem?.node?.data.activeTakeIndex ?? Math.max(0, selectedTakes.length - 1);
+  const selectedIsQueued = selectedItem?.status === 'queued';
   const selectedIsBusy =
-    selectedItem?.status === 'running' || selectedItem?.status === 'queued';
+    selectedItem?.status === 'running' || selectedIsQueued;
   const selectedTake = selectedItem?.node && activeVisualTake(selectedItem.node.data);
   const selectedSubtitle = selectedItem && selectedItem.kind !== 'audio' ? [
     formatShortModelName(selectedTake?.modelId, models),
     measuredSpecs(selectedItem.kind, isZh, selectedItem.width, selectedItem.height, selectedItem.durationSec),
   ].filter(Boolean).join(' · ') : '';
+
+  const updateTakesOverflow = () => {
+    const el = takesRowRef.current;
+    if (!el) {
+      setTakesOverflow((prev) => (prev.left || prev.right ? { left: false, right: false } : prev));
+      return;
+    }
+    const left = el.scrollLeft > 1;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+    setTakesOverflow((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  };
+
+  useEffect(() => {
+    const el = takesRowRef.current;
+    if (!el) {
+      setTakesOverflow((prev) => (prev.left || prev.right ? { left: false, right: false } : prev));
+      return;
+    }
+    const activePill = el.querySelector<HTMLElement>('.otv-sb-take-pill.active');
+    activePill?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    updateTakesOverflow();
+    const frame = window.requestAnimationFrame(updateTakesOverflow);
+    const ro = new ResizeObserver(updateTakesOverflow);
+    ro.observe(el);
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth + 1) return;
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        el.scrollLeft += e.deltaY;
+        e.preventDefault();
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      ro.disconnect();
+      el.removeEventListener('wheel', onWheel);
+    };
+  }, [selectedItem?.id, selectedTakes.length, selectedTakeIndex]);
 
   const backToCanvasButton = (
     <Button
@@ -885,10 +945,14 @@ export const StoryboardView: React.FC = () => {
                 variant="plain"
                 className="otv-sb-menu-item"
                 disabled={stitching}
-                onClick={() => void handleStitchAll()}
+                onClick={() => {
+                  const pid = useAppStore.getState().activeProjectId;
+                  trackUiClick('storyboard', 'stitch_all', { ...(pid ? { work_id: pid } : {}) });
+                  void handleStitchAll();
+                }}
               >
                 <span className="otv-sb-menu-item-main">
-                  <RiScissorsCutLine size={13} aria-hidden="true" />
+                  <RiMovie2Line size={13} aria-hidden="true" />
                   <span>{isZh ? '一键合成' : 'Stitch Final MP4'}</span>
                 </span>
               </Button>
@@ -980,23 +1044,35 @@ export const StoryboardView: React.FC = () => {
                     aria-label={isZh ? '节点名称' : 'Node title'}
                   />
                 ) : (
-                  <span className="otv-sb-detail-title-text">{selectedItem.title}</span>
+                  <span className="otv-sb-detail-title-text" title={selectedItem.title}>{selectedItem.title}</span>
                 )}
 
                 {selectedItem.node && selectedTakes.length > 1 && (
-                  <div className="otv-sb-takes-row" role="group" aria-label={isZh ? '生成版本' : 'Takes'}>
-                    {selectedTakes.map((tk, idx) => (
-                      <Button
-                        key={tk.id}
-                        type="button"
-                        variant="plain"
-                        className={cn('otv-sb-take-pill', selectedTakeIndex === idx && 'active')}
-                        disabled={selectedIsBusy}
-                        onClick={() => void selectNodeTake(selectedItem.node!.id, idx)}
-                      >
-                        v{idx + 1}
-                      </Button>
-                    ))}
+                  <div
+                    className="otv-sb-takes-scroll-wrap"
+                    data-overflow-left={takesOverflow.left ? 'true' : undefined}
+                    data-overflow-right={takesOverflow.right ? 'true' : undefined}
+                  >
+                    <div
+                      ref={takesRowRef}
+                      className="otv-sb-takes-row"
+                      role="group"
+                      aria-label={isZh ? '生成版本' : 'Takes'}
+                      onScroll={updateTakesOverflow}
+                    >
+                      {selectedTakes.map((tk, idx) => (
+                        <Button
+                          key={tk.id}
+                          type="button"
+                          variant="plain"
+                          className={cn('otv-sb-take-pill', selectedTakeIndex === idx && 'active')}
+                          disabled={selectedIsBusy}
+                          onClick={() => void selectNodeTake(selectedItem.node!.id, idx)}
+                        >
+                          v{idx + 1}
+                        </Button>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1019,7 +1095,7 @@ export const StoryboardView: React.FC = () => {
                     size="xs"
                     title={isZh ? '放大预览' : 'Expand preview'}
                     aria-label={isZh ? '放大预览' : 'Expand preview'}
-                    icon={<RiExpandDiagonalLine size={14} aria-hidden="true" />}
+                    icon={<RiZoomInLine size={14} aria-hidden="true" />}
                     onClick={() =>
                       openMediaLightbox({
                         kind: selectedItem.kind === 'video' ? 'video' : 'image',
@@ -1095,7 +1171,7 @@ export const StoryboardView: React.FC = () => {
                           }}
                         >
                           <span className="otv-sb-menu-item-main">
-                            <RiFileCopyLine size={13} aria-hidden="true" />
+                            <DuplicateIcon size={13} aria-hidden="true" />
                             <span>{isZh ? '复制节点' : 'Duplicate Node'}</span>
                           </span>
                         </Button>
@@ -1201,19 +1277,23 @@ export const StoryboardView: React.FC = () => {
                         />
                       ) : (
                         <div className="otv-sb-visual-empty">
-                          {selectedIsBusy ? (
+                          {selectedIsQueued ? (
+                            <RiTimeLine size={24} className="otv-subtle" aria-hidden="true" />
+                          ) : selectedIsBusy ? (
                             <RiLoader4Line size={24} className="otv-spin" aria-hidden="true" />
                           ) : (
                             <RiFilmLine size={24} className="otv-subtle" aria-hidden="true" />
                           )}
                           <span>
-                            {selectedIsBusy
-                              ? isZh
-                                ? '正在生成视频片段…'
-                                : 'Generating video clip…'
-                              : isZh
-                                ? '暂无视频画面，可在下方输入提示词或参考素材后生成'
-                                : 'No video output yet — configure prompt below and click Generate'}
+                            {selectedIsQueued
+                              ? qCopy.videoQueued
+                              : selectedIsBusy
+                                ? isZh
+                                  ? '正在生成视频片段…'
+                                  : 'Generating video clip…'
+                                : isZh
+                                  ? '暂无视频画面，可在下方输入提示词或参考素材后生成'
+                                  : 'No video output yet — configure prompt below and click Generate'}
                           </span>
                         </div>
                       )
@@ -1233,27 +1313,40 @@ export const StoryboardView: React.FC = () => {
                       />
                     ) : (
                       <div className="otv-sb-visual-empty">
-                        {selectedIsBusy ? (
+                        {selectedIsQueued ? (
+                          <RiTimeLine size={24} className="otv-subtle" aria-hidden="true" />
+                        ) : selectedIsBusy ? (
                           <RiLoader4Line size={24} className="otv-spin" aria-hidden="true" />
                         ) : (
                           <RiImageLine size={24} className="otv-subtle" aria-hidden="true" />
                         )}
                         <span>
-                          {selectedIsBusy
-                            ? isZh
-                              ? '正在生成图片…'
-                              : 'Generating image…'
-                            : isZh
-                              ? '暂无图片画面，可在下方输入提示词后生成'
-                              : 'No image output yet — enter a prompt below and click Generate'}
+                          {selectedIsQueued
+                            ? qCopy.imageQueued
+                            : selectedIsBusy
+                              ? isZh
+                                ? '正在生成图片…'
+                                : 'Generating image…'
+                              : isZh
+                                ? '暂无图片画面，可在下方输入提示词后生成'
+                                : 'No image output yet — enter a prompt below and click Generate'}
                         </span>
                       </div>
                     )}
 
                     {selectedIsBusy && selectedUrl && (
                       <div className="otv-sb-generating-overlay" role="status">
-                        <RiLoader4Line size={12} className="otv-spin" aria-hidden="true" />
-                        <span>{isZh ? '生成中…' : 'Generating…'}</span>
+                        {selectedIsQueued ? (
+                          <>
+                            <RiTimeLine size={12} aria-hidden="true" />
+                            <span>{qCopy.queuedEllipsis}</span>
+                          </>
+                        ) : (
+                          <>
+                            <RiLoader4Line size={12} className="otv-spin" aria-hidden="true" />
+                            <span>{isZh ? '生成中…' : 'Generating…'}</span>
+                          </>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1262,7 +1355,10 @@ export const StoryboardView: React.FC = () => {
 
               {selectedItem.node?.data.status === 'error' && selectedItem.node.data.errorMessage && (
                 <div className="otv-sb-status-banner" role="alert">
-                  {selectedItem.node.data.errorMessage}
+                  {formatUserError(selectedItem.node.data.errorMessage, isZh ? 'zh-CN' : 'en-US', {
+                    errorCode: selectedItem.node.data.errorCode,
+                    context: 'node',
+                  })}
                 </div>
               )}
 

@@ -48,6 +48,7 @@ import type {
   WorkflowTemplate,
 } from '@shared/types';
 import type { OpenTvHookId } from '@shared/tracking-config';
+import type { UiPreferenceSource } from '@shared/ui-preferences';
 import type {
   AgentId,
   AgentModelsStatus,
@@ -60,6 +61,10 @@ import {
   getTrackingAttributionHeaders,
   isBrowserDntEnabled,
 } from '../tracking/tracert';
+import {
+  recordClientDiagnosticError,
+  type ClientDiagnosticsPayload,
+} from '../diagnostics/clientDiagnostics';
 
 export interface AgentTurnInput {
   singleReference?: string;
@@ -114,6 +119,8 @@ export interface McpHostStatusSummary {
   availableSkills: string[];
   skillsUpToDate: boolean;
   launcherUpToDate: boolean;
+  autoConnected?: boolean;
+  dismissed?: boolean;
   updatedAt?: string;
   reason?: string;
 }
@@ -174,6 +181,9 @@ export interface McpConfigResponse {
   appVersion?: string;
   availableSkills?: string[];
   lastSyncedAt?: string;
+  lastAutoConnectAt?: string;
+  autoConnectedHosts?: string[];
+  dismissedHosts?: string[];
   hostStatuses?: Record<string, McpHostStatusSummary>;
   clients: McpClientConfig[];
   tools?: McpToolCatalogItem[];
@@ -279,10 +289,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     const error = parsed && typeof parsed === 'object' && 'error' in parsed ? parsed.error : undefined;
+    const topCode = parsed && typeof parsed === 'object' && 'code' in parsed ? (parsed as { code?: unknown }).code : undefined;
     const detail = error && typeof error === 'object' ? error as { message?: unknown; code?: unknown } : undefined;
     const msg = [error, detail?.message, detail?.code].find(
       (item): item is string => typeof item === 'string' && !!item.trim(),
     ) ?? `HTTP ${res.status}`;
+    recordClientDiagnosticError({
+      kind: 'api_error',
+      status: res.status,
+      code: topCode ?? detail?.code,
+    });
     throw new ApiError(msg, res.status, parsed);
   }
 
@@ -579,6 +595,15 @@ export const api = {
     return buildAssetUrl(projectId, asset, apiUrl());
   },
 
+  async assetFileExists(projectId: string, relativePath: string, signal?: AbortSignal): Promise<boolean> {
+    const url = buildAssetUrl(projectId, { relativePath }, apiUrl());
+    if (!url) return false;
+    const response = await apiFetch(url, { method: 'HEAD', cache: 'no-store', signal });
+    if (response.status === 403 || response.status === 404) return false;
+    if (!response.ok) throw new ApiError('Could not check media', response.status);
+    return true;
+  },
+
   async reviewRun(projectId: string, canvasId: string, scope: WorkflowScope, expectedRevision: string): Promise<RunReview> {
     return request(`/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/run-review`, {
       method: 'POST', body: JSON.stringify({ ...scope, expectedRevision }),
@@ -588,6 +613,7 @@ export const api = {
   async runNode(
     projectId: string, canvasId: string, nodeId: string, overrides: Record<string, unknown> | undefined,
     expectedRevision: string, accountScope = 'local', expectedVideoSpecs?: ExpectedVideoSpecs, confirmation?: RunConfirmation,
+    confirmedVideoOrderId?: string,
   ): Promise<{
     job?: WorkflowJob;
     canvas?: CanvasDocument;
@@ -595,7 +621,7 @@ export const api = {
     return requestJob(`/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/nodes/${encodeURIComponent(nodeId)}/run`, {
       method: 'POST',
       headers: { 'X-OpenTV-Account-Scope': accountScope },
-      body: JSON.stringify({ ...overrides, expectedRevision, expectedVideoSpecs, confirmation }),
+      body: JSON.stringify({ ...overrides, expectedRevision, expectedVideoSpecs, confirmation, confirmedVideoOrderId }),
     });
   },
 
@@ -730,13 +756,33 @@ export const api = {
     });
   },
 
-  async listTemplates(opts?: { locale?: string; refresh?: boolean }): Promise<WorkflowTemplate[]> {
+  async listTemplatesWithStatus(opts?: {
+    locale?: string;
+    refresh?: boolean;
+  }): Promise<{ templates: WorkflowTemplate[]; syncError?: string }> {
     const params = new URLSearchParams();
     if (opts?.locale) params.set('locale', opts.locale);
     if (opts?.refresh) params.set('refresh', '1');
     const qs = params.toString();
-    const data = await request<unknown>(qs ? `/templates?${qs}` : '/templates');
-    return unwrap<WorkflowTemplate[]>(data, 'templates');
+    const data = await request<unknown>(
+      qs ? `/templates?${qs}` : '/templates',
+      opts?.refresh ? { cache: 'no-store' } : undefined,
+    );
+    const templates = unwrap<WorkflowTemplate[]>(data, 'templates');
+    const syncError =
+      data &&
+      typeof data === 'object' &&
+      'syncError' in data &&
+      typeof data.syncError === 'string' &&
+      data.syncError.trim()
+        ? data.syncError.trim()
+        : undefined;
+    return { templates, syncError };
+  },
+
+  async listTemplates(opts?: { locale?: string; refresh?: boolean }): Promise<WorkflowTemplate[]> {
+    const { templates } = await this.listTemplatesWithStatus(opts);
+    return templates;
   },
 
   async saveTemplate(input: {
@@ -971,16 +1017,42 @@ export const api = {
     return unwrap<UserSettingsConfig>(data, 'settings');
   },
 
-  async updateSettings(patch: Partial<UserSettingsConfig>): Promise<UserSettingsConfig> {
+  async updateSettings(
+    patch: Partial<UserSettingsConfig>,
+    options?: { keepalive?: boolean; uiPreferenceSource?: UiPreferenceSource },
+  ): Promise<UserSettingsConfig> {
     const data = await request<unknown>('/settings', {
       method: 'PATCH',
       body: JSON.stringify(patch),
+      ...(options?.keepalive ? { keepalive: true } : {}),
+      ...(options?.uiPreferenceSource
+        ? { headers: { 'X-OpenTV-Settings-Source': options.uiPreferenceSource } }
+        : {}),
     });
     return unwrap<UserSettingsConfig>(data, 'settings');
   },
 
   getDiagnosticsExportUrl(): string {
     return apiUrl('/diagnostics/export');
+  },
+
+  async exportDiagnosticsZip(client?: ClientDiagnosticsPayload): Promise<{ blob: Blob; filename: string }> {
+    const surface = detectClientSurface();
+    const res = await apiFetch('/diagnostics/export', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(surface === 'desktop' ? { 'X-OpenTV-Surface': 'desktop' } : {}),
+      },
+      body: JSON.stringify(client ? { client } : {}),
+    });
+    if (!res.ok) {
+      throw new ApiError(`HTTP ${res.status}`, res.status);
+    }
+    const disposition = res.headers.get('content-disposition') ?? '';
+    const match = disposition.match(/filename="([^"]+)"/);
+    const filename = match?.[1] || 'opendesign-tv-diagnostics.zip';
+    return { blob: await res.blob(), filename };
   },
 
   async listAgentSessions(projectId: string, canvasId?: string): Promise<AgentSession[]> {

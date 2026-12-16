@@ -1,10 +1,10 @@
 import { use, useState } from 'react';
 import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
-import RiClapperboardLine from 'open-design-ui/icons/clapperboard-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiEqualizerLine from 'open-design-ui/icons/equalizer-line';
 import RiFileEditLine from 'open-design-ui/icons/file-edit-line';
 import RiImageLine from 'open-design-ui/icons/image-line';
+import RiVidicon2Line from 'open-design-ui/icons/vidicon-2-line';
 import { Button } from 'open-design-ui/button';
 import { PortalContainer } from '../../productRoot';
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui/dropdown';
@@ -12,11 +12,13 @@ import { IconButton } from 'open-design-ui/icon-button';
 import type { CanvasNode } from '@shared/types';
 import { useAppStore } from '../../store/useAppStore';
 import { focusCanvasNode } from '../drawers/NodeListDrawer';
+import { trackUiClick } from '../../tracking/tracert';
 import './template-quick-edit.css';
 
 export function TemplateQuickEdit() {
   const [dismissed, setDismissed] = useState(false);
   const zh = useAppStore(s => s.locale === 'zh-CN');
+  const activeProjectId = useAppStore(s => s.activeProjectId);
   const nodes = useAppStore(s => s.getActiveCanvas()?.nodes);
   const selected = useAppStore(s => s.selectedNodeId);
   const select = useAppStore(s => s.selectNode);
@@ -25,12 +27,16 @@ export function TemplateQuickEdit() {
   const groups = [
     { type: 'script', label: zh ? '修改故事' : 'Story', Icon: RiFileEditLine },
     { type: 'image', label: zh ? '角色与画面' : 'Visuals', Icon: RiImageLine },
-    { type: 'video', label: zh ? '调整运镜' : 'Motion', Icon: RiClapperboardLine },
+    { type: 'video', label: zh ? '调整运镜' : 'Motion', Icon: RiVidicon2Line },
   ].map(group => ({ ...group, targets: nodes.filter(n => n.type === group.type) }))
     .filter(group => group.targets.length);
   if (!groups.length) return null;
 
   function edit(node: CanvasNode) {
+    trackUiClick('template_quick_edit', 'select_step', {
+      option_value: node.type,
+      ...(activeProjectId ? { work_id: activeProjectId } : {}),
+    });
     select(node.id);
     focusCanvasNode(node.id);
   }
@@ -45,7 +51,7 @@ export function TemplateQuickEdit() {
       {groups.map(({ type, label, targets, Icon }) => {
         const active = targets.some(n => n.id === selected);
         const trigger = (
-          <Button type="button" variant={active ? 'secondary' : 'ghost'} size="xs"
+          <Button type="button" variant="ghost" size="xs" className="otv-editor-toggle" data-active={active}
             data-testid={`quick-edit-${type}`} icon={<Icon size={14} aria-hidden="true" />}
             onClick={targets.length === 1 ? () => edit(targets[0]) : undefined}>
             {label}
@@ -71,7 +77,12 @@ export function TemplateQuickEdit() {
       })}
       <IconButton type="button" variant="ghost" size="xs" icon={<RiCloseLine size={14} aria-hidden="true" />}
         aria-label={zh ? '关闭快速修改' : 'Dismiss quick edit'} data-testid="dismiss-quick-edit"
-        onClick={() => setDismissed(true)} />
+        onClick={() => {
+          trackUiClick('template_quick_edit', 'dismiss', {
+            ...(activeProjectId ? { work_id: activeProjectId } : {}),
+          });
+          setDismissed(true);
+        }} />
     </div>
   );
 }

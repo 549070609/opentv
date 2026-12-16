@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# OpenTV macOS test-channel installer
+# OpenDesign TV macOS test-channel installer
 # Installs a Developer ID signed test build without Apple notarization quarantine prompts.
 
 DEFAULT_LATEST_URL="https://releases.open-design.ai/opentv/desktop/test/latest.json"
@@ -13,7 +13,7 @@ INSTALL_DIR="${OPENTV_INSTALL_DIR:-/Applications}"
 USE_MIRROR="${OPENTV_MIRROR:-0}"
 ARCH_OVERRIDE="${OPENTV_ARCH:-}"
 NO_LAUNCH="${OPENTV_NO_LAUNCH:-0}"
-APP_NAME="OpenTV.app"
+APP_NAME="OpenDesign TV.app"
 
 usage() {
   cat <<'EOF'
@@ -24,7 +24,7 @@ Options:
   --arch <arm64|x64>   Override detected macOS architecture
   --install-dir <dir>  Target Applications directory (default: /Applications)
   --latest-url <url>   Override latest.json URL
-  --no-launch          Install without launching OpenTV
+  --no-launch          Install without launching OpenDesign TV
   -h, --help           Show this help
 EOF
 }
@@ -125,8 +125,8 @@ function run(argv) {
   const zipSuffix = '-mac-' + arch + '.zip';
   const dmgSuffix = '-mac-' + arch + '.dmg';
   const entry =
-    files.find(f => typeof f.name === 'string' && f.name.startsWith('OpenTV-') && f.name.endsWith(zipSuffix)) ||
-    files.find(f => f.platform === 'mac-' + arch || (typeof f.name === 'string' && f.name.startsWith('OpenTV-') && f.name.endsWith(dmgSuffix)));
+    files.find(f => typeof f.name === 'string' && f.name.startsWith('OpenDesign-TV-') && f.name.endsWith(zipSuffix)) ||
+    files.find(f => f.platform === 'mac-' + arch || (typeof f.name === 'string' && f.name.startsWith('OpenDesign-TV-') && f.name.endsWith(dmgSuffix)));
   if (!entry) {
     throw new Error('No macOS ' + arch + ' package found in latest.json (version ' + manifest.version + ')');
   }
@@ -147,13 +147,13 @@ DOWNLOAD_URL="$PRIMARY_URL"
 
 if [[ "$USE_MIRROR" == "1" ]]; then
   MIRROR_URL="$MIRROR_ORIGIN/$VERSION/$FILE_NAME"
-  echo "==> Downloading OpenTV v$VERSION ($ARCH) from internal mirror..."
+  echo "==> Downloading OpenDesign TV v$VERSION ($ARCH) from internal mirror..."
   if ! curl -fL --progress-bar "$MIRROR_URL" -o "$ARCHIVE_PATH"; then
     echo "Mirror download failed, falling back to $PRIMARY_URL..." >&2
     curl -fL --progress-bar "$PRIMARY_URL" -o "$ARCHIVE_PATH"
   fi
 else
-  echo "==> Downloading OpenTV v$VERSION ($ARCH) from $DOWNLOAD_URL..."
+  echo "==> Downloading OpenDesign TV v$VERSION ($ARCH) from $DOWNLOAD_URL..."
   curl -fL --progress-bar "$DOWNLOAD_URL" -o "$ARCHIVE_PATH"
 fi
 
@@ -209,7 +209,7 @@ fi
 
 TARGET_APP="$INSTALL_DIR/$APP_NAME"
 if [[ "$INSTALL_DIR" == "/Applications" ]]; then
-  osascript -e 'tell application "OpenTV" to quit' >/dev/null 2>&1 || true
+  osascript -e 'tell application id "io.opentv.desktop" to quit' >/dev/null 2>&1 || true
   sleep 1
 fi
 
@@ -227,7 +227,7 @@ if [[ -n "$BACKUP_APP" && -d "$BACKUP_APP" ]]; then
   BACKUP_APP=""
 fi
 
-echo "==> OpenTV v$VERSION ($ARCH) installed to $TARGET_APP"
+echo "==> OpenDesign TV v$VERSION ($ARCH) installed to $TARGET_APP"
 if [[ "$NO_LAUNCH" != "1" ]]; then
   open "$TARGET_APP"
 fi

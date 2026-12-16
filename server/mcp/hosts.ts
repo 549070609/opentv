@@ -1,9 +1,11 @@
+import { macHelperNames } from '../../shared/mac-helpers.ts';
 import { execFile } from 'node:child_process';
 import { atomicWrite as writeTextAtomic, withConfigLock } from '../agent-models/engine/io.ts';
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { cp, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { desktopEnvironment } from '../../shared/api-environment.ts';
 import { mcpArgs, REPO_ROOT } from '../paths.ts';
 import { promisify } from 'node:util';
 import type { StdioMcpTransportConfig } from './doctor.ts';
@@ -106,6 +108,22 @@ export function isMacAppTranslocated(options: {
   );
 }
 
+export function isEphemeralLinuxAppImage(options: {
+  platform?: NodeJS.Platform;
+  execPath?: string;
+  repoRoot?: string;
+  env?: NodeJS.ProcessEnv;
+} = {}): boolean {
+  const platform = options.platform ?? process.platform;
+  if (platform !== 'linux') return false;
+  const env = options.env ?? process.env;
+  if (env.APPIMAGE?.trim()) return true;
+  const candidates = [options.execPath ?? process.execPath, options.repoRoot ?? OPENTV_REPO_ROOT];
+  return candidates.some((candidate) =>
+    typeof candidate === 'string' && candidate.replaceAll('\\', '/').includes('/.mount_'),
+  );
+}
+
 export function resolveElectronHelperBinary(options: {
   platform?: NodeJS.Platform;
   execPath?: string;
@@ -123,9 +141,7 @@ export function resolveElectronHelperBinary(options: {
     if (path.posix.basename(macOsDir) === 'MacOS') {
       const appName = path.posix.basename(normalized);
       const frameworksDir = path.posix.resolve(macOsDir, '..', 'Frameworks');
-      const helperNames =
-        appName === 'Electron' ? ['Electron Helper'] : [`${appName} Helper`, 'Electron Helper'];
-      for (const helper of helperNames) {
+      for (const helper of macHelperNames(appName)) {
         const candidate = path.posix.join(frameworksDir, `${helper}.app`, 'Contents', 'MacOS', helper);
         if (exists(candidate)) {
           return candidate;
@@ -217,7 +233,24 @@ export interface OpenTvInstallState {
   projectsDir: string;
   appVersion?: string;
   lastSyncedAt?: string;
+  lastAutoConnectAt?: string;
+  autoConnectedHosts?: string[];
+  dismissedHosts?: string[];
   hosts: Record<string, HostInstallRecord>;
+}
+
+function normalizeHostList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const normalized = normalizeMcpHost(item);
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    out.push(normalized);
+  }
+  return out;
 }
 
 export interface SetupMcpHostOptions {
@@ -296,6 +329,7 @@ async function writeJsonAtomic(filePath: string, data: unknown): Promise<void> {
 export function buildManagedLauncherSource(options: {
   repoRoot: string;
   projectsDir: string;
+  desktopAppVersion?: string;
 }): string {
   const repoRoot = path.resolve(options.repoRoot);
   const projectsDir = path.resolve(options.projectsDir);
@@ -311,6 +345,11 @@ export function buildManagedLauncherSource(options: {
     '',
     'const env = {',
     '  ...process.env,',
+    // External hosts don't inherit the running Electron sidecar's environment.
+    ...(options.desktopAppVersion ? [
+      "  OPENTV_DESKTOP_APP: '1',",
+      `  OPENTV_APP_VERSION: ${JSON.stringify(options.desktopAppVersion)},`,
+    ] : []),
     '  OPENTV_PROJECTS_DIR: process.env.OPENTV_PROJECTS_DIR || DEFAULT_PROJECTS_DIR,',
     '};',
     '',
@@ -343,6 +382,14 @@ export function buildManagedLauncherSource(options: {
     '});',
     '',
   ].join('\n');
+}
+
+function managedLauncherForRuntime(
+  repoRoot: string, projectsDir: string, env: NodeJS.ProcessEnv, appVersion: string,
+): string {
+  return buildManagedLauncherSource({
+    repoRoot, projectsDir, desktopAppVersion: env.OPENTV_DESKTOP_APP === '1' ? appVersion : undefined,
+  });
 }
 
 export function defaultHostConfigPath(
@@ -706,6 +753,13 @@ export async function listBundledSkills(repoRoot = OPENTV_REPO_ROOT): Promise<st
   return entries.filter((skillName) => existsSync(path.join(sourceSkillsRoot, skillName, 'SKILL.md')));
 }
 
+interface ManagedSkillMarker {
+  managedBy?: string;
+  origin?: string;
+  repoRoot?: string;
+  appVersion?: string;
+}
+
 interface PlannedSkillCopy {
   skillName: string;
   srcDir: string;
@@ -733,13 +787,12 @@ async function planManagedSkillCopies(options: {
       );
     }
     if (existsSync(targetDir)) {
-      const marker = await readJsonTolerant<{ managedBy?: string }>(
-        path.join(targetDir, 'opentv-install.json'),
-      );
+      const marker = await readJsonTolerant<ManagedSkillMarker>(path.join(targetDir, 'opentv-install.json'));
+      if (marker?.managedBy === OPENTV_INSTALLER_OWNER && marker.origin === 'hosted' && !options.force) continue;
       if (marker?.managedBy !== OPENTV_INSTALLER_OWNER && !options.force) {
         throw new McpSetupError(
           'MCP_OWNERSHIP_CONFLICT',
-          `Existing skill "${skillName}" at ${targetDir} is not owned by OpenTV installer. Pass --force to overwrite.`,
+          `Existing skill "${skillName}" at ${targetDir} is not owned by OpenDesign TV installer. Pass --force to overwrite.`,
           409,
         );
       }
@@ -829,7 +882,7 @@ async function setupMcpHostUnlocked(
   if (!dryRun && !force && isMacAppTranslocated({ platform, execPath, repoRoot, env })) {
     throw new McpSetupError(
       'MCP_APP_TRANSLOCATED',
-      'OpenTV is running from a temporary macOS App Translocation folder. Move OpenTV.app to /Applications and relaunch before connecting local Agents.',
+      'OpenDesign TV is running from a temporary macOS App Translocation folder. Move OpenDesign TV.app to /Applications and relaunch before connecting local Agents.',
       409,
     );
   }
@@ -856,11 +909,18 @@ async function setupMcpHostUnlocked(
     rawState?.hosts && typeof rawState.hosts === 'object' && !Array.isArray(rawState.hosts)
       ? { ...(rawState.hosts as Record<string, HostInstallRecord>) }
       : {};
+  const prevDismissed = normalizeHostList(rawState?.dismissedHosts);
+  const prevAutoConnected = normalizeHostList(rawState?.autoConnectedHosts);
+  const prevLastAutoConnectAt =
+    typeof rawState?.lastAutoConnectAt === 'string' ? rawState.lastAutoConnectAt : undefined;
   const prevState: OpenTvInstallState = {
     managedBy: OPENTV_INSTALLER_OWNER,
     repoRoot: typeof rawState?.repoRoot === 'string' ? rawState.repoRoot : repoRoot,
     launcherPath: typeof rawState?.launcherPath === 'string' ? rawState.launcherPath : launcherPath,
     projectsDir: typeof rawState?.projectsDir === 'string' ? rawState.projectsDir : projectsDir,
+    ...(prevLastAutoConnectAt ? { lastAutoConnectAt: prevLastAutoConnectAt } : {}),
+    ...(prevAutoConnected.length > 0 ? { autoConnectedHosts: prevAutoConnected } : {}),
+    ...(prevDismissed.length > 0 ? { dismissedHosts: prevDismissed } : {}),
     hosts: prevHosts,
   };
   const savedHost = Object.hasOwn(prevState.hosts, host) ? prevState.hosts[host] : undefined;
@@ -882,7 +942,7 @@ async function setupMcpHostUnlocked(
       ...(skillsDirectory ? { skillsDirectory } : {}),
     };
     if (!dryRun) {
-      await writeTextAtomic(launcherPath, buildManagedLauncherSource({ repoRoot, projectsDir }));
+      await writeTextAtomic(launcherPath, managedLauncherForRuntime(repoRoot, projectsDir, env, appVersion));
       if (skillsDirectory) {
         await applyManagedSkillCopies(plannedSkills, {
           skillsDirectory,
@@ -899,6 +959,9 @@ async function setupMcpHostUnlocked(
         prevState.appVersion = appVersion;
         prevState.lastSyncedAt = new Date().toISOString();
         if (!isSupportedMcpHost(host)) {
+          const nextDismissed = normalizeHostList(prevState.dismissedHosts).filter((h) => h !== host);
+          if (nextDismissed.length > 0) prevState.dismissedHosts = nextDismissed;
+          else delete prevState.dismissedHosts;
           prevState.hosts[host] = {
             transport: transportMode,
             skillsDirectory,
@@ -1111,7 +1174,7 @@ async function setupMcpHostUnlocked(
 
   // Phase 2: All validations passed — apply writes cleanly.
   if (!dryRun) {
-    await writeTextAtomic(launcherPath, buildManagedLauncherSource({ repoRoot, projectsDir }));
+    await writeTextAtomic(launcherPath, managedLauncherForRuntime(repoRoot, projectsDir, env, appVersion));
     if (skillsDirectory) {
       await applyManagedSkillCopies(plannedSkills, {
         skillsDirectory,
@@ -1128,6 +1191,16 @@ async function setupMcpHostUnlocked(
       prevState.projectsDir = projectsDir;
       prevState.appVersion = appVersion;
       prevState.lastSyncedAt = new Date().toISOString();
+      const nextDismissed = normalizeHostList(prevState.dismissedHosts).filter((h) => h !== host);
+      if (nextDismissed.length > 0) prevState.dismissedHosts = nextDismissed;
+      else delete prevState.dismissedHosts;
+      if (!savedHost) {
+        const nextAutoConnected = normalizeHostList(prevState.autoConnectedHosts).filter(
+          (h) => h !== host,
+        );
+        if (nextAutoConnected.length > 0) prevState.autoConnectedHosts = nextAutoConnected;
+        else delete prevState.autoConnectedHosts;
+      }
       prevState.hosts[host] = {
         transport: transportMode,
         configFile,
@@ -1176,6 +1249,8 @@ export interface McpHostStatusSummary {
   availableSkills: string[];
   skillsUpToDate: boolean;
   launcherUpToDate: boolean;
+  autoConnected?: boolean;
+  dismissed?: boolean;
   updatedAt?: string;
   reason?: string;
 }
@@ -1188,6 +1263,9 @@ export interface InspectMcpHostsResult {
   availableSkills: string[];
   appVersion: string;
   lastSyncedAt?: string;
+  lastAutoConnectAt?: string;
+  autoConnectedHosts: string[];
+  dismissedHosts: string[];
   hosts: Record<string, McpHostStatusSummary>;
 }
 
@@ -1197,6 +1275,18 @@ interface ParsedHostEntry {
   transport?: 'stdio' | 'http';
   command?: string;
   url?: string;
+}
+
+// Startup repair requires the actual generated stdio argument. A path in a
+// comment, environment value or unrelated command is not proof of ownership.
+function usesManagedLauncher(entry: ParsedHostEntry, launcher: string): boolean {
+  if (typeof entry.raw === 'string') {
+    const args = /^\s*args\s*=\s*\[\s*("(?:\\.|[^"\\])*"|'[^']*')\s*,?\s*\]/m.exec(entry.raw);
+    return Boolean(args && extractTomlStringValues(args[1])[0] === launcher);
+  }
+  const raw = entry.raw as { command?: unknown; args?: unknown };
+  const args = Array.isArray(raw.command) ? raw.command.slice(1) : raw.args;
+  return Array.isArray(args) && args.length === 1 && args[0] === launcher;
 }
 
 function parseCodexTomlField(section: string, key: string): string | undefined {
@@ -1271,13 +1361,10 @@ async function inspectManagedSkillsInDir(options: {
       upToDate = false;
       continue;
     }
-    const marker = await readJsonTolerant<{
-      managedBy?: string;
-      repoRoot?: string;
-      appVersion?: string;
-    }>(path.join(targetDir, 'opentv-install.json'));
+    const marker = await readJsonTolerant<ManagedSkillMarker>(path.join(targetDir, 'opentv-install.json'));
     if (marker?.managedBy === OPENTV_INSTALLER_OWNER) {
       installedSkills.push(skillName);
+      if (marker.origin === 'hosted') continue;
       if (
         normalizeForMatch(marker.repoRoot ?? '') !== normalizeForMatch(options.repoRoot) ||
         marker.appVersion !== options.appVersion
@@ -1319,7 +1406,7 @@ export async function inspectMcpHostStatuses(options: {
 
   const translocated = isMacAppTranslocated({ platform, execPath, repoRoot, env });
   const availableSkills = await listBundledSkills(repoRoot);
-  const expectedLauncher = buildManagedLauncherSource({ repoRoot, projectsDir });
+  const expectedLauncher = managedLauncherForRuntime(repoRoot, projectsDir, env, appVersion);
   const launcherExists = existsSync(launcherPath);
   const launcherContent = launcherExists ? await readFile(launcherPath, 'utf8').catch(() => '') : '';
   const launcherUpToDate = launcherExists && launcherContent === expectedLauncher;
@@ -1329,6 +1416,10 @@ export async function inspectMcpHostStatuses(options: {
     rawState?.hosts && typeof rawState.hosts === 'object' && !Array.isArray(rawState.hosts)
       ? (rawState.hosts as Record<string, HostInstallRecord>)
       : {};
+  const autoConnectedHosts = normalizeHostList(rawState?.autoConnectedHosts);
+  const dismissedHosts = normalizeHostList(rawState?.dismissedHosts);
+  const autoConnectedSet = new Set(autoConnectedHosts);
+  const dismissedSet = new Set(dismissedHosts);
 
   const hosts: Record<string, McpHostStatusSummary> = {};
   const defaultHttpEndpoint = `http://127.0.0.1:${DEFAULT_OPENTV_PORT}/mcp`;
@@ -1345,6 +1436,8 @@ export async function inspectMcpHostStatuses(options: {
       repoRoot,
       appVersion,
     });
+    const isAutoConnected = autoConnectedSet.has(host);
+    const isDismissed = dismissedSet.has(host);
 
     if (!entry.present) {
       hosts[host] = {
@@ -1357,6 +1450,7 @@ export async function inspectMcpHostStatuses(options: {
         availableSkills,
         skillsUpToDate: skillInfo.upToDate,
         launcherUpToDate,
+        ...(isDismissed ? { dismissed: true } : {}),
         updatedAt: saved?.updatedAt,
       };
       continue;
@@ -1374,8 +1468,9 @@ export async function inspectMcpHostStatuses(options: {
         availableSkills,
         skillsUpToDate: skillInfo.upToDate,
         launcherUpToDate,
+        ...(isDismissed ? { dismissed: true } : {}),
         updatedAt: saved?.updatedAt,
-        reason: 'Existing opentv MCP entry is not managed by OpenTV installer.',
+        reason: 'Existing opentv MCP entry is not managed by OpenDesign TV installer.',
       };
       continue;
     }
@@ -1383,7 +1478,7 @@ export async function inspectMcpHostStatuses(options: {
     const reasons: string[] = [];
     if (entry.transport === 'stdio') {
       if (!launcherUpToDate) {
-        reasons.push('Managed launcher points to an older OpenTV path or build.');
+        reasons.push('Managed launcher points to an older OpenDesign TV path or build.');
       }
       if (entry.command && path.isAbsolute(entry.command) && !existsSync(entry.command)) {
         reasons.push('Configured runtime binary path no longer exists.');
@@ -1401,7 +1496,7 @@ export async function inspectMcpHostStatuses(options: {
       }
     }
     if (saved?.skillsDirectory && !skillInfo.upToDate) {
-      reasons.push('Bundled OpenTV skills need sync.');
+      reasons.push('Bundled OpenDesign TV skills need sync.');
     }
 
     hosts[host] = {
@@ -1415,6 +1510,7 @@ export async function inspectMcpHostStatuses(options: {
       availableSkills,
       skillsUpToDate: skillInfo.upToDate,
       launcherUpToDate,
+      ...(isAutoConnected ? { autoConnected: true } : {}),
       updatedAt: saved?.updatedAt,
       ...(reasons.length > 0 ? { reason: reasons.join(' ') } : {}),
     };
@@ -1437,6 +1533,7 @@ export async function inspectMcpHostStatuses(options: {
       availableSkills,
       skillsUpToDate: skillInfo.upToDate,
       launcherUpToDate,
+      ...(autoConnectedSet.has(host) ? { autoConnected: true } : {}),
       updatedAt: saved.updatedAt,
       ...(stale ? { reason: 'Managed launcher or bundled skills need sync.' } : {}),
     };
@@ -1450,6 +1547,10 @@ export async function inspectMcpHostStatuses(options: {
     availableSkills,
     appVersion,
     lastSyncedAt: rawState?.lastSyncedAt,
+    lastAutoConnectAt:
+      typeof rawState?.lastAutoConnectAt === 'string' ? rawState.lastAutoConnectAt : undefined,
+    autoConnectedHosts,
+    dismissedHosts,
     hosts,
   };
 }
@@ -1532,7 +1633,7 @@ async function uninstallMcpHostUnlocked(
           if (!isOwnedEntry(existingSection, saved, launcherPath, endpoint, repoRoot) && !force) {
             throw new McpSetupError(
               'MCP_OWNERSHIP_CONFLICT',
-              `Existing Codex [mcp_servers.${MCP_SERVER_NAME}] in ${configFile} is not managed by OpenTV installer. Pass --force to remove.`,
+              `Existing Codex [mcp_servers.${MCP_SERVER_NAME}] in ${configFile} is not managed by OpenDesign TV installer. Pass --force to remove.`,
               409,
             );
           }
@@ -1549,7 +1650,7 @@ async function uninstallMcpHostUnlocked(
           if (!isOwnedEntry(currentEntry, saved, launcherPath, endpoint, repoRoot) && !force) {
             throw new McpSetupError(
               'MCP_OWNERSHIP_CONFLICT',
-              `Existing "${MCP_SERVER_NAME}" entry in ${configFile} is not managed by OpenTV installer. Pass --force to remove.`,
+              `Existing "${MCP_SERVER_NAME}" entry in ${configFile} is not managed by OpenDesign TV installer. Pass --force to remove.`,
               409,
             );
           }
@@ -1632,7 +1733,17 @@ async function uninstallMcpHostUnlocked(
     removedLauncher = true;
   }
 
-  if (rawState || existsSync(statePath)) {
+  const nextDismissedHosts = normalizeHostList([
+    ...normalizeHostList(rawState?.dismissedHosts),
+    host,
+  ]);
+  const nextAutoConnectedHosts = normalizeHostList(rawState?.autoConnectedHosts).filter(
+    (h) => h !== host,
+  );
+  const prevLastAutoConnectAt =
+    typeof rawState?.lastAutoConnectAt === 'string' ? rawState.lastAutoConnectAt : undefined;
+
+  if (rawState || existsSync(statePath) || removedConfig || Boolean(saved) || isSupportedMcpHost(host)) {
     const nextState: OpenTvInstallState = {
       managedBy: OPENTV_INSTALLER_OWNER,
       repoRoot: typeof rawState?.repoRoot === 'string' ? rawState.repoRoot : repoRoot,
@@ -1643,6 +1754,9 @@ async function uninstallMcpHostUnlocked(
           : path.resolve(env.OPENTV_PROJECTS_DIR ?? path.join(os.homedir(), 'OpenTVProjects')),
       appVersion: rawState?.appVersion ?? OPENTV_INSTALLER_APP_VERSION,
       lastSyncedAt: new Date().toISOString(),
+      ...(prevLastAutoConnectAt ? { lastAutoConnectAt: prevLastAutoConnectAt } : {}),
+      ...(nextAutoConnectedHosts.length > 0 ? { autoConnectedHosts: nextAutoConnectedHosts } : {}),
+      ...(nextDismissedHosts.length > 0 ? { dismissedHosts: nextDismissedHosts } : {}),
       hosts: hostsMap,
     };
     await writeJsonAtomic(statePath, nextState);
@@ -1692,7 +1806,10 @@ export async function syncInstalledMcpHosts(options: {
     quickState?.hosts && typeof quickState.hosts === 'object' && !Array.isArray(quickState.hosts)
       ? Object.keys(quickState.hosts)
       : [];
-  if (quickHosts.length === 0) {
+  // Cursor deep links can prepare the shared launcher without registering
+  // a host. Only consider an existing installer-owned launcher in that case.
+  if (quickState?.managedBy !== OPENTV_INSTALLER_OWNER ||
+      (quickHosts.length === 0 && !existsSync(path.join(home, 'run-mcp.mjs')))) {
     return {
       synced: false,
       reason: 'no_installed_hosts',
@@ -1754,7 +1871,18 @@ async function syncInstalledMcpHostsUnlocked(options: {
       ? { ...(rawState.hosts as Record<string, HostInstallRecord>) }
       : {};
   const hostEntries = Object.entries(hostsMap);
-  if (hostEntries.length === 0) {
+  const currentLauncher = existsSync(launcherPath)
+    ? await readFile(launcherPath, 'utf8').catch(() => '')
+    : '';
+  // Only refresh exact installer output, including launchers from before version forwarding.
+  const previousRoot = rawState?.repoRoot;
+  const previousProjects = rawState?.projectsDir;
+  const launcherOnly = hostEntries.length === 0 && rawState?.launcherPath === launcherPath &&
+    typeof previousRoot === 'string' && typeof previousProjects === 'string' &&
+    [undefined, rawState.appVersion].some(desktopAppVersion => currentLauncher === buildManagedLauncherSource({
+      repoRoot: previousRoot, projectsDir: previousProjects, desktopAppVersion,
+    }));
+  if (rawState?.managedBy !== OPENTV_INSTALLER_OWNER || (hostEntries.length === 0 && !launcherOnly)) {
     return {
       synced: false,
       reason: 'no_installed_hosts',
@@ -1765,10 +1893,7 @@ async function syncInstalledMcpHostsUnlocked(options: {
     };
   }
 
-  const expectedLauncher = buildManagedLauncherSource({ repoRoot, projectsDir });
-  const currentLauncher = existsSync(launcherPath)
-    ? await readFile(launcherPath, 'utf8').catch(() => '')
-    : '';
+  const expectedLauncher = managedLauncherForRuntime(repoRoot, projectsDir, env, appVersion);
   let launcherUpdated = false;
   if (currentLauncher !== expectedLauncher) {
     await writeTextAtomic(launcherPath, expectedLauncher);
@@ -1785,44 +1910,17 @@ async function syncInstalledMcpHostsUnlocked(options: {
     const resolvedDir = path.resolve(record.skillsDirectory);
     const dirKey = normalizeForMatch(resolvedDir);
     if (syncedSkillDirs.has(dirKey)) continue;
+    await syncSkillsNonDestructive({
+      repoRoot,
+      skillsDirectory: resolvedDir,
+      availableSkills,
+      home,
+      host,
+      appVersion,
+      updatedSkills,
+      skippedSkills,
+    });
     syncedSkillDirs.add(dirKey);
-
-    const toCopy: PlannedSkillCopy[] = [];
-    for (const skillName of availableSkills) {
-      const srcDir = path.resolve(repoRoot, 'skills', skillName);
-      const targetDir = path.resolve(resolvedDir, skillName);
-      if (targetDir === srcDir) continue;
-      if (!existsSync(targetDir)) {
-        toCopy.push({ skillName, srcDir, targetDir });
-        continue;
-      }
-      const marker = await readJsonTolerant<{
-        managedBy?: string;
-        repoRoot?: string;
-        appVersion?: string;
-      }>(path.join(targetDir, 'opentv-install.json'));
-      if (marker?.managedBy !== OPENTV_INSTALLER_OWNER) {
-        skippedSkills.add(skillName);
-        continue;
-      }
-      const needsRefresh =
-        !existsSync(path.join(targetDir, 'SKILL.md')) ||
-        normalizeForMatch(marker.repoRoot ?? '') !== normalizeForMatch(repoRoot) ||
-        marker.appVersion !== appVersion;
-      if (needsRefresh) {
-        toCopy.push({ skillName, srcDir, targetDir });
-      }
-    }
-    if (toCopy.length > 0) {
-      await applyManagedSkillCopies(toCopy, {
-        skillsDirectory: resolvedDir,
-        home,
-        repoRoot,
-        host,
-        appVersion,
-      });
-      for (const item of toCopy) updatedSkills.add(item.skillName);
-    }
   }
 
   // Heal stale runtime command paths in owned stdio host configs (e.g. moved/upgraded Electron app).
@@ -1841,20 +1939,19 @@ async function syncInstalledMcpHostsUnlocked(options: {
     const configFile = path.resolve(record.configFile ?? defaultHostConfigPath(host, env, platform));
     const existing = await readExistingHostEntry(host, configFile);
     if (!existing.present || existing.transport !== 'stdio') continue;
-    if (!isOwnedEntry(existing.raw, record, launcherPath, record.endpoint ?? defaultEndpoint, repoRoot)) {
-      continue;
-    }
-    const staleCommand = Boolean(
-      existing.command &&
-        path.isAbsolute(existing.command) &&
-        !existsSync(existing.command) &&
-        existing.command !== nodeRuntime.command,
-    );
+    if (!existing.command || !record.launcherPath || !usesManagedLauncher(existing, record.launcherPath)) continue;
+    const staleCommand = path.isAbsolute(existing.command) && !existsSync(existing.command) &&
+      existing.command !== nodeRuntime.command;
     const staleElectronMain =
       isMacMainAppElectronBinary(existing.command, platform) &&
       existing.command !== nodeRuntime.command;
-    const staleLauncherRef = !entryReferencesPath(existing.raw, launcherPath);
-    if (!staleCommand && !staleElectronMain && !staleLauncherRef) continue;
+    // Finder can leave both bundles installed. The old Helper still exists in
+    // that case, but must not run the new sidecar. Use the runtime from the
+    // running bundle even when Squirrel retained its original outer name.
+    const oldHelper = platform === 'darwin' && repoRoot.endsWith('.app/Contents/Resources/app-server') &&
+      existing.command.endsWith('.app/Contents/Frameworks/OpenTV Helper.app/Contents/MacOS/OpenTV Helper') &&
+      existing.command !== nodeRuntime.command;
+    if (!staleCommand && !staleElectronMain && !oldHelper && record.launcherPath === launcherPath) continue;
 
     try {
       await setupMcpHostUnlocked(
@@ -1897,6 +1994,10 @@ async function syncInstalledMcpHostsUnlocked(options: {
     rawState?.appVersion !== appVersion;
 
   if (stateChanged) {
+    const prevDismissedHosts = normalizeHostList(rawState?.dismissedHosts);
+    const prevAutoConnectedHosts = normalizeHostList(rawState?.autoConnectedHosts);
+    const prevLastAutoConnectAt =
+      typeof rawState?.lastAutoConnectAt === 'string' ? rawState.lastAutoConnectAt : undefined;
     const nextState: OpenTvInstallState = {
       managedBy: OPENTV_INSTALLER_OWNER,
       repoRoot,
@@ -1904,6 +2005,9 @@ async function syncInstalledMcpHostsUnlocked(options: {
       projectsDir,
       appVersion,
       lastSyncedAt: new Date().toISOString(),
+      ...(prevLastAutoConnectAt ? { lastAutoConnectAt: prevLastAutoConnectAt } : {}),
+      ...(prevAutoConnectedHosts.length > 0 ? { autoConnectedHosts: prevAutoConnectedHosts } : {}),
+      ...(prevDismissedHosts.length > 0 ? { dismissedHosts: prevDismissedHosts } : {}),
       hosts: hostsMap,
     };
     await writeJsonAtomic(statePath, nextState);
@@ -1913,6 +2017,504 @@ async function syncInstalledMcpHostsUnlocked(options: {
     synced: stateChanged,
     launcherUpdated,
     updatedHosts,
+    ...(failedHosts.length > 0 ? { failedHosts } : {}),
+    updatedSkills: [...updatedSkills],
+    skippedSkills: [...skippedSkills],
+  };
+}
+
+export interface DetectInstalledMcpHostsOptions {
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  exists?: (candidate: string) => boolean;
+  isExecutable?: (candidate: string) => boolean;
+  applicationsDirs?: string[];
+}
+
+function findExecutableInDirs(
+  binaryNames: readonly string[],
+  searchDirs: readonly string[],
+  platform: NodeJS.Platform,
+  checkExecutable: (candidate: string) => boolean,
+): boolean {
+  const extensions = platform === 'win32' ? ['', '.exe', '.cmd', '.bat'] : [''];
+  for (const dir of searchDirs) {
+    for (const name of binaryNames) {
+      for (const ext of extensions) {
+        if (checkExecutable(path.join(dir, `${name}${ext}`))) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+export function detectInstalledMcpHosts(
+  options: DetectInstalledMcpHostsOptions = {},
+): SupportedMcpHost[] {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const exists = options.exists ?? existsSync;
+  const checkExecutable = options.isExecutable ?? (options.exists ?? isExecutableSync);
+  const homeDir = env.HOME || env.USERPROFILE || os.homedir();
+  const delimiter = platform === 'win32' ? ';' : path.delimiter;
+  const rawPath = env.PATH ?? (platform === 'win32' ? env.Path : undefined) ?? '';
+  const pathDirs = rawPath.split(delimiter).filter(Boolean);
+  const extraBinDirs =
+    rawPath === ''
+      ? []
+      : platform === 'win32'
+        ? [
+            path.join(env.APPDATA || path.join(homeDir, 'AppData', 'Roaming'), 'npm'),
+            path.join(env.LOCALAPPDATA || path.join(homeDir, 'AppData', 'Local'), 'Programs'),
+            path.join(homeDir, '.bun', 'bin'),
+          ]
+        : [
+            '/opt/homebrew/bin',
+            '/usr/local/bin',
+            path.join(homeDir, '.local', 'bin'),
+            path.join(homeDir, '.claude', 'local'),
+            path.join(homeDir, '.opencode', 'bin'),
+            path.join(homeDir, '.cursor', 'bin'),
+            path.join(homeDir, '.antigravity', 'bin'),
+            path.join(homeDir, '.bun', 'bin'),
+            path.join(homeDir, '.volta', 'bin'),
+            path.join(homeDir, '.asdf', 'shims'),
+            path.join(homeDir, '.npm-global', 'bin'),
+          ];
+  const searchDirs = [...new Set([...pathDirs, ...extraBinDirs])];
+  const macAppDirs =
+    platform === 'darwin'
+      ? (options.applicationsDirs ?? ['/Applications', path.join(homeDir, 'Applications')])
+      : [];
+
+  const hasMacApp = (bundleName: string): boolean =>
+    macAppDirs.some((dir) => exists(path.join(dir, bundleName)));
+
+  const detected: SupportedMcpHost[] = [];
+  for (const host of SUPPORTED_MCP_HOSTS) {
+    const configFile = path.resolve(defaultHostConfigPath(host, env, platform));
+    let present = exists(configFile);
+
+    if (!present) {
+      switch (host) {
+        case 'codex':
+          present =
+            exists(path.dirname(configFile)) ||
+            findExecutableInDirs(['codex'], searchDirs, platform, checkExecutable);
+          break;
+        case 'claude': {
+          // Do not treat bare ~/.claude as Claude Code: claude-desktop skills also create ~/.claude/skills.
+          const claudeDir = env.CLAUDE_CONFIG_DIR?.trim() || path.join(homeDir, '.claude');
+          const hasClaudeCodeArtifacts = [
+            'settings.json',
+            'settings.local.json',
+            'projects',
+            '.credentials.json',
+          ].some((entry) => exists(path.join(claudeDir, entry)));
+          present =
+            hasClaudeCodeArtifacts ||
+            findExecutableInDirs(['claude'], searchDirs, platform, checkExecutable);
+          break;
+        }
+        case 'claude-desktop': {
+          const hasExplicitFile = Boolean(env.CLAUDE_DESKTOP_CONFIG_FILE?.trim());
+          const hasDedicatedDir = !hasExplicitFile && exists(path.dirname(configFile));
+          const hasWinApp =
+            platform === 'win32' &&
+            exists(
+              path.join(
+                env.LOCALAPPDATA || path.join(homeDir, 'AppData', 'Local'),
+                'AnthropicClaude',
+                'claude.exe',
+              ),
+            );
+          present = hasDedicatedDir || hasMacApp('Claude.app') || hasWinApp;
+          break;
+        }
+        case 'agy':
+          present =
+            exists(path.dirname(configFile)) ||
+            hasMacApp('Antigravity.app') ||
+            findExecutableInDirs(['agy', 'antigravity'], searchDirs, platform, checkExecutable);
+          break;
+        case 'cursor': {
+          const hasWinApp =
+            platform === 'win32' &&
+            exists(
+              path.join(
+                env.LOCALAPPDATA || path.join(homeDir, 'AppData', 'Local'),
+                'Programs',
+                'cursor',
+                'Cursor.exe',
+              ),
+            );
+          present =
+            exists(path.dirname(configFile)) ||
+            hasMacApp('Cursor.app') ||
+            hasWinApp ||
+            findExecutableInDirs(['cursor', 'cursor-agent'], searchDirs, platform, checkExecutable);
+          break;
+        }
+        case 'opencode':
+          present =
+            exists(path.dirname(configFile)) ||
+            findExecutableInDirs(['opencode'], searchDirs, platform, checkExecutable);
+          break;
+      }
+    }
+
+    if (present) {
+      detected.push(host);
+    }
+  }
+  return detected;
+}
+
+export interface BootstrapMcpHostsOptions {
+  repoRoot?: string;
+  home?: string;
+  projectsDir?: string;
+  endpoint?: string;
+  appVersion?: string;
+  installSkills?: boolean;
+  dryRun?: boolean;
+  platform?: NodeJS.Platform;
+  execPath?: string;
+  nodeBinary?: string;
+  env?: NodeJS.ProcessEnv;
+  exists?: (candidate: string) => boolean;
+  isExecutable?: (candidate: string) => boolean;
+  applicationsDirs?: string[];
+}
+
+export interface BootstrapMcpHostsResult {
+  bootstrapped: boolean;
+  dryRun?: boolean;
+  skippedTranslocated?: boolean;
+  skippedEphemeralMount?: boolean;
+  reason?: string;
+  detectedHosts: SupportedMcpHost[];
+  connectedHosts: SupportedMcpHost[];
+  alreadyConnectedHosts: SupportedMcpHost[];
+  skippedDismissedHosts: SupportedMcpHost[];
+  skippedConflictHosts: SupportedMcpHost[];
+  failedHosts?: SupportedMcpHost[];
+  updatedSkills: string[];
+  skippedSkills: string[];
+}
+
+async function syncSkillsNonDestructive(options: {
+  repoRoot: string;
+  skillsDirectory: string;
+  availableSkills: string[];
+  home: string;
+  host: string;
+  appVersion: string;
+  updatedSkills: Set<string>;
+  skippedSkills: Set<string>;
+}): Promise<void> {
+  const toCopy: PlannedSkillCopy[] = [];
+  for (const skillName of options.availableSkills) {
+    const srcDir = path.resolve(options.repoRoot, 'skills', skillName);
+    const targetDir = path.resolve(options.skillsDirectory, skillName);
+    if (targetDir === srcDir) continue;
+    if (!existsSync(targetDir)) {
+      toCopy.push({ skillName, srcDir, targetDir });
+      continue;
+    }
+    const marker = await readJsonTolerant<ManagedSkillMarker>(path.join(targetDir, 'opentv-install.json'));
+    // Hosted installations follow marketplace revisions independently of app updates.
+    // Older marketplace markers already have origin, but lack repoRoot and appVersion.
+    if (marker?.managedBy !== OPENTV_INSTALLER_OWNER || marker.origin === 'hosted') {
+      options.skippedSkills.add(skillName);
+      continue;
+    }
+    const needsRefresh =
+      !existsSync(path.join(targetDir, 'SKILL.md')) ||
+      normalizeForMatch(marker.repoRoot ?? '') !== normalizeForMatch(options.repoRoot) ||
+      marker.appVersion !== options.appVersion;
+    if (needsRefresh) {
+      toCopy.push({ skillName, srcDir, targetDir });
+    }
+  }
+  if (toCopy.length > 0) {
+    await applyManagedSkillCopies(toCopy, {
+      skillsDirectory: options.skillsDirectory,
+      home: options.home,
+      repoRoot: options.repoRoot,
+      host: options.host,
+      appVersion: options.appVersion,
+    });
+    for (const item of toCopy) options.updatedSkills.add(item.skillName);
+  }
+}
+
+export function shouldAutoConnectMcpOnStartup(
+  env: NodeJS.ProcessEnv = process.env,
+  options: { isCandidate?: boolean } = {},
+): boolean {
+  if (env.OPENTV_AUTO_CONNECT_MCP === '0') return false;
+  const ci = env.CI?.trim().toLowerCase();
+  if ((ci && ci !== '0' && ci !== 'false') || env.NODE_ENV === 'test' || env.NODE_TEST_CONTEXT) {
+    return false;
+  }
+  if (env.OPENTV_AUTO_CONNECT_MCP === '1') return true;
+  if (env.OPENTV_DEV_MODE === '1') return false;
+  const isCandidate = options.isCandidate ?? Boolean(desktopEnvironment?.candidate);
+  if (isCandidate) return false;
+  return env.OPENTV_DESKTOP_APP === '1';
+}
+
+export async function bootstrapDetectedMcpHosts(
+  options: BootstrapMcpHostsOptions = {},
+): Promise<BootstrapMcpHostsResult> {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const execPath = options.execPath ?? process.execPath;
+  const repoRoot = path.resolve(options.repoRoot ?? OPENTV_REPO_ROOT);
+  const dryRun = Boolean(options.dryRun);
+
+  if (env.OPENTV_AUTO_CONNECT_MCP === '0') {
+    return {
+      bootstrapped: false,
+      ...(dryRun ? { dryRun: true } : {}),
+      reason: 'disabled',
+      detectedHosts: [],
+      connectedHosts: [],
+      alreadyConnectedHosts: [],
+      skippedDismissedHosts: [],
+      skippedConflictHosts: [],
+      updatedSkills: [],
+      skippedSkills: [],
+    };
+  }
+
+  if (isMacAppTranslocated({ platform, execPath, repoRoot, env })) {
+    return {
+      bootstrapped: false,
+      ...(dryRun ? { dryRun: true } : {}),
+      skippedTranslocated: true,
+      reason: 'app_translocated',
+      detectedHosts: [],
+      connectedHosts: [],
+      alreadyConnectedHosts: [],
+      skippedDismissedHosts: [],
+      skippedConflictHosts: [],
+      updatedSkills: [],
+      skippedSkills: [],
+    };
+  }
+
+  if (isEphemeralLinuxAppImage({ platform, execPath, repoRoot, env })) {
+    return {
+      bootstrapped: false,
+      ...(dryRun ? { dryRun: true } : {}),
+      skippedEphemeralMount: true,
+      reason: 'ephemeral_appimage',
+      detectedHosts: [],
+      connectedHosts: [],
+      alreadyConnectedHosts: [],
+      skippedDismissedHosts: [],
+      skippedConflictHosts: [],
+      updatedSkills: [],
+      skippedSkills: [],
+    };
+  }
+
+  if (dryRun) {
+    return bootstrapDetectedMcpHostsUnlocked(options);
+  }
+
+  const lockHome = env.HOME || env.USERPROFILE || os.homedir();
+  const run = setupQueue.catch(() => undefined).then(() =>
+    withConfigLock(lockHome, () => bootstrapDetectedMcpHostsUnlocked(options)),
+  );
+  setupQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+async function bootstrapDetectedMcpHostsUnlocked(
+  options: BootstrapMcpHostsOptions,
+): Promise<BootstrapMcpHostsResult> {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const execPath = options.execPath ?? process.execPath;
+  const repoRoot = path.resolve(options.repoRoot ?? OPENTV_REPO_ROOT);
+  const home = path.resolve(options.home ?? resolveOpenTvHome(env));
+  const projectsDir = path.resolve(
+    options.projectsDir ?? env.OPENTV_PROJECTS_DIR ?? path.join(os.homedir(), 'OpenTVProjects'),
+  );
+  const endpoint = (
+    options.endpoint?.trim() || `http://127.0.0.1:${DEFAULT_OPENTV_PORT}/mcp`
+  ).replace(/\/+$/, '');
+  const appVersion = options.appVersion ?? OPENTV_INSTALLER_APP_VERSION;
+  const installSkills = options.installSkills !== false;
+  const dryRun = Boolean(options.dryRun);
+  const launcherPath = path.join(home, 'run-mcp.mjs');
+  const statePath = path.join(home, 'install-state.json');
+
+  const detectedHosts = detectInstalledMcpHosts({
+    env,
+    platform,
+    exists: options.exists,
+    isExecutable: options.isExecutable,
+    applicationsDirs: options.applicationsDirs,
+  });
+
+  if (detectedHosts.length === 0) {
+    return {
+      bootstrapped: false,
+      ...(dryRun ? { dryRun: true } : {}),
+      reason: 'no_detected_hosts',
+      detectedHosts: [],
+      connectedHosts: [],
+      alreadyConnectedHosts: [],
+      skippedDismissedHosts: [],
+      skippedConflictHosts: [],
+      updatedSkills: [],
+      skippedSkills: [],
+    };
+  }
+
+  const rawState = await readJsonTolerant<Partial<OpenTvInstallState>>(statePath);
+  const hostsMap: Record<string, HostInstallRecord> =
+    rawState?.hosts && typeof rawState.hosts === 'object' && !Array.isArray(rawState.hosts)
+      ? { ...(rawState.hosts as Record<string, HostInstallRecord>) }
+      : {};
+  const dismissedHosts = normalizeHostList(rawState?.dismissedHosts);
+  const dismissedSet = new Set(dismissedHosts);
+  const autoConnectedSet = new Set(normalizeHostList(rawState?.autoConnectedHosts));
+
+  const availableSkills = await listBundledSkills(repoRoot);
+  const connectedHosts: SupportedMcpHost[] = [];
+  const alreadyConnectedHosts: SupportedMcpHost[] = [];
+  const skippedDismissedHosts: SupportedMcpHost[] = [];
+  const skippedConflictHosts: SupportedMcpHost[] = [];
+  const failedHosts: SupportedMcpHost[] = [];
+  const updatedSkills = new Set<string>();
+  const skippedSkills = new Set<string>();
+  const syncedSkillDirs = new Set<string>();
+
+  for (const host of detectedHosts) {
+    if (Object.hasOwn(hostsMap, host)) {
+      alreadyConnectedHosts.push(host);
+      continue;
+    }
+    if (dismissedSet.has(host)) {
+      skippedDismissedHosts.push(host);
+      continue;
+    }
+
+    const configFile = path.resolve(defaultHostConfigPath(host, env, platform));
+    const existing = await readExistingHostEntry(host, configFile);
+    if (existing.present && !isOwnedEntry(existing.raw, undefined, launcherPath, endpoint, repoRoot)) {
+      skippedConflictHosts.push(host);
+      continue;
+    }
+
+    const hostTransport: 'stdio' | 'http' =
+      existing.present && existing.transport === 'http' ? 'http' : 'stdio';
+    const hostEndpoint =
+      hostTransport === 'http' && existing.url ? existing.url.replace(/\/+$/, '') : endpoint;
+    const skillsDirectory = installSkills
+      ? path.resolve(defaultHostSkillsDir(host, env))
+      : undefined;
+
+    try {
+      await setupMcpHostUnlocked(
+        {
+          host,
+          transport: hostTransport,
+          endpoint: hostEndpoint,
+          repoRoot,
+          home,
+          projectsDir,
+          configFile,
+          skillsDirectory,
+          installSkills: false,
+          dryRun,
+          force: false,
+          nodeBinary: options.nodeBinary,
+          appVersion,
+          platform,
+          execPath,
+          env,
+        },
+        { writeState: false },
+      );
+    } catch {
+      failedHosts.push(host);
+      continue;
+    }
+
+    const now = new Date().toISOString();
+    hostsMap[host] = {
+      transport: hostTransport,
+      configFile,
+      ...(skillsDirectory ? { skillsDirectory } : {}),
+      launcherPath,
+      endpoint: hostEndpoint,
+      updatedAt: now,
+    };
+    if (!existing.present) {
+      autoConnectedSet.add(host);
+    }
+    connectedHosts.push(host);
+
+    if (skillsDirectory && !dryRun) {
+      const dirKey = normalizeForMatch(skillsDirectory);
+      if (!syncedSkillDirs.has(dirKey)) {
+        try {
+          await syncSkillsNonDestructive({
+            repoRoot,
+            skillsDirectory,
+            availableSkills,
+            home,
+            host,
+            appVersion,
+            updatedSkills,
+            skippedSkills,
+          });
+          syncedSkillDirs.add(dirKey);
+        } catch {
+          // Host MCP config is already committed and tracked; future sync retries skills.
+        }
+      }
+    }
+  }
+
+  if (!dryRun && connectedHosts.length > 0) {
+    const now = new Date().toISOString();
+    const autoConnectedHosts = [...autoConnectedSet];
+    const nextState: OpenTvInstallState = {
+      managedBy: OPENTV_INSTALLER_OWNER,
+      repoRoot,
+      launcherPath,
+      projectsDir,
+      appVersion,
+      lastSyncedAt: now,
+      lastAutoConnectAt: now,
+      ...(autoConnectedHosts.length > 0 ? { autoConnectedHosts } : {}),
+      ...(dismissedHosts.length > 0 ? { dismissedHosts } : {}),
+      hosts: hostsMap,
+    };
+    await writeJsonAtomic(statePath, nextState);
+  }
+
+  return {
+    bootstrapped: !dryRun && connectedHosts.length > 0,
+    ...(dryRun ? { dryRun: true } : {}),
+    ...(connectedHosts.length === 0 ? { reason: 'up_to_date' } : {}),
+    detectedHosts,
+    connectedHosts,
+    alreadyConnectedHosts,
+    skippedDismissedHosts,
+    skippedConflictHosts,
     ...(failedHosts.length > 0 ? { failedHosts } : {}),
     updatedSkills: [...updatedSkills],
     skippedSkills: [...skippedSkills],

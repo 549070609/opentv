@@ -11,7 +11,9 @@ import { LazyStyle } from '../components/common/LazyStyle';
 import workspacePanelsCss from '../components/canvas/workspace-panels.css?inline';
 import { LeftToolRail } from '../components/drawers/LeftToolRail';
 import { buildWorkspacePath, parseWorkspacePath } from '../router/paths';
+import { trackUiClick } from '../tracking/tracert';
 import { useAppStore } from '../store/useAppStore';
+import { formatUserError } from '../utils/errorDisplay';
 import { PortalContainer } from '../productRoot';
 import { isHostChromeMode } from '../utils/hostChrome';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
@@ -42,9 +44,10 @@ function AgentLauncher({ onOpen }: { onOpen: (rect: DOMRect) => void }) {
     : undefined);
   const isRunning = useAppStore((s) => Boolean(projectId && canvasId
     && s.sessions[projectId]?.some((session) => session.canvasId === canvasId && session.state === 'running')));
+  const action = isZh ? '展开 Agent' : 'Open Agent';
   const label = waitingSession
     ? isZh ? '等待确认' : 'Awaiting approval'
-    : isZh ? '创作 Agent' : 'Creative Agent';
+    : isZh ? '展开 Agent 导演助手' : 'Open Agent panel';
 
   return (
     <div className="otv-agent-launcher">
@@ -53,6 +56,7 @@ function AgentLauncher({ onOpen }: { onOpen: (rect: DOMRect) => void }) {
         variant="plain"
         className="otv-agent-launcher-btn"
         aria-label={label}
+        aria-expanded={false}
         title={label}
         data-testid="reopen-agent-btn"
         onClick={(event) => {
@@ -63,7 +67,7 @@ function AgentLauncher({ onOpen }: { onOpen: (rect: DOMRect) => void }) {
           onOpen(event.currentTarget.getBoundingClientRect());
         }}
       >
-        <span className="otv-agent-launcher-label">{label}</span>
+        <span className="otv-agent-launcher-label">{waitingSession ? label : action}</span>
         <span className="otv-agent-launcher-orb-wrap">
           <AgentBubbleOrb size="md" active={isRunning} />
           {waitingSession && (
@@ -111,6 +115,7 @@ export function WorkspaceLayout() {
   const panelDock = agentDock === 'closed' ? retainedDock : agentDock;
   const openingRect = useRef<DOMRect | null>(null);
   const openAgent = (rect: DOMRect) => {
+    trackUiClick('canvas_header', 'reopen_agent', { work_id: activeProjectId, trigger: 'floating_pill' });
     openingRect.current = rect;
     useAppStore.getState().openAgentPanel();
   };
@@ -383,7 +388,10 @@ export function WorkspaceLayout() {
             });
           }
         } else {
-          setErrorState({ projectId, message: projRes.error ?? 'Failed to open project' });
+          setErrorState({
+            projectId,
+            message: formatUserError(projRes.error ?? 'Failed to open project', useAppStore.getState().locale),
+          });
         }
         return;
       }
@@ -394,7 +402,10 @@ export function WorkspaceLayout() {
       const res = await openProject(projectId, canvasId);
       if (cancelled || res.stale) return;
       if (!res.ok) {
-        setErrorState({ projectId, message: res.error ?? 'Failed to open project' });
+        setErrorState({
+          projectId,
+          message: formatUserError(res.error ?? 'Failed to open project', useAppStore.getState().locale),
+        });
         return;
       }
 
@@ -433,19 +444,19 @@ export function WorkspaceLayout() {
     return (
       <div className="otv-workspace otv-workspace-state" data-testid="workspace-not-found">
         <div className="otv-card otv-card-pad otv-route-error-card">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-10)' }}>
             <RiAlertLine size={18} style={{ color: 'var(--otv-warning)', flexShrink: 0 }} />
-            <strong style={{ fontSize: 15 }}>
+            <strong style={{ fontSize: 'var(--od-text-step-15)' }}>
               {isZh ? '无法打开该项目' : 'Unable to Open Project'}
             </strong>
           </div>
-          <p className="otv-muted" style={{ margin: 0, fontSize: 12.5 }}>
+          <p className="otv-muted" style={{ margin: 0, fontSize: 'var(--od-text-md)' }}>
             {projectError ||
               (isZh
                 ? `项目「${projectId ?? ''}」不存在或已被移除。`
                 : `Project "${projectId ?? ''}" does not exist or could not be loaded.`)}
           </p>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-8)', flexWrap: 'wrap' }}>
             <Link
               to="/projects"
               data-odui-component="button"
