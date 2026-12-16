@@ -8,7 +8,7 @@ import { settingsNavFor } from '../web/src/i18n/settings-nav.ts';
 import { connectShell } from '@opendesignai/shell-sdk';
 import {
   appInfo, appUpdates, bindHost, createStandaloneHost, EMPTY_WINDOW_CHROME, external, folder, getHost,
-  localPath, menu, nativeCanvasFlush, nativeLocale, nativeTheme, projectShortcuts, readWindowChrome,
+  menu, nativeCanvasFlush, nativeLocale, nativeTheme, projectShortcuts, readWindowChrome,
   titleBar, windowControls, type WindowChromeState,
 } from '../web/src/host.ts';
 
@@ -34,7 +34,6 @@ test('standalone capabilities negotiate with shell-sdk and delegate to Electron'
       setLocale: async locale => { calls.push(locale); },
       setTheme: async theme => { calls.push(theme); },
       openExternal: async url => { calls.push(url); return { ok: false, error: 'denied' }; },
-      openPath: async path => { calls.push(path); return { ok: true }; },
       getAppInfo: async () => ({ isPackaged: true }),
       windowClose: async () => { calls.push('close'); },
     },
@@ -42,7 +41,7 @@ test('standalone capabilities negotiate with shell-sdk and delegate to Electron'
   });
   assert.equal(host.surface, 'desktop');
   const sdk = await connectShell(host);
-  for (const id of [folder, nativeCanvasFlush, nativeLocale, nativeTheme, external, titleBar, appInfo, localPath, windowControls] as const) {
+  for (const id of [folder, nativeCanvasFlush, nativeLocale, nativeTheme, external, titleBar, appInfo, windowControls] as const) {
     assert.ok(host.available(id) && sdk.available(id));
   }
   assert.equal(sdk.available('opentv.folder@2'), false);
@@ -58,11 +57,12 @@ test('standalone capabilities negotiate with shell-sdk and delegate to Electron'
   await host.invoke(nativeLocale, 'setLocale', { locale: 'system' });
   assert.deepEqual(await host.invoke(external, 'openExternal', { url: 'example:open' }),
     { ok: true, data: { ok: false, error: 'denied' } });
-  await host.invoke(localPath, 'openPath', { path: '/chosen' });
+  const removed = await host.invoke('opentv.path@1', 'openPath', { path: '/outside' });
+  assert.ok(!removed.ok && removed.error.code === 'UNSUPPORTED');
   await host.invoke(windowControls, 'windowClose');
   const missing = await host.invoke(windowControls, 'windowMinimize');
   assert.ok(!missing.ok && missing.error.code === 'UNSUPPORTED');
-  assert.deepEqual(calls, ['dark', 'zh-CN', 'system', 'example:open', '/chosen', 'close']);
+  assert.deepEqual(calls, ['dark', 'zh-CN', 'system', 'example:open', 'close']);
 });
 
 test('About reads the running Electron version and falls back when app info is unavailable', async () => {
