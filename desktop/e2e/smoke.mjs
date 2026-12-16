@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { checkPricing } from './pricing.mjs';
 import { _electron } from 'playwright';
 import pkg from '../package.json' with { type: 'json' };
 
@@ -94,6 +95,9 @@ async function smoke(attempt) {
     assert.equal(health.ok, true);
     await capture();
 
+    start('pricing');
+    await checkPricing(page, capture);
+
     start('help');
     const menus = await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items
       .filter(item => item.visible).map(item => [item.label, item.submenu.items.filter(i => i.visible).map(i => i.label)]));
@@ -128,6 +132,9 @@ async function smoke(attempt) {
     await page.locator('.react-flow__node').click();
     await ui('dock-modes-btn').click();
     await ui('dock-modes-popover').getByText(/Text to Video|文生视频/).click();
+    // The initial catalog can still be loading when the mode changes.
+    await ui('dock-models-btn').click();
+    await page.locator('.otv-model-row').filter({ hasText: 'MiniMax H3 · Local Free (T2V' }).click();
     const input = page.locator('.otv-dock-prompt-input');
     await input.click();
     const [response] = await Promise.all([

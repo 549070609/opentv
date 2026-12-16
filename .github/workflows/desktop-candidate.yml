@@ -1,4 +1,5 @@
 name: Desktop candidates
+run-name: Desktop candidates · ${{ inputs.profile }} · ${{ inputs.api_env }}
 
 on:
   workflow_dispatch:
