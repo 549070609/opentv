@@ -537,7 +537,7 @@ export function CanvasSubBar({ hostChrome = false }: { hostChrome?: boolean }) {
                 {canvasRunningCount > 0 ? (
                   <span className="otv-tab-status-dot is-running" aria-hidden="true" />
                 ) : (
-                  <RiLayoutGridLine size={13} aria-hidden="true" />
+                  <RiArtboard2Line size={13} aria-hidden="true" />
                 )}
                 <span className="otv-tab-label">{c.name}</span>
                 {canvases.length > 1 && (

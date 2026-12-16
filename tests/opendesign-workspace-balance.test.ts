@@ -1932,7 +1932,7 @@ test('OPEND-7176/7229/7243/7238: pricing, saved tier failures and delayed checko
   };
   await openCanvas();
   await openCanvasSettings();
-  await openPlans();
+  await openPlansFromSettings();
   assert.equal(await text(pill), 'Current · Go');
   assert.equal(await text(tag), 'Popular');
   assert.equal(await text('[data-testid="pricing-modal-upgrade-link"]'), 'Upgrade to Pro');
@@ -1948,7 +1948,7 @@ test('OPEND-7176/7229/7243/7238: pricing, saved tier failures and delayed checko
   await openCanvas();
   assert.match(await text(cta), /升级 Plus/);
   await openCanvasSettings();
-  await openPlans();
+  await openPlansFromSettings();
   assert.equal(await text('[data-testid="pricing-opendesign-card"] .otv-plan-price-amount'), '$70');
   await signInAs('bob');
   await openCanvas();
@@ -1956,7 +1956,7 @@ test('OPEND-7176/7229/7243/7238: pricing, saved tier failures and delayed checko
   assert.equal(await page.$(cta), null);
   assert.equal((await studio.store.getCanvas(project.id, canvas.id))?.nodes[0].data.errorCode, 'tier_limit_exceeded');
   await openCanvasSettings();
-  await openPlans();
+  await openPlansFromSettings();
   assert.equal(await text(pill), '当前 · Plus');
   assert.equal(await text(tag), '当前权益');
 

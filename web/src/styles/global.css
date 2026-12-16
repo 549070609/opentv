@@ -422,6 +422,10 @@ select option {
     flex-shrink: 1;
     min-width: 0;
   }
+
+  .otv-row1 [data-testid="tab-new-project-btn"] {
+    display: none;
+  }
 }
 
 .otv-brand-mark {
@@ -2459,17 +2463,6 @@ button.otv-recent-project:disabled {
   .otv-canvas-stage[data-agent-launcher] {
     --agent-launcher-inline-space: var(--od-space-56);
   }
-  .otv-agent-launcher-label {
-    display: none;
-  }
-}
-
-@container canvas-stage (max-width: 720px) {
-  .otv-agent-launcher > button {
-    aspect-ratio: 1;
-    padding-inline: 0;
-  }
-
   .otv-agent-launcher-label {
     display: none;
   }

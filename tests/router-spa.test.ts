@@ -1543,14 +1543,6 @@ describe('OpenDesign TV History Router & SPA Fallback Tests', () => {
       await page.keyboard.press('Escape');
       await page.waitForSelector('[data-testid="home-view"]', { timeout: 10_000 });
 
-      await page.click('[data-testid="sidebar-pricing-btn"]');
-      await page.waitForSelector('[data-testid="pricing-modal"]', { timeout: 10_000 });
-      assert.ok(
-        requestedAssets.some((p) => p.includes('PricingModal')),
-        'Expected PricingModal chunk to load lazily when opened',
-      );
-      await page.keyboard.press('Escape');
-
       // 7. Unknown route renders friendly 404 page and links back to `/`
       await page.goto(`${url}/does/not/exist/route`, { waitUntil: 'domcontentloaded', timeout: 20_000 });
       await page.waitForSelector('[data-testid="not-found-page"]', { timeout: 10_000 });

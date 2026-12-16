@@ -2341,6 +2341,7 @@ const CanvasInner: React.FC = () => {
                   data-testid="empty-canvas-agent-bar"
                   aria-label={isZh ? '向创作 Agent 输入想法' : 'Ask Creative Agent'}
                   onClick={(event) => {
+                    trackUiClick('canvas_header', 'reopen_agent', { work_id: activeProjectId, trigger: 'empty_canvas_bar' });
                     setAgentOpenOriginRect(event.currentTarget.getBoundingClientRect());
                     openAgentPanel('floating', { focusComposer: true });
                   }}
