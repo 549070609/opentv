@@ -62,6 +62,11 @@ on:
         type: choice
         default: prod
         options: [prod, test]
+      update_channel:
+        description: Update feed for signed release builds (auto follows the initial API environment)
+        type: choice
+        default: auto
+        options: [auto, stable, test, none]
       mac_arm64_runner:
         description: Apple silicon runner (opentv-macos-arm64 uses self-hosted Mac minis; select macos-15 or macos-26 for GitHub-hosted)
         type: choice
@@ -106,6 +111,7 @@ jobs:
     runs-on: blacksmith-4vcpu-ubuntu-2404
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      update_channel: ${{ steps.channel.outputs.channel }}
       signing_ready: ${{ steps.signing.outputs.ready }}
     steps:
       # GitHub would silently create an unprotected environment if it did not exist.
@@ -119,6 +125,19 @@ jobs:
             "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/environments/windows-signing"; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Resolve and validate the update channel
+        id: channel
+        env:
+          API_ENV: ${{ inputs.api_env }}
+          UPDATE_CHANNEL: ${{ inputs.update_channel }}
+        run: |
+          case "$API_ENV/$UPDATE_CHANNEL" in
+            prod/auto|prod/stable) channel=stable ;;
+            test/auto|test/test|prod/test) channel=test ;;
+            test/none|prod/none) channel=none ;;
+            *) echo "::error::Invalid API environment and update channel combination"; exit 1 ;;
+          esac
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
       - name: Check signing options and build matrix
         id: plan
         env:
@@ -196,6 +215,7 @@ jobs:
     timeout-minutes: 90
     env:
       OPENTV_API_ENV: ${{ inputs.api_env }}
+      OPENTV_UPDATE_CHANNEL: ${{ inputs.profile == 'release' && inputs.sign && (matrix.certum || !startsWith(matrix.runner, 'windows')) && needs.validate.outputs.update_channel || 'none' }}
     steps:
       - name: Check Windows signing configuration
         if: runner.os == 'Windows'
@@ -361,6 +381,8 @@ jobs:
             --namespace electron \
             --key "$ELECTRON_KEY" \
             --base-dir "$base_dir"
+      - name: Configure isolated test update cache and provider
+        run: node desktop/scripts/update-channel.mjs
       - name: Build application
         run: npm --prefix desktop run build
       - name: Package AppImage
@@ -627,6 +649,7 @@ jobs:
           esac
           # The workflow run API omits dispatch inputs. Keep the channel with each artifact.
           printf '%s\n' "$OPENTV_API_ENV" > candidate-api-env.txt
+          printf '%s\n' "$OPENTV_UPDATE_CHANNEL" > candidate-update-channel.txt
       - name: Upload candidates and update metadata
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -637,6 +660,7 @@ jobs:
           compression-level: 0
           path: |
             desktop/release/candidate-api-env.txt
+            desktop/release/candidate-update-channel.txt
             desktop/release/OpenDesign-TV-*.AppImage
             desktop/release/OpenDesign-TV-*.dmg
             desktop/release/OpenDesign-TV-*.zip
