@@ -1706,6 +1706,8 @@ test('OPEND-7176/7229/7243/7238: pricing, saved tier failures and delayed checko
   await page.click('[data-testid="open-pricing-btn"]');
   await openPlans();
   assert.match(await text(rates), /每条预估费用/);
+  assert.match(await text('[data-testid="pricing-opendesign-card"]'), /费用计入/);
+  assert.equal(await page.$('.otv-plan-perks'), null);
   await signInAs('bob');
   await openCanvas();
   assert.match(await text('.otv-node-error-strip'), /上次生成/);
