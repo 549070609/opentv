@@ -1,5 +1,6 @@
 import { agentModelRequest, agentProviderModelId } from '../../shared/agent-model-id.ts';
 import { AgentImportError, importTurnFiles, requiresConfirmation, turnAuthorization } from './turn-policy.ts';
+import { assertValidMediaInputs } from '../media/validate-media.ts';
 import type { OpenTvAgentTool } from './pi-contract.ts';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -2522,6 +2523,23 @@ ${choiceHint}
           item.path = path.join(root, rel);
         }
         await checkProjectPath(root, 'assets/videos');
+        const stitchValidationItems = [
+          ...clips.map((clip) => ({
+            absPath: clip.path,
+            kind: /\.(?:png|jpe?g|webp|gif|bmp|tiff?|avif|heic|heif)$/i.test(clip.path) ? 'image' as const : 'video' as const,
+            label: path.basename(clip.path),
+            relativePath: path.relative(root, clip.path).split(path.sep).join('/'),
+          })),
+          ...(audioTracks ?? []).map((track) => ({
+            absPath: track.path,
+            kind: 'audio' as const,
+            label: path.basename(track.path),
+            relativePath: path.relative(root, track.path).split(path.sep).join('/'),
+          })),
+        ];
+        await assertValidMediaInputs(stitchValidationItems, {
+          signal: this.activeRuns.get(runKey(projectId, session.id))?.abortController.signal,
+        });
         const filename = `final-${randomUUID()}.mp4`;
         const outputPath = path.join(root, 'assets', 'videos', filename);
         await mkdir(path.dirname(outputPath), { recursive: true });
@@ -2938,6 +2956,23 @@ ${choiceHint}
         const { canonicalProjectRoot, checkProjectPath } = await import('./pi-tools.ts');
         const root = await canonicalProjectRoot(projectDir);
         await checkProjectPath(root, 'assets/videos');
+        await assertValidMediaInputs(
+          [
+            ...resolvedClips.map((clip, i) => ({
+              absPath: clip.path,
+              kind: /\.(?:png|jpe?g|webp|gif|bmp|tiff?|avif|heic|heif)$/i.test(clip.path) ? 'image' as const : 'video' as const,
+              label: path.basename(clipPaths[i] ?? clip.path),
+              relativePath: clipPaths[i] ?? path.basename(clip.path),
+            })),
+            ...resolvedAudio.map((track, i) => ({
+              absPath: track.path,
+              kind: 'audio' as const,
+              label: path.basename(audioPaths[i] ?? track.path),
+              relativePath: audioPaths[i] ?? path.basename(track.path),
+            })),
+          ],
+          { signal: this.activeRuns.get(runKey(projectId, session.id))?.abortController.signal },
+        );
         const outName = `final-${randomUUID()}.mp4`;
         const outAbs = path.join(root, 'assets', 'videos', outName);
         const stitched = await ffmpegMedia.stitchClips({
