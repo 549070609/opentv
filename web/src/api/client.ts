@@ -15,10 +15,12 @@ import type {
   AgentTurnFeedback,
   AspectRatio,
   AssetItem,
+  AssetKind,
   AssetRef,
   CanvasDocument,
   CanvasEdge,
   CanvasNode,
+  EditorTimelineState,
   LocalAgentInfo,
   LocalH3DoctorReport,
   MentionItem,
@@ -456,6 +458,13 @@ export const api = {
     return unwrap<AssetItem>(data, 'asset');
   },
 
+  async deleteAsset(projectId: string, relativePath: string): Promise<void> {
+    await request(
+      `/projects/${encodeURIComponent(projectId)}/assets?path=${encodeURIComponent(relativePath)}`,
+      { method: 'DELETE' },
+    );
+  },
+
   getAssetFileUrl(projectId: string | null | undefined, asset: Parameters<typeof buildAssetUrl>[1]) {
     return buildAssetUrl(projectId, asset, apiUrl());
   },
@@ -487,6 +496,22 @@ export const api = {
     });
   },
 
+  async probeMedia(
+    projectId: string,
+    relativePath: string,
+  ): Promise<{
+    durationSec: number;
+    width: number;
+    height: number;
+    hasAudio: boolean;
+    hasVideo: boolean;
+    fps?: number;
+  }> {
+    return request(
+      `/api/projects/${encodeURIComponent(projectId)}/media/probe?path=${encodeURIComponent(relativePath)}`,
+    );
+  },
+
   async stitchCanvas(
     projectId: string,
     canvasId: string,
@@ -499,6 +524,10 @@ export const api = {
       subtitles?: Array<{ startSec: number; endSec: number; text: string }>;
       generateSrt?: boolean;
       burnSubtitles?: boolean;
+      timeline?: EditorTimelineState;
+      keepClipAudio?: boolean;
+      resolution?: '720p' | '1080p';
+      fps?: number;
     },
   ): Promise<{ job?: WorkflowJob; asset?: AssetItem; canvas?: CanvasDocument }> {
     return requestJob(`/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/stitch`, {
@@ -540,6 +569,20 @@ export const api = {
     input: { text: string; canvasId?: string; createCharacterNodes?: boolean },
   ): Promise<{ entities: StoryEntity[]; project?: ProjectMetadata; canvas?: CanvasDocument }> {
     return requestJob(`/projects/${encodeURIComponent(projectId)}/extract-entities`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  async optimizePrompt(input: {
+    prompt: string;
+    nodeType: CanvasNode['type'];
+    mode?: string;
+    aspectRatio?: AspectRatio;
+    locale?: string;
+    styleHints?: string[];
+  }): Promise<{ optimizedPrompt: string; source: 'llm' | 'local'; model?: string }> {
+    return request('/prompt/optimize', {
       method: 'POST',
       body: JSON.stringify(input),
     });
@@ -747,6 +790,31 @@ export const api = {
     return unwrap<AgentTaskSummary[]>(data, 'tasks');
   },
 
+  async listProjectFiles(projectId: string): Promise<
+    Array<{
+      relativePath: string;
+      name: string;
+      kind: AssetKind;
+      mimeType: string;
+      sizeBytes?: number;
+      url?: string;
+    }>
+  > {
+    const data = await request<unknown>(
+      `/api/projects/${encodeURIComponent(projectId)}/files`,
+    );
+    return unwrap<
+      Array<{
+        relativePath: string;
+        name: string;
+        kind: AssetKind;
+        mimeType: string;
+        sizeBytes?: number;
+        url?: string;
+      }>
+    >(data, 'files');
+  },
+
   async readProjectFileContent(
     projectId: string,
     relativePath: string,
@@ -869,12 +937,13 @@ export const api = {
     sessionId: string,
     approvalId: string,
     decision: 'approve' | 'deny' | 'session',
+    alwaysAllow?: boolean,
   ): Promise<AgentSession> {
     const data = await request<unknown>(
       `/projects/${encodeURIComponent(projectId)}/agent/sessions/${encodeURIComponent(sessionId)}/approve`,
       {
         method: 'POST',
-        body: JSON.stringify({ approvalId, decision }),
+        body: JSON.stringify({ approvalId, decision, ...(alwaysAllow ? { alwaysAllow: true } : {}) }),
       },
     );
     return unwrap<AgentSession>(data, 'session');

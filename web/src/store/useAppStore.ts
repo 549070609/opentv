@@ -17,9 +17,14 @@ import {
   sessionBelongsToCanvas,
   summarizeAgentSession,
 } from '@shared/agent-utils';
-import { selectableAgents } from '@shared/agent-selection';
+import { defaultAgentId, normalizeAgentId, selectableAgents, selectCliModels } from '@shared/agent-selection';
 import { parseWorkflowScope, type WorkflowScope } from '@shared/workflow-scope';
 import { checkBrowserLoginOnce, pollBrowserLogin } from './login-poll';
+import {
+  readLastAgentSelection,
+  writeLastAgentSelection,
+  type RememberedAgentSelection,
+} from '../utils/agentSelectionMemory';
 import {
   computeAlignedPositions,
   findDownstreamNodeIds,
@@ -31,6 +36,7 @@ import {
   canConnectPorts,
   canvasPortMode,
   getNodeInputPorts,
+  getNodeOutputPorts,
   reconcileEdgesForNodeMode,
   resolveConnectionPlan,
 } from '@shared/canvas-ports';
@@ -48,6 +54,8 @@ import type {
   AccountStatus,
   AgentExecutionMode,
   AgentExplicitSettings,
+  AgentFollowUpMode,
+  AgentMessage,
   AgentPermissionMode,
   AgentSession,
   AgentTaskSummary,
@@ -62,7 +70,9 @@ import type {
   CanvasNode,
   CanvasNodeData,
   ConsistencyLock,
+  EditorTimelineState,
   LocalAgentInfo,
+  MentionItem,
   MaterialPreset,
   ModelCatalogWarning,
   ModelDescriptor,
@@ -93,6 +103,7 @@ import {
 import type { ThemeMode } from 'open-design-ui/dark-mode';
 import type { CanvasInputMode, CanvasScrollbarMode } from '../utils/canvasInput';
 import { isHostChromeMode } from '../utils/hostChrome';
+import { clearUploadPreviewUrl } from '../utils/uploadPreviewCache';
 import { classifyNodeError } from '../utils/monetization';
 import {
   needsProviderSetupForNode,
@@ -179,6 +190,8 @@ export type ModalState =
   | { kind: 'help' }
   | { kind: 'link-folder' }
   | { kind: 'sculta-3d'; initialAssetPath?: string }
+  | { kind: 'director-3d'; nodeId: string }
+  | { kind: 'video-editor'; nodeId: string }
   | { kind: 'provider-setup'; pendingAction?: ProviderSetupPendingAction };
 
 export interface ToastItem {
@@ -248,6 +261,7 @@ const STORAGE_PRESETS = 'userPresets';
 const STORAGE_CANVAS_INPUT = 'canvasInputMode';
 const STORAGE_CANVAS_SCROLLBARS = 'canvasScrollbarMode';
 const STORAGE_CANVAS_MINIMAP = 'canvasMinimapVisible';
+export const STORAGE_DRAWER_PINNED = 'drawerPinned';
 
 const STALE_TRIGGER_KEYS: ReadonlyArray<keyof CanvasNodeData> = [
   'prompt',
@@ -302,9 +316,121 @@ function patchChangesStaleKeys(
   return { changed, isInputEdit };
 }
 
+function isSameAgentMessage(a: AgentMessage, b: AgentMessage): boolean {
+  if (a === b) return true;
+  if (
+    a.id !== b.id ||
+    a.role !== b.role ||
+    a.content !== b.content ||
+    a.status !== b.status ||
+    a.streaming !== b.streaming ||
+    a.phase !== b.phase ||
+    a.durationMs !== b.durationMs ||
+    a.choiceCardStreaming !== b.choiceCardStreaming
+  ) {
+    return false;
+  }
+  if (a.choiceCard?.id !== b.choiceCard?.id) return false;
+  if (a.choiceCard?.submitted?.submittedAt !== b.choiceCard?.submitted?.submittedAt) return false;
+  if (a.choiceCardResponse?.cardId !== b.choiceCardResponse?.cardId) return false;
+  const ta = a.toolEvent;
+  const tb = b.toolEvent;
+  if (ta || tb) {
+    if (!ta || !tb) return false;
+    if (
+      ta.callId !== tb.callId ||
+      ta.status !== tb.status ||
+      ta.waitingApproval !== tb.waitingApproval ||
+      ta.label !== tb.label ||
+      ta.summary !== tb.summary ||
+      ta.durationMs !== tb.durationMs ||
+      ta.outputPreview !== tb.outputPreview
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function reconcileIncomingSession(prev: AgentSession | undefined, incoming: AgentSession): AgentSession {
+  if (!prev) return incoming;
+  // Guard against delayed create-session SSE (empty + idle) clobbering an optimistic running turn.
+  if (
+    prev.state === 'running' &&
+    prev.messages.some((m) => m.id.startsWith('optimistic-')) &&
+    incoming.state === 'idle' &&
+    incoming.messages.length === 0
+  ) {
+    return prev;
+  }
+  if (!prev.messages.length || !incoming.messages.length) return incoming;
+
+  const prevById = new Map<string, AgentMessage>();
+  for (const m of prev.messages) prevById.set(m.id, m);
+
+  let reusedAny = false;
+  const reconciledMessages = incoming.messages.map((m) => {
+    const existing = prevById.get(m.id);
+    if (existing && isSameAgentMessage(existing, m)) {
+      reusedAny = true;
+      return existing;
+    }
+    return m;
+  });
+
+  if (!reusedAny) return incoming;
+  return { ...incoming, messages: reconciledMessages };
+}
+
+function isTaskSummaryUnchanged(a: AgentTaskSummary, b: AgentTaskSummary): boolean {
+  return (
+    a.id === b.id &&
+    a.projectId === b.projectId &&
+    a.projectName === b.projectName &&
+    a.title === b.title &&
+    a.agentId === b.agentId &&
+    a.modelId === b.modelId &&
+    a.reasoning === b.reasoning &&
+    a.state === b.state &&
+    Boolean(a.pinned) === Boolean(b.pinned) &&
+    a.messageCount === b.messageCount &&
+    a.queuedCount === b.queuedCount &&
+    a.lastTurnId === b.lastTurnId &&
+    a.activeLabel === b.activeLabel &&
+    a.canvasId === b.canvasId
+  );
+}
+
+function mergeAgentTasks(prevTasks: AgentTaskSummary[], summary: AgentTaskSummary): AgentTaskSummary[] {
+  const existingIdx = prevTasks.findIndex((t) => t.id === summary.id);
+  if (existingIdx >= 0) {
+    const existing = prevTasks[existingIdx];
+    // During streaming deltas, visible summary fields rarely change — preserve exact array ref
+    // so CanvasSubBar and task badges do zero redundant re-renders.
+    if (
+      isTaskSummaryUnchanged(existing, summary) &&
+      (existingIdx === 0 || (existing.state === 'running' && summary.state === 'running'))
+    ) {
+      return prevTasks;
+    }
+  }
+  return [summary, ...prevTasks.filter((t) => t.id !== summary.id)].sort((a, b) => {
+    if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+    return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+  });
+}
+
 function readStoredMinimapVisible(preferences: Preferences): boolean {
   try {
     return preferences.get(STORAGE_CANVAS_MINIMAP) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function readStoredDrawerPinned(preferences: Preferences): boolean {
+  try {
+    return preferences.get(STORAGE_DRAWER_PINNED) === '1';
   } catch {
     return false;
   }
@@ -578,6 +704,7 @@ export function confirmCanvasLeave() {
   return useAppStore.getState().confirmCanvasLeave();
 }
 
+
 export interface AppState {
   canvasSaves: ReturnType<typeof createCanvasSaves>;
   confirmCanvasLeave: () => Promise<boolean>;
@@ -593,6 +720,7 @@ export interface AppState {
   settingsSection: SettingsSection;
   homeTab: HomeTab;
   userSettings: UserSettingsConfig;
+  lastAgentSelection: RememberedAgentSelection | null;
   savingPermission: boolean;
 
   projects: ProjectMetadata[];
@@ -622,12 +750,14 @@ export interface AppState {
   canLogout: boolean;
   modelDefaults: Record<string, string>;
   localAgents: LocalAgentInfo[];
+  allLocalAgents: LocalAgentInfo[];
   customAgents: LocalAgentInfo[];
   sessions: Record<string, AgentSession[]>;
   rejectedTurns: Record<string, AgentTurnInput>;
   activeSessionId: Record<string, string>;
   agentTasks: AgentTaskSummary[];
   focusNodeId: string | null;
+  pendingAgentMention: MentionItem | null;
   filePreview: { projectId: string; path: string; line?: number } | null;
   jobs: WorkflowJob[];
   mcpConfig: McpConfigResponse | null;
@@ -640,6 +770,8 @@ export interface AppState {
   canRedo: boolean;
 
   activeDrawer: DrawerKind;
+  drawerPinned: boolean;
+  drawerExpanded: boolean;
   viewMode: ViewMode;
   agentDock: AgentDockMode;
   canvasToolMode: CanvasToolMode;
@@ -692,12 +824,15 @@ export interface AppState {
     aspectRatio?: AspectRatio;
     description?: string;
     initialPrompt?: string;
+    initialFiles?: File[];
     launchAgent?: boolean;
-    permissionMode?: AgentPermissionMode;
     agentId?: string;
     modelId?: string;
     explicitSettings?: AgentExplicitSettings;
     reasoning?: string;
+    mode?: AgentExecutionMode;
+    permissionMode?: AgentPermissionMode;
+    mentions?: MentionItem[];
   }) => Promise<ProjectMetadata>;
   updateProject: (
     projectId: string,
@@ -778,6 +913,11 @@ export interface AppState {
     subtitles?: Array<{ startSec: number; endSec: number; text: string }>;
     generateSrt?: boolean;
     burnSubtitles?: boolean;
+    timeline?: EditorTimelineState;
+    keepClipAudio?: boolean;
+    resolution?: '720p' | '1080p';
+    fps?: number;
+    silentToast?: boolean;
   }) => Promise<AssetItem | undefined>;
 
   refreshTemplates: () => Promise<void>;
@@ -820,6 +960,7 @@ export interface AppState {
   updateUserSettings: (patch: Partial<UserSettingsConfig>) => Promise<boolean>;
   setDefaultModel: (model: ModelDescriptor) => Promise<boolean>;
   setDefaultAgent: (agentId: string, modelId?: string, reasoning?: string) => Promise<void>;
+  rememberAgentSelection: (next: { agentId: string; modelId?: string; reasoning?: string }) => Promise<void>;
   inspectLocalAgent: (agentId: string) => Promise<LocalAgentInfo | null>;
   addCustomAgentModel: (agentId: string, modelId: string) => Promise<void>;
   openSettings: (section?: string) => void;
@@ -857,7 +998,7 @@ export interface AppState {
   deleteAgentSession: (projectId: string, sessionId: string) => Promise<void>;
   startAgentTurn: (
     projectId: string,
-    sessionId: string | undefined,
+    sessionId: string | null | undefined,
     payload: AgentTurnInput,
     options?: SendOptions,
   ) => Promise<boolean>;
@@ -867,6 +1008,7 @@ export interface AppState {
     sessionId: string,
     approvalId: string,
     decision: 'approve' | 'deny' | 'session',
+    alwaysAllow?: boolean,
   ) => Promise<void>;
   enqueueAgentMessage: (projectId: string, sessionId: string, payload: AgentTurnInput) => Promise<void>;
   updateQueuedAgentMessage: (
@@ -886,6 +1028,7 @@ export interface AppState {
   ) => Promise<void>;
   openAgentTask: (projectId: string, sessionId: string) => Promise<void>;
   requestFocusNode: (nodeId: string | null) => void;
+  queueAgentMention: (item: MentionItem | null) => void;
   openFilePreview: (projectId: string, filePath: string, line?: number) => void;
   closeFilePreview: () => void;
   sendAgentMessage: (
@@ -898,6 +1041,10 @@ export interface AppState {
 
   setActiveDrawer: (drawer: DrawerKind) => void;
   toggleDrawer: (drawer: Exclude<DrawerKind, null>) => void;
+  setDrawerPinned: (pinned: boolean) => void;
+  toggleDrawerPinned: () => void;
+  setDrawerExpanded: (expanded: boolean) => void;
+  toggleDrawerExpanded: () => void;
   setViewMode: (mode: ViewMode) => void;
   setAgentDock: (dock: AgentDockMode) => void;
   setCanvasToolMode: (mode: CanvasToolMode) => void;
@@ -908,6 +1055,8 @@ export interface AppState {
     section?: string,
     hookId?: OpenTvHookId,
   ) => void;
+  openDirector3D: (nodeId: string) => void;
+  openVideoEditor: (nodeId: string) => void;
   closeModal: () => void;
 
   pushToast: (message: string, kind?: ToastItem['kind'], billing?: LinkBilling) => void;
@@ -1293,6 +1442,7 @@ function createAppStore(
   // Polling also drives the jobs menu when SSE is disconnected. A delayed
   // submission or progress response must never regress a terminal event.
   function updateJob(job: WorkflowJob, expired = false) {
+    if (!job || typeof job.id !== 'string') return;
     store.setState(state => {
       if (expired) return { jobs: state.jobs.filter(j => j.id !== job.id) };
       const previous = state.jobs.find(j => j.id === job.id);
@@ -1334,6 +1484,7 @@ function createAppStore(
   returnRoute: 'home',
   settingsSection: 'general',
   homeTab: 'home',
+  lastAgentSelection: readLastAgentSelection(),
   savingPermission: false,
   userSettings: {
     defaultAgent: { agentId: 'opentv-native' },
@@ -1346,7 +1497,7 @@ function createAppStore(
     followUpBehavior: 'steer',
     autoGenerateMultimodal: true,
     telemetryEnabled: true,
-    defaultAspectRatio: '9:16',
+    defaultAspectRatio: '16:9',
     defaultResolution: '720p',
     customAgentModels: {},
   },
@@ -1378,12 +1529,14 @@ function createAppStore(
   billing: { available: false },
   modelDefaults: {},
   localAgents: [],
+  allLocalAgents: [],
   customAgents: [],
   sessions: {},
   rejectedTurns: {},
   activeSessionId: {},
   agentTasks: [],
   focusNodeId: null,
+  pendingAgentMention: null,
   filePreview: null,
   jobs: [],
   mcpConfig: null,
@@ -1396,6 +1549,8 @@ function createAppStore(
   canRedo: false,
 
   activeDrawer: null,
+  drawerPinned: readStoredDrawerPinned(preferences),
+  drawerExpanded: false,
   viewMode: 'canvas',
   agentDock: 'sidebar',
   canvasToolMode: 'select',
@@ -1407,7 +1562,7 @@ function createAppStore(
   sessionExpired: false,
   pendingCheckoutRefresh: false,
 
-  defaultAspectRatio: '9:16',
+  defaultAspectRatio: '16:9',
   defaultResolution: '720p',
   announcementDismissed: false,
 
@@ -1741,27 +1896,42 @@ function createAppStore(
       await get().openCanvas(project.id, targetCanvasId);
     }
 
+    const uploadedAttachments: AssetRef[] = [];
+    if (input.initialFiles?.length) {
+      for (const file of input.initialFiles) {
+        const asset = await api.uploadAsset(project.id, file);
+        uploadedAttachments.push(asset);
+      }
+    }
     void get().refreshProjectAssets(project.id);
     // A blank project can navigate immediately. Waiting for its session list
     // here leaves the old URL (and active tab) pointing at the previous project.
     const loadingSessions = get().loadSessions(project.id, targetCanvasId);
 
-    if (input.launchAgent && input.initialPrompt?.trim()) {
+    if (input.launchAgent && (input.initialPrompt?.trim() || uploadedAttachments.length > 0)) {
       await loadingSessions;
       set({ agentDock: 'sidebar' });
       const legacyCanvasId = resolveLegacyCanvasId(project.canvases);
       const sessions = (get().sessions[project.id] ?? []).filter((s) =>
         sessionBelongsToCanvas(s, targetCanvasId, legacyCanvasId),
       );
+      const effectiveMode = input.mode ?? 'auto';
+      const effectivePermissionMode =
+        input.permissionMode ?? get().userSettings.permissionMode ?? 'auto';
+      const effectiveContent =
+        input.initialPrompt?.trim() ||
+        `请查看并处理我上传的文件（${uploadedAttachments.map((a) => a.name).join('、')}）。`;
       void get().startAgentTurn(project.id, sessions[0]?.id, {
         canvasId: targetCanvasId,
+        content: effectiveContent,
         agentId: input.agentId,
         modelId: input.modelId,
         explicitSettings: input.explicitSettings,
         reasoning: input.reasoning,
-        permissionMode: input.permissionMode,
-        content: input.initialPrompt,
-        mode: 'auto',
+        mode: effectiveMode,
+        permissionMode: effectivePermissionMode,
+        mentions: input.mentions?.length ? input.mentions : undefined,
+        attachments: uploadedAttachments.length ? uploadedAttachments : undefined,
       }, { launchAgentId: input.agentId, implicitModelId: input.modelId });
     }
 
@@ -2375,6 +2545,10 @@ function createAppStore(
     );
     if (!hasNodeHit && removedEdges.length === 0) return;
 
+    for (const id of nodeIds) {
+      clearUploadPreviewUrl(id);
+    }
+
     get().pushHistorySnapshot();
     const nowIso = new Date().toISOString();
     const survivingEdges = current.edges.filter(
@@ -2625,23 +2799,92 @@ function createAppStore(
     const current = canvases[key];
     if (!current) return;
 
-    const srcNode = current.nodes.find((n) => n.id === source);
-    const tgtNode = current.nodes.find((n) => n.id === target);
+    let srcNode = current.nodes.find((n) => n.id === source);
+    let tgtNode = current.nodes.find((n) => n.id === target);
     if (!srcNode || !tgtNode) return;
 
-    const nodesById = new Map(current.nodes.map((n) => [n.id, n]));
-    const plan = resolveConnectionPlan(
-      current.edges,
+    const isZh = locale === 'zh-CN';
+    if (srcNode.data.uploadState === 'uploading' || tgtNode.data.uploadState === 'uploading') {
+      const involvesEditor = tgtNode.type === 'editor' || srcNode.type === 'editor';
+      get().pushToast(
+        involvesEditor
+          ? isZh
+            ? '请等待视频/音频上传完成后再连线至剪辑台'
+            : 'Please wait for media upload to finish before connecting to Editor'
+          : isZh
+            ? '请等待素材上传完成后再连线'
+            : 'Please wait for asset upload to finish before connecting',
+        'warning',
+      );
+      return;
+    }
+
+    let nodesWorking = current.nodes;
+    let edgesWorking = current.edges;
+    let nodesById = new Map(nodesWorking.map((n) => [n.id, n]));
+    let plan = resolveConnectionPlan(
+      edgesWorking,
       srcNode,
       tgtNode,
       sourceHandle,
       targetHandle,
       nodesById,
     );
+
+    let switchedModeMessage: string | null = null;
+    if (plan.status === 'invalid' && tgtNode.type === 'video' && !targetHandle?.trim()) {
+      const srcChannel = getNodeOutputPorts(srcNode.type)[0]?.channel;
+      const hasFrameEdges = edgesWorking.some((e) => {
+        if (e.target !== tgtNode!.id) return false;
+        const h = e.targetHandle?.trim();
+        if (h === 'first_frame' || h === 'last_frame') return true;
+        if (!h || h === 'in') {
+          const edgeSrc = nodesById.get(e.source);
+          return edgeSrc ? getNodeOutputPorts(edgeSrc.type)[0]?.channel === 'image' : false;
+        }
+        return false;
+      });
+      const autoMode =
+        !hasFrameEdges && srcChannel === 'video'
+          ? 'video-to-video'
+          : !hasFrameEdges && srcChannel === 'audio'
+            ? 'lipsync'
+            : null;
+      if (autoMode) {
+        const updatedTarget: CanvasNode = {
+          ...tgtNode,
+          data: {
+            ...tgtNode.data,
+            mode: autoMode,
+          },
+        };
+        nodesWorking = nodesWorking.map((n) => (n.id === updatedTarget.id ? updatedTarget : n));
+        nodesById = new Map(nodesWorking.map((n) => [n.id, n]));
+        edgesWorking = reconcileEdgesForNodeMode(updatedTarget, edgesWorking, nodesById).edges;
+        tgtNode = updatedTarget;
+        plan = resolveConnectionPlan(
+          edgesWorking,
+          srcNode,
+          tgtNode,
+          sourceHandle,
+          srcChannel === 'video' ? 'video' : 'audio',
+          nodesById,
+        );
+        switchedModeMessage =
+          autoMode === 'video-to-video'
+            ? isZh
+              ? '已自动切换为「视频重绘 (V2V)」模式并连线'
+              : 'Switched video node to Video-to-Video (V2V) and connected'
+            : isZh
+              ? '已自动切换为「唇形同步」模式并连线'
+              : 'Switched video node to Lip-Sync and connected';
+      }
+    }
+
     if (plan.status === 'invalid') {
       get().pushToast(
-        (locale === 'zh-CN' ? plan.check.reasonZh : plan.check.reasonEn) ??
-          (locale === 'zh-CN' ? '端口类型不兼容，无法连接' : 'Incompatible port types'),
+        (isZh ? plan.check.reasonZh : plan.check.reasonEn) ??
+          (isZh ? '端口类型不兼容，无法连接' : 'Incompatible port types'),
         'warning',
       );
       return;
@@ -2660,16 +2903,15 @@ function createAppStore(
     const replaceSet = new Set(plan.replaceEdgeIds);
     const baseEdges =
       replaceSet.size > 0
-        ? current.edges.filter((e) => !replaceSet.has(e.id))
-        : current.edges;
+        ? edgesWorking.filter((e) => !replaceSet.has(e.id))
+        : edgesWorking;
     const nextEdges = [...baseEdges, newEdge];
 
-    const reason =
-      locale === 'zh-CN'
-        ? `已接入上游「${srcNode.data.label}」`
-        : `Connected upstream "${srcNode.data.label}"`;
+    const reason = isZh
+      ? `已接入上游「${srcNode.data.label}」`
+      : `Connected upstream "${srcNode.data.label}"`;
     const nowIso = new Date().toISOString();
-    let nextNodes = current.nodes.map((n) =>
+    let nextNodes = nodesWorking.map((n) =>
       n.id === target && n.data.status === 'completed'
         ? {
             ...n,
@@ -2698,6 +2940,9 @@ function createAppStore(
       },
       selectedEdgeIds: state.selectedEdgeIds.filter((id) => validEdgeIds.has(id)),
     }));
+    if (switchedModeMessage) {
+      get().pushToast(switchedModeMessage, 'info');
+    }
     void get().saveActiveCanvas();
   },
 
@@ -3151,13 +3396,16 @@ function createAppStore(
     const { activeProjectId, activeCanvasId } = get();
     if (!activeProjectId || !activeCanvasId) return undefined;
     if (!await flushBeforeMutation(activeProjectId, activeCanvasId)) return undefined;
+    const { silentToast, ...stitchOpts } = opts ?? {};
     try {
-      const res = await api.stitchCanvas(activeProjectId, activeCanvasId, opts);
+      const res = await api.stitchCanvas(activeProjectId, activeCanvasId, opts ? stitchOpts : undefined);
       if (res.canvas) {
         applyRemoteCanvas(activeProjectId, activeCanvasId, res.canvas);
       }
       void get().refreshProjectAssets(activeProjectId);
-      get().pushToast(get().locale === 'zh-CN' ? 'FFmpeg 成片合成完成' : 'FFmpeg video stitch complete', 'success');
+      if (!silentToast) {
+        get().pushToast(get().locale === 'zh-CN' ? 'FFmpeg 成片合成完成' : 'FFmpeg video stitch complete', 'success');
+      }
       return res.asset;
     } catch (err) {
       if (err instanceof JobCancelledError) return undefined;
@@ -3380,7 +3628,7 @@ function createAppStore(
   refreshUsageAnalytics: async () => {
     try {
       const usageAnalytics = await api.getUsageAnalytics();
-      set({ usageAnalytics });
+      if (!signal.aborted) set({ usageAnalytics });
     } catch {
       // ignore if backend not updated yet
     }
@@ -3666,8 +3914,12 @@ function createAppStore(
 
   refreshAgents: async (refresh) => {
     try {
-      const localAgents = await api.listLocalAgents(refresh);
-      set({ localAgents: selectableAgents(localAgents), customAgents: localAgents.filter(a => a.isCustom) });
+      const discovered = await api.listLocalAgents(refresh);
+      set({
+        localAgents: selectableAgents(discovered),
+        allLocalAgents: discovered,
+        customAgents: discovered.filter(a => a.isCustom),
+      });
     } catch {
       // ignore
     }
@@ -3766,6 +4018,12 @@ function createAppStore(
   },
 
   setDefaultAgent: async (agentId, modelId, reasoning) => {
+    const saved = writeLastAgentSelection({
+      agentId: agentId || 'opentv-native',
+      modelId,
+      reasoning,
+    });
+    if (saved) set({ lastAgentSelection: saved });
     await get().updateUserSettings({
       defaultAgent: {
         agentId: agentId || 'opentv-native',
@@ -3775,11 +4033,36 @@ function createAppStore(
     });
   },
 
+  rememberAgentSelection: async (next) => {
+    const trimmed = next.agentId?.trim();
+    const canonical =
+      !trimmed || trimmed === 'native' ? 'opentv-native' : normalizeAgentId(trimmed);
+    const saved = writeLastAgentSelection({
+      agentId: canonical,
+      modelId: next.modelId,
+      reasoning: next.reasoning,
+    });
+    if (!saved) return;
+    set({ lastAgentSelection: saved });
+    if (defaultAgentId(saved.agentId) === saved.agentId) {
+      await get().updateUserSettings({
+        defaultAgent: {
+          agentId: saved.agentId,
+          ...(saved.modelId ? { modelId: saved.modelId } : {}),
+          ...(saved.reasoning ? { reasoning: saved.reasoning } : {}),
+        },
+      });
+    }
+  },
+
   inspectLocalAgent: async (agentId) => {
     try {
       const inspected = await api.inspectAgent(agentId);
       set((state) => ({
         localAgents: state.localAgents.map((a) => (a.id === inspected.id ? inspected : a)),
+        allLocalAgents: state.allLocalAgents.some((a) => a.id === inspected.id)
+          ? state.allLocalAgents.map((a) => (a.id === inspected.id ? inspected : a))
+          : [...state.allLocalAgents, inspected],
       }));
       return inspected;
     } catch (err) {
@@ -4048,9 +4331,10 @@ function createAppStore(
   },
 
   startAgentTurn: (projectId, sessionId, payload, options) =>
-    dispatchAgentSend(projectId, sessionId, payload, 'turn', options),
+    dispatchAgentSend(projectId, sessionId ?? undefined, payload, 'turn', options),
 
   stopAgentSession: async (projectId, sessionId) => {
+    if (sessionId.startsWith('optimistic-')) return;
     try {
       const session = await api.stopAgentSession(projectId, sessionId);
       if (newerSession(get(), session)) return;
@@ -4068,14 +4352,22 @@ function createAppStore(
     }
   },
 
-  approveAgentAction: async (projectId, sessionId, approvalId, decision) => {
+  approveAgentAction: async (projectId, sessionId, approvalId, decision, alwaysAllow) => {
     try {
-      const session = await api.approveAgentAction(projectId, sessionId, approvalId, decision);
+      const session = await api.approveAgentAction(projectId, sessionId, approvalId, decision, alwaysAllow);
       if (newerSession(get(), session)) return;
       set((state) => ({
         sessions: {
           ...state.sessions,
-          [projectId]: (state.sessions[projectId] ?? []).map((s) => (s.id === sessionId && s.approvals?.some(a => a.id === approvalId) ? session : s)),
+          [projectId]: (state.sessions[projectId] ?? []).map((s) => {
+            if (s.id !== sessionId) return s;
+            const existingTs = Date.parse(s.updatedAt) || 0;
+            const incomingTs = Date.parse(session.updatedAt) || 0;
+            if (s.messages.length > session.messages.length && existingTs >= incomingTs) {
+              return s;
+            }
+            return session;
+          }),
         },
       }));
     } catch (err) {
@@ -4262,6 +4554,12 @@ function createAppStore(
 
   requestFocusNode: (nodeId) => set({ focusNodeId: nodeId }),
 
+  queueAgentMention: (item) =>
+    set((state) => ({
+      pendingAgentMention: item,
+      ...(item && state.agentDock === 'closed' ? { agentDock: 'sidebar' as const } : {}),
+    })),
+
   openFilePreview: (projectId, filePath, line) => set({ filePreview: { projectId, path: filePath, line } }),
 
   closeFilePreview: () => set({ filePreview: null }),
@@ -4270,9 +4568,38 @@ function createAppStore(
     return dispatchAgentSend(projectId, sessionId, payload, 'message', { onSetupAccepted, resumeRevision });
   },
 
-  setActiveDrawer: (activeDrawer) => set({ activeDrawer }),
+  setActiveDrawer: (activeDrawer) =>
+    set({
+      activeDrawer,
+      ...(activeDrawer === null ? { drawerExpanded: false } : {}),
+    }),
   toggleDrawer: (drawer) =>
-    set((state) => ({ activeDrawer: state.activeDrawer === drawer ? null : drawer })),
+    set((state) => {
+      const closing = state.activeDrawer === drawer;
+      return {
+        activeDrawer: closing ? null : drawer,
+        ...(closing ? { drawerExpanded: false } : {}),
+      };
+    }),
+  setDrawerPinned: (pinned) => {
+    try {
+      preferences.set(STORAGE_DRAWER_PINNED, pinned ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    set({ drawerPinned: pinned });
+  },
+  toggleDrawerPinned: () => {
+    const next = !get().drawerPinned;
+    try {
+      preferences.set(STORAGE_DRAWER_PINNED, next ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    set({ drawerPinned: next });
+  },
+  setDrawerExpanded: (drawerExpanded) => set({ drawerExpanded }),
+  toggleDrawerExpanded: () => set((state) => ({ drawerExpanded: !state.drawerExpanded })),
   setViewMode: (viewMode) => {
     if (get().viewMode !== viewMode) {
       trackUiClick('workspace_chrome', 'switch_view_mode', { view_mode: viewMode });
@@ -4318,9 +4645,21 @@ function createAppStore(
       set({ modal: { kind: 'export', tab: section === 'bundle' ? 'bundle' : 'video' } });
     } else if (kind === 'sculta-3d') {
       set({ modal: { kind: 'sculta-3d', initialAssetPath: section } });
+    } else if (kind === 'director-3d') {
+      set({ modal: { kind: 'director-3d', nodeId: section ?? '' } });
+    } else if (kind === 'video-editor') {
+      set({ modal: { kind: 'video-editor', nodeId: section ?? '' } });
     } else {
       set({ modal: { kind } as ModalState });
     }
+  },
+  openDirector3D: (nodeId) => {
+    trackUiClick('overlay', 'open_modal', { modal_kind: 'director-3d' });
+    set({ modal: { kind: 'director-3d', nodeId } });
+  },
+  openVideoEditor: (nodeId) => {
+    trackUiClick('overlay', 'open_modal', { modal_kind: 'video-editor' });
+    set({ modal: { kind: 'video-editor', nodeId } });
   },
   closeModal: () => set({ modal: null }),
 
@@ -4511,45 +4850,49 @@ function createAppStore(
       const incoming = event.payload?.session as AgentSession | undefined;
       if (!incoming) return;
       const existingPre = state.sessions[incoming.projectId]?.find((item) => item.id === incoming.id);
-      if (isSessionSnapshotStale(existingPre, incoming)) return;
+      if (existingPre && !existingPre.messages.some((m) => m.id.startsWith('optimistic-')) && isSessionSnapshotStale(existingPre, incoming)) {
+        return;
+      }
+      const reconciled = reconcileIncomingSession(existingPre, incoming);
+      if (reconciled === existingPre) return;
 
       const incomingProj = state.projects.find((p) => p.id === incoming.projectId);
       const effectiveCanvasId =
-        incoming.canvasId?.trim() ||
+        reconciled.canvasId?.trim() ||
         event.canvasId?.trim() ||
         resolveLegacyCanvasId(incomingProj?.canvases);
       if (effectiveCanvasId) bumpSessionLoadSeq(canvasKey(incoming.projectId, effectiveCanvasId));
       bumpSessionLoadSeq(`project:${incoming.projectId}`);
       const projectName = incomingProj?.name;
-      const summary = summarizeAgentSession(incoming, projectName);
+      const summary = summarizeAgentSession(reconciled, projectName);
 
       let applied = false;
       set((s) => {
         const currentList = s.sessions[incoming.projectId] ?? [];
         const existing = currentList.find((item) => item.id === incoming.id);
-        if (isSessionSnapshotStale(existing, incoming)) {
+        if (existing && !existing.messages.some((m) => m.id.startsWith('optimistic-')) && isSessionSnapshotStale(existing, incoming)) {
           return s;
         }
         applied = true;
         return {
           sessions: {
             ...s.sessions,
-            [incoming.projectId]: upsertSessionInList(currentList, incoming),
+            [incoming.projectId]: upsertSessionInList(currentList, reconciled),
           },
-          agentTasks: sortTasksDesc([summary, ...s.agentTasks.filter((t) => t.id !== incoming.id)]),
+          agentTasks: mergeAgentTasks(s.agentTasks, summary),
         };
       });
       if (!applied) return;
 
-      if (incoming.state === 'failed' && incoming.agentId !== 'opentv-native') {
+      if (reconciled.state === 'failed' && reconciled.agentId !== 'opentv-native') {
         if (existingPre?.state !== 'failed') void state.refreshAgents();
       }
 
-      if (incoming.state === 'idle' || incoming.state === 'waiting') {
+      if (reconciled.state === 'idle' || reconciled.state === 'waiting') {
         if (effectiveCanvasId) {
-          refreshRemoteCanvas(incoming.projectId, effectiveCanvasId);
+          refreshRemoteCanvas(reconciled.projectId, effectiveCanvasId);
         }
-        void state.refreshProjectAssets(incoming.projectId);
+        void state.refreshProjectAssets(reconciled.projectId);
       }
     }
   },

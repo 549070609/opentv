@@ -97,7 +97,6 @@ function buildStudioPreviewUrl(
     assets: '/assets',
     plugins: '/plugins',
     featured: '/community/featured',
-    usage: '/usage',
     settings: '/settings/providers',
     canvas: '/',
   };
@@ -2792,7 +2791,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       projectId: z.string().optional().describe('OpenTV project ID to preview on the infinite canvas.'),
       canvasId: z.string().optional().describe('Optional canvas ID within the project.'),
       view: z
-        .enum(['canvas', 'projects', 'assets', 'plugins', 'featured', 'usage', 'settings', 'home'])
+        .enum(['canvas', 'projects', 'assets', 'plugins', 'featured', 'settings', 'home'])
         .optional()
         .describe('Target OpenTV view when projectId is omitted (defaults to "home").'),
       openBrowser: z

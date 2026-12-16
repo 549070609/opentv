@@ -826,6 +826,7 @@ export class WorkflowExecutor {
     directLastFramePath?: string;
     referenceImagePaths: string[];
     videoClipPaths: Array<{ path: string; durationSec?: number }>;
+    visualClips: Array<{ path: string; durationSec?: number }>;
     audioTracks: Array<{
       path: string;
       role?: 'voiceover' | 'bgm' | 'sfx';
@@ -850,15 +851,15 @@ export class WorkflowExecutor {
 
     const promptParts = upstreamTextParts(incomingEntries, plannedUpstreamNodeIds);
     const shots: ScriptShot[] = [];
-    const imageEntries: Array<{ ref: AssetRef; targetHandle?: string }> = [];
+    const imageEntries: Array<{ ref: AssetRef; targetHandle?: string; orderIdx: number }> = [];
     let missingImageInput = false;
-    const videoAssets: Array<{ ref: AssetRef; node: CanvasNode }> = [];
+    const videoAssets: Array<{ ref: AssetRef; node: CanvasNode; orderIdx: number }> = [];
     const audioAssets: Array<{ ref: AssetRef; node: CanvasNode }> = [];
     const seenTextNodeIds = new Set<string>();
     const seenVideoKeys = new Set<string>();
     const seenAudioKeys = new Set<string>();
-    const plannedImageEntries: Array<{ path: string; ref: AssetRef; targetHandle?: string }> = [];
-    const plannedVideoPaths: Array<{ path: string; durationSec?: number }> = [];
+    const plannedImageEntries: Array<{ path: string; ref: AssetRef; targetHandle?: string; orderIdx: number }> = [];
+    const plannedVideoPaths: Array<{ path: string; durationSec?: number; orderIdx: number }> = [];
     const plannedAudioTracks: Array<{
       path: string;
       role?: 'voiceover' | 'bgm' | 'sfx';
@@ -866,7 +867,8 @@ export class WorkflowExecutor {
       volume?: number;
     }> = [];
 
-    for (const { edge, source: up } of incomingEntries) {
+    for (let entryIdx = 0; entryIdx < incomingEntries.length; entryIdx++) {
+      const { edge, source: up } = incomingEntries[entryIdx];
       const targetHandle = edge.targetHandle?.trim() || undefined;
       const willRunUpstream = Boolean(plannedUpstreamNodeIds?.has(up.id));
 
@@ -894,11 +896,12 @@ export class WorkflowExecutor {
               createdAt: '',
             },
             targetHandle,
+            orderIdx: entryIdx,
           });
         } else {
           for (const ref of imageAssets) {
             if (ref.kind === 'image') {
-              imageEntries.push({ ref, targetHandle });
+              imageEntries.push({ ref, targetHandle, orderIdx: entryIdx });
             }
           }
         }
@@ -911,6 +914,7 @@ export class WorkflowExecutor {
             plannedVideoPaths.push({
               path: key,
               durationSec: up.data.durationSec,
+              orderIdx: entryIdx,
             });
           }
         } else {
@@ -922,7 +926,7 @@ export class WorkflowExecutor {
               const key = `${up.id}:${r.id}:${r.relativePath}`;
               if (!seenVideoKeys.has(key)) {
                 seenVideoKeys.add(key);
-                videoAssets.push({ ref: r, node: up });
+                videoAssets.push({ ref: r, node: up, orderIdx: entryIdx });
               }
             }
           }
@@ -955,13 +959,14 @@ export class WorkflowExecutor {
       }
     }
 
+    const ownOrderBase = incomingEntries.length;
     for (const ownRef of node.data.inputAssets ?? []) {
-      if (ownRef.kind === 'image') imageEntries.push({ ref: ownRef });
-      if (ownRef.kind === 'video') videoAssets.push({ ref: ownRef, node });
+      if (ownRef.kind === 'image') imageEntries.push({ ref: ownRef, orderIdx: ownOrderBase });
+      if (ownRef.kind === 'video') videoAssets.push({ ref: ownRef, node, orderIdx: ownOrderBase });
       if (ownRef.kind === 'audio') audioAssets.push({ ref: ownRef, node });
     }
 
-    const resolvedImages: Array<{ path: string; ref: AssetRef; targetHandle?: string }> = [];
+    const resolvedImages: Array<{ path: string; ref: AssetRef; targetHandle?: string; orderIdx: number }> = [];
     for (const entry of imageEntries) {
       try {
         const abs = await this.store.resolveAssetAbsolutePath(
@@ -973,6 +978,7 @@ export class WorkflowExecutor {
           path: abs,
           ref: entry.ref,
           targetHandle: entry.targetHandle,
+          orderIdx: entry.orderIdx,
         });
       } catch {
         // Skip invalid asset path
@@ -990,6 +996,13 @@ export class WorkflowExecutor {
       })),
     );
 
+    const orderedVisualEntries: Array<{ orderIdx: number; path: string; durationSec?: number }> =
+      resolvedImages.map((img) => ({
+        orderIdx: img.orderIdx,
+        path: img.path,
+        durationSec: 3,
+      }));
+
     const videoClipPaths: Array<{ path: string; durationSec?: number }> = [];
     const videoNodeIdToClipIndex = new Map<string, number>();
     for (const entry of videoAssets) {
@@ -1002,20 +1015,40 @@ export class WorkflowExecutor {
         if (!videoNodeIdToClipIndex.has(entry.node.id)) {
           videoNodeIdToClipIndex.set(entry.node.id, videoClipPaths.length);
         }
+        const clipDuration = entry.ref.durationSec ?? entry.node.data.durationSec;
         videoClipPaths.push({
           path: abs,
-          durationSec: entry.ref.durationSec ?? entry.node.data.durationSec,
+          durationSec: clipDuration,
+        });
+        orderedVisualEntries.push({
+          orderIdx: entry.orderIdx,
+          path: abs,
+          durationSec: clipDuration,
         });
       } catch {
         // Skip missing video path
       }
     }
-    videoClipPaths.push(...plannedVideoPaths);
+    for (const plannedVid of plannedVideoPaths) {
+      videoClipPaths.push({
+        path: plannedVid.path,
+        durationSec: plannedVid.durationSec,
+      });
+      orderedVisualEntries.push(plannedVid);
+    }
+
+    orderedVisualEntries.sort((a, b) => a.orderIdx - b.orderIdx);
+    const visualClips = orderedVisualEntries.map(({ path: clipPath, durationSec }) => ({
+      path: clipPath,
+      durationSec,
+    }));
 
     const clipsForTiming =
-      videoClipPaths.length > 0
-        ? videoClipPaths
-        : resolvedImages.map((i) => ({ path: i.path, durationSec: 3 }));
+      visualClips.length > 0
+        ? visualClips
+        : videoClipPaths.length > 0
+          ? videoClipPaths
+          : resolvedImages.map((i) => ({ path: i.path, durationSec: 3 }));
 
     const allCanvasShots =
       shots.length > 0 ? shots : canvas.nodes.flatMap((n) => n.data.scriptShots ?? []);
@@ -1098,6 +1131,7 @@ export class WorkflowExecutor {
       directLastFramePath: lastFrame?.path,
       referenceImagePaths: [...mergedRefPaths],
       videoClipPaths,
+      visualClips,
       audioTracks,
     };
   }
@@ -1394,6 +1428,30 @@ export class WorkflowExecutor {
           costUsd = res.costUsd ?? computeEstimatedCostUsd(res.model);
         }
       } else if (effectiveNode.type === 'director') {
+        const nodesById = new Map(canvas.nodes.map((n) => [n.id, n]));
+        const upstreamRefNodes = Array.from(
+          new Map(
+            canvas.edges
+              .filter((e) => e.target === effectiveNode.id)
+              .map((e) => nodesById.get(e.source))
+              .filter(
+                (n): n is CanvasNode =>
+                  Boolean(n) &&
+                  (n!.type === 'image' || n!.type === 'stage3d') &&
+                  Boolean(
+                    n!.data.outputAssets?.some((a) => a.kind === 'image') ||
+                      n!.data.inputAssets?.some((a) => a.kind === 'image'),
+                  ),
+              )
+              .map((n) => [n.id, n]),
+          ).values(),
+        );
+        const upstreamRefImageNodeIds = upstreamRefNodes.map((n) => n.id);
+        const refNote =
+          upstreamRefNodes.length > 0
+            ? `\n\n已接入 ${upstreamRefNodes.length} 张视觉参考图（${upstreamRefNodes.map((n) => n.data.label).join('、')}），请在 visualPrompt 中保持画面风格、角色或主体设定与参考图一致。`
+            : '';
+
         const model = effectiveNode.data.model?.trim() || undefined;
         dispatched = !this.providers.checksDispatch;
         const res = await this.providers.generateText({
@@ -1401,7 +1459,7 @@ export class WorkflowExecutor {
           model,
           conversationKey: options.conversationKey,
           providerId: effectiveNode.data.providerId,
-          prompt: `请作为 AI 导演把以下剧情拆解为 3 个紧凑、戏剧冲突强烈的分镜，并给出角色一致的英文视觉提示词与中文配音台词：\n\n${combinedPrompt}\n\n严格返回 JSON：{"title":"短剧分镜","shots":[{"index":1,"title":"镜头标题","scene":"场景描述","camera":"镜头运动","visualPrompt":"consistent cinematic English prompt","motionPrompt":"dynamic I2V motion prompt","dialogue":"角色台词","durationSec":5}]}`,
+          prompt: `请作为 AI 导演把以下剧情拆解为 3 个紧凑、戏剧冲突强烈的分镜，并给出角色一致的英文视觉提示词与中文配音台词：\n\n${combinedPrompt}${refNote}\n\n严格返回 JSON：{"title":"短剧分镜","shots":[{"index":1,"title":"镜头标题","scene":"场景描述","camera":"镜头运动","visualPrompt":"consistent cinematic English prompt","motionPrompt":"dynamic I2V motion prompt","dialogue":"角色台词","durationSec":5}]}`,
           systemPrompt:
             '你是 OpenTV AI 导演台。只返回严格合法的 JSON 对象，包含 title 和 shots 数组。',
           responseFormatJson: true,
@@ -1424,6 +1482,7 @@ export class WorkflowExecutor {
             canvas.id,
             effectiveNode,
             parsed.shots,
+            upstreamRefImageNodeIds,
             revision,
           );
           updatePatch.scriptShots = parsed.shots;
@@ -1678,9 +1737,11 @@ export class WorkflowExecutor {
         costUsd = res.costUsd ?? (usedModel ? computeEstimatedCostUsd(usedModel) : 0);
       } else if (effectiveNode.type === 'editor') {
         const clips =
-          upstream.videoClipPaths.length > 0
-            ? upstream.videoClipPaths
-            : upstream.directImagePaths.map((p) => ({ path: p, durationSec: 3 }));
+          upstream.visualClips.length > 0
+            ? upstream.visualClips
+            : upstream.videoClipPaths.length > 0
+              ? upstream.videoClipPaths
+              : upstream.directImagePaths.map((p) => ({ path: p, durationSec: 3 }));
         if (clips.length === 0) {
           throw new NodeValidationError(
             '剪辑器节点缺少上游视频或图片片段。',
@@ -2020,6 +2081,7 @@ export class WorkflowExecutor {
     canvasId: string,
     directorNode: CanvasNode,
     shots: ScriptShot[],
+    upstreamRefImageNodeIds: string[],
     revision: ExecutionRevision,
   ): Promise<CanvasDocument> {
     const canvas = await this.store.getCanvas(projectId, canvasId);
@@ -2091,6 +2153,16 @@ export class WorkflowExecutor {
         source: directorNode.id,
         target: imgId,
       });
+
+      for (const refNodeId of upstreamRefImageNodeIds) {
+        newEdges.push({
+          id: `edge-${refNodeId}-${imgId}-ref`,
+          source: refNodeId,
+          target: imgId,
+          sourceHandle: 'out_image',
+          targetHandle: 'ref_image',
+        });
+      }
 
       newNodes.push({
         id: vidId,
