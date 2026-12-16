@@ -1100,7 +1100,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
       presets: nextPresets,
       prompt: nextPrompt,
       ...(preset.aspectHint ? { aspectRatio: preset.aspectHint } : {}),
-    });
+    }, true, true);
     setOpenPop(null);
   };
 
