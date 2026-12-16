@@ -102,7 +102,6 @@ import type {
 import { safeRechargeUrl, type LinkBilling } from '@shared/link-billing';
 import { api, ApiError, JobCancelledError, observeJobs, type AgentTurnInput, type HealthResponse, type McpConfigResponse } from '../api/client';
 import { matchLanguage, systemLocale, type LanguagePreference, type Locale } from '../i18n/locale';
-import { videoOrders } from '../i18n/video-orders';
 import { pricingUnavailable, workspaceUnavailable } from '../i18n/pricing';
 import { buildSettingsPath, buildWorkspacePath, homeTabToPath, type HomeTab, type ViewMode } from '../router/paths';
 import { navigateApp } from '../router/navigation';
@@ -1393,14 +1392,6 @@ function createAppStore(
     return current === doc || Boolean(current && acknowledged.get(doc) === current);
   }
 
-  function regenerationWarning(canvasId: string, targets: CanvasNode[]) {
-    const state = store.getState();
-    const outstanding = state.getActiveProject()?.videoOrders?.some(order =>
-      order.canvasId === canvasId && (order.status === 'succeeded' || order.status === 'pending') &&
-      targets.some(node => node.type === 'video' && node.id === order.nodeId));
-    return outstanding ? videoOrders[state.locale].regenerate : undefined;
-  }
-
   // Refresh and Run From Here expand a selection implicitly. Keep deliberate
   // node selections exact, but flag additional branches before these shortcuts.
   function confirmOtherBranches(canvas: CanvasDocument, ids: string[]) {
@@ -1410,11 +1401,6 @@ function createAppStore(
     return !count || window.confirm(store.getState().locale === 'zh-CN'
       ? `本次还会运行其他分支的 ${count} 个节点，可能产生额外费用。继续运行吗？`
       : `This will also run ${count} node(s) on other branches. Additional charges may apply. Continue?`);
-  }
-
-  function confirmVideoRegeneration(canvasId: string, targets: CanvasNode[]) {
-    const warning = regenerationWarning(canvasId, targets);
-    return !warning || window.confirm(warning);
   }
 
   // A send and a local run share the same precondition. Do not let a newer edit
@@ -3424,10 +3410,19 @@ function createAppStore(
     const currentCanvas = canvases[canvasKey(activeProjectId, activeCanvasId)];
     const {
       applyNodeOverrides, validateCanvasNodeInputs, needsProviderSetupForNode, setupProvider, reviewRow, reviewBeforeRun,
-      classifyNodeError, unchangedOutput,
+      classifyNodeError, unchangedOutput, videoOrderChecks,
     } = await import('./runPreflight');
+    const { handlePendingVideo, regenerationWarning, confirmVideoRegeneration, confirmNewOrder } = videoOrderChecks(store, refreshRemoteCanvas);
     if (!stillOnCanvas(currentCanvas)) return;
     const targetNode = currentCanvas?.nodes.find((n) => n.id === nodeId);
+
+    // An accepted task can be retrieved even if the current draft or catalog
+    // no longer passes the preflight for a new paid generation.
+    const lastOrder = targetNode?.type === 'video' ? get().getActiveProject()?.videoOrders?.findLast(
+      o => o.canvasId === activeCanvasId && o.nodeId === nodeId) : undefined;
+    if (lastOrder?.waitTimedOut && (lastOrder.status === 'pending' || lastOrder.status === 'succeeded')) {
+      return get().recoverVideoOrder(lastOrder.id);
+    }
 
     // Validate required inputs by nodeType + mode BEFORE provider setup modal,
     // saving canvas, optimistic running state, or creating any job.
@@ -3546,6 +3541,11 @@ function createAppStore(
           { reviewRun: api.reviewRun, store, signal, stillOnCanvas, regenerationWarning },
           expectedVideoSpecs, currentCanvas, { nodeIds: [nodeId] }, revision) : undefined;
     if (needsReview && !confirmation) return;
+    const confirmations: [RunConfirmation?, string?] = confirmation ? [confirmation] : [];
+    if (lastOrder?.waitTimedOut) {
+      if (!confirmNewOrder(lastOrder.taskId, lastOrder.status === 'saved')) return;
+      confirmations[1] = lastOrder.id;
+    }
     const onTarget = () => get().activeProjectId === activeProjectId && get().activeCanvasId === activeCanvasId;
     if (onTarget()) get().updateNode(
       nodeId,
@@ -3560,7 +3560,7 @@ function createAppStore(
       false,
     );
     try {
-      const res = await api.runNode(activeProjectId, activeCanvasId, nodeId, overrides, revision, accountStatus?.accountScope, expectedVideoSpecs, ...(confirmation ? [confirmation] : []));
+      const res = await api.runNode(activeProjectId, activeCanvasId, nodeId, overrides, revision, accountStatus?.accountScope, expectedVideoSpecs, ...confirmations);
       if (res.canvas) {
         applyRemoteCanvas(activeProjectId, activeCanvasId, res.canvas);
         const result = res.canvas.nodes.find(node => node.id === nodeId);
@@ -3573,6 +3573,7 @@ function createAppStore(
       void get().refreshProjectAssets(activeProjectId);
       void get().refreshProjects();
     } catch (err) {
+      if (handlePendingVideo(err, activeProjectId, activeCanvasId)) return;
       const errorCode = classifyNodeError(err);
       const limitCode = errorCode ?? (err instanceof ApiError && err.status === 409 ? 'CANVAS_REVISION_CONFLICT' : undefined);
       const limit = limitCode ? mediaLimitMessage(limitCode, locale === 'zh-CN') : undefined;
@@ -3649,8 +3650,9 @@ function createAppStore(
     const canvas = get().getActiveCanvas();
     const {
       parseWorkflowScope, workflowInputIssues, showWorkflowErrors, needsProviderSetupForWorkflow, setupProvider, reviewRow, reviewBeforeRun,
-      classifyNodeError, unchangedOutput,
+      classifyNodeError, unchangedOutput, videoOrderChecks,
     } = await import('./runPreflight');
+    const { handlePendingVideo, regenerationWarning, confirmVideoRegeneration } = videoOrderChecks(store, refreshRemoteCanvas);
     if (!canvas || !stillOnCanvas(canvas)) return;
     let scope: WorkflowScope;
     try {
@@ -3781,6 +3783,7 @@ function createAppStore(
       void get().refreshProjects();
     } catch (err) {
       if (err instanceof JobCancelledError) return;
+      if (handlePendingVideo(err, activeProjectId, activeCanvasId)) return;
       const errorCode = classifyNodeError(err);
       const limitCode = errorCode ?? (err instanceof ApiError && err.status === 409 ? 'CANVAS_REVISION_CONFLICT' : undefined);
       const limit = limitCode ? mediaLimitMessage(limitCode, locale === 'zh-CN') : undefined;
@@ -3890,7 +3893,7 @@ function createAppStore(
     const project = get().getActiveProject();
     const order = project?.videoOrders?.find(o => o.id === orderId);
     if (!project || !order || !await flushBeforeMutation(project.id, order.canvasId)) return;
-    const copy = videoOrders[get().locale];
+    const copy = (await import('../i18n/video-orders')).videoOrders[get().locale];
     try {
       const result = await api.recoverVideoOrder(project.id, orderId);
       if (result.canvas) {
@@ -3922,7 +3925,7 @@ function createAppStore(
         }));
       }
       if (!res.ok) return;
-      const copy = videoOrders[get().locale];
+      const copy = (await import('../i18n/video-orders')).videoOrders[get().locale];
       const task = res.job?.videoTask;
       if (res.job?.videoDispatch?.status === 'stopped') {
         get().pushToast(copy.stoppedDuringSubmit(res.job.videoDispatch.workspaceId || copy.original), 'warning');
@@ -5377,7 +5380,7 @@ function createAppStore(
     if (event.type === 'job:progress' && event.payload?.job) {
       const job = event.payload.job as WorkflowJob;
       updateJob(job);
-      if (job.status === 'completed' || job.status === 'error') {
+      if (job.status === 'completed' || job.status === 'error' || job.status === 'waiting') {
         if (job.status === 'completed' && get().accountStatus?.signedIn) {
           scheduleCloudBalanceRefresh(() => {
             void get().refreshAccount(true, { skipModels: true });
