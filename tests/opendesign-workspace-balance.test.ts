@@ -1958,7 +1958,7 @@ test('OPEND-7176/7229/7243/7238: pricing, saved tier failures and delayed checko
   await openCanvasSettings();
   await openPlansFromSettings();
   assert.equal(await text(pill), '当前 · Plus');
-  assert.equal(await text(tag), '当前权益');
+  assert.equal(await text('[data-testid="pricing-card-plus"] .otv-plan-tag'), '当前权益');
 
   await signInAs('amy');
   await page.goto(`${url}/settings/account`);
@@ -1979,7 +1979,7 @@ test('OPEND-7176/7229/7243/7238: pricing, saved tier failures and delayed checko
   amy.balanceUsd = amy.subscriptionCreditsUsd = '10';
   await page.waitForFunction(() => document.querySelector('[data-testid="usage-cloud-balance"]')?.textContent?.includes('$10.0000'));
   assert.match(await text(label), /Plus/);
-  assert.equal(await text(tag), '当前权益');
+  assert.equal(await text('[data-testid="pricing-card-plus"] .otv-plan-tag'), '当前权益');
 });
 
 async function loginBrowser(t: TestContext) {
