@@ -104,6 +104,7 @@ import {
   type ProviderAdapterCallbacks,
 } from './adapters.ts';
 import {
+  agentInvocation,
   discoverLocalAgents,
   getBuiltinAgentDef,
   resolveAgentIdAlias,
@@ -958,6 +959,13 @@ export async function readSwitchedAgentModel(
   return model;
 }
 
+async function oneShotInvocation(bin: string, args: string[]) {
+  // One-shot prompts are multiline user input. Resolve known Windows shims
+  // directly and never fall back to passing the prompt through cmd.exe.
+  if (process.platform === 'win32') return agentInvocation(bin, args);
+  return { bin, args };
+}
+
 function missingDshProvider() {
   return new AgentTurnError('dsh_missing_provider', 'DSH is missing agent-default-model.provider. Select provider/model.');
 }
@@ -982,7 +990,8 @@ async function writeDshModelPatch(
     if (!rest.length && provider == null) {
       // Cordis replaces the whole config. Ask DSH to compose bundle, profile
       // and home layers without booting the agent or passing the user prompt.
-      const { stdout } = await promisify(execFile)(bin, ['--profile', args[1], '--dump-config'], {
+      const command = await oneShotInvocation(bin, ['--profile', args[1], '--dump-config']);
+      const { stdout } = await promisify(execFile)(command.bin, command.args, {
         cwd: projectDir, env, signal, timeout: 10_000, windowsHide: true,
       });
       const profile = parseDocument(stdout, { logLevel: 'silent' });
@@ -3758,6 +3767,7 @@ ${choiceHint}
           const patch = path.join(patchDir, 'model.patch.yml');
           await writeDshModelPatch(args, projectDir, patch, effectiveNonDefaultModel, bin, env, abortSignal);
         }
+        const command = await oneShotInvocation(bin, args);
         abortSignal.throwIfAborted();
         const msgId = randomUUID();
         let fullText = '';
@@ -3768,7 +3778,7 @@ ${choiceHint}
               : new Error(cliFailureSummary(canonicalAgentId, diagnostic));
           let child;
           try {
-            child = spawn(bin, args, {
+            child = spawn(command.bin, command.args, {
               cwd: projectDir,
               env,
               stdio: ['ignore', 'pipe', 'pipe'],
