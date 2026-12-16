@@ -338,8 +338,8 @@ interface TemplateDetailModalProps {
   onClose: () => void;
   onSelect: (next: FeaturedCanvasCase) => void;
   onSelectCategory: (cat: Exclude<FeaturedCategory, 'recommended'>) => void;
-  onRemix: (item: FeaturedCanvasCase) => void;
-  onOpenCanvas: (item: FeaturedCanvasCase) => void;
+  onRemix: (item: FeaturedCanvasCase) => void | Promise<void>;
+  onOpenCanvas: (item: FeaturedCanvasCase) => void | Promise<void>;
 }
 
 export function TemplateDetailModal({
@@ -370,6 +370,7 @@ export function TemplateDetailModal({
   const [mediaDims, setMediaDims] = useState<{ id: string; w: number; h: number } | null>(null);
   const [failedCoverSrc, setFailedCoverSrc] = useState<string | null>(null);
   const [failedVideoKey, setFailedVideoKey] = useState<string | null>(null);
+  const [modalActionLoading, setModalActionLoading] = useState<'primary' | 'secondary' | null>(null);
 
   useEffect(() => {
     const el = dialogRef.current;
@@ -770,15 +771,28 @@ export function TemplateDetailModal({
                     size="lg"
                     className="otv-tpl-cta-primary"
                     data-testid="use-preview-template"
-                    disabled={busy}
-                    loading={openingCaseId === item.id}
-                    onClick={() => {
-                      onClose();
-                      onRemix(item);
+                    disabled={busy || modalActionLoading !== null}
+                    loading={modalActionLoading === 'primary' || (openingCaseId === item.id && modalActionLoading === null)}
+                    onClick={async () => {
+                      setModalActionLoading('primary');
+                      try {
+                        if (canOpenCanvas) {
+                          await onOpenCanvas(item);
+                        } else {
+                          await onRemix(item);
+                        }
+                        onClose();
+                      } finally {
+                        setModalActionLoading(null);
+                      }
                     }}
                   >
-                    <RiSparkling2Line size={15} aria-hidden="true" />
-                    {zh ? '一键做同款' : 'Remix Template'}
+                    {canOpenCanvas
+                      ? <RiFileCopyLine size={15} aria-hidden="true" />
+                      : <RiSparkling2Line size={15} aria-hidden="true" />}
+                    {canOpenCanvas
+                      ? (zh ? '复制项目' : 'Duplicate Project')
+                      : (zh ? '在 Agent 中做同款' : 'Remix in Agent')}
                   </Button>
 
                   <div className="otv-tpl-actions-row">
@@ -789,13 +803,19 @@ export function TemplateDetailModal({
                         size="md"
                         className="otv-tpl-cta-secondary"
                         data-testid="open-template-canvas"
-                        disabled={busy}
-                        onClick={() => {
-                          onClose();
-                          onOpenCanvas(item);
+                        disabled={busy || modalActionLoading !== null}
+                        loading={modalActionLoading === 'secondary'}
+                        onClick={async () => {
+                          setModalActionLoading('secondary');
+                          try {
+                            await onRemix(item);
+                            onClose();
+                          } finally {
+                            setModalActionLoading(null);
+                          }
                         }}
                       >
-                        {zh ? '直接打开原画布' : 'Open Canvas'}
+                        {zh ? '用 Agent 改同款' : 'Remix with Agent'}
                       </Button>
                     ) : (
                       <Button

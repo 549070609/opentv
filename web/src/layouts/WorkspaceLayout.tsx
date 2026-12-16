@@ -1,20 +1,10 @@
-import {
-  use,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
-} from 'react';
-import RiRobot2Line from 'open-design-ui/icons/robot-2-line';
+import { use, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import RiKanbanView from 'open-design-ui/icons/kanban-view';
 import RiAlertLine from 'open-design-ui/icons/alert-line';
 import RiHome4Line from 'open-design-ui/icons/home-4-line';
 import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
 import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router';
+import { AgentBubbleOrb } from '../components/agent/AgentBubbleOrb';
 import { CanvasSubBar } from '../components/chrome/CanvasSubBar';
 import { LazyBoundary, RouteLoadingFallback } from '../components/common/RouteBoundary';
 import { LazyStyle } from '../components/common/LazyStyle';
@@ -29,6 +19,7 @@ import {
   DEFAULT_AGENT_WIDTH,
   MAX_AGENT_WIDTH,
   MIN_AGENT_WIDTH,
+  consumeAgentOpenOriginRect,
   readSavedAgentWidth,
   writeSavedAgentWidth,
 } from '../utils/workspaceLayoutPrefs';
@@ -49,20 +40,21 @@ function AgentLauncher({ onOpen }: { onOpen: (rect: DOMRect) => void }) {
   const waitingSession = useAppStore((s) => projectId && canvasId
     ? s.sessions[projectId]?.find((session) => session.canvasId === canvasId && session.approvals?.length)?.id
     : undefined);
+  const isRunning = useAppStore((s) => Boolean(projectId && canvasId
+    && s.sessions[projectId]?.some((session) => session.canvasId === canvasId && session.state === 'running')));
   const label = waitingSession
     ? isZh ? '等待确认' : 'Awaiting approval'
-    : isZh ? '打开 Agent 导演助手' : 'Open Super Agent';
+    : isZh ? '创作 Agent' : 'Creative Agent';
 
   return (
     <div className="otv-agent-launcher">
       <Button
         type="button"
-        size="lg"
-        variant="primary"
+        variant="plain"
+        className="otv-agent-launcher-btn"
         aria-label={label}
         title={label}
         data-testid="reopen-agent-btn"
-        icon={<RiRobot2Line size={20} aria-hidden="true" />}
         onClick={(event) => {
           const store = useAppStore.getState();
           if (waitingSession && projectId && canvasId) {
@@ -70,10 +62,15 @@ function AgentLauncher({ onOpen }: { onOpen: (rect: DOMRect) => void }) {
           }
           onOpen(event.currentTarget.getBoundingClientRect());
         }}
-      />
-      {waitingSession && (
-        <span className="otv-agent-approval" role="status" aria-label={label}>!</span>
-      )}
+      >
+        <span className="otv-agent-launcher-label">{label}</span>
+        <span className="otv-agent-launcher-orb-wrap">
+          <AgentBubbleOrb size="md" active={isRunning} />
+          {waitingSession && (
+            <span className="otv-agent-approval" role="status" aria-label={label}>!</span>
+          )}
+        </span>
+      </Button>
     </div>
   );
 }
@@ -89,6 +86,9 @@ export function WorkspaceLayout() {
   const activeDrawer = useAppStore((s) => s.activeDrawer);
   const drawerPinned = useAppStore((s) => s.drawerPinned);
   const agentDock = useAppStore((s) => s.agentDock);
+  const canvasNodesCount = useAppStore((s) => s.getActiveCanvas()?.nodes.length ?? 0);
+  const hasWaitingApproval = useAppStore((s) => Boolean(activeProjectId && activeCanvasId
+    && s.sessions[activeProjectId]?.some((session) => session.canvasId === activeCanvasId && session.approvals?.length)));
   const openProject = useAppStore((s) => s.openProject);
   const openCanvas = useAppStore((s) => s.openCanvas);
   const syncWorkspaceView = useAppStore((s) => s.syncWorkspaceView);
@@ -112,7 +112,7 @@ export function WorkspaceLayout() {
   const openingRect = useRef<DOMRect | null>(null);
   const openAgent = (rect: DOMRect) => {
     openingRect.current = rect;
-    useAppStore.getState().setAgentDock('sidebar');
+    useAppStore.getState().openAgentPanel();
   };
 
   useLayoutEffect(() => {
@@ -120,8 +120,8 @@ export function WorkspaceLayout() {
     const panel = workspace?.querySelector<HTMLElement>('.otv-agent-sidebar, .otv-agent-floating');
     const closing = agentDock === 'closed';
     const launcher = closing
-      ? workspace?.querySelector('.otv-agent-launcher')?.getBoundingClientRect()
-      : openingRect.current;
+      ? workspace?.querySelector('.otv-agent-launcher .otv-agent-orb, .otv-agent-launcher, [data-testid="empty-canvas-agent-bar"]')?.getBoundingClientRect()
+      : (openingRect.current ?? consumeAgentOpenOriginRect());
     openingRect.current = null;
     if (!panel || !launcher || !window.matchMedia('(prefers-reduced-motion: no-preference)').matches) {
       setRetainedDock(agentDock);
@@ -132,9 +132,12 @@ export function WorkspaceLayout() {
     const rect = panel.getBoundingClientRect();
     const x = launcher.right - rect.right;
     const y = launcher.bottom - rect.bottom;
+    const insetTop = Math.max(0, rect.height - launcher.height);
+    const insetLeft = Math.max(0, rect.width - launcher.width);
+    const roundRadius = Math.min(launcher.width, launcher.height) / 2;
     const open = { clipPath: 'inset(0 round 12px)', transform: 'translate(0, 0)', opacity: 1 };
     const closed = {
-      clipPath: `inset(calc(100% - ${launcher.height}px) 0 0 calc(100% - ${launcher.width}px) round ${launcher.width / 2}px)`,
+      clipPath: `inset(${insetTop}px 0 0 ${insetLeft}px round ${roundRadius}px)`,
       transform: `translate(${x}px, ${y}px)`,
       opacity: 0,
     };
@@ -477,7 +480,9 @@ export function WorkspaceLayout() {
   }
 
   const hostChrome = !use(PortalContainer) && isHostChromeMode();
-  const showAgentLauncher = !hostChrome && agentDock === 'closed';
+  const showEmptyCanvasAgentEntry =
+    !hostChrome && agentDock === 'closed' && viewMode === 'canvas' && canvasNodesCount === 0 && !hasWaitingApproval;
+  const showAgentLauncher = !hostChrome && agentDock === 'closed' && !showEmptyCanvasAgentEntry;
   const showDockedAgent = !hostChrome && agentDock === 'sidebar';
   const rawActiveWidth = dragAgentWidth ?? savedAgentWidth;
   const effectiveAgentWidth =

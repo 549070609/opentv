@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/assets/readme/opentv-logo.svg" width="400" alt="OpenDesign TV"></p>
 
-<p align="center"><strong>Higgsfield &amp; LibTV 开源替代 —— 成本直降 10 倍，打造百万播放爆款与 10 万美金 AI 短剧</strong></p>
+<p align="center"><strong>Higgsfield &amp; LibTV 开源替代 —— 内置 200+ 爆款短剧与漫剧模板及完整可复刻工作流，成本直降 10 倍，打造百万播放爆款与 10 万美金 AI 短剧</strong></p>
 
 <p align="center">
   <img src="docs/assets/readme/opentv-hero.zh-CN.webp" width="100%" alt="OpenDesign TV —— Higgsfield & LibTV 开源替代。用 22 个本地 AI Agent 与 1/10 成本多模态模型，在无限画布上一站式创作 9:16 短剧、漫剧与商业大片。">
@@ -20,7 +20,7 @@
   <a href="https://www.youtube.com/channel/UChtshixMhvtgBWzoD9R_Qfg"><img src="docs/assets/readme/badges/youtube.svg" alt="OpenDesign 的 YouTube 频道" /></a>
 </p>
 
-<p align="center"><a href="#quick-start">快速开始</a> · <a href="#agent-wall">支持的 Agent</a> · <a href="#showcase">短剧与漫剧案例</a> · <a href="#features">核心能力</a> · <a href="#publish-monetize">全球平台与路线图</a> · <a href="#technical-guide">接入与 MCP</a> · <a href="#community">社区共建</a></p>
+<p align="center"><a href="#quick-start">快速开始</a> · <a href="#agent-wall">支持的 Agent</a> · <a href="#showcase">200+ 爆款模板</a> · <a href="#features">核心能力</a> · <a href="#publish-monetize">全球平台与路线图</a> · <a href="#technical-guide">接入与 MCP</a> · <a href="#community">社区共建</a></p>
 
 <div align="center">
 
@@ -33,7 +33,7 @@
 OpenDesign TV 是**开源、本地优先的 Higgsfield & LibTV 替代方案**，也是面向 **ReelShort、DramaBox、PineDrama、红果短剧** 等平台的**最佳开源短漫剧创作与观看工具——不仅能以 1/10 成本一站式制作，还能在本地影院直接追看与复刻**。
 
 - 🚀 **原生 BYOA，用编程 Agent 执导整部短剧。** 通过 **41 个 Headless MCP 工具**，让 **GPT-6.3 Astra**（读帧 / 3D 理解 / 转字幕）、**Codex**、**Claude Code**、**DeepSeek（DSH）**、**Antigravity** 或 **WorkBuddy** 直接编排无限画布、生图生视频、配音口型同步与 FFmpeg 字幕成片。
-- 🎬 **一键复刻爆款工作流。** 内置短剧、漫剧、数字人口型广告与同镜对比模板，几分钟完成换角色、换画风、换音色与多语种改版。
+- 🎬 **内置 200+ 爆款短剧与漫剧模板，附带完整可运行工作流。** 精选 **210+ 套经市场验证的爆款模板**（覆盖竖屏短剧、国风漫剧、AI 电影短片、音乐 MV、商业 TVC 与萌宠 IP），每套均提供对应的完整画布工作流（分镜脚本、提示词、角色/画风锁定与音视频管线），**一键直接复刻使用**，几分钟完成换角色、换画风、换音色与多语种改版。
 - 💰 **制作一部剧，全球分发赚钱：制作 → 多语种本地化 → 全球变现。** 自由混搭 **MiniMax H3**、**HappyWan**、**MAGI-2** 与 **Nano Banana 3** 以 1/10 成本完成成片，同一套分镜画布一键切换英/日/韩/西语配音、口型同步与字幕，同步分发到 **ReelShort、DramaBox、PineDrama、红果短剧、BUMP、Vigloo、TikTok 与 Instagram Reels**，一部剧赚遍全球高收入市场。
 - 💻 **本地优先，不限并发。** 透明本地目录 + 原生 Electron 桌面端，支持 **100% 免登录 BYOK**（631+ 模型），或一键登录 **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_zh)** 统一调用前沿语言模型与多模态模型。
 
@@ -94,9 +94,9 @@ npm run build && npm start   # 访问 http://127.0.0.1:41730（开发热更新�
 
 <a id="showcase"></a>
 
-## 🎬 210+ 可复刻视频模板与真机实拍案例
+## 🎬 210+ 爆款短剧与漫剧模板（一键复刻 + 完整工作流）
 
-OpenDesign TV 内置 **210+ 套一键复刻视频模板**（覆盖短剧、国风漫剧、AI 电影短片、音乐 MV、商业 TVC 与萌宠 IP）、真机跑通的成片工程（[`examples/`](examples/)）、5 套零 GPU **Sculta** 3D 布景（[`examples/sets/`](examples/sets/)）与 16 套导演 Skills（[`skills/`](skills/)）。
+OpenDesign TV 内置 **210+ 套爆款短剧与漫剧模板**（覆盖竖屏爽剧、东方志怪与奇幻漫剧、AI 电影短片、音乐 MV、商业 TVC 与萌宠 IP），**每套模板均支持一键直接复刻使用，并附带对应的完整无限画布工作流**（节点 DAG、分镜提示词、角色画风锁定与配音成片链路），同时提供真机跑通的成片工程（[`examples/`](examples/)）、5 套零 GPU **Sculta** 3D 布景（[`examples/sets/`](examples/sets/)）与 16 套导演 Skills（[`skills/`](skills/)）。
 
 ### 精选 210+ 视频模板预览
 

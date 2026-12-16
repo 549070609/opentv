@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/assets/readme/opentv-logo.svg" width="400" alt="OpenDesign TV"></p>
 
-<p align="center"><strong>Higgsfield &amp; LibTV のオープンソース代替 —— AI 動画制作コストを 1/10 に削減し、100 万再生ヒットと 10 万ドル級ショートドラマを実現</strong></p>
+<p align="center"><strong>Higgsfield &amp; LibTV のオープンソース代替 —— 200+ 種のヒットショートドラマ・モーションコミックテンプレート＆実行可能ワークフローを内蔵、AI 動画制作コストを 1/10 に削減</strong></p>
 
 <p align="center">
   <img src="docs/assets/readme/opentv-hero.ja.webp" width="100%" alt="OpenDesign TV —— Higgsfield & LibTV のオープンソース代替。22 のローカル AI Agent と 1/10 コストのマルチモーダルモデルで、9:16 ショートドラマ・モーションコミック・AI 映像を制作。">
@@ -20,7 +20,7 @@
   <a href="https://www.youtube.com/channel/UChtshixMhvtgBWzoD9R_Qfg"><img src="docs/assets/readme/badges/youtube.svg" alt="OpenDesign YouTube" /></a>
 </p>
 
-<p align="center"><a href="#quick-start">クイックスタート</a> · <a href="#agent-wall">対応 Agent</a> · <a href="#showcase">制作事例</a> · <a href="#features">主な特徴</a> · <a href="#publish-monetize">配信プラットフォームとロードマップ</a> · <a href="#technical-guide">MCP 設定</a> · <a href="#community">コミュニティ</a></p>
+<p align="center"><a href="#quick-start">クイックスタート</a> · <a href="#agent-wall">対応 Agent</a> · <a href="#showcase">200+ テンプレート</a> · <a href="#features">主な特徴</a> · <a href="#publish-monetize">配信プラットフォームとロードマップ</a> · <a href="#technical-guide">MCP 設定</a> · <a href="#community">コミュニティ</a></p>
 
 <div align="center">
 
@@ -33,7 +33,7 @@
 OpenDesign TV は、**オープンソース・ローカルファーストの Higgsfield & LibTV 代替ツール**であり、**ReelShort・DramaBox・PineDrama・NetShort・BUMP・Million** などのショートドラマ／モーションコミックを **「作る」だけでなく「観る」こともできる** フルスタック AI 映像制作スタジオです。
 
 - 🚀 **ネイティブ BYOA：手元のコーディング Agent でドラマ全編を演出。** **41 個の Headless MCP ツール**を通じ、**GPT-6.3 Astra**（フレーム読解・3D 理解・字幕生成）、**Codex**、**Claude Code**、**DeepSeek（DSH）**、**Antigravity**、**WorkBuddy** から無限キャンバス DAG、画像・動画生成、リップシンク、FFmpeg マスタリングまで一気通貫で自動化。
-- 🎬 **ヒット作のワークフローをワンクリックでリミックス。** ショートドラマ、モーションコミック、デジタルヒューマン広告、A/B 比較テンプレートを標準搭載。キャラ・画風・ボイス・多言語吹き替えを数分で差し替え可能。
+- 🎬 **200+ 種のヒットショートドラマ＆モーションコミックテンプレート＋完全ワークフロー。** **210+ 種の人気テンプレート**（ショートドラマ・モーションコミック・AI 短編映画・MV・商用 CM・ペット IP）をそのまま複製して利用可能。絵コンテ・プロンプト・キャラ固定・キャンバス DAG ワークフロー一式を内蔵し、数分でキャラ・画風・ボイス・多言語版をリミックスできます。
 - 💰 **1 本作って世界中で収益化：制作 → 多言語展開 → グローバル配信。** **MiniMax H3**、**HappyWan**、**MAGI-2**、**Nano Banana 3** で 1/10 コストで完成させた 1 つの絵コンテから、日・英・韓・西の多言語吹き替え＆リップシンクを一括生成し、**BUMP・Million・ReelShort・DramaBox・PineDrama・Vigloo・TikTok・Instagram Reels** へ同時配信。
 - 💻 **ローカルファースト＆並列制限なし。** 透過的なローカルフォルダ管理＋ネイティブ Electron デスクトップアプリ。**ログイン不要の 100% BYOK**（631+ モデル）に対応し、**[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_ja)** での一括利用も可能です。
 
@@ -94,9 +94,9 @@ npm run build && npm start   # http://127.0.0.1:41730 を開く（開発時は n
 
 <a id="showcase"></a>
 
-## 🎬 210+ 動画テンプレート & 実機レンダリング事例
+## 🎬 210+ ヒットショートドラマ＆モーションコミックテンプレート（ワンクリック複製＋完全ワークフロー）
 
-OpenDesign TV には **210+ 種の複製可能な動画テンプレート**（ショートドラマ・モーションコミック・AI 短編映画・MV・CM・ペット IP）、実機完成作品（[`examples/`](examples/)）、5 種の純 Rust **Sculta** 3D セット（[`examples/sets/`](examples/sets/)）、16 種の監督 Skills（[`skills/`](skills/)）が収録されています。
+OpenDesign TV には **210+ 種のヒットショートドラマ＆モーションコミックテンプレート**（縦型ショートドラマ・モーションコミック・AI 短編映画・MV・CM・ペット IP）が収録されています。**すべてのテンプレートはワンクリックでそのまま複製・利用でき、対応する完全なワークフロー**（ノード DAG・絵コンテ・プロンプト・キャラクター／画風固定・音声パイプライン）も付属。さらに実機完成作品（[`examples/`](examples/)）、5 種の純 Rust **Sculta** 3D セット（[`examples/sets/`](examples/sets/)）、16 種の監督 Skills（[`skills/`](skills/)）も同梱しています。
 
 ### 210+ 動画テンプレートからの厳選プレビュー
 

@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/assets/readme/opentv-logo.svg" width="400" alt="OpenDesign TV"></p>
 
-<p align="center"><strong>Open-Source Alternative to Higgsfield &amp; LibTV — Cut AI Video Cost 10×, Ship 1M-View Viral Hits &amp; $100K Dramas</strong></p>
+<p align="center"><strong>Open-Source Alternative to Higgsfield &amp; LibTV — 200+ Viral Short Drama &amp; Motion Comic Templates with Ready-to-Remix Workflows, at 1/10 AI Video Cost</strong></p>
 
 <p align="center">
   <img src="docs/assets/readme/opentv-hero.webp" width="100%" alt="OpenDesign TV — Open-Source Alternative to Higgsfield & LibTV. Direct 9:16 short dramas, motion comics, and AI films on an infinite canvas with 22 local AI agents and 1/10-cost multimodal models.">
@@ -20,7 +20,7 @@
   <a href="https://www.youtube.com/channel/UChtshixMhvtgBWzoD9R_Qfg"><img src="docs/assets/readme/badges/youtube.svg" alt="OpenDesign on YouTube" /></a>
 </p>
 
-<p align="center"><a href="#quick-start">Quick Start</a> · <a href="#agent-wall">Agents</a> · <a href="#showcase">Showcase</a> · <a href="#features">Why OpenDesign TV</a> · <a href="#publish-monetize">Platforms &amp; Roadmap</a> · <a href="#technical-guide">Setup &amp; MCP</a> · <a href="#community">Community</a></p>
+<p align="center"><a href="#quick-start">Quick Start</a> · <a href="#agent-wall">Agents</a> · <a href="#showcase">200+ Templates</a> · <a href="#features">Why OpenDesign TV</a> · <a href="#publish-monetize">Platforms &amp; Roadmap</a> · <a href="#technical-guide">Setup &amp; MCP</a> · <a href="#community">Community</a></p>
 
 <div align="center">
 
@@ -33,7 +33,7 @@
 OpenDesign TV is the **open-source, local-first alternative to Higgsfield & LibTV** — and the **best open-source tool to both make and watch hit short dramas & motion comics** for **ReelShort, DramaBox, PineDrama, and Hongguo Short Drama** at **1/10 the production cost**.
 
 - 🚀 **Native BYOA — Direct Full Dramas with Your Coding Agent.** Drive script breakdown, infinite-canvas DAGs, keyframes, video, lip-sync, and FFmpeg mastering straight from **GPT-6.3 Astra** (frame reading / 3D / subtitles), **Codex**, **Claude Code**, **DeepSeek (DSH)**, **Antigravity**, or **WorkBuddy** over **41 Headless MCP tools**.
-- 🎬 **One-Click Remixable Drama Workflows.** Start from built-in drama, motion comic, lip-sync ad, and A/B templates — swap cast, art style, voices, and languages in minutes.
+- 🎬 **200+ Viral Short Drama & Motion Comic Templates + Complete Workflows.** Browse **210+ proven hit templates** (short dramas, motion comics, AI short films, MVs, commercial TVCs & pet IPs) — every template ships with its full runnable workflow (storyboard, prompts, character/style locks & canvas DAG) ready to **one-click clone, remix, and ship** by swapping cast, art style, voices, and languages in minutes.
 - 💰 **Make One Drama, Monetize Globally: Create → Localize → Distribute.** Produce at 1/10 cost with **MiniMax H3**, **HappyWan**, **MAGI-2**, and **Nano Banana 3**, then spin one master storyboard into EN/JA/KO/ES dubs, lip-sync & SRT — monetizing simultaneously across **ReelShort, DramaBox, PineDrama, BUMP, Vigloo, Hongguo, TikTok & Instagram Reels**.
 - 💻 **Local-First & Uncapped Concurrency.** Plain local folders + native Electron desktop app. Run **100% login-free with BYOK** (`631+` models), or sign in with **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_en)** for unified access to frontier LLMs and multimodal models.
 
@@ -94,9 +94,9 @@ npm run build && npm start   # open http://127.0.0.1:41730 (`npm run dev` for ho
 
 <a id="showcase"></a>
 
-## 🎬 210+ Remixable Video Templates & Real Rendered Cases
+## 🎬 210+ Viral Short Drama & Motion Comic Templates (1-Click Remix + Full Workflows)
 
-OpenDesign TV ships **210+ ready-to-remix video templates** (short dramas, motion comics, AI films, music MVs, commercial TVCs, and pet IPs), end-to-end rendered films ([`examples/`](examples/)), 5 zero-GPU **Sculta** 3D sets ([`examples/sets/`](examples/sets/)), and 16 built-in Director Skills ([`skills/`](skills/)).
+OpenDesign TV comes packed with **210+ viral, ready-to-remix short drama & motion comic templates** (covering vertical short dramas, Eastern folklore & fantasy motion comics, AI short films, music MVs, commercial TVCs, and pet IPs). **Every template can be cloned and used directly with its complete underlying workflow** — full node DAG, storyboard prompts, character/style consistency setup, and audio pipeline — alongside end-to-end rendered films ([`examples/`](examples/)), 5 zero-GPU **Sculta** 3D sets ([`examples/sets/`](examples/sets/)), and 16 built-in Director Skills ([`skills/`](skills/)).
 
 ### Featured Picks from 210+ Video Templates
 

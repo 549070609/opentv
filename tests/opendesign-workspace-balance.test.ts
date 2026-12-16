@@ -1911,7 +1911,7 @@ test('OPEND-7176/7229/7243/7238: pricing, saved tier failures and delayed checko
   const text = (selector: string) => page.$eval(selector, el => el.textContent?.trim() ?? '');
   const canvasUrl = `${url}/projects/${project.id}/canvas/${canvas.id}`;
   const label = '[data-testid="settings-usage-plan-label"]';
-  const openPlans = async () => {
+  const openPlansFromSettings = async () => {
     await page.waitForSelector('[data-testid="settings-nav-usage"]');
     await page.click('[data-testid="settings-nav-usage"]');
     await page.waitForSelector(label);
@@ -1926,16 +1926,15 @@ test('OPEND-7176/7229/7243/7238: pricing, saved tier failures and delayed checko
     if (!localStorage.getItem('od.opentv.v1.locale')) localStorage.setItem('od.opentv.v1.locale', 'en-US');
   });
   await openCanvas();
+  // Clicking Membership CTA opens the streamlined AMR-style Pricing modal in 1 click.
   await page.click('[data-testid="open-pricing-btn"]');
-  await openPlans();
+  await page.waitForSelector('[data-testid="pricing-modal"]');
   assert.equal(await text(pill), 'Current · Go');
-  assert.equal(await text(tag), 'Multimodal');
-  assert.equal(await text('[data-testid="pricing-modal-upgrade-link"]'), 'Upgrade to Plus');
-  const shot = quoteModelGenerationCostUsd(findCuratedModel('h3-developer-t2v')!, { durationSec: 5, resolution: '720p' });
-  assert.equal(shot, 0.075);
-  const estimate = await text('.otv-member-pass-metrics');
-  assert.ok(estimate?.includes(`~$${(shot * 12).toFixed(2)}`));
-  assert.match(estimate, /H3 Developer T2V · 720p · Video only, 12 shots × 5s = 60s at \$0.015\/s/);
+  assert.equal(await text(tag), 'Popular');
+  assert.equal(await text('[data-testid="pricing-modal-upgrade-link"]'), 'Upgrade to Pro');
+  assert.equal(await text('[data-testid="pricing-opendesign-card"] .otv-plan-price-amount'), '$70');
+  await page.click('[data-testid="pricing-interval-month"]');
+  assert.equal(await text('[data-testid="pricing-opendesign-card"] .otv-plan-price-amount'), '$100');
 
   amy.planTier = 'free';
   amy.balanceUsd = '0';
@@ -1945,25 +1944,25 @@ test('OPEND-7176/7229/7243/7238: pricing, saved tier failures and delayed checko
   await openCanvas();
   assert.match(await text(cta), /升级 Plus/);
   await page.click('[data-testid="open-pricing-btn"]');
-  await openPlans();
-  assert.match(await text('.otv-member-pass-metrics'), /仅视频，12 镜 × 5 秒 = 60 秒，按 \$0.015\/秒估算/);
+  await page.waitForSelector('[data-testid="pricing-modal"]');
+  assert.equal(await text('[data-testid="pricing-opendesign-card"] .otv-plan-price-amount'), '$70');
   await signInAs('bob');
   await openCanvas();
   assert.match(await text('.otv-node-error-strip'), /上次生成/);
   assert.equal(await page.$(cta), null);
   assert.equal((await studio.store.getCanvas(project.id, canvas.id))?.nodes[0].data.errorCode, 'tier_limit_exceeded');
   await page.click('[data-testid="open-pricing-btn"]');
-  await openPlans();
+  await page.waitForSelector('[data-testid="pricing-modal"]');
   assert.equal(await text(pill), '当前 · Plus');
   assert.equal(await text(tag), '当前权益');
 
   await signInAs('amy');
   await page.goto(`${url}/settings/account`);
-  await openPlans();
+  await openPlansFromSettings();
   assert.match(await text(label), /Free/);
   assert.equal(await text(pill), '当前 · Free 免费版');
-  assert.equal(await text(tag), '推荐 · 含多模态');
-  assert.equal(await text('[data-testid="pricing-modal-upgrade-link"]'), '升级 Plus');
+  assert.equal(await text(tag), '推荐');
+  assert.equal(await text('[data-testid="pricing-modal-upgrade-link"]'), '立即开通 Pro');
   await page.evaluate(() => document.addEventListener('click', e => e.preventDefault(), { once: true }));
   await page.click('[data-testid="pricing-modal-upgrade-link"]');
   const other = await browser.newPage();

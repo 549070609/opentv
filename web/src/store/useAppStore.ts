@@ -12,6 +12,7 @@ import { useSyncExternalStore } from 'react';
 import type { Preferences } from './preferences';
 import { createStore, useStore, type StoreApi } from 'zustand';
 import { reconcileCanvas, rememberCanvasBase } from './reconcileCanvas';
+import { markCanvasPendingTemplateLayout } from '../components/canvas/useTemplateAutoLayout';
 import { canvasSaves as standaloneSaves, createCanvasSaves } from './canvasSaves';
 import {
   isSessionSnapshotStale,
@@ -270,6 +271,7 @@ const STORAGE_PRESETS = 'userPresets';
 const STORAGE_CANVAS_INPUT = 'canvasInputMode';
 const STORAGE_CANVAS_SCROLLBARS = 'canvasScrollbarMode';
 const STORAGE_CANVAS_MINIMAP = 'canvasMinimapVisible';
+const STORAGE_OPEN_PROJECTS = 'openProjectIds';
 export const STORAGE_DRAWER_PINNED = 'drawerPinned';
 
 const STALE_TRIGGER_KEYS: ReadonlyArray<keyof CanvasNodeData> = [
@@ -496,6 +498,28 @@ function readStoredCanvasScrollbarMode(preferences: Preferences): CanvasScrollba
   return 'auto';
 }
 
+function readStoredOpenProjects(preferences: Preferences): string[] {
+  try {
+    const raw = preferences.get(STORAGE_OPEN_PROJECTS);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      const seen = new Set<string>();
+      const valid: string[] = [];
+      for (const item of parsed) {
+        if (typeof item === 'string' && item && !seen.has(item)) {
+          seen.add(item);
+          valid.push(item);
+        }
+      }
+      return valid;
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
 function resolveTheme(theme: ThemeMode): 'dark' | 'light' {
   if (theme === 'light' || theme === 'dark') return theme;
   return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
@@ -715,6 +739,14 @@ export function confirmCanvasLeave() {
 }
 
 
+export interface PendingAgentDraft {
+  projectId: string;
+  canvasId?: string;
+  prompt: string;
+  sourceTitle?: string;
+  autoFocus?: boolean;
+}
+
 export interface AppState {
   canvasSaves: ReturnType<typeof createCanvasSaves>;
   confirmCanvasLeave: () => Promise<boolean>;
@@ -774,6 +806,7 @@ export interface AppState {
   locateWorkflowError: (next?: boolean) => void;
   dismissWorkflowErrors: () => void;
   pendingAgentMention: MentionItem | null;
+  pendingAgentDraft: PendingAgentDraft | null;
   filePreview: { projectId: string; path: string; line?: number } | null;
   jobs: WorkflowJob[];
   mcpConfig: McpConfigResponse | null;
@@ -790,6 +823,8 @@ export interface AppState {
   drawerExpanded: boolean;
   viewMode: ViewMode;
   agentDock: AgentDockMode;
+  lastOpenAgentDock: 'sidebar' | 'floating';
+  agentComposerFocusSeq: number;
   canvasToolMode: CanvasToolMode;
   canvasInputMode: CanvasInputMode;
   canvasScrollbarMode: CanvasScrollbarMode;
@@ -819,6 +854,7 @@ export interface AppState {
   syncSettingsRoute: (section?: string) => void;
 
   refreshProjects: () => Promise<void>;
+  refreshActiveProject: () => Promise<boolean>;
   openProject: (
     projectId: string,
     canvasId?: string,
@@ -840,6 +876,11 @@ export interface AppState {
     aspectRatio?: AspectRatio;
     description?: string;
     initialPrompt?: string;
+    skipDirectorNode?: boolean;
+    agentDraft?: {
+      prompt: string;
+      sourceTitle?: string;
+    };
     initialFiles?: File[];
     launchAgent?: boolean;
     agentId?: string;
@@ -855,6 +896,7 @@ export interface AppState {
     patch: Partial<Pick<ProjectMetadata, 'name' | 'description' | 'aspectRatio' | 'activeCanvasId' | 'tags'>>,
   ) => Promise<void>;
   deleteProject: (projectId: string) => Promise<boolean>;
+  duplicateProject: (projectId: string, name?: string) => Promise<ProjectMetadata | undefined>;
   linkLocalFolder: (rootDir: string, name?: string) => Promise<ProjectMetadata>;
   importProjectZip: (file: File) => Promise<ProjectMetadata>;
 
@@ -865,6 +907,7 @@ export interface AppState {
   ) => Promise<{ ok: boolean; stale?: boolean; canvas?: CanvasDocument; error?: string }>;
   renameCanvas: (canvas: CanvasDocument, name: string) => Promise<CanvasDocument | null>;
   createCanvas: (projectId: string, name?: string) => Promise<CanvasDocument | undefined>;
+  duplicateCanvas: (projectId: string, canvasId: string, name?: string) => Promise<CanvasDocument | undefined>;
   deleteCanvas: (
     projectId: string,
     canvasId: string,
@@ -1055,6 +1098,8 @@ export interface AppState {
   openAgentTask: (projectId: string, sessionId: string) => Promise<void>;
   requestFocusNode: (nodeId: string | null) => void;
   queueAgentMention: (item: MentionItem | null) => void;
+  queueAgentDraft: (draft: PendingAgentDraft | null) => void;
+  clearAgentDraft: () => void;
   openFilePreview: (projectId: string, filePath: string, line?: number) => void;
   closeFilePreview: () => void;
   sendAgentMessage: (
@@ -1073,6 +1118,7 @@ export interface AppState {
   toggleDrawerExpanded: () => void;
   setViewMode: (mode: ViewMode) => void;
   setAgentDock: (dock: AgentDockMode) => void;
+  openAgentPanel: (dock?: 'sidebar' | 'floating', options?: { focusComposer?: boolean }) => void;
   setCanvasToolMode: (mode: CanvasToolMode) => void;
   setCanvasInputMode: (mode: CanvasInputMode) => void;
   setCanvasScrollbarMode: (mode: CanvasScrollbarMode) => void;
@@ -1317,7 +1363,20 @@ function createAppStore(
     if (hasUnsavedChanges(key)) return deferRefresh(projectId, canvasId, canvas.revision);
     const current = store.getState().canvases[key];
     if (current && canvas.updatedAt < current.updatedAt) return;
-    store.setState(state => ({ canvases: { ...state.canvases, [key]: canvas } }));
+    const prevIds = new Set((current?.nodes ?? []).map((n) => n.id));
+    const addedCount = canvas.nodes.filter((n) => !prevIds.has(n.id)).length;
+    if (addedCount >= 2 || (!current && canvas.nodes.length >= 2)) {
+      markCanvasPendingTemplateLayout(projectId, canvasId);
+    }
+    const activeBefore = store.getState();
+    const shouldClearSelectionForDock =
+      addedCount >= 2 &&
+      activeBefore.activeProjectId === projectId &&
+      activeBefore.activeCanvasId === canvasId;
+    store.setState((state) => ({
+      canvases: { ...state.canvases, [key]: canvas },
+      ...(shouldClearSelectionForDock ? { selectedNodeId: null, selectedNodeIds: [] } : {}),
+    }));
     const active = store.getState();
     if (active.activeProjectId === projectId && active.activeCanvasId === canvasId) {
       void active.refreshCanvasMediaHealth(projectId, canvasId, canvas);
@@ -1658,7 +1717,7 @@ function createAppStore(
   },
 
   projects: [],
-  openProjectIds: [],
+  openProjectIds: readStoredOpenProjects(preferences),
   activeProjectId: null,
   activeCanvasId: null,
   canvases: {},
@@ -1695,6 +1754,7 @@ function createAppStore(
   agentTasks: [],
   focusNodeId: null,
   pendingAgentMention: null,
+  pendingAgentDraft: null,
   filePreview: null,
   jobs: [],
   mcpConfig: null,
@@ -1711,6 +1771,8 @@ function createAppStore(
   drawerExpanded: false,
   viewMode: 'canvas',
   agentDock: 'sidebar',
+  lastOpenAgentDock: 'sidebar',
+  agentComposerFocusSeq: 0,
   canvasToolMode: 'select',
   canvasInputMode: readStoredCanvasInputMode(preferences),
   canvasScrollbarMode: readStoredCanvasScrollbarMode(preferences),
@@ -1736,9 +1798,12 @@ function createAppStore(
             const localOnly = state.projects.filter(
               (p) => !fetchedProjects.some((fp) => fp.id === p.id),
             );
+            const nextProjects = [...localOnly, ...fetchedProjects];
+            const validIds = new Set(nextProjects.map((p) => p.id));
             return {
               projectsLoaded: true,
-              projects: [...localOnly, ...fetchedProjects],
+              projects: nextProjects,
+              openProjectIds: state.openProjectIds.filter((id) => validIds.has(id)),
             };
           });
         })
@@ -1886,11 +1951,29 @@ function createAppStore(
   refreshProjects: async () => {
     try {
       const projects = await api.listProjects((message) => get().pushToast(message, 'error'));
-      set({ projects, projectsLoaded: true });
+      const validIds = new Set(projects.map((p) => p.id));
+      set((state) => ({
+        projects,
+        projectsLoaded: true,
+        openProjectIds: state.openProjectIds.filter((id) => validIds.has(id)),
+      }));
     } catch (err) {
       set({ projectsLoaded: true });
       get().pushToast(err instanceof Error ? err.message : 'Failed to load projects', 'error');
     }
+  },
+
+  refreshActiveProject: async () => {
+    const projectId = get().activeProjectId;
+    const canvasId = get().activeCanvasId;
+    if (!projectId) return false;
+    if (hasUnsavedChanges() && !(await confirmCanvasLeave())) return false;
+    const targetCanvasId = canvasId ?? get().getActiveProject()?.activeCanvasId ?? 'canvas-1';
+    await Promise.all([
+      get().refreshProjects(),
+      get().openCanvas(projectId, targetCanvasId, { preserveViewMode: true }),
+    ]);
+    return true;
   },
 
   openProject: async (projectId, canvasId) => {
@@ -2044,6 +2127,7 @@ function createAppStore(
       aspectRatio: input.aspectRatio ?? get().defaultAspectRatio,
       description: input.description,
       initialPrompt: input.initialPrompt,
+      skipDirectorNode: input.skipDirectorNode ?? Boolean(input.launchAgent || input.agentDraft),
     });
 
     const targetCanvasId = canvas?.id ?? project.activeCanvasId ?? project.canvases?.[0]?.id ?? 'canvas-1';
@@ -2063,6 +2147,18 @@ function createAppStore(
       selectedNodeId: null,
       selectedNodeIds: [],
       syncState: 'synced',
+      ...(input.agentDraft
+        ? {
+            agentDock: 'sidebar' as const,
+            pendingAgentDraft: {
+              projectId: project.id,
+              canvasId: targetCanvasId,
+              prompt: input.agentDraft.prompt,
+              sourceTitle: input.agentDraft.sourceTitle,
+              autoFocus: true,
+            },
+          }
+        : {}),
     }));
 
     if (!canvas) {
@@ -2140,6 +2236,40 @@ function createAppStore(
     } catch (err) {
       get().pushToast(err instanceof Error ? err.message : 'Failed to delete project', 'error');
       return false;
+    }
+  },
+
+  duplicateProject: async (projectId, name) => {
+    if (hasUnsavedChanges() && !await confirmCanvasLeave()) return undefined;
+    workspaceNavSeq += 1;
+    try {
+      const { project, canvas } = await api.duplicateProject(projectId, name);
+      const targetCanvasId = canvas.id ?? project.activeCanvasId ?? project.canvases?.[0]?.id ?? 'canvas-1';
+      set((state) => ({
+        projects: [project, ...state.projects.filter((p) => p.id !== project.id)],
+        openProjectIds: state.openProjectIds.includes(project.id)
+          ? state.openProjectIds
+          : [...state.openProjectIds, project.id],
+        activeProjectId: project.id,
+        activeCanvasId: targetCanvasId,
+        viewMode: 'canvas',
+        canvases: { ...state.canvases, [canvasKey(project.id, targetCanvasId)]: canvas },
+        route: 'workspace',
+        selectedNodeId: null,
+        selectedNodeIds: [],
+        syncState: 'synced',
+      }));
+      void get().refreshProjectAssets(project.id);
+      void get().loadSessions(project.id, targetCanvasId);
+      const zh = get().locale === 'zh-CN';
+      get().pushToast(
+        zh ? `已复制项目「${project.name}」` : `Duplicated project "${project.name}"`,
+        'success',
+      );
+      return project;
+    } catch (err) {
+      get().pushToast(err instanceof Error ? err.message : 'Failed to duplicate project', 'error');
+      return undefined;
     }
   },
 
@@ -2274,6 +2404,35 @@ function createAppStore(
       return canvas;
     } catch (err) {
       get().pushToast(err instanceof Error ? err.message : 'Failed to create canvas', 'error');
+      return undefined;
+    }
+  },
+
+  duplicateCanvas: async (projectId, canvasId, name) => {
+    if (hasUnsavedChanges() && !await confirmCanvasLeave()) return undefined;
+    workspaceNavSeq += 1;
+    try {
+      const res = await api.duplicateCanvas(projectId, canvasId, name);
+      const project = res.project ?? (await api.getProject(projectId)).project;
+      const canvas = res.canvas;
+      set((state) => ({
+        projects: state.projects.map((p) => (p.id === projectId ? project : p)),
+        activeCanvasId: canvas.id,
+        viewMode: 'canvas',
+        canvases: { ...state.canvases, [canvasKey(projectId, canvas.id)]: canvas },
+        activeSessionId: { ...state.activeSessionId, [canvasKey(projectId, canvas.id)]: '' },
+        selectedNodeId: null,
+        selectedNodeIds: [],
+      }));
+      void get().loadSessions(projectId, canvas.id);
+      const zh = get().locale === 'zh-CN';
+      get().pushToast(
+        zh ? `已复制画布「${canvas.name}」` : `Duplicated canvas "${canvas.name}"`,
+        'success',
+      );
+      return canvas;
+    } catch (err) {
+      get().pushToast(err instanceof Error ? err.message : 'Failed to duplicate canvas', 'error');
       return undefined;
     }
   },
@@ -5029,6 +5188,14 @@ function createAppStore(
       ...(item && state.agentDock === 'closed' ? { agentDock: 'sidebar' as const } : {}),
     })),
 
+  queueAgentDraft: (draft) =>
+    set((state) => ({
+      pendingAgentDraft: draft,
+      ...(draft && state.agentDock === 'closed' ? { agentDock: 'sidebar' as const } : {}),
+    })),
+
+  clearAgentDraft: () => set({ pendingAgentDraft: null }),
+
   openFilePreview: (projectId, filePath, line) => set({ filePreview: { projectId, path: filePath, line } }),
 
   closeFilePreview: () => set({ filePreview: null }),
@@ -5075,7 +5242,20 @@ function createAppStore(
     }
     set({ viewMode });
   },
-  setAgentDock: (agentDock) => set({ agentDock }),
+  setAgentDock: (agentDock) =>
+    set((state) => ({
+      agentDock,
+      lastOpenAgentDock: agentDock === 'closed' ? state.lastOpenAgentDock : agentDock,
+    })),
+  openAgentPanel: (dock, options) =>
+    set((state) => {
+      const targetDock = dock ?? state.lastOpenAgentDock;
+      return {
+        agentDock: targetDock,
+        lastOpenAgentDock: targetDock,
+        ...(options?.focusComposer ? { agentComposerFocusSeq: state.agentComposerFocusSeq + 1 } : {}),
+      };
+    }),
   setCanvasToolMode: (canvasToolMode) => set({ canvasToolMode }),
   setCanvasInputMode: (canvasInputMode) => {
     try {
@@ -5101,6 +5281,8 @@ function createAppStore(
     });
     if (kind === 'settings') {
       get().openSettings(section ?? 'providers');
+    } else if (kind === 'help') {
+      get().openSettings('help');
     } else if (kind === 'pricing') {
       if (!showPricing(get())) return;
       const mode = get().accountStatus?.signedIn ? 'upgrade' : 'guest';
@@ -5392,6 +5574,13 @@ function createAppStore(
 }));
 
   store.subscribe((state, previous) => {
+    if (state.openProjectIds !== previous.openProjectIds) {
+      try {
+        preferences.set(STORAGE_OPEN_PROJECTS, JSON.stringify(state.openProjectIds));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
     if (state.workflowErrors) {
       const { canvas } = state.workflowErrors;
       const key = canvasKey(canvas.projectId, canvas.id);
@@ -5416,6 +5605,8 @@ function createAppStore(
       blockingAgentSessions.clear();
       store.setState({
         sessions: {}, activeSessionId: {}, agentTasks: [], rejectedTurns: {}, pendingAgentMention: null,
+        // Preserve a fresh template/remix draft queued before the initial account bootstrap settled.
+        pendingAgentDraft: before === null ? state.pendingAgentDraft : null,
         // Signing in via provider setup still requires an explicit Continue.
         ...(before?.signedIn && state.modal?.kind === 'provider-setup' ? { modal: null } : {}),
       });

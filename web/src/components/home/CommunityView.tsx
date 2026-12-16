@@ -250,6 +250,7 @@ export function CommunityView({ mode }: { mode: 'academy' | 'featured' | 'challe
         kind: tpl.kind,
         aspectRatio: tpl.aspectRatio,
         description: locale === 'zh-CN' ? tpl.subtitleZh : tpl.subtitleEn,
+        skipDirectorNode: true,
       });
       const graph = tpl.buildGraph(tpl.aspectRatio);
       const { nodes: laidOutNodes } = ensureNonOverlappingLayout(graph.nodes, graph.edges);

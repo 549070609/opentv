@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import RiArrowLeftSLine from 'open-design-ui/icons/arrow-left-s-line';
 import RiArrowRightSLine from 'open-design-ui/icons/arrow-right-s-line';
+import RiFileCopyLine from 'open-design-ui/icons/file-copy-line';
 import { IconButton } from 'open-design-ui/icon-button';
 import type { ProjectMetadata } from '@shared/types';
 import { buildWorkspacePath } from '../../router/paths';
@@ -11,8 +12,12 @@ import { ProjectCover, useProjectCovers } from './CardCover';
 
 export function RecentProjects({ projects }: { projects: ProjectMetadata[] }) {
   const t = useI18n();
+  const navigate = useNavigate();
   const locale = useAppStore((s) => s.locale);
+  const duplicateProject = useAppStore((s) => s.duplicateProject);
   const covers = useProjectCovers(projects);
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
+  const zh = locale === 'zh-CN';
   const recent = useMemo(() => [...projects]
     .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
     .slice(0, 8), [projects]);
@@ -56,19 +61,42 @@ export function RecentProjects({ projects }: { projects: ProjectMetadata[] }) {
           const updated = Date.parse(project.updatedAt);
           const timestamp = Number.isFinite(updated) ? date.format(updated) : '';
           return (
-            <Link
-              key={project.id}
-              className="otv-recent-project"
-              to={buildWorkspacePath(project.id, 'canvas', project.activeCanvasId ?? project.canvases?.[0]?.id)}
-              title={project.name}
-              aria-label={`${t.app.open} ${project.name} ${timestamp}`}
-            >
-              <ProjectCover sources={covers.get(project.id)!} />
-              <span className="otv-recent-copy">
-                <strong className="otv-truncate">{project.name}</strong>
-                {timestamp && <time dateTime={project.updatedAt}>{timestamp}</time>}
-              </span>
-            </Link>
+            <div key={project.id} className="otv-recent-project-wrap">
+              <Link
+                className="otv-recent-project"
+                to={buildWorkspacePath(project.id, 'canvas', project.activeCanvasId ?? project.canvases?.[0]?.id)}
+                title={project.name}
+                aria-label={`${t.app.open} ${project.name} ${timestamp}`}
+              >
+                <ProjectCover sources={covers.get(project.id)!} />
+                <span className="otv-recent-copy">
+                  <strong className="otv-truncate">{project.name}</strong>
+                  {timestamp && <time dateTime={project.updatedAt}>{timestamp}</time>}
+                </span>
+              </Link>
+              <IconButton
+                type="button"
+                variant="plain"
+                size="xs"
+                className="otv-recent-duplicate-btn"
+                data-testid={`duplicate-recent-project-${project.id}`}
+                title={zh ? '复制项目' : 'Duplicate project'}
+                aria-label={zh ? `复制项目 ${project.name}` : `Duplicate project ${project.name}`}
+                disabled={duplicatingId === project.id}
+                icon={<RiFileCopyLine size={13} aria-hidden="true" />}
+                onClick={() => void (async () => {
+                  setDuplicatingId(project.id);
+                  try {
+                    const copy = await duplicateProject(project.id);
+                    if (copy) {
+                      void navigate(buildWorkspacePath(copy.id, 'canvas', copy.activeCanvasId));
+                    }
+                  } finally {
+                    setDuplicatingId((curr) => (curr === project.id ? null : curr));
+                  }
+                })()}
+              />
+            </div>
           );
         })}
       </div>

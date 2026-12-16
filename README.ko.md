@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/assets/readme/opentv-logo.svg" width="400" alt="OpenDesign TV"></p>
 
-<p align="center"><strong>Higgsfield &amp; LibTV 오픈소스 대안 —— AI 영상 제작 비용을 1/10로 절감해 100만 조회수 바이럴과 10만 달러급 숏드라마 제작</strong></p>
+<p align="center"><strong>Higgsfield &amp; LibTV 오픈소스 대안 —— 200+개 바이럴 숏드라마·모션 코믹 템플릿과 원클릭 리믹스 워크플로우 기본 내장, AI 영상 제작 비용 1/10 절감</strong></p>
 
 <p align="center">
   <img src="docs/assets/readme/opentv-hero.ko.webp" width="100%" alt="OpenDesign TV —— Higgsfield & LibTV 오픈소스 대안. 22개 로컬 AI 에이전트와 1/10 비용 멀티모달 모델로 9:16 숏드라마·모션 코믹·AI 영화를 제작하세요.">
@@ -20,7 +20,7 @@
   <a href="https://www.youtube.com/channel/UChtshixMhvtgBWzoD9R_Qfg"><img src="docs/assets/readme/badges/youtube.svg" alt="OpenDesign YouTube" /></a>
 </p>
 
-<p align="center"><a href="#quick-start">빠른 시작</a> · <a href="#agent-wall">지원 에이전트</a> · <a href="#showcase">제작 사례</a> · <a href="#features">핵심 기능</a> · <a href="#publish-monetize">글로벌 플랫폼 &amp; 로드맵</a> · <a href="#technical-guide">MCP 설정</a> · <a href="#community">커뮤니티</a></p>
+<p align="center"><a href="#quick-start">빠른 시작</a> · <a href="#agent-wall">지원 에이전트</a> · <a href="#showcase">200+ 템플릿</a> · <a href="#features">핵심 기능</a> · <a href="#publish-monetize">글로벌 플랫폼 &amp; 로드맵</a> · <a href="#technical-guide">MCP 설정</a> · <a href="#community">커뮤니티</a></p>
 
 <div align="center">
 
@@ -33,7 +33,7 @@
 OpenDesign TV는 **오픈소스·로컬 퍼스트 Higgsfield & LibTV 대안**이자, **ReelShort·DramaBox·PineDrama·DramaWave·Vigloo·NetShort** 같은 글로벌 숏드라마와 모션 코믹을 **1/10 비용으로 제작하고 바로 감상할 수 있는** 올인원 AI 영상 스튜디오입니다.
 
 - 🚀 **네이티브 BYOA: 내 코딩 에이전트로 숏드라마 전편 연출.** **41개 Headless MCP 도구**를 통해 **GPT-6.3 Astra**(프레임 분석·3D 이해·자막 추출), **Codex**, **Claude Code**, **DeepSeek(DSH)**, **Antigravity**, **WorkBuddy**가 무한 캔버스 DAG, 이미지·영상 생성, 립싱크, FFmpeg 마스터링까지 직접 실행합니다.
-- 🎬 **원클릭 리믹스 워크플로우.** 숏드라마, 모션 코믹, 디지털 휴먼 광고, A/B 비교 템플릿 기본 내장. 캐릭터·화풍·성우·다국어 더빙을 몇 분 만에 교체할 수 있습니다.
+- 🎬 **200+개 바이럴 숏드라마·모션 코믹 템플릿 + 완전한 워크플로우.** **210+개 검증된 히트 템플릿**(숏드라마·모션 코믹·AI 단편 영화·MV·상업 TVC·펫 IP)을 바로 복제해 사용할 수 있으며, 모든 템플릿에 스토리보드·프롬프트·캐릭터/화풍 고정·캔버스 DAG 워크플로우가 포함되어 몇 분 만에 캐릭터·화풍·성우·다국어 버전을 리믹스할 수 있습니다.
 - 💰 **드라마 한 편으로 글로벌 수익화: 제작 → 다국어 현지화 → 글로벌 배포.** **MiniMax H3**, **HappyWan**, **MAGI-2**, **Nano Banana 3**로 1/10 비용에 완성한 하나의 스토리보드에서 한·영·일·스페인어 더빙과 립싱크·자막을 원클릭 생성해 **Vigloo·DramaWave·ReelShort·DramaBox·PineDrama·BUMP·TikTok·Instagram Reels**에 동시 출시합니다.
 - 💻 **로컬 퍼스트 & 무제한 병렬 처리.** 투명한 로컬 폴더 저장 + 네이티브 Electron 데스크톱 앱. **로그인 없는 100% BYOK**(631+ 모델) 또는 **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_ko)** 통합 구독으로 바로 시작할 수 있습니다.
 
@@ -94,9 +94,9 @@ npm run build && npm start   # http://127.0.0.1:41730 접속 (개발 모드는 n
 
 <a id="showcase"></a>
 
-## 🎬 210+ 리믹스 영상 템플릿 & 실제 렌더링 사례
+## 🎬 210+ 바이럴 숏드라마 & 모션 코믹 템플릿 (원클릭 복제 + 완전한 워크플로우)
 
-OpenDesign TV는 **210+개 원클릭 리믹스 영상 템플릿**(숏드라마·모션 코믹·AI 단편 영화·뮤직비디오·상업 TVC·펫 IP), 실제 완성본([`examples/`](examples/)), 순수 Rust **Sculta** 3D 세트 5종([`examples/sets/`](examples/sets/)), 16종 내장 디렉터 Skills([`skills/`](skills/))를 제공합니다.
+OpenDesign TV는 **210+개 바이럴 숏드라마·모션 코믹 템플릿**(세로형 숏드라마·모션 코믹·AI 단편 영화·뮤직비디오·상업 TVC·펫 IP)을 기본 탑재했습니다. **모든 템플릿은 원클릭으로 바로 복제·사용할 수 있으며, 대응하는 완전한 워크플로우**(노드 DAG·스토리보드 프롬프트·캐릭터/화풍 고정·오디오 파이프라인)까지 함께 제공합니다. 실제 완성본([`examples/`](examples/)), 순수 Rust **Sculta** 3D 세트 5종([`examples/sets/`](examples/sets/)), 16종 내장 디렉터 Skills([`skills/`](skills/))도 함께 제공됩니다.
 
 ### 210+ 영상 템플릿 엄선 미리보기
 

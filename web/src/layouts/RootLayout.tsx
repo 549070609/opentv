@@ -1,5 +1,5 @@
 import { PortalContainer } from '../productRoot';
-import { use, useCallback, useEffect, useRef, useState } from 'react';
+import { use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useCanvasLeaveGuard } from './useCanvasLeaveGuard';
 import RiAlertLine from 'open-design-ui/icons/alert-line';
 import RiArchiveLine from 'open-design-ui/icons/archive-line';
@@ -21,7 +21,9 @@ import { BillingNotice } from '../components/common/BillingNotice';
 import { markCanvasPendingTemplateLayout } from '../components/canvas/useTemplateAutoLayout';
 import { ACCOUNT_CHANGE_KEY, confirmCanvasLeave, useAppStore, type HomeTab } from '../store/useAppStore';
 import { useI18n } from '../store/useI18n';
+import { getHost } from '../host';
 import { isHostChromeMode } from '../utils/hostChrome';
+import { useWindowChrome } from '../utils/useWindowChrome';
 
 const HOST_HOME_VIEWS = new Set<HomeTab>([
   'home',
@@ -73,6 +75,46 @@ export function RootLayout() {
 
   const hosted = Boolean(use(PortalContainer));
   const hostChrome = !hosted && isHostChromeMode();
+  const windowChrome = useWindowChrome(hosted || hostChrome);
+  const platform = getHost().platform;
+
+  const windowChromeStyle = useMemo(
+    () =>
+      ({
+        '--otv-win-inset-left': `${windowChrome.insetLeft}px`,
+        '--otv-win-inset-right': `${windowChrome.insetRight}px`,
+        '--otv-win-titlebar-h': `${windowChrome.titleBarHeight}px`,
+        '--otv-win-safe-top': windowChrome.overlay ? `${windowChrome.titleBarHeight}px` : '0px',
+      }) as CSSProperties,
+    [
+      windowChrome.insetLeft,
+      windowChrome.insetRight,
+      windowChrome.titleBarHeight,
+      windowChrome.overlay,
+    ],
+  );
+
+  useLayoutEffect(() => {
+    if (hosted || hostChrome || typeof document === 'undefined') return;
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--otv-win-inset-left', `${windowChrome.insetLeft}px`);
+    rootStyle.setProperty('--otv-win-inset-right', `${windowChrome.insetRight}px`);
+    rootStyle.setProperty('--otv-win-titlebar-h', `${windowChrome.titleBarHeight}px`);
+    rootStyle.setProperty('--otv-win-safe-top', windowChrome.overlay ? `${windowChrome.titleBarHeight}px` : '0px');
+    return () => {
+      rootStyle.removeProperty('--otv-win-inset-left');
+      rootStyle.removeProperty('--otv-win-inset-right');
+      rootStyle.removeProperty('--otv-win-titlebar-h');
+      rootStyle.removeProperty('--otv-win-safe-top');
+    };
+  }, [
+    hosted,
+    hostChrome,
+    windowChrome.insetLeft,
+    windowChrome.insetRight,
+    windowChrome.titleBarHeight,
+    windowChrome.overlay,
+  ]);
 
   useEffect(() => abortJobRequests, []);
   const openOrCreateDefaultCanvas = useCallback(async (targetProjectId?: string, targetCanvasId?: string) => {
@@ -337,6 +379,9 @@ export function RootLayout() {
   return (
     <div
       className="otv-app"
+      style={windowChromeStyle}
+      data-window-chrome={windowChrome.overlay ? 'overlay' : undefined}
+      data-platform={platform}
       onDragEnter={(e) => {
         if (e.defaultPrevented) return;
         if (!isZipFileDrag(e.dataTransfer)) return;

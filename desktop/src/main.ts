@@ -21,6 +21,8 @@ function normalizePlatform(raw: NodeJS.Platform = process.platform): DesktopPlat
 
 const platform = normalizePlatform(process.platform);
 const candidate = desktopEnvironment?.candidate;
+const WIN_TITLEBAR_OVERLAY_COLOR = '#00000000';
+const TITLEBAR_HEIGHT = 40;
 
 app.setName('OpenTV');
 
@@ -53,7 +55,7 @@ const sidecar = new DesktopSidecarManager({
 });
 
 let mainWindow: BrowserWindow | null = null;
-let currentTheme: 'light' | 'dark' = nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+let currentTheme: 'light' | 'dark' = 'dark';
 let sidecarAppUrl: string | null = null;
 let drainingBundles = false;
 const pendingBundlePaths: string[] = [];
@@ -193,9 +195,9 @@ function buildWindowOptions(preloadPath: string): BrowserWindowConstructorOption
       ...base,
       titleBarStyle: 'hidden',
       titleBarOverlay: {
-        color: backgroundColor,
+        color: WIN_TITLEBAR_OVERLAY_COLOR,
         symbolColor: currentTheme === 'light' ? '#111111' : '#f5f5f5',
-        height: 40,
+        height: TITLEBAR_HEIGHT,
       },
     };
   }
@@ -280,9 +282,9 @@ function registerIpc(): void {
       if (platform === 'win32') {
         try {
           mainWindow.setTitleBarOverlay({
-            color: bg,
+            color: WIN_TITLEBAR_OVERLAY_COLOR,
             symbolColor: currentTheme === 'light' ? '#111111' : '#f5f5f5',
-            height: 40,
+            height: TITLEBAR_HEIGHT,
           });
         } catch {
           // Ignore on unsupported Electron platforms.
@@ -322,6 +324,10 @@ function registerIpc(): void {
   ipcMain.handle('opentv:window-close', () => {
     mainWindow?.close();
   });
+
+  ipcMain.handle('opentv:get-window-state', () => ({
+    isFullScreen: mainWindow && !mainWindow.isDestroyed() ? mainWindow.isFullScreen() : false,
+  }));
 }
 
 function installMenu(): void {
@@ -409,6 +415,23 @@ async function openMainWindow(): Promise<void> {
         // Ignore on unsupported Electron states.
       }
     }
+  });
+
+  const emitWindowState = () => {
+    if (!win.isDestroyed()) {
+      win.webContents.send('opentv:window-state', { isFullScreen: win.isFullScreen() });
+    }
+  };
+  win.on('enter-full-screen', emitWindowState);
+  win.on('leave-full-screen', () => {
+    if (platform === 'darwin' && typeof win.setWindowButtonPosition === 'function') {
+      try {
+        win.setWindowButtonPosition({ x: 16, y: 14 });
+      } catch {
+        // Ignore on unsupported Electron states.
+      }
+    }
+    emitWindowState();
   });
 
   afterCanvasSave = guardCanvasLeave(win, () => shutdown.active, () => confirmDiscard(win));

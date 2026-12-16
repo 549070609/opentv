@@ -12,6 +12,7 @@ import RiStackLine from 'open-design-ui/icons/stack-line';
 import { Button } from 'open-design-ui/button';
 import { Divider } from 'open-design-ui/divider';
 import type { NodeType } from '@shared/types';
+import { detectClientPlatform, getModKeyLabel } from '../../utils/canvasInput';
 import { getNodeTypeIcon } from '../drawers/NodeListDrawer';
 
 export type CanvasContextMenuTarget =
@@ -63,7 +64,6 @@ const PANE_CREATE_NODES: Array<{ type: NodeType; labelZh: string; labelEn: strin
   { type: 'audio', labelZh: '音频节点', labelEn: 'Audio' },
   { type: 'text', labelZh: '文本节点', labelEn: 'Text' },
   { type: 'script', labelZh: '分镜脚本', labelEn: 'Script' },
-  { type: 'director', labelZh: 'AI 导演台', labelEn: 'AI Director' },
   { type: 'editor', labelZh: '剪辑器', labelEn: 'Editor' },
 ];
 
@@ -89,6 +89,11 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
   onClose,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
+  const platform = detectClientPlatform();
+  const isMac = platform === 'darwin';
+  const mod = getModKeyLabel(platform);
+  const formatMod = (key: string) => (isMac ? `${mod}${key}` : `${mod}+${key}`);
+  const shiftLayoutShortcut = isMac ? '⇧L' : 'Shift+L';
 
   useEffect(() => {
     const handleMouseDown = (ev: MouseEvent) => {
@@ -175,7 +180,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
                 <RiClipboardLine size={13} className="otv-ctx-item-icon" aria-hidden="true" />
                 <span>{isZh ? '粘贴节点' : 'Paste'}</span>
               </span>
-              <span className="otv-ctx-shortcut">⌘V</span>
+              <span className="otv-ctx-shortcut">{formatMod('V')}</span>
             </Button>
           )}
 
@@ -190,7 +195,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
               <RiLayoutGridLine size={13} className="otv-ctx-item-icon" aria-hidden="true" />
               <span>{isZh ? '自动整理布局' : 'Auto-Layout'}</span>
             </span>
-            <span className="otv-ctx-shortcut">⇧L</span>
+            <span className="otv-ctx-shortcut">{shiftLayoutShortcut}</span>
           </Button>
 
           <Button
@@ -204,7 +209,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
               <RiExpandDiagonalLine size={13} className="otv-ctx-item-icon" aria-hidden="true" />
               <span>{isZh ? '适应画布视图' : 'Fit View'}</span>
             </span>
-            <span className="otv-ctx-shortcut">⌘0</span>
+            <span className="otv-ctx-shortcut">{formatMod('0')}</span>
           </Button>
 
           {staleCount > 0 && (
@@ -300,7 +305,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
               <RiFileCopyLine size={13} className="otv-ctx-item-icon" aria-hidden="true" />
               <span>{isZh ? '复制' : 'Copy'}</span>
             </span>
-            <span className="otv-ctx-shortcut">⌘C</span>
+            <span className="otv-ctx-shortcut">{formatMod('C')}</span>
           </Button>
 
           <Button
@@ -314,7 +319,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
               <RiStackLine size={13} className="otv-ctx-item-icon" aria-hidden="true" />
               <span>{isZh ? '创建副本' : 'Duplicate'}</span>
             </span>
-            <span className="otv-ctx-shortcut">⌘D</span>
+            <span className="otv-ctx-shortcut">{formatMod('D')}</span>
           </Button>
 
           <Divider hairline="subtle" className="otv-ctx-divider" />

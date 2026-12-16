@@ -82,11 +82,7 @@ export function GlobalAccountMenu() {
 
   const openMembership = () => {
     setMenuOpen(false);
-    openModal(
-      standalone ? 'settings' : 'pricing',
-      standalone ? 'account' : undefined,
-      'canvas_header_pricing',
-    );
+    openModal('pricing', undefined, 'canvas_header_pricing');
   };
 
   return (

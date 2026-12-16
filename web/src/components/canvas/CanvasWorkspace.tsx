@@ -1,5 +1,5 @@
 import { useScopedTimeout } from '../common/useScopedTimeout';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   BackgroundVariant,
@@ -27,6 +27,7 @@ import {
   type OnConnectStartParams,
 } from '@xyflow/react';
 import reactFlowCss from '@xyflow/react/dist/style.css?inline';
+import RiArrowUpLine from 'open-design-ui/icons/arrow-up-line';
 import RiVideoLine from 'open-design-ui/icons/video-line';
 import RiCursorLine from 'open-design-ui/icons/cursor-line';
 import RiFolderAddLine from 'open-design-ui/icons/folder-add-line';
@@ -79,6 +80,10 @@ import { api } from '@/api/client';
 import { navigateApp } from '@/router/navigation';
 import { buildWorkspacePath } from '@/router/paths';
 import { confirmCanvasLeave, previewDefaultNodeAspectRatio, useAppStore } from '@/store/useAppStore';
+import { PortalContainer } from '@/productRoot';
+import { isHostChromeMode } from '@/utils/hostChrome';
+import { setAgentOpenOriginRect } from '@/utils/workspaceLayoutPrefs';
+import { AgentBubbleOrb } from '../agent/AgentBubbleOrb';
 import { OPENTV_ASSET_MIME, OPENTV_NODE_TYPE_MIME, OPENTV_PRESET_MIME } from '@/utils/canvasDrop';
 import { displayNodeLabel } from '@/utils/nodeVisuals';
 import { spawnLocalFilesToCanvas } from '@/utils/importFilesToCanvas';
@@ -107,7 +112,7 @@ import { MultiSelectBar } from './MultiSelectBar';
 import { RunReviewDialog } from './RunReviewDialog';
 import { resolveUnsupportedMediaFallback } from '@shared/account-models';
 import { useNodeAvailabilityEvaluator } from './useMissingAccountModel';
-import { useTemplateAutoLayout } from './useTemplateAutoLayout';
+import { clearCanvasPendingTemplateLayout, useTemplateAutoLayout } from './useTemplateAutoLayout';
 import { NodeParamDock } from './NodeParamDock';
 import { QuickConnectMenu } from './QuickConnectMenu';
 import { computeSpawnPickerPosition } from './quickConnectPosition';
@@ -251,6 +256,13 @@ const CanvasInner: React.FC = () => {
   const canvasToolMode = useAppStore((s) => s.canvasToolMode);
   const canvasInputMode = useAppStore((s) => s.canvasInputMode);
   const canvasScrollbarMode = useAppStore((s) => s.canvasScrollbarMode);
+  const agentDock = useAppStore((s) => s.agentDock);
+  const openAgentPanel = useAppStore((s) => s.openAgentPanel);
+  const hasWaitingApproval = useAppStore((s) => Boolean(
+    activeProjectId && activeCanvasId
+      && s.sessions[activeProjectId]?.some((session) => session.canvasId === activeCanvasId && session.approvals?.length),
+  ));
+  const hostChrome = !use(PortalContainer) && isHostChromeMode();
   const setNodes = useAppStore((s) => s.setNodes);
   const setEdges = useAppStore((s) => s.setEdges);
   const addNode = useAppStore((s) => s.addNode);
@@ -1131,6 +1143,7 @@ const CanvasInner: React.FC = () => {
   const handleNodeDragStart = useCallback(() => {
     const active = useAppStore.getState().getActiveCanvas();
     if (!active) return;
+    clearCanvasPendingTemplateLayout(active.projectId, active.id);
     dragOriginRef.current = {
       snapshot: structuredClone({ nodes: active.nodes, edges: active.edges }),
       positions: new Map(active.nodes.map((n) => [n.id, { ...n.position }])),
@@ -2266,6 +2279,28 @@ const CanvasInner: React.FC = () => {
                   </span>
                 </Button>
               </div>
+
+              {!hostChrome && agentDock === 'closed' && !hasWaitingApproval && (
+                <Button
+                  type="button"
+                  variant="plain"
+                  className="otv-empty-agent-bar"
+                  data-testid="empty-canvas-agent-bar"
+                  aria-label={isZh ? '向创作 Agent 输入想法' : 'Ask Creative Agent'}
+                  onClick={(event) => {
+                    setAgentOpenOriginRect(event.currentTarget.getBoundingClientRect());
+                    openAgentPanel('floating', { focusComposer: true });
+                  }}
+                >
+                  <AgentBubbleOrb size="sm" />
+                  <span className="otv-empty-agent-bar-placeholder">
+                    {isZh ? '帮我做一个 10 秒的创意短片' : 'Create a 10-second creative short film'}
+                  </span>
+                  <span className="otv-empty-agent-bar-send" aria-hidden="true">
+                    <RiArrowUpLine size={15} />
+                  </span>
+                </Button>
+              )}
             </div>
           </div>
         )}

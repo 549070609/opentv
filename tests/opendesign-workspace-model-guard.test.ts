@@ -1229,13 +1229,13 @@ test('OPEND-7210: pricing links follow the verified workspace from canvas and se
       const href = new URL(await link!.evaluate(el => (el as HTMLAnchorElement).href));
       assert.deepEqual(Object.fromEntries(href.searchParams), { billing, workspaceId });
     };
+    await check('pricing-modal-upgrade-link', 'plan');
+    await check('pricing-modal-recharge-link', 'recharge');
+    await page.goto(url + '/settings/account');
     await check('settings-opendesign-go-link', 'plan');
     await page.locator('[data-testid="settings-nav-usage"]').click();
     await check('settings-subscription-plans-link', 'plan');
     await check('settings-subscription-recharge-link', 'recharge');
-    await page.locator('.otv-sc-row:has([data-testid="settings-usage-plan-label"]) button').click();
-    await check('pricing-modal-upgrade-link', 'plan');
-    await check('pricing-modal-recharge-link', 'recharge');
   }
   for (const workspace of workspaces) workspace.memberStatus = 'expired';
   await studio.providers.getAccountStatus(true);

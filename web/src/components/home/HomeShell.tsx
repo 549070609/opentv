@@ -27,13 +27,14 @@ import { DarkMode } from 'open-design-ui/dark-mode';
 import { Divider } from 'open-design-ui/divider';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Popover, PopoverContent, PopoverTrigger } from 'open-design-ui/popover';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { preloadHomeTab } from '../../router/lazyPages';
 import { homeTabToPath, pathToHomeTab } from '../../router/paths';
 import { showAccountAction, planLabel, showPricing, useAppStore, type HomeTab } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
 import { isHostChromeMode } from '../../utils/hostChrome';
 import { formatWorkspaceScope } from '../../utils/accountBilling';
+import { OpenTvMark } from '../common/OpenTvMark';
 import { LazyBoundary } from '../common/RouteBoundary';
 import './home-motion.css';
 
@@ -145,6 +146,15 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
     <div className="otv-home-shell" data-testid="home-shell">
       {!hostChrome && (
       <aside className="otv-home-sidebar">
+        <Link
+          to="/"
+          className="otv-brand-lockup otv-sidebar-brand"
+          aria-label="OpenDesign TV"
+          data-testid="sidebar-brand-link"
+        >
+          <OpenTvMark size={20} className="otv-brand-lockup-mark" />
+          <span className="otv-wordmark">OpenDesign TV</span>
+        </Link>
         <div className="otv-sidebar-scroll">
           {mainNav.map((item) => {
             const Icon = item.icon;
@@ -456,8 +466,8 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
         type="button"
         variant="plain"
         className="otv-home-help-fab"
-        title={t.app.help}
-        aria-label={t.app.help}
+        title={isZh ? '帮助与反馈' : 'Help & Feedback'}
+        aria-label={isZh ? '帮助与反馈' : 'Help & Feedback'}
         icon={<RiQuestionLine size={16} aria-hidden="true" />}
         onClick={() => openModal('help')}
       />

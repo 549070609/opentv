@@ -1,8 +1,8 @@
 import { API_ENV } from '@shared/api-environment';
 import { Badge } from 'open-design-ui/badge';
 import { PortalContainer } from "../../productRoot";
-import { getHost, titleBar } from '../../host';
 import { use, useEffect, useState } from 'react';
+import RiAddLine from 'open-design-ui/icons/add-line';
 import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
 import RiArrowRightLine from 'open-design-ui/icons/arrow-right-line';
 import RiChat3Line from 'open-design-ui/icons/chat-3-line';
@@ -10,21 +10,23 @@ import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiGitBranchLine from 'open-design-ui/icons/git-branch-line';
 import RiHome4Line from 'open-design-ui/icons/home-4-line';
 import { Button } from 'open-design-ui/button';
+import { cn } from 'open-design-ui/cn';
 import { Divider } from 'open-design-ui/divider';
 import { ProjectSwitcher } from '@/components/chrome/ProjectSwitcherEntry';
 import { IconButton } from 'open-design-ui/icon-button';
 import GitHubIcon from 'open-design-ui/icons/github-fill';
-import { Link, useLocation, useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { buildWorkspacePath, parseWorkspacePath, pathToHomeTab } from '../../router/paths';
 import { confirmCanvasLeave, showPricing, useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
+import { isHostChromeMode } from '../../utils/hostChrome';
+import { useWindowChrome } from '../../utils/useWindowChrome';
 import {
   OPENTV_GITHUB_REPOSITORY,
   peekRepositoryStars,
   readRepositoryStars,
   STARS_REFRESH_MS,
 } from '../../utils/githubRepository';
-import { OpenTvMark } from '../common/OpenTvMark';
 import { GlobalAccountMenu } from './GlobalAccountMenu';
 import { useProjectActions } from './ProjectActions';
 
@@ -87,6 +89,8 @@ export function ProjectTabBar() {
 
   const { projects, navigateToProject, busy, handleQuickNew } = useProjectActions();
   const openProjectIds = useAppStore((s) => s.openProjectIds);
+  const allJobs = useAppStore((s) => s.jobs);
+  const agentTasks = useAppStore((s) => s.agentTasks);
   const updateProject = useAppStore((s) => s.updateProject);
   const locale = useAppStore((s) => s.locale);
   const closeProjectTab = useAppStore((s) => s.closeProjectTab);
@@ -94,8 +98,9 @@ export function ProjectTabBar() {
   const pricing = useAppStore(showPricing);
 
   const parsedWorkspace = parseWorkspacePath(location.pathname);
-  const host = getHost();
-  const windowInsets = host.available(titleBar) ? host.insets : undefined;
+  const hosted = Boolean(use(PortalContainer));
+  const hostChrome = !hosted && isHostChromeMode();
+  const windowChrome = useWindowChrome(hosted || hostChrome);
 
   const handleCloseTab = async (pid: string) => {
     if (useAppStore.getState().activeProjectId === pid && !await confirmCanvasLeave()) return;
@@ -108,47 +113,29 @@ export function ProjectTabBar() {
     }
   };
 
-  // Keep space for window controls when the desktop title bar has no announcement.
-  const sidebarOnly = homeTab && !isHome && (!windowInsets || showAnnouncement)
-    && !projects.some(project => openProjectIds.includes(project.id));
-
   const tabBar = (
     <header
-      className={homeTab ? 'otv-row1 otv-row1-with-sidebar' : 'otv-row1'}
-      data-sidebar-only={(sidebarOnly && API_ENV !== 'test') || undefined}
-      style={showAnnouncement ? undefined : { paddingRight: windowInsets?.paddingRight }}
+      className="otv-row1"
+      data-top-chrome={(!showAnnouncement && windowChrome.overlay) || undefined}
       data-testid="project-tab-bar"
     >
       <div className="otv-row1-left">
         <div
           className="otv-row1-start"
-          style={showAnnouncement ? undefined : { paddingLeft: windowInsets?.paddingLeft }}
-          // Window controls share this row when the announcement is closed; the full
-          // "OpenDesign TV" wordmark no longer fits, so only the mark is shown.
-          data-window-inset={(!showAnnouncement && Boolean(windowInsets?.paddingLeft)) || undefined}
+          data-window-inset={(!showAnnouncement && windowChrome.insetLeft > 0) || undefined}
         >
-          {homeTab ? (
-            <Link
-              to="/"
-              className="otv-brand-lockup"
-              aria-label="OpenDesign TV"
-              data-testid="sidebar-brand-link"
-            >
-              <OpenTvMark size={20} className="otv-brand-lockup-mark" />
-              <span className="otv-wordmark">OpenDesign TV</span>
-            </Link>
-          ) : (
-            <IconButton
-              type="button"
-              variant="ghost"
-              size="xs"
-              onClick={() => void navigate('/')}
-              title={t.app.backToCreate}
-              aria-label={t.app.backToCreate}
-              icon={<RiHome4Line size={14} aria-hidden="true" />}
-              data-testid="tab-home-btn"
-            />
-          )}
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="xs"
+            className={cn('otv-tab-home-btn', Boolean(homeTab) && 'active')}
+            aria-current={homeTab ? 'page' : undefined}
+            onClick={() => void navigate('/')}
+            title={t.app.backToCreate}
+            aria-label={t.app.backToCreate}
+            icon={<RiHome4Line size={14} aria-hidden="true" />}
+            data-testid="tab-home-btn"
+          />
         </div>
         {API_ENV === 'test' && <Badge variant="warning" size="sm" data-testid="api-environment-badge">
           {locale === 'zh-CN' ? 'TEST 环境' : 'TEST'}
@@ -159,17 +146,37 @@ export function ProjectTabBar() {
             const proj = projects.find((p) => p.id === pid);
             if (!proj) return null;
             const isActive = parsedWorkspace?.projectId === pid;
+            const runningJobs = allJobs.filter(
+              (j) => j.projectId === pid && (j.status === 'running' || j.status === 'queued'),
+            ).length;
+            const runningAgents = agentTasks.filter(
+              (task) => task.projectId === pid && (task.state === 'running' || task.state === 'waiting'),
+            ).length;
+            const isRunning = runningJobs + runningAgents > 0;
+            const canvasCount = proj.canvases?.length ?? 1;
+            const tabTooltip = [
+              proj.name,
+              locale === 'zh-CN' ? `${canvasCount} 个画布` : `${canvasCount} canvases`,
+              isRunning
+                ? (locale === 'zh-CN' ? `${runningJobs + runningAgents} 个任务运行中` : `${runningJobs + runningAgents} active`)
+                : null,
+            ].filter(Boolean).join(' · ');
             return (
               <div
                 key={pid}
                 role="tab"
                 aria-selected={isActive}
-                className={`otv-tab-pill ${isActive ? 'active' : ''}`}
+                className={cn('otv-tab-pill', isActive && 'active')}
                 onClick={() => navigateToProject(pid)}
                 style={{ cursor: 'pointer' }}
-                title={proj.name}
+                title={tabTooltip}
+                data-running={isRunning ? 'true' : undefined}
               >
-                <RiGitBranchLine size={12} aria-hidden="true" />
+                {isRunning ? (
+                  <span className="otv-tab-status-dot is-running" aria-hidden="true" />
+                ) : (
+                  <RiGitBranchLine size={12} aria-hidden="true" />
+                )}
                 {isActive ? (
                   <input
                     key={proj.name}
@@ -199,7 +206,7 @@ export function ProjectTabBar() {
                   aria-label={`${t.app.close} ${proj.name}`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    handleCloseTab(pid);
+                    void handleCloseTab(pid);
                   }}
                 >
                   <RiCloseLine size={11} aria-hidden="true" />
@@ -209,40 +216,49 @@ export function ProjectTabBar() {
           })}
         </div>
 
-        {!homeTab && (
-          <ProjectSwitcher
-            creating={busy}
-            handleQuickNew={handleQuickNew}
-            navigateToProject={navigateToProject}
-            trigger={
-              <IconButton
-                type="button"
-                variant="ghost"
-                size="xs"
-                title={t.app.projectSwitcher}
-                aria-label={t.app.projectSwitcher}
-                icon={<RiArrowDownSLine size={14} aria-hidden="true" />}
-                data-testid="tab-switcher-btn"
-              />
-            }
-          />
-        )}
-      </div>
+        <IconButton
+          type="button"
+          variant="ghost"
+          size="xs"
+          disabled={busy}
+          onClick={() => void handleQuickNew()}
+          title={t.app.newProject}
+          aria-label={t.app.newProject}
+          icon={<RiAddLine size={14} aria-hidden="true" />}
+          data-testid="tab-new-project-btn"
+        />
 
-      <div className="otv-row1-right">
-        {isHome && <GitHubStarLink />}
-
-        {parsedWorkspace && (
-          <>
+        <ProjectSwitcher
+          creating={busy}
+          handleQuickNew={handleQuickNew}
+          navigateToProject={navigateToProject}
+          trigger={
             <IconButton
               type="button"
               variant="ghost"
               size="xs"
-              onClick={() => openModal('settings', 'feedback')}
-              title={t.app.feedback}
-              aria-label={t.app.feedback}
-              icon={<RiChat3Line size={14} aria-hidden="true" />}
+              title={t.app.projectSwitcher}
+              aria-label={t.app.projectSwitcher}
+              icon={<RiArrowDownSLine size={14} aria-hidden="true" />}
+              data-testid="tab-switcher-btn"
             />
+          }
+        />
+      </div>
+
+      <div className="otv-row1-right">
+        {isHome && <GitHubStarLink />}
+        <IconButton
+          type="button"
+          variant="ghost"
+          size="xs"
+          onClick={() => openModal('settings', 'feedback')}
+          title={t.app.feedback}
+          aria-label={t.app.feedback}
+          icon={<RiChat3Line size={14} aria-hidden="true" />}
+        />
+        {parsedWorkspace && (
+          <>
             <Divider orientation="vertical" style={{ height: 14, margin: '0 var(--od-space-2)' }} />
             <GlobalAccountMenu />
           </>
@@ -254,7 +270,7 @@ export function ProjectTabBar() {
   return (
     <>
       {showAnnouncement && (
-        <aside className="otv-announcement" style={windowInsets}>
+        <aside className="otv-announcement">
           <div className="otv-announcement-content">
             <span className="otv-announcement-copy">{t.home.announcement}</span>
             <Button

@@ -83,7 +83,7 @@ export const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
       {
         id: 'n-clip-1',
         type: 'video',
-        position: { x: 1510, y: 80 },
+        position: { x: 1560, y: 80 },
         data: {
           label: '分镜 1 视频 · H3',
           nodeType: 'video',
@@ -98,7 +98,7 @@ export const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
       {
         id: 'n-tts-1',
         type: 'audio',
-        position: { x: 1510, y: 700 },
+        position: { x: 1560, y: 700 },
         data: {
           label: '角色对白配音',
           nodeType: 'audio',
@@ -115,7 +115,7 @@ export const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
       {
         id: 'n-editor',
         type: 'editor',
-        position: { x: 2010, y: 200 },
+        position: { x: 2040, y: 200 },
         data: {
           label: '竖屏成片',
           nodeType: 'editor',
@@ -180,7 +180,7 @@ export const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
       {
         id: 'c-panel-2',
         type: 'image',
-        position: { x: 620, y: 440 },
+        position: { x: 620, y: 500 },
         data: {
           label: '漫剧画格 2',
           nodeType: 'image',
@@ -208,7 +208,7 @@ export const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
       {
         id: 'c-vid-2',
         type: 'video',
-        position: { x: 1240, y: 440 },
+        position: { x: 1240, y: 540 },
         data: {
           label: '动态漫片段 2 · MAGI-2',
           nodeType: 'video',
@@ -222,7 +222,7 @@ export const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
       {
         id: 'c-tts',
         type: 'audio',
-        position: { x: 1240, y: 800 },
+        position: { x: 1240, y: 1000 },
         data: {
           label: '侠客旁白配音',
           nodeType: 'audio',
@@ -288,7 +288,7 @@ export const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
       {
         id: 'l-base-video',
         type: 'video',
-        position: { x: 490, y: 80 },
+        position: { x: 560, y: 80 },
         data: {
           label: '自然动作底片',
           nodeType: 'video',
@@ -302,7 +302,7 @@ export const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
       {
         id: 'l-tts',
         type: 'audio',
-        position: { x: 490, y: 700 },
+        position: { x: 560, y: 700 },
         data: {
           label: '口播台词 TTS',
           nodeType: 'audio',
@@ -319,7 +319,7 @@ export const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
       {
         id: 'l-lipsync',
         type: 'video',
-        position: { x: 990, y: 200 },
+        position: { x: 1040, y: 200 },
         data: {
           label: 'Lip-Sync 口型同步',
           nodeType: 'video',
@@ -333,7 +333,7 @@ export const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
       {
         id: 'l-editor',
         type: 'editor',
-        position: { x: 1400, y: 200 },
+        position: { x: 1460, y: 200 },
         data: {
           label: '导出成片',
           nodeType: 'editor',
@@ -390,7 +390,7 @@ export const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
       {
         id: 'ab-h3',
         type: 'video',
-        position: { x: 970, y: 80 },
+        position: { x: 1040, y: 80 },
         data: {
           label: '方案 A · MiniMax H3 Dev',
           nodeType: 'video',
@@ -404,7 +404,7 @@ export const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
       {
         id: 'ab-happywan',
         type: 'video',
-        position: { x: 970, y: 700 },
+        position: { x: 1040, y: 700 },
         data: {
           label: '方案 B · HappyWan',
           nodeType: 'video',
