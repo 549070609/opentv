@@ -29,6 +29,9 @@ import type {
   ModelModality,
   ProjectMetadata,
   ProviderConfig,
+  ProviderSaveInput,
+  ProviderTestInput,
+  ProviderTestResult,
   ScultaBuildResult,
   ScultaPreset,
   ScultaStatus,
@@ -688,7 +691,7 @@ export const api = {
     return unwrap<ProviderConfig[]>(data, 'providers');
   },
 
-  async upsertProvider(provider: ProviderConfig): Promise<ProviderConfig> {
+  async upsertProvider(provider: ProviderSaveInput): Promise<ProviderConfig> {
     const data = await request<unknown>('/providers', {
       method: 'POST',
       body: JSON.stringify(provider),
@@ -700,10 +703,10 @@ export const api = {
     await request(`/providers/${encodeURIComponent(providerId)}`, { method: 'DELETE' });
   },
 
-  async testProvider(providerId: string): Promise<{ ok: boolean; message?: string; modelCount?: number; latencyMs?: number }> {
+  async testProvider(providerId: string, input: ProviderTestInput = {}): Promise<ProviderTestResult> {
     return request(`/providers/${encodeURIComponent(providerId)}/test`, {
       method: 'POST',
-      body: JSON.stringify({}),
+      body: JSON.stringify(input),
     });
   },
 
