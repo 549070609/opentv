@@ -81,7 +81,7 @@ export function installScriptKey(manifest: Manifest) {
 }
 
 export async function publish(manifest: Manifest, dir: string, store: Store, latestRelease = true,
-  percentage?: Rollout, minVersion?: string, brandPrefix = BRAND.artifactPrefix) {
+  percentage?: Rollout, minVersion?: string, brandPrefix?: string) {
   // Check the pin before writing even the first versioned object.
   const installer = latestRelease && manifest.channel === 'test' ? renderTestInstaller(process.env.APPLE_TEAM_ID) : undefined;
   const previous = join(dir, 'previous');

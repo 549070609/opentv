@@ -1087,7 +1087,7 @@ test('rollback requires exact confirmation, revokes the bad tag and checks GitHu
   assert.ok(JSON.stringify(rollback.body).includes(mirror + '/stable/0.1.0/'));
 });
 
-test('compatibility is opt-in by brand and never renames historical or unrelated assets', () => {
+test('compatibility follows release names and never renames historical or unrelated assets', () => {
   for (const channel of ['stable', 'test']) {
     const { manifest } = existingChannel('OpenDesign-TV', channel, '0.1.3');
     assert.deepEqual(compatPayloadPairs(manifest, 'OpenDesign-TV'), []);
@@ -1098,6 +1098,7 @@ test('compatibility is opt-in by brand and never renames historical or unrelated
       channel === 'stable' ? ['OpenDesign-TV-win-x64-setup.exe', 'OpenTV-win-x64-setup.exe'] : ['OpenDesign-TV-win-x64-setup.exe']);
   }
   const name = 'OpenTV-0.1.4-win-x64-setup.exe';
+  assert.equal(compatFeedAssetName(name, '0.1.4'), 'OpenDesign-TV-0.1.4-win-x64-setup.exe');
   assert.equal(compatFeedAssetName(name, '0.1.4', 'OpenTV', ''), name);
   assert.equal(compatFeedAssetName(name, '0.1.5', 'OpenTV'), name);
   const { manifest } = existingChannel('OpenTV', 'stable', '0.1.4');
@@ -1137,7 +1138,7 @@ function renamedRelease(t: TestContext, channel = 'stable') {
     const key = prefix + 'OpenDesign-TV-' + version + '-' + suffix;
     return [key, key + '.blockmap'];
   });
-  return { ...state, files, upload, mirrors, version };
+  return { ...state, dir, files, upload, mirrors, version };
 }
 
 for (const channel of ['stable', 'test']) {
@@ -1242,4 +1243,59 @@ test('renamed releases can roll back across all three naming eras using canonica
     assert.equal(parse(objects.get(root + 'latest.yml')!).path, version + '/' + feedPrefix + '-' + version + '-win-x64-setup.exe');
     assert.equal(objects.get(root + 'latest/OpenTV-win-x64-setup.exe'), product + '-' + version + '-win-x64-setup.exe');
   }
+});
+
+test('test publication derives compatibility paths from verified assets without a brand override', async t => {
+  const { manifest, store, root, dir, objects, files, mirrors, events } = renamedRelease(t, 'test');
+  const previous = process.env.APPLE_TEAM_ID;
+  t.after(() => {
+    if (previous === undefined) delete process.env.APPLE_TEAM_ID;
+    else process.env.APPLE_TEAM_ID = previous;
+  });
+  process.env.APPLE_TEAM_ID = 'ABCD123456';
+  await publish(manifest, dir, store);
+  assert.equal(compatPayloadPairs(manifest).length, 6);
+  const claim = events.indexOf('put ' + root + 'latest.json');
+  for (const key of mirrors) {
+    const check = events.indexOf('check ' + key);
+    assert.ok(check >= 0 && check < claim, key);
+    assert.equal(objects.get(key), objects.get(key.replace('OpenDesign-TV-', 'OpenTV-')));
+  }
+  checkInstalledClients(manifest, files);
+  for (const feed of ['latest.yml', 'latest-mac.yml']) {
+    const info = parse(objects.get(root + feed)!);
+    for (const { url } of info.files) {
+      assert.ok(url.startsWith('0.1.4-test.1/OpenDesign-TV-0.1.4-test.1-'));
+      assert.ok(objects.has(root + url) && objects.has(root + url + '.blockmap'));
+    }
+  }
+  for (const prefix of ['OpenTV', 'OpenDesign-TV']) {
+    assert.equal(objects.get(root + 'latest/' + prefix + '-win-x64-setup.exe'), 'OpenTV-0.1.4-test.1-win-x64-setup.exe');
+  }
+});
+
+test('rollback refuses same-size corruption in any compatibility payload or blockmap before writing pointers', async t => {
+  const { manifest, root, objects, events, store } = existingChannel('OpenTV', 'stable', '0.1.4');
+  const options = { channel: 'stable', fromVersion: '0.1.5', rollbackTo: '0.1.4', feedsOnly: false, brandPrefix: 'OpenTV' };
+  const current = JSON.stringify(existingChannel('OpenTV', 'stable', '0.1.5').manifest);
+  objects.set(root + 'latest.json', current);
+  const pairs = compatPayloadPairs(manifest, 'OpenTV');
+  assert.equal(pairs.length, 6);
+  for (const { compatKey, sourceKey } of pairs) objects.set(compatKey, objects.get(sourceKey)!);
+  for (const { compatKey, sourceKey, size } of pairs) {
+    events.length = 0;
+    objects.set(compatKey, 'x'.repeat(size));
+    await assert.rejects(updatePointers(temp(t), options, store), /Rollback checksum mismatch/);
+    assert.ok(events.every(event => !/^(put|copy) /.test(event)));
+    assert.equal(objects.get(root + 'latest.json'), current);
+    objects.set(compatKey, objects.get(sourceKey)!);
+  }
+});
+
+test('renamed test assets cannot bypass compatibility mapping with the wrong version', () => {
+  const { manifest } = existingChannel('OpenTV', 'test', '0.1.4-test.1');
+  const release = githubRelease(manifest);
+  const zip = release.assets.find(asset => asset.name.endsWith('.zip'))!;
+  zip.name = zip.name.replace('0.1.4-test.1', '0.1.4');
+  assert.throws(() => plan(release), /Unexpected release asset/);
 });

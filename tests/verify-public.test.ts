@@ -267,7 +267,7 @@ test('renamed 0.1.4 verifies both aliases, both ZIP names, compat NSIS ranges an
       else if (!url.endsWith('.yml')) assert.equal(new Headers(init?.headers).get('Range'), 'bytes=0-0');
       return responses.get(url)!();
     };
-    const options = { brandPrefix: 'OpenTV', pointersUpdated: true, full, request, readFeed, backoff: [] };
+    const options = { pointersUpdated: true, full, request, readFeed, backoff: [] };
     assert.equal(await verifyPublic(manifest, options), full ? 18 : 10);
     assert.deepEqual(calls.sort(), [...responses.keys()].sort());
     responses.set(compat + payloads[2], () => new Response('ignored range'));

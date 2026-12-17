@@ -234,6 +234,11 @@ fi
 
 INSTALL_DIR="$(cd -P -- "$INSTALL_DIR" && pwd -P)"
 TARGET_APP="$INSTALL_DIR/$APP_NAME"
+# A legacy test archive shares the stable identifier and cannot safely replace it.
+if [[ "$BUNDLE_ID" == "io.opentv.desktop" && ( -e "$TARGET_APP" || -L "$TARGET_APP" ) ]]; then
+  echo "Refusing to replace $TARGET_APP with a legacy test build. Use --install-dir with a separate directory." >&2
+  exit 1
+fi
 if [[ "$INSTALL_DIR" == "/Applications" ]]; then
   osascript -e "tell application id \"$BUNDLE_ID\" to quit" >/dev/null 2>&1 || true
   sleep 1

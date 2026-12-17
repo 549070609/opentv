@@ -2,7 +2,7 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parse } from 'yaml';
-import { compatFeedAssetName, compatPayloadPairs, latestAliasPrefixes } from './channel.ts';
+import { channelBrandPrefix, compatFeedAssetName, compatPayloadPairs, latestAliasPrefixes } from './channel.ts';
 import { platforms, type Manifest } from './manifest.ts';
 
 type Options = {
@@ -44,7 +44,8 @@ export async function retryPublic(label: string, backoff: number[], run: () => P
 }
 
 export async function verifyPublic(manifest: Manifest, {
-  pointersUpdated, full, readFeed, brandPrefix, request = fetch, backoff = [5_000, 15_000, 45_000, 90_000, 150_000],
+  pointersUpdated, full, readFeed, brandPrefix = channelBrandPrefix(manifest),
+  request = fetch, backoff = [5_000, 15_000, 45_000, 90_000, 150_000],
 }: Options) {
   const { channel, version, files } = manifest;
   const root = new URL('../', files[0].url);

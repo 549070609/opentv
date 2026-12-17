@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderTestInstaller } from '../scripts/release/r2.ts';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { parse } from 'yaml';
 
@@ -166,10 +166,7 @@ test('SBOM generation rejects a stale desktop lockfile before attestation', asyn
   }
 });
 
-test('rendered installer validates the bundle and signature before removing quarantine, even with URL overrides', {
-  skip: process.platform === 'win32',
-}, t => {
-  for (const id of [undefined, '', 'ABCDE', 'ABCDE"1234']) assert.throws(() => renderTestInstaller(id), /APPLE_TEAM_ID/);
+function installerFixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'opentv-installer-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const script = renderTestInstaller('ABCD123456');
@@ -206,6 +203,32 @@ test('rendered installer validates the bundle and signature before removing quar
       },
     });
   }
+  return { dir, install };
+}
+
+test('legacy test archives cannot replace a stable application with the same name', {
+  skip: process.platform === 'win32',
+}, t => {
+  const { dir, install } = installerFixture(t);
+  for (const [PREFIX, APP] of [['OpenTV', 'OpenTV.app'], ['OpenDesign-TV', 'OpenDesign TV.app']]) {
+    const target = join(dir, APP);
+    mkdirSync(target);
+    writeFileSync(join(target, 'marker'), 'stable');
+    const result = install('io.opentv.desktop', 0, { PREFIX, APP });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /--install-dir/);
+    assert.equal(readFileSync(join(target, 'marker'), 'utf8'), 'stable');
+    assert.doesNotMatch(result.stdout, /Installing to/);
+    assert.equal(install('io.opentv.desktop.candidate', 0, { PREFIX, APP }).status, 0);
+    assert.equal(readFileSync(join(target, 'marker'), 'utf8'), 'stable');
+  }
+});
+
+test('rendered installer validates the bundle and signature before removing quarantine, even with URL overrides', {
+  skip: process.platform === 'win32',
+}, t => {
+  for (const id of [undefined, '', 'ABCDE', 'ABCDE"1234']) assert.throws(() => renderTestInstaller(id), /APPLE_TEAM_ID/);
+  const { dir, install } = installerFixture(t);
   for (const id of ['', 'io.opentv.desktop.other', 'io.opentv.desktop" or true']) {
     const result = install(id);
     assert.equal(result.status, 1, result.stderr);

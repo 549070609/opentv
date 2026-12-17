@@ -130,8 +130,15 @@ export async function updatePointers(dir: string, options: Options, store?: Stor
     }
   }
 
-  if (store) {
-    for (const { compatUrl, size } of compatPayloadPairs(manifest, options.brandPrefix)) await store.check(compatUrl, size);
+  for (const pair of compatPayloadPairs(manifest, options.brandPrefix)) {
+    if (store) await store.check(pair.compatUrl, pair.size);
+    if (!feedsOnly) {
+      // Rollback feeds point at these bytes. Check them against the canonical
+      // checksum even when the public object has the expected length.
+      const path = join(dir, 'rollback-copy');
+      await download(pair.compatKey, path);
+      if (await sha256(path) !== pair.sha256) throw new Error(`Rollback checksum mismatch: ${pair.compatKey}`);
+    }
   }
   const objects = channelObjects(manifest, files, percentage, options.brandPrefix);
   if (objects.feeds.length !== 2) throw new Error('Expected both updater feeds');
