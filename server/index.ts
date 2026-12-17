@@ -1,5 +1,5 @@
 import { installDesktopExtraCa } from './desktop-extra-ca.ts';
-import { cleanupLocalIntegrations } from './mcp/cleanup.ts';
+import { registerLocalIntegrationRoutes } from './mcp/local-integration-routes.ts';
 import { ChildProcessRegistry } from './child-processes.ts';
 import { ArchiveTooLarge, receiveArchive } from './projects/archive-upload.ts';
 import { fileValidator } from './file-cache.ts';
@@ -3504,6 +3504,7 @@ export async function createServer(
       hostStatuses: statusReport.hosts,
       failedHosts: failedMcpHosts,
       newHosts: newMcpHosts.splice(0),
+      pendingSkillHosts: desktopApp && shouldAutoConnectMcpOnStartup() ? statusReport.pendingSkillHosts : [],
       clients: baseConfig.clients.map((client) => ({
         ...client,
         connection: statusReport.hosts[client.hostId],
@@ -3625,15 +3626,9 @@ export async function createServer(
     return c.json({ ok: true, uninstall });
   });
 
-  api.post('/mcp/cleanup', async (c) => {
-    if (process.env.OPENTV_DESKTOP_APP !== '1' || (await c.req.json<{ confirm?: boolean }>().catch(() => null))?.confirm !== true) {
-      return c.json({ error: 'Desktop cleanup confirmation required.' }, 403);
-    }
-    await startupMcpReady;
-    const result = await cleanupLocalIntegrations();
-    failedMcpHosts = result.failedHosts;
+  registerLocalIntegrationRoutes(api, desktopApp, () => startupMcpReady, (failed) => {
+    failedMcpHosts = failed;
     newMcpHosts = [];
-    return c.json(result);
   });
 
   api.post('/mcp/sync', async (c) => {

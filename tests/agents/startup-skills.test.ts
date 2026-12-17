@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { test, type TestContext } from 'node:test';
+import * as mcp from '../../server/mcp/hosts.ts';
+
+async function fixture(t: TestContext) {
+  const root = await mkdtemp(path.join(os.tmpdir(), '启动 skills '));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const home = path.join(root, '.opentv');
+  const env = { HOME: root, USERPROFILE: root, PATH: '', OPENTV_HOME: home };
+  const repoRoot = path.join(root, 'app');
+  const skills = path.join(root, '.agents', 'skills');
+  const config = path.join(root, '.codex', 'config.toml');
+  await mkdir(path.dirname(config), { recursive: true });
+  await writeFile(config, '# keep\n');
+  for (const name of ['opentv-director', 'custom']) {
+    const dir = path.join(repoRoot, 'skills', name);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 'SKILL.md'), 'bundled');
+  }
+  const options = { home, env, repoRoot, isExecutable: () => false, applicationsDirs: [] };
+  const pending = async () => (await mcp.inspectMcpHostStatuses(options)).pendingSkillHosts;
+  return { options, config, skills, pending };
+}
+
+test('desktop startup connects MCP without installing skills, including after sync and restart', async t => {
+  const { options, skills, config, pending } = await fixture(t);
+  const first = await mcp.bootstrapDetectedMcpHosts(options);
+  assert.deepEqual(first.connectedHosts, ['codex']);
+  assert.match(await readFile(config, 'utf8'), /mcp_servers.opentv/);
+  assert.ok(!existsSync(skills));
+  await mcp.syncInstalledMcpHosts(options);
+  await mcp.bootstrapDetectedMcpHosts(options);
+  assert.ok(!existsSync(skills));
+  assert.deepEqual(await pending(), ['codex']);
+  await mcp.setStartupSkillConsent(false, options);
+  await mcp.bootstrapDetectedMcpHosts(options);
+  await mcp.syncInstalledMcpHosts(options);
+  assert.deepEqual(await pending(), []);
+  assert.ok(!existsSync(skills));
+  assert.match(await readFile(config, 'utf8'), /mcp_servers.opentv/);
+});
+
+test('consent installs shared skills once without rewriting MCP or unmanaged skills', async t => {
+  const { options, skills, config, pending } = await fixture(t);
+  const cursor = path.join(options.env.HOME, '.cursor', 'mcp.json');
+  await mkdir(path.dirname(cursor));
+  await writeFile(cursor, '{}');
+  const custom = path.join(skills, 'custom', 'SKILL.md');
+  await mkdir(path.dirname(custom), { recursive: true });
+  await writeFile(custom, 'mine');
+  await mcp.bootstrapDetectedMcpHosts(options);
+  const before = await readFile(config);
+  const skill = path.join(skills, 'opentv-director', 'SKILL.md');
+  assert.ok(!existsSync(skill));
+  assert.deepEqual(await pending(), ['codex', 'cursor']);
+  await mcp.setStartupSkillConsent(true, options);
+  assert.equal(await readFile(skill, 'utf8'), 'bundled');
+  assert.equal(await readFile(custom, 'utf8'), 'mine');
+  assert.deepEqual(await readFile(config), before);
+  await mcp.bootstrapDetectedMcpHosts(options);
+  assert.deepEqual(await pending(), []);
+  assert.equal((await mcp.uninstallMcpHost({ ...options, host: 'cursor' })).keptSharedSkills, true);
+  assert.ok(existsSync(skill));
+});
+
+test('upgrades preserve pre-consent installs and explicit MCP-only setups', async t => {
+  const { options, skills, pending } = await fixture(t);
+  await mcp.setupMcpHost({ ...options, host: 'codex', installSkills: true, appVersion: '0.1.2' });
+  await mcp.setupMcpHost({ ...options, host: 'claude', installSkills: false, appVersion: '0.1.3' });
+  await mcp.bootstrapDetectedMcpHosts(options);
+  const sync = await mcp.syncInstalledMcpHosts({ ...options, appVersion: '0.1.4' });
+  assert.ok(sync.updatedSkills.includes('opentv-director'));
+  assert.ok(existsSync(path.join(skills, 'opentv-director', 'SKILL.md')));
+  assert.ok(!existsSync(path.join(options.env.HOME, '.claude', 'skills')));
+  assert.deepEqual(await pending(), []);
+});
