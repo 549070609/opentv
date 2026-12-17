@@ -5,6 +5,7 @@ import { channelObjects, isLatestRelease, partial, rollout, setFloor } from './c
 import { checkInstalledClients } from './compatibility.ts';
 import { buildCard, send } from './feishu-release-card.ts';
 import { recordSyncAction, syncActionTime, withReleaseFacts } from './feishu-release-facts.ts';
+import { loadStartRollout, stableStartPercentage, startRollout } from './default-rollout.ts';
 import { completeRelease, moveLatest, promotionTarget, repo, rollbackTag, updateNotes, type Release } from './github.ts';
 import { inspectRelease, versionOf, type Manifest } from './manifest.ts';
 import { updatePointers } from './pointers.ts';
@@ -17,8 +18,10 @@ const latest = join(dir, 'latest.json');
 const snapshot = join(dir, 'github.json');
 const card = join(dir, 'card.json');
 const dryRun = env.DRY_RUN !== 'false';
-const percentage = rollout(env.STAGING_PERCENTAGE, env.MAC_PERCENTAGE, env.WINDOWS_PERCENTAGE);
-const staged = partial(percentage);
+const requested = rollout(env.STAGING_PERCENTAGE, env.MAC_PERCENTAGE, env.WINDOWS_PERCENTAGE);
+// Steps after prepare reuse its start rollout, e.g. 10% for a new stable release.
+let percentage = requested ?? loadStartRollout(dir);
+let staged = partial(percentage);
 if (env.MIN_VERSION && staged) throw new Error('Set min_version only at full rollout');
 
 
@@ -110,10 +113,22 @@ switch (process.argv[2]) {
     if (recovered.length) summary('Recovered from R2: ' + recovered.map(f => f.name).join(', '));
     const latestRelease = isLatestRelease(manifest, listReleases());
     if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `latest_release=${latestRelease}\n`);
+    percentage = startRollout({ requested, channel: manifest.channel, latestRelease, minVersion: env.MIN_VERSION, dir });
+    const defaulted = percentage !== requested;
+    staged = partial(percentage);
+    if (defaulted) summary(`Starting the stable rollout at ${stableStartPercentage}%. Pass staging_percentage=100 for a full rollout.`);
     if (latestRelease) {
       const { copies, feeds } = channelObjects(manifest, files, percentage);
       if (manifest.channel === 'stable' && manifest.version !== '0.1.0') checkInstalledClients(manifest, files);
-      if (staged) promotionTarget(tag, manifest.channel, true);
+      if (staged) {
+        try {
+          promotionTarget(tag, manifest.channel, true);
+        } catch (error) {
+          if (!defaulted) throw error;
+          throw new Error(`Cannot start ${tag} at the default ${stableStartPercentage}%. ` +
+            'If GitHub already serves it as Latest, re-run release-sync.yml with staging_percentage=100 for a full rollout.', { cause: error });
+        }
+      }
       showPlan(manifest, { copies, feeds }, staged);
     } else {
       summary('Skipping channel pointers because GitHub has a newer release.');
@@ -157,7 +172,8 @@ switch (process.argv[2]) {
     break;
   }
   case 'notify': {
-    if (dryRun || staged || env.FULL !== 'true' || env.NOTIFY_ENABLED !== 'true' || !env.WEBHOOK) {
+    // Staged starts are announced too. Backfills that keep the channel pointers stay silent.
+    if (dryRun || env.POINTERS_UPDATED !== 'true' || env.NOTIFY_ENABLED !== 'true' || !env.WEBHOOK) {
       summary('Feishu delivery skipped — dry run, notifications disabled or webhook missing.');
       break;
     }

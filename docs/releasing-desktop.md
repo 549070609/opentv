@@ -16,7 +16,7 @@
 | 测试包 | 仓库 Secret `OPENTV_TEST_ENDPOINTS` | 仅用于测试环境包，地址会打入包内，不能含凭据 |
 | 候选缓存 | `CLOUDFLARE_R2_CI_CACHE_` 前缀的 Secrets 包括 `BUCKET`、`URL`、`READ_AK`、`READ_SK`、可选 `PUBLIC_ORIGIN`。写缓存使用 `WRITE_AK`、`WRITE_SK` 和受保护的 `ci-cache-write` 环境 | 核对媒体缓存命中或本机构建工具可用。不要把缓存凭据与发布桶凭据混用 |
 | 发布桶 | 仓库 Secrets `CLOUDFLARE_R2_RELEASES_AK`、`CLOUDFLARE_R2_RELEASES_SK` 需有目标对象读写权限。仓库变量 `CLOUDFLARE_R2_RELEASES_BUCKET`、`CLOUDFLARE_R2_RELEASES_URL`（S3 端点），可选 `CLOUDFLARE_R2_RELEASES_PUBLIC_ORIGIN`（默认 `https://releases.open-design.ai`） | 确认公网域名、桶和渠道对应。托管 runner 只需访问公网，镜像由内网机器单独核对 |
-| 附件与通知 | GitHub 保留全部发布附件。飞书需要变量 `FEISHU_DESKTOP_NOTIFY_ENABLED=true` 和 Secret `FEISHU_DESKTOP_NOTIFY_WEBHOOK`，启用签名时另需 `FEISHU_DESKTOP_NOTIFY_SECRET`，镜像链接可选配 `OPENTV_MIRROR_URL` | 确认此前有无发送成功。灰度期间不发卡，手动全量同步需选通知，回滚自动通知 |
+| 附件与通知 | GitHub 保留全部发布附件。飞书需要变量 `FEISHU_DESKTOP_NOTIFY_ENABLED=true` 和 Secret `FEISHU_DESKTOP_NOTIFY_WEBHOOK`，启用签名时另需 `FEISHU_DESKTOP_NOTIFY_SECRET`，镜像链接可选配 `OPENTV_MIRROR_URL` | 确认此前有无发送成功。正式版首发（默认 10%）自动发卡，之后的扩量和全量同步需选通知，回滚自动通知 |
 
 用以下只读命令查找当前审批人和可见的配置名称。无权查看时请管理员核对组织授权及环境保护规则。
 
@@ -127,7 +127,7 @@ node --experimental-strip-types scripts/release/draft-notes.ts v0.1.1 --to main 
 
 卡片在摘要下方列出推送范围（全量、统一灰度比例或 macOS 与 Windows 各自的比例）、审批人和北京时间。审批人是触发本次发布或同步的 GitHub 账号（`github.triggering_actor`），即手动发布草稿或调度工作流的人。时间是本次运行完成 R2 同步或渠道指针更新的时间，预览卡片和实际通知一致。重试或补同步显示本次操作人和本次时间，不沿用原始发布时间；预演不显示时间。只有渠道指针确实改动时才显示推送范围（预演按计划显示），回滚卡片和未改动指针的补同步不显示。
 
-仓库 Actions 变量 `FEISHU_DESKTOP_NOTIFY_ENABLED` 设为 `true` 且已配置 Secret `FEISHU_DESKTOP_NOTIFY_WEBHOOK` 时，发布通知才会发送。机器人启用签名校验时还需 Secret `FEISHU_DESKTOP_NOTIFY_SECRET`。回滚时自动通知，其他手动同步需另选 `notify=true`。
+仓库 Actions 变量 `FEISHU_DESKTOP_NOTIFY_ENABLED` 设为 `true` 且已配置 Secret `FEISHU_DESKTOP_NOTIFY_WEBHOOK` 时，发布通知才会发送。机器人启用签名校验时还需 Secret `FEISHU_DESKTOP_NOTIFY_SECRET`。发布和回滚时自动通知，卡片会写明当前推送比例。手动扩量、全量或其他手动同步需另选 `notify=true`。只补写文件、未改动渠道指针的同步不发卡。
 
 要预览卡片，请按第 4 节用已发布的 tag 预演 `release-sync.yml`。在运行摘要或 `desktop-release-preview` 产物的 `card.json` 中核对卡片。预演不会发送通知，下载按钮指向 GitHub，实际同步成功后指向 R2。下方 `desktop-release.yml` 的发布预演不会生成卡片。
 
@@ -273,15 +273,15 @@ node scripts/release/verify-mirror.ts /path/to/latest.json
 
 ## 8. 分批推送、最低版本与回滚
 
-1. 灰度首发用第 3 节的自动发布流程，设置 `publish_and_sync=true` 和 `staging_percentage=10`。也可以从首发就指定 `mac_percentage=10`、`windows_percentage=0`。手动发布草稿会触发全量同步。灰度期间只更新两个根清单和 `rollout.json`。GitHub Latest、`latest.json` 和固定下载地址保留上一正式版。每个系统只有一份更新清单，设为 0% 时该系统的旧客户端也暂时无法自动升到上一正式版，请缩短灰度窗口。
-2. 在 `release-sync.yml` 使用 `feeds_only=true`、`tag=v0.1.3`。先按默认 `dry_run=true` 预览，再经批准执行。可以分别传 `mac_percentage=50`、`windows_percentage=0`，或用统一的 `staging_percentage=50`。观察下载失败、安装确认和崩溃情况，再将两个平台都调到 100 并传 `notify=true`。全量才切换下载入口，正式渠道会移动并回读 GitHub Latest。重复第 5 节公网核验。
-3. 仅全量时可以传 `min_version=0.1.3`，不得高于目标版本。以当前全量 tag 再跑一次即可单独调整，留空继承，`clear` 清除。低于门槛且支持此策略的客户端提供手动下载和重试。安排长时间生成任务并编辑画布，确认生成和 Agent 轮次运行时仍能查看或取消任务，空闲后提示保存并重启。模拟服务失联，确认可以退出，Esc 不会触发下载。在点击重启前断网或撤回更新，确认窗口仍可用、服务仍运行，恢复后可以重试。早期客户端无法追溯支持新策略。
+1. 正式版默认从 10% 开始推送：通过第 3 节的自动发布（`publish_and_sync=true`）、在 GitHub 手动发布草稿，或手动同步最新正式版时，只要没有传比例，就按 10% 灰度首发。手动指定的比例照旧生效，例如首发就指定 `mac_percentage=10`、`windows_percentage=0`，或传 `staging_percentage=100` 直接全量。测试渠道、候选包、补写旧版本和 `feeds_only`、回滚不受默认值影响。在 GitHub 手动发布草稿时，取消勾选 “Set as the latest release”，否则灰度首发会因 GitHub Latest 已指向新版本而失败，此时按提示用 `staging_percentage=100` 重跑同步。灰度期间只更新两个根清单和 `rollout.json`。GitHub Latest、`latest.json` 和固定下载地址保留上一正式版。每个系统只有一份更新清单，设为 0% 时该系统的旧客户端也暂时无法自动升到上一正式版，请缩短灰度窗口。
+2. 在 `release-sync.yml` 使用 `feeds_only=true`、`tag=v0.1.3`。先按默认 `dry_run=true` 预览，再经批准执行。可以分别传 `mac_percentage=50`、`windows_percentage=0`，或用统一的 `staging_percentage=50`。观察下载失败、安装确认和崩溃情况，按下文红线逐档扩量。扩量和全量都通过这一步完成：例如传 `staging_percentage=25`、`50`，最后传 `staging_percentage=100`（或两个平台都传 100），需要通知时加 `notify=true`。全量才切换下载入口，正式渠道会移动并回读 GitHub Latest。重复第 5 节公网核验。
+3. 仅全量时可以传 `min_version=0.1.3`，不得高于目标版本。灰度和最低版本互斥，正式版默认 10% 首发后，紧急强升有两条路：新版本首发就要强升时，在发布时同时传 `staging_percentage=100` 和 `min_version`；已在灰度中的版本用 `feeds_only=true`、`tag=当前版本`、`staging_percentage=100`、`min_version` 一次全量并设置最低版本。未传比例却传了 `min_version` 时，同步会在写入任何文件前失败并给出提示。以当前全量 tag 再跑一次即可单独调整，留空继承，`clear` 清除。低于门槛且支持此策略的客户端提供手动下载和重试。安排长时间生成任务并编辑画布，确认生成和 Agent 轮次运行时仍能查看或取消任务，空闲后提示保存并重启。模拟服务失联，确认可以退出，Esc 不会触发下载。在点击重启前断网或撤回更新，确认窗口仍可用、服务仍运行，恢复后可以重试。早期客户端无法追溯支持新策略。
 4. 回滚时不传 tag 或百分比。传 `from_version=0.1.3`（必须精确匹配当前 latest.json）和 `rollback_to=0.1.2`。撤回尚未全量的灰度时两者都填当前全量版本。回滚会验证历史文件、撤销问题版本、恢复根清单和下载入口，并在已配置通知时发送红色卡片。测试渠道加 `pointer_channel=test`，不会移动 GitHub Latest。已升级用户需要更高版本的修复包。
 5. R2 与 GitHub 无跨服务事务。若中途失败，核对当前 latest.json，按实际值重新填写 from_version 并重试，检查两份清单、GitHub Latest 和固定下载地址。每季度及发版前在测试渠道演练下载后撤回、过期通知点击和退出安装，再用新版本向前恢复。在发版记录中附工作流链接、版本和平台验证结果。
 
 ### 灰度观察和回滚红线
 
-这是人工验收门槛。发布前确认首次同步的清单确实带有预期比例。当前正式发布流程未传比例时会全量同步，事后调低比例不能保证已下载的包全部失效，撤回需执行回滚。需要灰度时，先确认获批的发布路径支持首档限量，再开始推送。比例仅约束自动更新，官网直装另计。
+这是人工验收门槛。发布前确认首次同步的清单确实带有预期比例。正式版未传比例时默认 10% 首发，传 `staging_percentage=100` 时全量同步。事后调低比例不能保证已下载的包全部失效，撤回需执行回滚。比例仅约束自动更新，官网直装另计。
 
 按 [Tracert 事件口径](TRACKING.md#47-桌面启动与会话健康) 筛选生产环境、`surface=desktop`，按 `release_channel × platform × arch` 分组，同组对比上一稳定版相同观察时长。正式放量只看 `stable`。下载和安装按 `target_version` 归属，启动和会话按 `current_version` 归属，排除 `unknown` 并单列缺失量。设备数按匿名 `identity.device_id` 去重。每档记录时间、版本、比例、分母、失败设备数和结论。
 
