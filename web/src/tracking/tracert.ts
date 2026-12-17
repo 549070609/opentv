@@ -483,7 +483,7 @@ async function ensureLensInitialized(): Promise<WebLensClient | null> {
   const targetTracert = cfg.tracert;
   initPromise = (async () => {
     try {
-      const { createWebLens, syncTracertPlugin } = await runOptionalImport(load);
+      const { createWebLens, syncTracertPlugin, observeFrames } = await runOptionalImport(load);
       if (!shouldCollectNow()) {
         bootQueue = [];
         return null;
@@ -602,6 +602,7 @@ async function ensureLensInitialized(): Promise<WebLensClient | null> {
       client.setContext({ locale: currentLocale }, { scope: 'browser' });
       applyIdentity(client, latestAccount);
       flushBootQueue(client);
+      observeFrames(shouldCollectNow, subscribeTrackingStatus, trackEvent);
       return client;
     } catch {
       bootQueue = [];
@@ -714,11 +715,7 @@ export function trackEvent(
 
   if (lensClient) {
     try {
-      lensClient.track(
-        event,
-        cleaned,
-        options?.sendInstantly ? { immediate: true } : undefined,
-      );
+      lensClient.track(event, cleaned, options?.sendInstantly ? { immediate: true } : undefined);
     } catch {
       // Never throw from analytics.
     }
