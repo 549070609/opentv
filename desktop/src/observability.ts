@@ -29,9 +29,9 @@ export function startDiagnostics(options: {
   archive: (client?: unknown) => Promise<Buffer | undefined>; stopping: () => boolean;
 }) {
   const { logs, crashDumps, config, channel, locale } = options;
-  const logger = new DesktopLogger(logs);
-  const version = app.getVersion();
   const id = incidentId();
+  const logger = new DesktopLogger(logs, undefined, undefined, id);
+  const version = app.getVersion();
   const dsn = typeof __OPENTV_SENTRY_DSN__ === 'string' ? __OPENTV_SENTRY_DSN__ : '';
   const ids = readRecord(path.join(options.dist, 'debug-ids.json')) ?? {};
   const target = endpoints(dsn);
