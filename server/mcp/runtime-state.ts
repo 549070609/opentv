@@ -1,3 +1,4 @@
+import type { McpSession } from './session.ts';
 import { API_ENV, desktopEnvironment } from '../../shared/api-environment.ts';
 import lockfile from 'proper-lockfile';
 import { resolveRuntimeStatePath } from './runtime-path.ts';
@@ -17,6 +18,7 @@ export function desktopProfileId(configPath: string) {
 export interface OpenTvRuntimeState {
   apiToken?: string;
   mcpToken?: string;
+  mcpProfile?: McpSession['profile'];
   desktop?: { profile: string; instance: string };
   pid: number;
   port: number;

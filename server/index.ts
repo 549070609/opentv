@@ -1,3 +1,4 @@
+import { sessionProfile } from './mcp/session.ts';
 import { validateLoopbackMcpEndpoint } from './mcp/endpoint.ts';
 import { apiSession, matchesToken, mcpSession, sessionToken } from './local-auth.ts';
 import { installDesktopExtraCa } from './desktop-extra-ca.ts';
@@ -318,7 +319,8 @@ export async function createServer(
   );
 
   const store = new ProjectStore(options.projectsDir, { hosted: !!options.canAccessProject });
-  const desktopApp = process.env.OPENTV_DESKTOP_APP === '1';
+  const env = process.env;
+  const desktopApp = env.OPENTV_DESKTOP_APP === '1';
   const apiToken = desktopApp ? sessionToken() : undefined;
   const mcpToken = desktopApp ? sessionToken() : undefined;
   const templateStore = new TemplateStore(options.templatesPath, options.prismCatalog);
@@ -3853,8 +3855,8 @@ export async function createServer(
           projectsDir: store.projectsRoot,
           version: OPENTV_INSTALLER_APP_VERSION,
           startedAt: new Date().toISOString(),
-          desktop, apiToken, mcpToken,
-          managedBy: process.env.OPENTV_DESKTOP_APP === '1' ? 'desktop-sidecar' : 'server',
+          desktop, apiToken, mcpToken, mcpProfile: mcpToken ? sessionProfile(undefined, env) : undefined,
+          managedBy: desktopApp ? 'desktop-sidecar' : 'server',
           ...(desktopAppPath ? { desktopAppPath } : {}),
         },
         runtimeStatePath,

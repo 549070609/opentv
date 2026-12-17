@@ -19,7 +19,7 @@ export function sessionProfile(session: McpSession | undefined, env: NodeJS.Proc
 export function runtimeSession(runtime: OpenTvRuntimeState | null): McpSession | undefined {
   if (runtime?.mcpToken && runtime.origin === 'http://127.0.0.1:' + runtime.port &&
       runtime.mcpUrl === runtime.origin + '/mcp') {
-    return { endpoint: runtime.mcpUrl, token: runtime.mcpToken };
+    return { endpoint: runtime.mcpUrl, token: runtime.mcpToken, profile: runtime.mcpProfile };
   }
 }
 

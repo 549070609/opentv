@@ -263,3 +263,14 @@ test('API popups download authenticated content in the Studio window', async ({ 
   await expect.poll(() => readFile(file, 'utf8').catch(error => error.code)).toContain('"projects"');
   await stop();
 });
+
+test('managed development sidecars retain the draft when the port changes', async ({ desktop }) => {
+  const first = await desktop.start();
+  await first.ui('home-composer-input').fill('A development draft');
+  await first.stop();
+  desktop.env.OPENTV_PORT = '0';
+  const next = await desktop.start();
+  expect(next.origin).not.toBe(first.origin);
+  await expect(next.ui('home-composer-input')).toHaveValue('A development draft');
+  await next.stop();
+});

@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { runtimeSession } from '../server/mcp/session.ts';
 import { setupMcpHost } from '../server/mcp/hosts.ts';
 import { CliClient } from '../cli/client.ts';
 import { DesktopSidecarManager } from '../desktop/src/sidecar.ts';
@@ -39,6 +40,8 @@ test('desktop binds separate REST and MCP credentials to each launch and support
     const health = await (await request('/api/health')).json();
     assert.deepEqual(Object.keys(health).sort(), ['ok', 'pid', 'version']);
     const { apiToken, mcpToken } = runtime;
+    assert.equal(runtimeSession(runtime)?.profile, 'stable');
+    assert.equal(runtimeSession({ ...runtime, mcpProfile: 'development' })?.profile, 'development');
     assert.ok(apiToken?.length >= 43 && mcpToken?.length >= 43 && apiToken !== mcpToken && apiToken !== previous);
     if (process.platform !== 'win32') {
       assert.equal((await stat(file)).mode & 0o777, 0o600);
