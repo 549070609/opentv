@@ -29,7 +29,7 @@ import type { UpdateBanner } from './updateBanner.ts';
 import { guardCanvasLeave } from './canvasLeave.ts';
 import { startDiagnostics } from './observability.ts';
 import { resolveIsolatedDesktopHome } from '../../server/config-path.ts';
-import { resolveDesktopConfigPath, readPersistedDesktopPreferences, resolveDesktopStartupTheme } from './preferences.ts';
+import { desktopLocaleFallback, pinFirstLocale, resolveDesktopConfigPath, readPersistedDesktopPreferences, resolveDesktopStartupTheme } from './preferences.ts';
 import { desktopRecovery } from './desktopRecovery.ts';
 import { DesktopSidecarManager } from './sidecar.ts';
 import type { PermissionIpcHost } from './permissionGuide.ts';
@@ -175,9 +175,10 @@ const tracker = app.isPackaged ? createDesktopTracker(appRoot, app.getVersion(),
 let startupFailed = false;
 let shutdown: ReturnType<typeof createShutdown>;
 const isolatedHome = resolveIsolatedDesktopHome(desktopEnvironment);
+const configPath = resolveDesktopConfigPath({ candidateHome: isolatedHome, apiEnv: API_ENV, appRoot, env: process.env });
 const diagnostics = startDiagnostics({
   tracker, logs, crashDumps, dist: srcDir, channel: isCandidate ? 'candidate-' + API_ENV : 'stable',
-  config: resolveDesktopConfigPath({ candidateHome: isolatedHome, apiEnv: API_ENV, appRoot, env: process.env }),
+  config: configPath,
   locale: currentLocale, window: () => mainWindow, stopping: () => startupFailed || !!shutdown?.active,
   archive: client => sidecar.archive(client),
 });
@@ -222,13 +223,8 @@ const sidecar: DesktopSidecarManager = new DesktopSidecarManager({
   },
 });
 
-function readDesktopPreferences() {
-  return readPersistedDesktopPreferences({ candidateHome: isolatedHome, apiEnv: API_ENV, appRoot, env: process.env });
-}
-
-// Match the renderer's first-run default before its preference sync is available.
-const startupPreferences = readDesktopPreferences();
-let nativeLocale: UiLocale = startupPreferences.locale ?? 'system';
+const startupPreferences = readPersistedDesktopPreferences({ configPath });
+let nativeLocale: UiLocale = startupPreferences.locale ?? desktopLocaleFallback(profile, configPath, API_ENV, warmProfile);
 
 function currentLocale() {
   return resolveNativeLocale(nativeLocale, () => app.getLocale());
@@ -403,6 +399,7 @@ function buildWindowOptions(preloadPath: string): BrowserWindowConstructorOption
     webPreferences: {
       backgroundThrottling: true,
       preload: preloadPath,
+      additionalArguments: ['--opentv-startup-locale=' + currentLocale()],
       ...(candidate ? { partition: 'persist:opentv-candidate-' + API_ENV } : {}),
       contextIsolation: true,
       nodeIntegration: false,
@@ -766,7 +763,7 @@ function installMenu(): void {
   menuStrings = t;
 }
 
-function openMainWindow(preferences = readDesktopPreferences(), initial = false): Promise<void> {
+function openMainWindow(preferences = readPersistedDesktopPreferences({ configPath }), initial = false): Promise<void> {
   if (startupFailed || shutdown.active) return Promise.resolve();
   if (mainWindow) return opening ?? Promise.resolve();
   // A Mac window can close before its service is ready. Its pending launch
@@ -1146,6 +1143,9 @@ void app.whenReady().then(async () => {
   if (platform !== 'win32') powerMonitor.on('shutdown', () => health?.end());
   app.setName('OpenDesign TV');
 
+  if (!startupPreferences.locale && nativeLocale === 'system') {
+    nativeLocale = pinFirstLocale(profile, API_ENV, () => app.getLocale());
+  }
   updates = createUpdates();
   diagnostics.ready();
   registerIpc();
