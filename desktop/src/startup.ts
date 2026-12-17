@@ -38,11 +38,18 @@ export function splashUrl(light: boolean, locale: NativeLocale) {
 
 // did-finish-load can precede React's lazy route commit. Observe only the
 // first visible home or canvas frame, with no renderer-controlled metric payload.
-export async function observeHome(win: { webContents: { executeJavaScript(code: string): Promise<boolean> } }) {
-  return win.webContents.executeJavaScript(`new Promise(resolve => {
+export async function observeHome(
+  win: { webContents: { executeJavaScript(code: string): Promise<boolean> }; isDestroyed?(): boolean },
+  activation?: Promise<void>, now = () => performance.now(),
+) {
+  const deadline = now() + 30_000;
+  await activation;
+  const remaining = Math.ceil(deadline - now());
+  if (remaining <= 0 || win.isDestroyed?.()) return false;
+  const visible = await win.webContents.executeJavaScript(`new Promise(resolve => {
     const view = () => document.querySelector('[data-testid="home-view"], .react-flow');
     const observer = new MutationObserver(check);
-    const timer = setTimeout(() => { observer.disconnect(); resolve(false); }, 30000);
+    const timer = setTimeout(() => { observer.disconnect(); resolve(false); }, ${remaining});
     let checking = false;
     function check() {
       if (checking || !view()) return;
@@ -60,4 +67,5 @@ export async function observeHome(win: { webContents: { executeJavaScript(code: 
     });
     check();
   })`).catch(() => false);
+  return visible && now() <= deadline;
 }

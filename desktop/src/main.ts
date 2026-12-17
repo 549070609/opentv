@@ -309,9 +309,8 @@ async function initializeUpdates() {
 // Protocol links can replace the initial document immediately after loadURL.
 const initialActivations = Promise.withResolvers<void>();
 async function reportFirstFrame(win: BrowserWindow) {
-  await initialActivations.promise;
-  if (win.isDestroyed() || shutdown.active || startupFailed) return;
-  if (!await observeHome(win) || win.isDestroyed() || shutdown.active || startupFailed || !tracker?.isActive()) return;
+  if (!await observeHome(win, initialActivations.promise)) return;
+  if (win.isDestroyed() || shutdown.active || startupFailed || !tracker?.isActive()) return;
   return performanceTracker ? timing.home(performanceTracker, warmProfile) : Math.round(performance.now());
 }
 

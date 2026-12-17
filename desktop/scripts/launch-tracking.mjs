@@ -54,6 +54,19 @@ export function testLaunchTracking(desktopFixture) {
     assert.equal(f.healthEvents[0].home_interactive_ms, f.launches[0].home_interactive_ms);
   });
 
+  test('activation and first paint share the original 30-second observation deadline', async () => {
+    for (const elapsed of [29_999, 30_001]) {
+      let ms = 0;
+      const activation = Promise.withResolvers();
+      const observation = observeHome({ webContents: {
+        async executeJavaScript() { return true; },
+      } }, activation.promise, () => ms);
+      ms = elapsed;
+      activation.resolve();
+      assert.equal(await observation, elapsed < 30_000);
+    }
+  });
+
   test('checks again when React reveals a previously hidden canvas', async () => {
     let visible = false;
     const result = await observeHome({ webContents: {
