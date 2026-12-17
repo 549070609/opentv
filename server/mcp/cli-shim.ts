@@ -376,7 +376,9 @@ export async function installManagedCliShim(options: CliShimOptions = {}): Promi
 
 // Only delete regular files at the fixed install paths. Additional recorded
 // PATH entries have to be symlinks with the exact installer-generated target.
-export async function uninstallManagedCliShim(env: NodeJS.ProcessEnv) {
+export async function uninstallManagedCliShim(env: NodeJS.ProcessEnv, desktop = desktopEnvironment) {
+  // Candidate builds share the stable CLI home but never provision its launcher.
+  if (desktop?.candidate || desktop?.testChannel) return;
   const home = resolveOpenTvHome(env);
   const stateFile = path.join(home, 'cli-state.json');
   const lockHome = path.basename(home) === '.opentv' ? path.dirname(home) : home;

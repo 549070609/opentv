@@ -1,4 +1,4 @@
-import { installManagedCliShim, shouldSyncCliShimOnStartup } from '../../server/mcp/cli-shim.ts';
+import { installManagedCliShim, shouldSyncCliShimOnStartup, uninstallManagedCliShim } from '../../server/mcp/cli-shim.ts';
 import { cleanupLocalIntegrations } from '../../server/mcp/cleanup.ts';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -129,4 +129,19 @@ test('a former PATH directory replaced by a regular file does not block CLI clea
   assert.equal(await readFile(dir, 'utf8'), 'mine');
   assert.ok(!existsSync(shim.shimPath));
   assert.ok(!existsSync(path.join(opts.home, 'cli-state.json')));
+});
+
+test('candidate and test-channel cleanup leave the shared stable CLI and startup refresh intact', async t => {
+  const opts = await fixture(t);
+  const shim = await installManagedCliShim(opts);
+  const state = path.join(opts.home, 'cli-state.json');
+  const before = await readFile(state);
+  const candidate = { home: opts.root, velaHome: opts.root, saveSelection: () => {} };
+  await uninstallManagedCliShim(opts.env, { environment: 'test', candidate });
+  await uninstallManagedCliShim(opts.env, { environment: 'prod', testChannel: true });
+  assert.ok(existsSync(shim.shimPath));
+  assert.deepEqual(await readFile(state), before);
+  assert.equal(shouldSyncCliShimOnStartup(opts), true);
+  assert.deepEqual(await cleanupLocalIntegrations(opts.env), { ok: true, failedHosts: [] });
+  assert.ok(!existsSync(shim.shimPath));
 });
