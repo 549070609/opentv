@@ -1,3 +1,4 @@
+import { GenerationTrace } from '../generation-tracking.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -20,7 +21,6 @@ import { REPO_ROOT } from '../paths.ts';
 import { buildAssetUrl, mimeTypeFromFilename, ProjectStore, sanitizeId, writeJsonAtomic } from '../projects/store.ts';
 import type { MediaGenerationResult, ProviderService } from '../providers/store.ts';
 import type { OpenTvTracker, RequestTrackingContext } from '../tracking.ts';
-import { resolveTrackingBillingRoute } from '../../shared/tracking-config.ts';
 import { cropFaceRegion, detectAndClusterFaces, isFaceDetectionAvailable } from './face-detect.ts';
 import { checkSize, downloadVideo, findYtDlp, RemakeError, VIDEO_EXTENSIONS } from './url-ingest.ts';
 
@@ -480,40 +480,32 @@ export class RemakeService {
     const description = input.description.trim();
     if (!description) throw invalid();
     const name = input.name || description.slice(0, 32);
-    const genStartedMs = Date.now();
+    const trace = new GenerationTrace(this.tracker, {
+      workId: r?.projectId,
+      nodeType: 'image',
+      caller: 'ui',
+      runScope: 'single_node',
+      ctx: trackingCtx,
+    });
     let result: MediaGenerationResult;
     try {
-      result = await this.providers.generateImage({
+      result = await trace.run(() => this.providers.generateImage({
         model, mode: 'text-to-image', aspectRatio: input.aspectRatio ?? '9:16',
         prompt: ['Canonical studio portrait for a multi-shot casting reference. One subject, front-facing,',
           'head and upper body visible, clear even lighting, neutral background, sharp unobstructed face,',
           'consistent facial features, hair and wardrobe. No text, no collage, no watermark.', description, input.styleHint].join(' '),
-      });
-      this.tracker?.trackGenerationFinished({
-        workId: r?.projectId,
-        nodeType: 'image',
+      }));
+      trace.finish({
         model: result.modelId || model,
         modelProvider: result.providerId,
-        billingRoute: resolveTrackingBillingRoute(result.providerId),
-        caller: 'ui',
-        runScope: 'single_node',
-        durationMs: Date.now() - genStartedMs,
         estimatedCostUsd: result.estimatedCostUsd,
         outcome: 'success',
-        ctx: trackingCtx,
       });
     } catch (error) {
-      this.tracker?.trackGenerationFinished({
-        workId: r?.projectId,
-        nodeType: 'image',
+      trace.finish({
         model,
-        billingRoute: resolveTrackingBillingRoute(model.startsWith('opendesign:') ? 'opendesign-account' : undefined),
-        caller: 'ui',
-        runScope: 'single_node',
-        durationMs: Date.now() - genStartedMs,
         outcome: 'failure',
         error,
-        ctx: trackingCtx,
       });
       reportPortraitFailure(error);
     }
@@ -1244,7 +1236,13 @@ export class RemakeService {
     const resolve = (p: string) => this.store.resolveAssetAbsolutePath(r.projectId, p);
     const kind = phase === 'keyframes' ? 'image' : phase === 'tts' ? 'audio' : 'video';
     const requestedModel = r[`${kind}Model`];
-    const startedMs = Date.now();
+    const trace = new GenerationTrace(this.tracker, {
+      workId: r.projectId,
+      nodeType: kind,
+      caller: 'ui',
+      runScope: 'workflow',
+      ctx: trackingCtx,
+    });
     let result: MediaGenerationResult;
     try {
       if (kind === 'image') {
@@ -1254,9 +1252,9 @@ export class RemakeService {
           const referenceImages: Array<string | Buffer> = await Promise.all(plan.paths.map(resolve));
           if (previous) referenceImages.splice(1, 0, previous);
           signal.throwIfAborted();
-          result = await this.providers.generateImage({
+          result = await trace.run(() => this.providers.generateImage({
             model: r.imageModel, prompt: plan.prompt, aspectRatio: r.aspectRatio, referenceImages, signal,
-          });
+          }));
           if (plan.next === null) break;
           previous = result.outputs[0]?.buffer;
           if (!previous?.length) throw invalidMedia();
@@ -1265,44 +1263,30 @@ export class RemakeService {
         }
       } else if (kind === 'audio') {
         if (!r.audioModel) throw new Error('No TTS provider');
-        result = await this.providers.generateAudio({
+        result = await trace.run(() => this.providers.generateAudio({
           model: r.audioModel, voice: r.voiceId || undefined, prompt: shot.dialogue, signal,
-        });
+        }));
       } else {
         if (shot.keyframeStatus !== 'completed' || !shot.cloneFrameUrl) throw new Error('Missing generated frame');
         const image = await resolve(shot.cloneFrameUrl);
         signal.throwIfAborted();
         const preferredRes = /happywan/i.test(r.videoModel) ? undefined : /magi-2/i.test(r.videoModel) ? '1080p' : '720p';
-        result = await this.providers.generateVideo({
+        result = await trace.run(() => this.providers.generateVideo({
           model: r.videoModel, prompt: motionPrompt(r, shot), image,
           duration: duration(shot, r.videoModel), aspectRatio: r.aspectRatio, resolution: preferredRes, signal,
-        });
+        }));
       }
-      this.tracker?.trackGenerationFinished({
-        workId: r.projectId,
-        nodeType: kind,
+      trace.finish({
         model: result.modelId || requestedModel,
         modelProvider: result.providerId,
-        billingRoute: resolveTrackingBillingRoute(result.providerId),
-        caller: 'ui',
-        runScope: 'workflow',
-        durationMs: Date.now() - startedMs,
         estimatedCostUsd: result.estimatedCostUsd,
         outcome: 'success',
-        ctx: trackingCtx,
       });
     } catch (error) {
-      this.tracker?.trackGenerationFinished({
-        workId: r.projectId,
-        nodeType: kind,
+      trace.finish({
         model: requestedModel,
-        billingRoute: resolveTrackingBillingRoute(requestedModel?.startsWith('opendesign:') ? 'opendesign-account' : undefined),
-        caller: 'ui',
-        runScope: 'workflow',
-        durationMs: Date.now() - startedMs,
         outcome: signal.aborted ? 'cancelled' : 'failure',
         error,
-        ctx: trackingCtx,
       });
       throw error;
     }

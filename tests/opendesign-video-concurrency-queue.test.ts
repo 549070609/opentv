@@ -843,6 +843,7 @@ test('OPEND-7395: single queued child cancel restores completed take, releases r
 test('OPEND-7395: cloud-lag grace retries once after local slot release, while cold-start 429 and non-429 errors fail fast with zero retries', async (t) => {
   const { studio, state, createVideoNode } = await createQuotaFixture(t, { videoQuota: 1 });
   const { project, canvas } = await studio.store.createProject({ name: 'Grace & Fail-Fast' });
+  const captured = t.mock.method(studio.tracker, 'capture');
 
   const nodes = [
     createVideoNode('v1', '镜1', 'grace-1'),
@@ -918,6 +919,20 @@ test('OPEND-7395: cloud-lag grace retries once after local slot release, while c
   const wfRes = await wf;
   assert.equal(wfRes.job.status, 'completed');
   assert.equal(zeroActive429Count, 1);
+  const events = captured.mock.calls.filter(c => c.arguments[0] === 'generation_finished').map(c => c.arguments[1]!);
+  assert.equal(events.length, 6);
+  assert.equal(events[0].http_status, 429);
+  assert.equal(events[0].requeue_429_count, 0);
+  const completed = events.slice(4);
+  assert.ok(completed.some(e => Number(e.requeue_429_count) > 0));
+  for (const event of completed) {
+    const accepted = state.videoAttempts.find(a => a.taskId === event.task_id);
+    assert.ok(accepted);
+    assert.equal(event.http_status, 200);
+    assert.equal(event.requeue_429_count, state.videoAttempts.filter(a => a.prompt === accepted.prompt && a.status === 429).length);
+    assert.ok(Number(event.t4_ms) > 0);
+  }
+  assert.ok(completed.some(e => Number(e.t2_ms) > 0));
   const secondGracePrompt = firstGracePrompt === 'grace-1' ? 'grace-2' : 'grace-1';
   assert.equal(state.videoAttempts.filter((a) => a.prompt === secondGracePrompt && a.status === 200).length, 1);
 });

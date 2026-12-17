@@ -1,3 +1,4 @@
+import { GenerationTrace } from '../generation-tracking.ts';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -3081,7 +3082,13 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       if (!code) {
         throw new Error('Either "code" or "presetId" is required.');
       }
-      const startedAt = Date.now();
+      const trace = new GenerationTrace(deps.tracker, {
+        workId: projectId,
+        nodeType: 'stage3d', chatId: deps.turn?.chatId, turnId: deps.turn?.turnId,
+        caller: deps.turn ? 'agent' : 'external_mcp',
+        runScope: 'single_node',
+        ctx: deps.trackingContext,
+      });
       try {
         const result = await buildScultaAsset(deps.projectStore, projectId, {
           signal: deps.signal,
@@ -3093,17 +3100,11 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
           drawBlueprint: args.drawBlueprint ?? false,
           canvasId: args.canvasId ?? deps.state?.currentCanvasId,
         });
-        deps.tracker?.trackGenerationFinished({
-          workId: projectId,
-          nodeType: 'stage3d',
+        trace.finish({
           model: 'sculta-3d',
           modelProvider: 'sculta',
-          billingRoute: 'local',
-          caller: deps.turn ? 'agent' : 'external_mcp',
-          runScope: 'single_node',
-          durationMs: Date.now() - startedAt,
           outcome: 'success',
-          ctx: deps.trackingContext,
+          estimatedCostUsd: 0,
         });
         return {
           glbAsset: result.glbAsset,
@@ -3113,18 +3114,12 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
           lintSummary: result.lintSummary,
         };
       } catch (error) {
-        deps.tracker?.trackGenerationFinished({
-          workId: projectId,
-          nodeType: 'stage3d',
+        trace.finish({
           model: 'sculta-3d',
           modelProvider: 'sculta',
-          billingRoute: 'local',
-          caller: deps.turn ? 'agent' : 'external_mcp',
-          runScope: 'single_node',
-          durationMs: Date.now() - startedAt,
           outcome: deps.signal?.aborted ? 'cancelled' : 'failure',
           error,
-          ctx: deps.trackingContext,
+          estimatedCostUsd: 0,
         });
         throw error;
       }
@@ -3147,7 +3142,13 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       if (!projectId) {
         throw new Error('projectId is required (or open/create a project first).');
       }
-      const startedAt = Date.now();
+      const trace = new GenerationTrace(deps.tracker, {
+        workId: projectId,
+        nodeType: 'stage3d', chatId: deps.turn?.chatId, turnId: deps.turn?.turnId,
+        caller: deps.turn ? 'agent' : 'external_mcp',
+        runScope: 'single_node',
+        ctx: deps.trackingContext,
+      });
       try {
         const result = await renderScultaGlbView(deps.projectStore, projectId, {
           signal: deps.signal,
@@ -3156,35 +3157,23 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
           outputName: args.outputName,
           canvasId: args.canvasId ?? deps.state?.currentCanvasId,
         });
-        deps.tracker?.trackGenerationFinished({
-          workId: projectId,
-          nodeType: 'stage3d',
+        trace.finish({
           model: 'sculta-3d',
           modelProvider: 'sculta',
-          billingRoute: 'local',
-          caller: deps.turn ? 'agent' : 'external_mcp',
-          runScope: 'single_node',
-          durationMs: Date.now() - startedAt,
           outcome: 'success',
-          ctx: deps.trackingContext,
+          estimatedCostUsd: 0,
         });
         return {
           previewAsset: result.previewAsset,
           durationMs: result.durationMs,
         };
       } catch (error) {
-        deps.tracker?.trackGenerationFinished({
-          workId: projectId,
-          nodeType: 'stage3d',
+        trace.finish({
           model: 'sculta-3d',
           modelProvider: 'sculta',
-          billingRoute: 'local',
-          caller: deps.turn ? 'agent' : 'external_mcp',
-          runScope: 'single_node',
-          durationMs: Date.now() - startedAt,
           outcome: deps.signal?.aborted ? 'cancelled' : 'failure',
           error,
-          ctx: deps.trackingContext,
+          estimatedCostUsd: 0,
         });
         throw error;
       }
@@ -3736,7 +3725,7 @@ async function invokeMcpTool(name: string, rawArgs: unknown, deps: McpDeps): Pro
     const { turn } = deps;
     // Outside Studio, the last active tab is not a turn binding. A single canvas is unambiguous.
     const projectId = parsed.projectId || deps.state?.currentProjectId;
-    if (tool.inputShape.projectId && !parsed.rootDir) workId ??= projectId;
+    if (tool.inputShape.projectId && !parsed.rootDir && typeof projectId === 'string') workId ??= projectId;
     if (!turn && canvasWrites.has(name.slice('opentv_'.length)) && !parsed.canvasId && projectId) {
       const project = await deps.projectStore.getProject(String(projectId));
       if (project.canvases.length !== 1) throw new Error('Specify canvasId before changing a project with multiple canvases.');

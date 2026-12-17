@@ -70,7 +70,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 
 ---
 
-## 3. 事件总览（共 22 个事件）
+## 3. 事件总览
 
 | 事件名 | 层 | 上报端 | 触发时机 | 代码位置 | 支撑指标 |
 | --- | --- | --- | --- | --- | --- |
@@ -92,6 +92,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 | `desktop_update_install_finished` | 业务事实 | Electron 主进程 | 安装报错或下次启动确认目标版本 | [更新流程](../desktop/src/updates.ts)、[更新埋点](../desktop/src/updateTracking.ts) | 已确认的安装结果 |
 | `account_sign_in_result` | 业务事实 | Node 服务端 | `POST /api/account/login` 或 MCP `opentv_account_login` 启动的 OpenDesign (`vela`) 登录到达终态 | [`server/index.ts`](../server/index.ts)、[`server/mcp/account.ts`](../server/mcp/account.ts) | 账号登录转化率、各触点 `hook_id` 归因与失败分布 |
 | `work_created` | 业务事实 | Node 服务端 / MCP | 项目创建（空白 / 首页 Prompt / 模板 / 目录关联 / ZIP 导入）成功，含 UI 与外部 MCP | [`server/index.ts`](../server/index.ts)、[`server/mcp/tools.ts`](../server/mcp/tools.ts) | 发起创作数、入口来源分布、模板复用率 |
+| `generation_started` | 业务事实 | Node 服务端 / MCP | 节点进入执行、Sculta 构建/渲染或 Remake/Retake 开始生成 | [生成埋点](../server/generation-tracking.ts) | 生成尝试数和转化分母 |
 | `generation_finished` | 业务事实 | Node 服务端 / MCP | 任意画布节点执行到达终态（统一收口在 `WorkflowExecutor.runNode`，覆盖单节点、整图批量子节点、Agent 与 MCP，零双计） | [`server/workflows/executor.ts`](../server/workflows/executor.ts) | 节点生成成功率、模型/渠道分布、重试率与成本 |
 | `workflow_run_finished` | 业务事实 | Node 服务端 / MCP | 画布工作流批量执行到达终态（统一收口在 `WorkflowExecutor.runWorkflow`，含节点完成/失败/取消明细计数） | [`server/workflows/executor.ts`](../server/workflows/executor.ts) | 端到端批量出片成功率、中断率与耗时 |
 | `export_started` | 业务事实 | Node 服务端 / MCP | ZIP 打包或成片拼接进入执行 | 同下 | 导出尝试数和转化分母 |
@@ -204,7 +205,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 
 独立版 Pricing 入口使用 `element_clicked` 的 `open_pricing`，目标为 `nav_target=pricing`。侧栏链接和账号菜单使用 `sidebar_pricing`，首页横幅使用 `home_banner_pricing`，画布使用 `canvas_header_pricing`。每次点击只上报一次。直接访问页面、轮询余额和返回窗口不补发点击事件。事件不含金额、工作区、登录意图或支付地址。
 
-### 4.5 服务端与 MCP 终态事件私参
+### 4.5 服务端与 MCP 业务事件私参
 
 - **统一错误分类 `error_category`**：由 [`classifyTrackingError`](../shared/tracking-config.ts) 优先解析结构化错误对象（`billing.code`、`authExpired`、`status`、`code`），闭集枚举为：
   `insufficient_balance | tier_limit_exceeded | auth_expired | cancelled | timeout | auth | rate_limit | media_tool | not_found | validation | network | runtime | unknown`（绝不传原始异常文本或 stderr）。
@@ -224,11 +225,16 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
   - `source`: `'blank' | 'home_prompt' | 'template' | 'link_folder' | 'import_zip' | 'remake' | 'adapt'`（必填；含项目模板、画布模板 `/canvases/from-template`、翻拍 Remake 与短剧改编 Adapt）
   - `caller`: `'ui' | 'agent' | 'external_mcp'`（必填）
   - `project_kind`: `string`（可选）；`template_id`: `string`（可选，官方原值 / 自建 `'custom'`）；`aspect_ratio`: `string`（可选）
-- **`generation_finished`**（`WorkflowExecutor.runNode`、Sculta 3D 构建/渲染及 Remake/Retake 终态单点发射）
+- **`generation_started` / `generation_finished`**（`WorkflowExecutor.runNode`、Sculta 3D 构建/渲染及 Remake/Retake）
+  - `generation_id` 为单次执行 UUID。开始和终态均带执行 ID、节点类型、调用方、运行范围及可用关联键。工作流每个实际执行的节点单独计一次。命中缓存、仅取回已下单视频、入参校验拒绝不另计。供应商预检异常沿用已有失败计数。
   - `work_id`: 项目 ID；`chat_id` / `turn_id`: 仅 Agent 触发时附带
   - `node_type`: `'text' | 'script' | 'director' | 'image' | 'video' | 'audio' | 'editor' | 'stage3d'`
+  - 以下字段仅终态上报。`task_id` 为最后一次接受的 OpenDesign 媒体任务 ID（1–120 位英数字、下划线、连字符），`task_id_source=platform`。无合法上游 ID 时用本次 `generation_id`，`task_id_source=local`。不上传自定义接口返回的预测 ID。
+  - `http_status` 为结构化 HTTP 错误码或最后观测的 OpenDesign 媒体提交/轮询状态码，未观测取 0。HTTP 成功不等于生成成功，业务成功率用 `outcome`。`requeue_429_count` 只累计平台视频并发 429 确认重新入队的次数，排队通知、轮询重试及直接失败不计。
+  - `t1_ms` 准备与上传、`t2_ms` 等待视频并发位、`t3_ms` 媒体提交、`t4_ms` 生成与轮询、`t5_ms` 结果下载与保存。使用单调时钟，各阶段多次进入累加，未进入记 0。无法拆分的直接调用计入 T4。五项取整之和为 `duration_ms`，终点为本次业务终态。
   - `model`: 归一化模型 ID（自定义供应商归一 `'custom_model'`，Sculta 固定 `'sculta-3d'`）；`model_provider`: 白名单供应商 ID（自定义归一 `'custom_byok'`，Sculta 为 `'sculta'`）
-  - `billing_route`: `'platform' | 'local' | 'byok'`
+  - `billing_route` 取 `platform | local | byok | unknown`。优先采用实际解析的供应商和模型。缺失的 `model` / `model_provider` 取 `unknown`，对应 `model_unknown_reason` / `model_provider_unknown_reason` 取 `no_model_required | not_reported | failure | cancelled`，模型过滤另有 `redacted`。
+  - `estimated_cost_usd` 有有效估值时为数字，免费或明确零费用保留 0。未定价或未取得费用时取字符串 `unknown`，附 `estimated_cost_usd_unknown_reason=not_priced | failure | cancelled`。聚合费用使用 `TRY_CAST` 并单列未知占比，不用零补缺。
   - `attempt_no`: `number`（该节点第几次生成尝试，从 1 递增，便于区分首次生成与失败/不满意重试）
   - `caller`: `'ui' | 'agent' | 'external_mcp'`（必填）
   - `run_scope`: `'single_node' | 'workflow'`（必填，与 `caller` 正交，彻底补齐整图批量执行中子节点生成数据）

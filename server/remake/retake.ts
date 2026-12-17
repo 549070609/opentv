@@ -1,3 +1,4 @@
+import { GenerationTrace } from '../generation-tracking.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -101,49 +102,39 @@ export async function repairOnce(opts: RetakeOptions): Promise<CanvasNode[] | un
   try {
     report('正在补拍第 ' + shotNumber + ' 段，原片仍保留…');
     await check();
-    const genStartMs = Date.now();
+    const trace = new GenerationTrace(opts.tracker, {
+      workId: project.id,
+      chatId: opts.tracking?.chatId,
+      turnId: opts.tracking?.turnId,
+      nodeType: 'video',
+      caller: opts.tracking?.caller ?? 'ui',
+      runScope: 'workflow',
+      ctx: opts.tracking?.ctx,
+    });
     let result;
     try {
-      result = await providers.generateVideo({
+      result = await trace.run(() => providers.generateVideo({
         beforeDispatch: check, requiredProviderId: 'opendesign-account', providerId: 'opendesign-account',
         prompt, model, durationSec: data.durationSec, resolution: data.resolution ?? '720p',
         aspectRatio: data.aspectRatio ?? project.aspectRatio, generateAudio: true, negativePrompt: data.negativePrompt,
         mode: firstFramePath ? 'image-to-video' : 'text-to-video', nodeMode: data.mode, firstFramePath,
         referenceImagePaths: firstFramePath ? [firstFramePath] : [], signal, idempotencyKey: opts.key + ':retake:' + video.id,
-      });
+      }));
     } catch (error) {
-      opts.tracker?.trackGenerationFinished({
-        workId: project.id,
-        chatId: opts.tracking?.chatId,
-        turnId: opts.tracking?.turnId,
-        nodeType: 'video',
+      trace.finish({
         model,
         modelProvider: 'opendesign-account',
-        billingRoute: 'platform',
-        caller: opts.tracking?.caller ?? 'ui',
-        runScope: 'workflow',
-        durationMs: Date.now() - genStartMs,
         outcome: signal.aborted ? 'cancelled' : 'failure',
         error,
-        ctx: opts.tracking?.ctx,
       });
       throw error;
     }
     const cost = result.costUsd ?? computeEstimatedCostUsd(model, { durationSec: data.durationSec });
-    opts.tracker?.trackGenerationFinished({
-      workId: project.id,
-      chatId: opts.tracking?.chatId,
-      turnId: opts.tracking?.turnId,
-      nodeType: 'video',
+    trace.finish({
       model: result.model || model,
       modelProvider: result.providerId || 'opendesign-account',
-      billingRoute: 'platform',
-      caller: opts.tracking?.caller ?? 'ui',
-      runScope: 'workflow',
-      durationMs: Date.now() - genStartMs,
       estimatedCostUsd: cost,
       outcome: 'success',
-      ctx: opts.tracking?.ctx,
     });
     if (cost > 0) await opts.bill(cost);
     await check();

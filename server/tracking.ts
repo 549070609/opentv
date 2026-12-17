@@ -933,25 +933,36 @@ export class OpenTvTracker extends OpenTvTrackingClient {
     const workId = toTrackingWorkId(input.workId);
     const provider = normalizeTrackingProvider(input.modelProvider);
     const model = normalizeTrackingModelId(input.model, input.billingRoute, input.modelProvider);
+    const reason = input.outcome !== 'success' ? input.outcome :
+      !input.model && !input.modelProvider ? 'no_model_required' : 'not_reported';
     this.capture(
       'generation_finished',
       {
+        generation_id: input.generationId,
+        task_id: input.taskId ?? input.generationId,
+        task_id_source: input.taskId ? 'platform' : 'local',
+        http_status: input.httpStatus,
+        requeue_429_count: input.requeues,
+        t1_ms: input.stages[0], t2_ms: input.stages[1], t3_ms: input.stages[2],
+        t4_ms: input.stages[3], t5_ms: input.stages[4],
         ...(workId ? { work_id: workId } : {}),
         ...(input.chatId ? { chat_id: input.chatId } : {}),
         ...(input.turnId ? { turn_id: input.turnId } : {}),
         ...(input.nodeType ? { node_type: input.nodeType } : {}),
-        ...(model ? { model } : {}),
-        ...(provider ? { model_provider: provider } : {}),
-        ...(input.billingRoute ? { billing_route: input.billingRoute } : {}),
+        model: model ?? 'unknown',
+        model_provider: provider ?? 'unknown',
+        ...(!model ? { model_unknown_reason: input.model ? 'redacted' : reason } : {}),
+        ...(!provider ? { model_provider_unknown_reason: reason } : {}),
+        billing_route: input.billingRoute ?? 'unknown',
         ...(typeof input.attemptNo === 'number' && input.attemptNo >= 1
           ? { attempt_no: Math.round(input.attemptNo) }
           : {}),
         caller: input.caller ?? 'ui',
         run_scope: input.runScope ?? 'single_node',
         duration_ms: Math.max(0, Math.round(input.durationMs)),
-        ...(typeof input.estimatedCostUsd === 'number' && Number.isFinite(input.estimatedCostUsd)
+        ...(typeof input.estimatedCostUsd === 'number' && Number.isFinite(input.estimatedCostUsd) && input.estimatedCostUsd >= 0
           ? { estimated_cost_usd: Number(input.estimatedCostUsd.toFixed(6)) }
-          : {}),
+          : { estimated_cost_usd: 'unknown', estimated_cost_usd_unknown_reason: input.outcome === 'success' ? 'not_priced' : input.outcome }),
         outcome: input.outcome,
         ...(input.outcome !== 'success' && input.error !== undefined
           ? { error_category: classifyTrackingError(input.error) }

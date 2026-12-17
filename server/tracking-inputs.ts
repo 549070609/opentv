@@ -37,6 +37,11 @@ export interface ToolCallFinished {
 }
 
 export interface GenerationFinished {
+  generationId: string;
+  taskId?: string;
+  httpStatus: number;
+  stages: number[];
+  requeues: number;
   workId?: string;
   chatId?: string;
   turnId?: string;

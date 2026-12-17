@@ -3109,7 +3109,21 @@ exec sleep 30`);
         singleGens.map((e) => e.properties?.attempt_no),
         [1, 2],
       );
+      const starts = collector.events.filter(e => e.event === 'generation_started');
+      assert.equal(starts.length, 2);
+      assert.equal(new Set(starts.map(e => e.properties?.generation_id)).size, 2);
       for (const gen of singleGens) {
+        const p = gen.properties!;
+        assert.ok(starts.some(e => e.properties?.generation_id === p.generation_id));
+        assert.equal(p.task_id, p.generation_id);
+        assert.equal(p.model, 'unknown');
+        assert.equal(p.model_provider, 'unknown');
+        assert.equal(p.model_unknown_reason, 'no_model_required');
+        assert.equal(p.model_provider_unknown_reason, 'no_model_required');
+        assert.equal(p.estimated_cost_usd, 0);
+        assert.equal(p.http_status, 0);
+        assert.equal(p.requeue_429_count, 0);
+        assert.equal([1, 2, 3, 4, 5].reduce((sum, i) => sum + Number(p['t' + i + '_ms']), 0), p.duration_ms);
         assert.equal(gen.properties?.caller, 'ui');
         assert.equal(gen.properties?.run_scope, 'single_node');
         assert.equal(gen.properties?.work_id, project.id);
@@ -3133,6 +3147,7 @@ exec sleep 30`);
       );
       const wfGens = collector.events.filter((e) => e.event === 'generation_finished');
       const wfRuns = collector.events.filter((e) => e.event === 'workflow_run_finished');
+      assert.equal(collector.events.filter(e => e.event === 'generation_started').length, 2);
       assert.equal(wfGens.length, 2, 'Workflow run must emit one generation_finished per executed node');
       assert.equal(wfRuns.length, 1, 'Workflow run must emit exactly one workflow_run_finished');
       for (const gen of wfGens) {
@@ -3300,6 +3315,11 @@ exec sleep 30`);
         'Failed generation retries must increment attempt_no monotonically',
       );
 
+      for (const attempt of failedAttempts) {
+        assert.equal(attempt.properties?.estimated_cost_usd, 'unknown');
+        assert.equal(attempt.properties?.estimated_cost_usd_unknown_reason, 'failure');
+      }
+
       // Run mixed parallel batch (1 fails + 1 succeeds) under default stopOnError=true -> must tally both settled nodes
       collector.reset();
       // With stopOnError, a failure before the text node starts cancels it. Fail
@@ -3453,6 +3473,7 @@ exec sleep 30`);
             (e) => e.event === 'generation_finished' && e.properties?.node_type === 'video',
           ).length >= 2,
       );
+      assert.equal(collector.events.filter(e => e.event === 'generation_started').length, 2);
       const videoGens = collector.events.filter(
         (e) => e.event === 'generation_finished' && e.properties?.node_type === 'video',
       );

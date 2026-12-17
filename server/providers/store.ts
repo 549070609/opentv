@@ -1,3 +1,4 @@
+import { currentGeneration } from '../generation-tracking.ts';
 import { API_ENV, desktopEnvironment } from '../../shared/api-environment.ts';
 import {
   extractConfigUiPreferences,
@@ -113,15 +114,9 @@ import {
   clearOpenDesignCaches,
   withWorkflowAccount,
   hasWorkflowAccount,
-  generateOpenDesignAudio,
-  validateOpenDesignSpeechVoice,
-  generateOpenDesignImage,
-  generateOpenDesignText,
-  generateOpenDesignVideo,
-  recoverOpenDesignVideo,
-  type BeforeVideoDispatch,
-  type VideoQueueStateEvent,
-  type VideoReceipt,
+  generateOpenDesignAudio, generateOpenDesignImage, generateOpenDesignText, generateOpenDesignVideo,
+  validateOpenDesignSpeechVoice, recoverOpenDesignVideo,
+  type BeforeVideoDispatch, type VideoQueueStateEvent, type VideoReceipt,
   getAccountBalanceUsd as getOpenDesignAccountBalanceUsd,
   getAccountStatus as getOpenDesignAccountStatus,
   getAgentLinkProfile as getOpenDesignAgentLinkProfile,
@@ -2757,6 +2752,7 @@ export class ProviderService {
     if (req.requireExactProvider && req.providerId && provider.id !== req.providerId) {
       throw new MissingProviderCredentialsError('The selected provider is unavailable.');
     }
+    currentGeneration()?.resolved(model.id, provider.id);
     checkProviderSupport(provider, 'text');
     if (req.authorizeText && provider.kind !== 'opendesign-account') {
       const baseUrl = provider.kind === 'atlascloud'
@@ -2841,6 +2837,7 @@ export class ProviderService {
       mode: req.mode,
       hasReferenceImages: Boolean(req.referenceImages?.length),
     });
+    currentGeneration()?.resolved(model.id, provider.id);
     checkProviderSupport(provider, 'image');
     req = { ...req, referenceImages: withConsistencyImages(model, provider, req.referenceImages, req.consistencyImagePaths) };
     if (req.referenceImages?.length) assertImageReferenceSupport(model, provider, req.mode);
@@ -3022,6 +3019,7 @@ export class ProviderService {
       hasVideoInput: Boolean(req.video),
       hasAudioInput: Boolean(req.audio),
     });
+    currentGeneration()?.resolved(model.id, provider.id);
     checkProviderSupport(provider, 'video', model.id);
     const videoMode = normalizeVideoMode(req.mode, model.id);
     if (req.audio && videoMode === 'lipsync') assertLipsyncAudioSupport(model, provider);
@@ -3235,6 +3233,7 @@ export class ProviderService {
       mode: req.mode,
       audioTrackKind: req.audioTrackKind,
     });
+    currentGeneration()?.resolved(model.id, provider.id);
     checkProviderSupport(provider, 'audio');
     if (provider.kind === 'fal' || provider.kind === 'wavespeed') {
       if (req.voice?.trim() || model.capabilities?.voiceRequired) {

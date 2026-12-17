@@ -1,4 +1,5 @@
 import { installDesktopExtraCa } from './desktop-extra-ca.ts';
+import { GenerationTrace } from './generation-tracking.ts';
 import { cleanupLocalIntegrations } from './mcp/cleanup.ts';
 import { ChildProcessRegistry } from './child-processes.ts';
 import { ArchiveTooLarge, receiveArchive } from './projects/archive-upload.ts';
@@ -2591,12 +2592,17 @@ export async function createServer(
     }
     const ctx = extractRequestTrackingContext(c.req.raw);
     return jobs.run(c, { kind: 'sculta-build', projectId, canvasId: body.canvasId, cancellable: true, message: '正在处理 3D 模型' }, async ({ signal, progress }) => {
-      const startedAt = Date.now();
+      const trace = new GenerationTrace(tracker, {
+        workId: projectId,
+        nodeType: 'stage3d', ctx,
+        caller: 'ui',
+        runScope: 'single_node',
+      });
       try {
         const { buildScultaAsset } = await import('./media/sculta.ts');
         const result = await buildScultaAsset(store, projectId, {
           signal,
-          onPersist: () => progress(90, '正在保存素材', false),
+          onPersist: () => { trace.move('save'); progress(90, '正在保存素材', false); },
           name: body.name,
           code: body.code,
           unit: body.unit,
@@ -2605,32 +2611,20 @@ export async function createServer(
           drawBlueprint: body.drawBlueprint,
           canvasId: body.canvasId,
         });
-        tracker.trackGenerationFinished({
-          workId: projectId,
-          nodeType: 'stage3d',
+        trace.finish({
           model: 'sculta-3d',
           modelProvider: 'sculta',
-          billingRoute: 'local',
-          caller: 'ui',
-          runScope: 'single_node',
-          durationMs: Date.now() - startedAt,
           outcome: 'success',
-          ctx,
+          estimatedCostUsd: 0,
         });
         return result;
       } catch (error) {
-        tracker.trackGenerationFinished({
-          workId: projectId,
-          nodeType: 'stage3d',
+        trace.finish({
           model: 'sculta-3d',
           modelProvider: 'sculta',
-          billingRoute: 'local',
-          caller: 'ui',
-          runScope: 'single_node',
-          durationMs: Date.now() - startedAt,
           outcome: signal.aborted ? 'cancelled' : 'failure',
           error,
-          ctx,
+          estimatedCostUsd: 0,
         });
         throw error;
       }
@@ -2650,43 +2644,36 @@ export async function createServer(
     }
     const ctx = extractRequestTrackingContext(c.req.raw);
     return jobs.run(c, { kind: 'sculta-render', projectId, canvasId: body.canvasId, cancellable: true, message: '正在处理 3D 模型' }, async ({ signal, progress }) => {
-      const startedAt = Date.now();
+      const trace = new GenerationTrace(tracker, {
+        workId: projectId,
+        nodeType: 'stage3d', ctx,
+        caller: 'ui',
+        runScope: 'single_node',
+      });
       try {
         const { renderScultaGlbView } = await import('./media/sculta.ts');
         const result = await renderScultaGlbView(store, projectId, {
           signal,
-          onPersist: () => progress(90, '正在保存素材', false),
+          onPersist: () => { trace.move('save'); progress(90, '正在保存素材', false); },
           glbRelativePath: body.glbRelativePath,
           views: body.views,
           outputName: body.outputName,
           canvasId: body.canvasId,
         });
-        tracker.trackGenerationFinished({
-          workId: projectId,
-          nodeType: 'stage3d',
+        trace.finish({
           model: 'sculta-3d',
           modelProvider: 'sculta',
-          billingRoute: 'local',
-          caller: 'ui',
-          runScope: 'single_node',
-          durationMs: Date.now() - startedAt,
           outcome: 'success',
-          ctx,
+          estimatedCostUsd: 0,
         });
         return result;
       } catch (error) {
-        tracker.trackGenerationFinished({
-          workId: projectId,
-          nodeType: 'stage3d',
+        trace.finish({
           model: 'sculta-3d',
           modelProvider: 'sculta',
-          billingRoute: 'local',
-          caller: 'ui',
-          runScope: 'single_node',
-          durationMs: Date.now() - startedAt,
           outcome: signal.aborted ? 'cancelled' : 'failure',
           error,
-          ctx,
+          estimatedCostUsd: 0,
         });
         throw error;
       }

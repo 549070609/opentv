@@ -1,0 +1,98 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
+import { resolveTrackingBillingRoute, toTrackingWorkId } from '../shared/tracking-config.ts';
+import type { OpenTvTracker } from './tracking.ts';
+import type { GenerationFinished } from './tracking-inputs.ts';
+
+type Start = Pick<GenerationFinished, 'workId' | 'chatId' | 'turnId' | 'nodeType' | 'caller' | 'runScope' | 'ctx'>;
+type Result = Pick<GenerationFinished, 'model' | 'modelProvider' | 'attemptNo' | 'estimatedCostUsd' | 'outcome' | 'error'>;
+type Stage = 'prepare' | 'queue' | 'submit' | 'generate' | 'save';
+
+// Scope provider observations to one attempt, including concurrent workflow siblings.
+// Never attach the trace to a job, provider payload, saved take or SSE event.
+const active = new AsyncLocalStorage<GenerationTrace>();
+export const currentGeneration = () => active.getStore();
+
+export class GenerationTrace {
+  private readonly id = randomUUID();
+  private readonly tracker?: OpenTvTracker;
+  private input?: Start;
+  private stage: Stage = 'prepare';
+  private last = performance.now();
+  private readonly elapsed = { prepare: 0, queue: 0, submit: 0, generate: 0, save: 0 };
+  private taskId?: string;
+  private status = 0;
+  private requeues = 0;
+  private provider?: string;
+  private model?: string;
+  private actualCost?: number;
+
+  constructor(tracker?: OpenTvTracker, input?: Start) {
+    this.tracker = tracker;
+    if (input) this.start(input);
+  }
+
+  run<T>(callback: () => T): T {
+    return active.run(this, callback);
+  }
+
+  start(input: Start) {
+    if (this.input) return;
+    this.input = input;
+    this.last = performance.now();
+    this.tracker?.capture('generation_started', {
+      generation_id: this.id, work_id: toTrackingWorkId(input.workId),
+      chat_id: input.chatId, turn_id: input.turnId, node_type: input.nodeType,
+      caller: input.caller ?? 'ui', run_scope: input.runScope ?? 'single_node',
+    }, input.ctx);
+  }
+
+  move(stage: Stage) {
+    const now = performance.now();
+    this.elapsed[this.stage] += now - this.last;
+    this.stage = stage;
+    this.last = now;
+  }
+
+  resolved(model: string, provider: string) {
+    this.model = model;
+    this.provider = provider;
+    this.move(provider === 'opendesign-account' ? 'prepare' : 'generate');
+  }
+
+  response(status: number) { this.status = status; }
+  requeued() { this.requeues++; }
+
+  accepted(taskId: string) {
+    // Only the platform task endpoint supplies this identifier. Never use a URL or BYOK prediction ID.
+    this.taskId = typeof taskId === 'string' && /^[a-zA-Z0-9_-]{1,120}$/.test(taskId) ? taskId : undefined;
+    this.move('generate');
+  }
+
+  downloadedCost(cost?: number) {
+    if (cost !== undefined && Number.isFinite(cost) && cost >= 0) this.actualCost = (this.actualCost ?? 0) + cost;
+  }
+
+  finish(result: Result) {
+    if (!this.input || !this.tracker) return;
+    this.move('save');
+    const { prepare, queue, submit, generate, save } = this.elapsed;
+    const stages = [prepare, queue, submit, generate, save].map(Math.round);
+    const model = this.model || result.model;
+    const modelProvider = this.provider || result.modelProvider ||
+      (model?.startsWith('opendesign:') ? 'opendesign-account' : undefined);
+    const details = result.error as { status?: number; statusCode?: number } | undefined;
+    const status = details?.status ?? details?.statusCode;
+    const cost = result.estimatedCostUsd;
+    this.tracker.trackGenerationFinished({
+      ...this.input, ...result, model, modelProvider, generationId: this.id,
+      taskId: this.taskId, stages, requeues: this.requeues,
+      httpStatus: status && Number.isInteger(status) && status >= 100 && status <= 599 ? status : this.status,
+      durationMs: stages.reduce((sum, ms) => sum + ms, 0),
+      billingRoute: modelProvider ? resolveTrackingBillingRoute(modelProvider) : undefined,
+      // A catalog miss also returns 0. Only count zero for known free/local work or an explicit charge.
+      estimatedCostUsd: cost === 0 && model && this.actualCost !== 0 &&
+        resolveTrackingBillingRoute(modelProvider) !== 'local' && !model.startsWith('local:') ? undefined : cost ?? this.actualCost,
+    });
+  }
+}
