@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { createHash, X509Certificate } from 'node:crypto';
 import { once } from 'node:events';
 import { createReadStream, existsSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { createServer as createSecureServer } from 'node:https';
+import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { parse } from 'yaml';
 
@@ -18,7 +21,27 @@ export function versionParts(version) {
   return version.split('.').map(Number);
 }
 
-export async function serveUpdate(directory, previous, { platform = process.platform, arch = process.arch, oldDirectory } = {}) {
+const host = 'releases.open-design.ai';
+const prefix = '/opentv/desktop/stable/';
+
+// Scope trust to this launch and this ephemeral key. Never edit the OS trust
+// store, the installed bundle or the updater's production URL policy.
+async function certificate() {
+  const dir = await mkdtemp(join(tmpdir(), 'desktop-tls-'));
+  try {
+    const path = join(dir, 'key.pem');
+    const cert = execFileSync('openssl', ['req', '-x509', '-nodes', '-newkey', 'rsa:2048',
+      '-days', '1', '-subj', '/CN=' + host, '-keyout', path], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const spki = new X509Certificate(cert).publicKey.export({ format: 'der', type: 'spki' });
+    return { cert, key: await readFile(path), pin: createHash('sha256').update(spki).digest('base64') };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+export async function serveUpdate(directory, previous, {
+  platform = process.platform, arch = process.arch, oldDirectory, packaged = false,
+} = {}) {
   const windows = platform === 'win32';
   const manifest = windows ? 'latest.yml' : 'latest-mac.yml';
   const { version, files } = parse(await readFile(join(directory, manifest), 'utf8'));
@@ -43,12 +66,22 @@ export async function serveUpdate(directory, previous, { platform = process.plat
   }
   const body = JSON.stringify({ version, files: [{ url, size, sha512 }], path: url, sha512 });
   const stats = { manifests: 0, ranges: 0, full: 0, maps: 0 };
-  let offline = false;
-  const server = createServer(async (req, res) => {
+  const tls = packaged && await certificate();
+  const server = tls ? createSecureServer({ key: tls.key, cert: tls.cert }) : createServer();
+  let offline = packaged;
+  let offlineChecks = 0;
+  server.on('request', async (req, res) => {
     try {
-      const path = req.url.split('?')[0];
+      let path = req.url.split('?')[0];
       if (req.method !== 'GET') return res.writeHead(405).end();
-      if (offline) return res.writeHead(503).end();
+      if (tls) {
+        if (req.headers.host !== host || !path.startsWith(prefix)) return res.writeHead(404).end();
+        path = path.slice(prefix.length - 1);
+      }
+      if (offline) {
+        if (path === '/' + manifest) offlineChecks++;
+        return res.writeHead(503, { 'Cache-Control': 'no-store' }).end();
+      }
       if (path === '/' + manifest) {
         stats.manifests++;
         return res.writeHead(200, { 'Cache-Control': 'no-store' }).end(body);
@@ -74,8 +107,14 @@ export async function serveUpdate(directory, previous, { platform = process.plat
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
+  const address = '127.0.0.1:' + server.address().port;
   return {
-    version, stats, url: 'http://127.0.0.1:' + server.address().port + '/',
+    version, stats, url: (tls ? 'https://' : 'http://') + address + '/',
+    get offlineChecks() { return offlineChecks; },
+    ...(tls && { cert: tls.cert, args: [
+      '--host-resolver-rules=MAP ' + host + ' ' + address + ', MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+      '--ignore-certificate-errors-spki-list=' + tls.pin,
+    ] }),
     setOffline(value) { offline = value; },
     close() { server.close(); server.closeAllConnections(); },
   };

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { createHash, X509Certificate } from 'node:crypto';
+import { get } from 'node:https';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -46,3 +48,46 @@ for (const [platform, manifest, suffix] of [
     await assert.rejects(serveUpdate(dir, '0.2.9', options), /Missing update file/);
   });
 }
+
+test('packaged baselines see the stable feed on pinned loopback HTTPS, initially offline', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'desktop-feed-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const name = 'OpenDesign-TV-0.1.4-mac-x64.zip';
+  const path = join(dir, name);
+  await writeFile(path, '0123456789');
+  await writeFile(path + '.blockmap', 'map');
+  const file = { url: name, size: 10, sha512: await digest(path, 'sha512', 'base64') };
+  await writeFile(join(dir, 'latest-mac.yml'), JSON.stringify({ version: '0.1.4', files: [file] }));
+  for (const previous of ['0.1.2', '0.1.3']) {
+    const feed = await serveUpdate(dir, previous, { platform: 'darwin', arch: 'x64', packaged: true });
+    t.after(() => feed.close());
+    const { port, protocol, hostname } = new URL(feed.url);
+    assert.equal(protocol, 'https:');
+    assert.equal(hostname, '127.0.0.1');
+    const host = 'releases.open-design.ai';
+    const prefix = '/opentv/desktop/stable/';
+    const spki = new X509Certificate(feed.cert).publicKey.export({ format: 'der', type: 'spki' });
+    assert.deepEqual(feed.args, [
+      '--host-resolver-rules=MAP ' + host + ' 127.0.0.1:' + port + ', MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+      '--ignore-certificate-errors-spki-list=' + createHash('sha256').update(spki).digest('base64'),
+    ]);
+    function request(path, authority = host) {
+      return new Promise((resolve, reject) => {
+        get({ hostname, port, path, ca: feed.cert, servername: host, headers: { Host: authority } }, res => {
+          let body = '';
+          res.on('data', chunk => { body += chunk; });
+          res.on('end', () => resolve([res.statusCode, body]));
+        }).on('error', reject);
+      });
+    }
+    const manifest = prefix + 'latest-mac.yml?noCache=1';
+    assert.equal((await request(manifest))[0], 503);
+    assert.equal(feed.offlineChecks, 1);
+    feed.setOffline(false);
+    assert.equal((await request('/opentv/desktop/test/latest-mac.yml'))[0], 404);
+    assert.equal((await request(manifest, 'other.invalid'))[0], 404);
+    const [status, body] = await request(manifest);
+    assert.equal(status, 200);
+    assert.deepEqual(await request(prefix + JSON.parse(body).files[0].url), [200, '0123456789']);
+  }
+});
