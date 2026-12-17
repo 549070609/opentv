@@ -12,6 +12,15 @@ test('sidecar activity strips job content, filters children and understands rema
     { type: 'opentv:activity', id: 'one', status: 'running', progress: 25 });
 });
 
+test('attachment preparation and context compaction do not announce a finished user task', () => {
+  for (const kind of ['asset-upload', 'asset-copy', 'agent-compact']) {
+    for (const status of ['running', 'completed', 'error']) {
+      const job = { id: 'part', kind, status, progress: 100 };
+      assert.equal(startup.desktopActivity({ type: 'job:progress', payload: { job } }), undefined);
+    }
+  }
+});
+
 async function fixture(t, show) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { watchTasks } = await import('../src/taskActivity.ts');

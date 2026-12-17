@@ -37,6 +37,9 @@ export function desktopActivity(event: AppEvent) {
   if (event.type !== 'job:progress') return;
   const job = event.payload?.job as WorkflowJob | undefined;
   const remake = event.payload?.remakeJob as RemakeJob | undefined;
+  // One user action can upload or copy several attachments and compact
+  // context before generation starts. These are not independent tasks.
+  if (job?.kind === 'asset-upload' || job?.kind === 'asset-copy' || job?.kind === 'agent-compact') return;
   // The synchronous stitch endpoint emits no terminal event on failure.
   // HttpJobs reports its full lifetime separately, including cancellation.
   if (job?.workflowJobId || (job?.kind === 'stitch' && job.seq === undefined)) return;
