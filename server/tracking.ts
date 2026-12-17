@@ -61,6 +61,7 @@ import {
   type UtmTouch,
 } from '../shared/tracking-config.ts';
 
+declare const __OPENTV_UPDATE_CHANNEL__: 'none' | 'test' | 'stable';
 const DEFAULT_TRACKING_CONFIG: TrackingConfigFile = defaultTrackingConfig;
 const MAX_HEADER_ID_LENGTH = 256;
 const MAX_APP_VERSION_LENGTH = 128;
@@ -480,74 +481,32 @@ function resolveRuntime(options: OpenTvTrackerOptions): ResolvedTrackerRuntime {
     readPackageVersion()
   ).slice(0, MAX_APP_VERSION_LENGTH);
 
-  if (!endpoints.tracert || isTelemetryForceDisabled(env)) {
-    return {
-      spmA: null,
-      browserEndpoint: null,
-      nodeEndpoint: null,
-      environment: null,
-      appVersion,
-      locked: true,
-      reason: 'environment',
-      configured: false,
-    };
-  }
+  const disabled = (reason: TrackingLockReason): ResolvedTrackerRuntime => ({
+    spmA: null, browserEndpoint: null, nodeEndpoint: null, environment: null, appVersion,
+    locked: reason === 'environment', reason, configured: false,
+  });
+  if (!endpoints.tracert || isTelemetryForceDisabled(env)) return disabled('environment');
 
-  const hasExplicitOverride = options.spmA !== undefined || options.forceAllowInTests === true;
-  const devDisabled = !hasExplicitOverride && isDevModeTelemetryDisabled(env, argv);
-  if (devDisabled || (!hasExplicitOverride && isAutomatedTestRuntime(env, execArgv))) {
-    return {
-      spmA: null,
-      browserEndpoint: null,
-      nodeEndpoint: null,
-      environment: null,
-      appVersion,
-      locked: false,
-      reason: devDisabled ? 'dev_mode' : 'unconfigured',
-      configured: false,
-    };
-  }
-
-  const fileCfg = DEFAULT_TRACKING_CONFIG;
-  const envSpmA = env.OPENTV_TRACERT_SPM_A?.trim();
-  const envEndpoint = env.OPENTV_TRACERT_ENDPOINT?.trim();
-  const envEnvironment = env.OPENTV_TRACERT_ENV?.trim();
-
-  const rawSpmA =
-    options.spmA !== undefined
-      ? options.spmA
-      : envSpmA
-        ? envSpmA
-        : fileCfg.spmA;
-  const rawEndpoint =
-    options.endpoint !== undefined
-      ? options.endpoint
-      : envEndpoint
-        ? envEndpoint
-        : endpoints.tracert;
-  const rawEnv =
-    options.environment !== undefined
-      ? options.environment
-      : envEnvironment
-        ? envEnvironment
-        : fileCfg.environment;
+  const {
+    spmA: rawSpmA = env.OPENTV_TRACERT_SPM_A?.trim() || DEFAULT_TRACKING_CONFIG.spmA,
+    endpoint: rawEndpoint = env.OPENTV_TRACERT_ENDPOINT?.trim() || endpoints.tracert,
+    environment: rawEnv = env.OPENTV_TRACERT_ENV?.trim() || DEFAULT_TRACKING_CONFIG.environment,
+  } = options;
 
   const spmA = parseTracertSpmA(rawSpmA);
   const browserEndpoint = parseTracertEndpoint(rawEndpoint, { allowRelative: true });
   const nodeEndpoint = parseTracertEndpoint(rawEndpoint, { allowRelative: false });
   const environment = normalizeTracertEnvironment(rawEnv);
 
-  if (spmA === null || browserEndpoint === null || environment === null) {
-    return {
-      spmA: null,
-      browserEndpoint: null,
-      nodeEndpoint: null,
-      environment: null,
-      appVersion,
-      locked: false,
-      reason: 'unconfigured',
-      configured: false,
-    };
+  // Managed MCP launchers inherit NODE_ENV and omit the sidecar's packaged flag.
+  const bundled = typeof __OPENTV_UPDATE_CHANNEL__ !== 'undefined';
+  const devDisabled = isDevModeTelemetryDisabled(env, argv, environment, bundled);
+  // A site ID or test fixture override must never opt automation into production.
+  const testDisabled = options.forceAllowInTests === true
+    ? environment !== 'test'
+    : isAutomatedTestRuntime(env, execArgv);
+  if (devDisabled || testDisabled || spmA === null || browserEndpoint === null || environment === null) {
+    return disabled(devDisabled ? 'dev_mode' : 'unconfigured');
   }
 
   return {
@@ -598,6 +557,8 @@ function readTelemetryPreferenceFileSync(configFilePath: string): {
 // Desktop needs capture and lifecycle support, but never emits server business events.
 export class OpenTvTrackingClient {
   private readonly runtime: ResolvedTrackerRuntime;
+  private readonly localPackage = typeof __OPENTV_UPDATE_CHANNEL__ !== 'undefined' && __OPENTV_UPDATE_CHANNEL__ === 'none';
+  private readonly buildChannel: 'source' | 'stable' | 'candidate';
   private readonly configDir: string;
   private readonly configFilePath?: string;
   private readonly processSessionId: string;
@@ -616,13 +577,18 @@ export class OpenTvTrackingClient {
 
   constructor(options: OpenTvTrackerOptions = {}) {
     this.runtime = resolveRuntime(options);
+    // Bundled stdio MCP can run outside Electron. An unpackaged sidecar explicitly opts out.
+    const env = options.env ?? process.env;
+    const unpackaged = env.OPENTV_DESKTOP_PACKAGED === '0';
+    this.buildChannel = unpackaged || typeof __OPENTV_UPDATE_CHANNEL__ === 'undefined'
+      ? 'source' : __OPENTV_UPDATE_CHANNEL__ === 'stable' ? 'stable' : 'candidate';
     this.configFilePath = options.configFilePath;
     this.configDir =
       options.configDir ??
       (options.configFilePath
         ? path.dirname(options.configFilePath)
-        : defaultTrackingConfigDir(options.env ?? process.env));
-    this.startupUtm = resolveStartupInstallUtm(this.configDir, options.env ?? process.env);
+        : defaultTrackingConfigDir(env));
+    this.startupUtm = resolveStartupInstallUtm(this.configDir, env);
     this.processSessionId = randomUUID();
     this.sdkName = options.sdkName ?? 'tracert-node';
     this.fetchImpl = options.fetch;
@@ -674,19 +640,20 @@ export class OpenTvTrackingClient {
   }
 
   isConfigured(): boolean {
-    return this.runtime.configured;
+    // Local packages and signed test releases share the public candidate label.
+    return this.runtime.configured && (!this.localPackage || this.runtime.environment === 'test');
   }
 
   isLocked(): boolean {
     return this.runtime.locked;
   }
 
-  isActive(): boolean {
+  isActive(scope: 'tracert' | 'diagnostics' = 'tracert'): boolean {
     this.syncPreferenceFromDiskIfNeeded();
     return (
       !this.closed &&
       !this.initFailed &&
-      this.runtime.configured &&
+      (scope === 'diagnostics' ? this.runtime.configured : this.isConfigured()) &&
       !this.runtime.locked &&
       this.telemetryEnabled
     );
@@ -712,7 +679,7 @@ export class OpenTvTrackingClient {
 
   getBrowserRuntimeConfig(): BrowserTrackingRuntimeConfig {
     if (
-      !this.runtime.configured ||
+      !this.isConfigured() ||
       this.runtime.locked ||
       this.runtime.spmA === null ||
       !this.runtime.browserEndpoint ||
@@ -721,7 +688,7 @@ export class OpenTvTrackingClient {
       return Object.freeze({
         enabled: false,
         locked: this.runtime.locked,
-        reason: this.runtime.reason,
+        reason: this.runtime.reason ?? 'dev_mode',
         tracert: null,
       });
     }
@@ -735,6 +702,7 @@ export class OpenTvTrackingClient {
         endpoint: this.runtime.browserEndpoint,
         environment: this.runtime.environment,
         appVersion: this.runtime.appVersion,
+        buildChannel: this.buildChannel,
       }),
       ...(installUtm ? { installUtm } : {}),
     });
@@ -816,6 +784,8 @@ export class OpenTvTrackingClient {
         surface: ctx?.surface ?? defaultSurface,
         ...utmProps,
         ...properties,
+        build_channel: this.buildChannel,
+        is_packaged: this.buildChannel !== 'source',
       });
       client.capture({
         event,
