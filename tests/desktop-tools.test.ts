@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import fs, { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -99,13 +101,20 @@ test('agent snapshots taken before a login PATH change are discarded without exe
   t.after(clearAgentDiscoveryCache);
   const env = { ...desktop, HOME: home, PATH: '/usr/bin', SHELL: '/bin/bash', OPENTV_CONFIG_PATH: path.join(home, 'config.json') };
   t.mock.property(process, 'env', env);
-  const binary = path.join(home, 'codex');
+  // Simulate a Codex installation in a fallback outside the inherited PATH.
+  const globalBin = path.join(home, '.local', 'bin');
+  await mkdir(globalBin, { recursive: true });
+  await writeFile(path.join(globalBin, 'codex'), '#!/bin/sh\nexit 42\n', { mode: 0o755 });
+  const id = 'otv-test-' + randomUUID();
+  await writeFile(env.OPENTV_CONFIG_PATH, JSON.stringify({ customAgents: [{ id, label: id, bin: id }] }));
+  const binary = path.join(home, id);
   await writeFile(binary, '#!/bin/sh\nexit 42\n', { mode: 0o755 });
-  const codex = async () => (await discoverLocalAgents()).find(agent => agent.id === 'codex');
-  assert.equal((await codex())?.installed, false);
+  assert.equal((await discoverLocalAgents()).find(agent => agent.id === 'codex')?.installed, true);
+  const fixture = async () => (await discoverLocalAgents()).find(agent => agent.id === id);
+  assert.equal((await fixture())?.installed, false);
   await startDesktopTools(env, 'linux', assert.fail, async () => ({ stdout: '\0' + home + '\0' }));
-  assert.equal((await codex())?.bin, binary);
-  assert.equal((await codex())?.probeState, 'unchecked');
+  assert.equal((await fixture())?.bin, binary);
+  assert.equal((await fixture())?.probeState, 'unchecked');
 });
 
 test('Windows registry changes expire cached snapshots even when no new binary lookup runs', async t => {
@@ -138,4 +147,33 @@ test('registry variables expand once against the original PATH across install an
   registry = '%PATH%';
   searchDirs(env, 'win32');
   assert.equal(env.PATH, 'C:\\Tools');
+});
+
+test('media lookup refreshes cached misses and hits after the desktop PATH changes', async t => {
+  const { resolveMediaBinaries } = await import('../server/media/ffmpeg.ts');
+  const home = await mkdtemp(path.join(tmpdir(), 'media tools '));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const win = process.platform === 'win32';
+  const env = { ...desktop, HOME: home, SHELL: '/bin/bash', PATH: path.join(home, 'empty') };
+  t.mock.property(process, 'env', env);
+  // Isolate standard system locations even on hosts with Homebrew/apt FFmpeg.
+  const stat = fs.stat;
+  const mock = t.mock.method(fs, 'stat', (file: string) => {
+    if (!file.startsWith(home + path.sep)) throw new Error('outside fixture');
+    return stat(file);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  const ffmpeg = path.join(home, win ? 'ffmpeg.exe' : 'ffmpeg');
+  const ffprobe = path.join(home, win ? 'ffprobe.exe' : 'ffprobe');
+  for (const file of [ffmpeg, ffprobe]) await writeFile(file, '', { mode: 0o755 });
+  let registry = '';
+  if (win) startDesktopTools(env, 'win32', () => () => registry);
+  assert.deepEqual(await resolveMediaBinaries(), { ffmpeg: undefined, ffprobe: undefined });
+  if (win) registry = home;
+  else await startDesktopTools(env, 'linux', assert.fail, async () => ({ stdout: '\0' + home + '\0' }));
+  assert.deepEqual(await resolveMediaBinaries(), { ffmpeg, ffprobe });
+  if (win) registry = '';
+  else env.PATH = path.join(home, 'empty');
+  assert.deepEqual(await resolveMediaBinaries(), { ffmpeg: undefined, ffprobe: undefined });
 });
