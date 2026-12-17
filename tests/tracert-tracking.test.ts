@@ -158,9 +158,12 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     assert.deepEqual(collector.events.map(item => item.event), ['desktop_stall', 'desktop_sidecar_health', 'desktop_sidecar_health']);
     assert.partialDeepStrictEqual(collector.events[0].properties, {
       product: 'opentv', surface: 'desktop', process_role: 'renderer', duration_ms: 10000,
+      stall_reason: 'unresponsive', platform: process.platform, arch: process.arch,
     });
     for (const [index, state] of ['down', 'recovered'].entries()) {
-      assert.partialDeepStrictEqual(collector.events[index + 1].properties, { state, outages_5m: 1, flapping: false });
+      assert.partialDeepStrictEqual(collector.events[index + 1].properties, {
+        state, outages_5m: 1, flapping: false, platform: process.platform, arch: process.arch,
+      });
     }
     await writeFile(configFilePath, '{"settings":{"telemetryEnabled":false,"diagnosticsEnabled":true}}');
     monitor.health('down');

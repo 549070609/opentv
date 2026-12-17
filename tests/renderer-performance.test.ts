@@ -73,3 +73,25 @@ test('frames spanning a grant are ignored even when delivered after the observer
   f.emit([{ startTime: now + 1, duration: 51 }]);
   assert.equal(f.events.length, 1);
 });
+
+test('a browser rejecting its advertised entry type cannot interrupt tracking or later consent changes', () => {
+  for (const failure of ['construct', 'observe']) {
+    let sync = () => {};
+    let attempts = 0;
+    let disconnected = false;
+    class Unsupported {
+      static supportedEntryTypes = ['long-animation-frame'];
+      constructor() {
+        attempts++;
+        if (failure === 'construct') throw new TypeError('unavailable');
+      }
+      observe() { throw new DOMException('not supported', 'NotSupportedError'); }
+      disconnect() { disconnected = true; }
+    }
+    observeFrames(() => true, listener => { sync = listener; }, assert.fail,
+      Unsupported as unknown as typeof PerformanceObserver, 0);
+    sync();
+    assert.equal(attempts, 1);
+    assert.equal(disconnected, failure === 'observe');
+  }
+});

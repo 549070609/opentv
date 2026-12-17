@@ -28,6 +28,7 @@ export function observeFrames(
   if (sample >= 0.05 || !Observer) return;
   const type = ['long-animation-frame', 'longtask'].find(key => Observer.supportedEntryTypes?.includes(key));
   if (!type) return;
+  let unsupported = false;
   let last = -Infinity;
   let observer: PerformanceObserver | undefined;
   function sync() {
@@ -36,10 +37,11 @@ export function observeFrames(
       observer = undefined;
       return;
     }
-    if (observer) return;
+    if (observer || unsupported) return;
     const since = now();
-    const next = new Observer(list => {
-      if (next !== observer || !allowed() || globalThis.document?.hidden) return;
+    let next: PerformanceObserver | undefined;
+    const receive: PerformanceObserverCallback = list => {
+      if (!observer || next !== observer || !allowed() || globalThis.document?.hidden) return;
       let worst: Frame | undefined;
       for (const entry of list.getEntries()) {
         if (!Number.isFinite(entry.startTime) || entry.startTime < since) continue;
@@ -53,11 +55,18 @@ export function observeFrames(
         kind: 'loaf', duration_ms, bundle: bundle(worst),
         blocking_ms: Math.min(duration_ms, Math.max(0, Math.round(worst.blockingDuration || 0))),
       });
-    });
-    // Never replay frames from before consent or from a previous grant.
-    next.observe({ type });
-    observer = next;
+    };
+    try {
+      next = new Observer(receive);
+      // Never replay frames from before consent or from a previous grant.
+      next.observe({ type });
+      observer = next;
+    } catch {
+      // Some WebViews advertise an entry type but reject it at registration.
+      unsupported = true;
+      next?.disconnect();
+    }
   }
-  subscribe(sync);
   sync();
+  if (!unsupported) subscribe(sync);
 }

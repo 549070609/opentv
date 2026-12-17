@@ -282,12 +282,12 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 - `desktop_session_ended` 在下次同渠道启动时回报已成功启动的上一会话。按事件属性 `current_version`、`arch` 和原 `identity.session_id` 归属，采集时的 `context.app_version` 可能已升级。版本无法解析时，当次启动记为 `unknown`，下次启动丢弃无法归属版本的记录。主窗口渲染器 `crashed` / `oom` 或未正常退出且期间发现新 Crashpad `.dmp` 记 `status=crashed`。正常退出、系统关机或注销记 `exited`。无崩溃证据的非正常退出记 `abnormal`，单独观察。只检查文件时间，不读内容、不传文件名或路径。检查本地 Crashpad 目录及当前渠道独立的上传目录。Crashpad 启动失败或转储已清理时，主进程崩溃可能落入 `abnormal`。
 - 用户数据目录 `desktop-session.json` 只保留一条记录（随机会话 UUID、启动时间、版本、渠道、架构和状态）。复用现有匿名安装身份，不新增设备标识。写入、发送和退出时复核授权。检测到撤回、渠道不符或记录损坏时丢弃，不在恢复授权后补发。没有再次启动、创建记录前退出、离线或磁盘故障均可能缺样。
 
-### 4.8 桌面启动与内存
+### 4.8 渲染长帧、桌面启动、内存与稳定性
 
-稳定版主进程复用原生更新的 `OpenTvTracker`、授权和环境检查，两项事件都带 `platform`、`arch` 和 `surface=desktop`。开发版、候选版和自动化测试不发送。无项目内容、路径、PID、堆快照或新增持久标识。
+`renderer_long_frame` 适用于 Web 与桌面渲染进程。以下四个 `desktop_*` 事件由稳定版主进程复用原生更新的 `OpenTvTracker`、授权和环境检查，都带 `platform`、`arch` 和 `surface=desktop`。开发版、候选版和自动化测试不发送这四个事件。无项目内容、路径、PID、堆快照或新增持久标识。
 
 - `renderer_long_frame` 在使用统计开启后观察 ≥50 ms 的长动画帧，批次内取最长一帧。字段为 `kind=loaf`、`duration_ms`、`blocking_ms`（毫秒取整，上限 60000）、`bundle`（耗时最长的脚本，限 index、CanvasPage、canvas-core、vendor-react、vendor-xyflow、vendor-three-core、vendor-ui、other）。不记录脚本 URL、哈希、函数名或代码。无 LoAF 时回退为 `kind=longtask`，只附耗时。与 SDK 自动汇总的 page_performance 分开分析，不相加。
-- 正式桌面渠道的 `desktop_stall` 按 `process_role=main|sidecar|renderer` 限频，`duration_ms` 上限 60000。主进程和 sidecar 每 30 秒检查一次事件循环延迟峰值（>2000 ms），渲染器取无响应对话框的 10000 ms 下限。系统唤醒后 30 秒内忽略。新授权不回传跨越授权时刻的采样窗口。本地 watchdog 记录的 ts 为采样窗口起点，仅用于本机 IPC 授权检查，不附加到上报事件。基础诊断按同一频率向 Sentry 发送非致命 `event_loop_stall` 或 `unresponsive`，不覆盖崩溃标记。
+- 正式桌面渠道的 `desktop_stall` 按 `process_role=main|sidecar|renderer` 限频，`stall_reason` 为主进程与 sidecar 的 `event_loop_stall` 或渲染器的 `unresponsive`，`duration_ms` 上限 60000。主进程和 sidecar 每 30 秒检查一次事件循环延迟峰值（>2000 ms），渲染器取无响应对话框的 10000 ms 下限。系统唤醒后 30 秒内忽略。新授权不回传跨越授权时刻的采样窗口。本地 watchdog 记录的 ts 为采样窗口起点，仅用于本机 IPC 授权检查，不附加到上报事件。基础诊断按同一频率向 Sentry 发送非致命异常，按 `fingerprint=[process_role, stall_reason]` 分组，不覆盖崩溃标记。使用统计独立发送同一角色和原因，无需 Sentry 收到事件。
 - 正式桌面渠道的 `desktop_sidecar_health` 用 `state=down|recovered` 表示首次就绪后的服务中断和恢复，连续重试不重复计算。滚动五分钟内最多记录五次中断及其恢复，`outages_5m` 为中断发生时的窗口计数，恢复事件沿用同一计数和采样决定，`flapping` 在三次及以上为 true。撤销使用统计清空计数。
 - `desktop_startup` 每个进程最多一次。以 Node 单调时钟原点为零，记录 `process_entry_ms`、`electron_ready_ms`、`sidecar_spawn_ms`、`sidecar_ready_ms`、`window_shown_ms`、`home_interactive_ms`，单位为毫秒。窗口创建即显示，服务与窗口的先后顺序可变。首页挂载并经过两帧、元素可见时记录最后一项，作为可交互近似值。未到达首页的启动不计入。启动前已有 Chromium Preferences 时 `startup_type=warm`，否则为 `cold`，仅区分已有和新建配置，无法判断 OS 页缓存。
 - `desktop_memory_sample` 首次在初始化采样器 30 秒后，每 60 秒一次。记录 `uptime_ms` 和以字节计的 `main_rss_bytes`、`renderer_rss_bytes`、`gpu_rss_bytes`、`utility_rss_bytes`、`sidecar_rss_bytes`。同类 Chromium 进程按工作集求和，缺失的项省略。主进程只在授权时请求子进程 RSS，等待期间撤回授权也会丢弃本次采样。

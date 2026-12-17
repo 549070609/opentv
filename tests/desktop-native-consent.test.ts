@@ -15,7 +15,7 @@ test('redacted reports never grant raw memory upload and revocation clears the s
   const electron = 'data:text/javascript,' + encodeURIComponent(`
     import { EventEmitter } from 'node:events';
     export const app = Object.assign(new EventEmitter(), {
-      getVersion: () => '1.0.0', isPackaged: true, setPath() {},
+      whenReady: async () => {}, getVersion: () => '1.0.0', isPackaged: true, setPath() {},
     });
     export const calls = [];
     export const crashReporter = {
@@ -23,6 +23,7 @@ test('redacted reports never grant raw memory upload and revocation clears the s
       setUploadToServer(enabled) { calls.push(enabled); },
     };
     export const dialog = {}, powerMonitor = {}, shell = {};
+    export const session = { defaultSession: { fetch: async () => new Response(null, { status: 200 }) } };
   `);
   const hooks = registerHooks({
     resolve(specifier, context, next) {

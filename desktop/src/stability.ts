@@ -12,6 +12,7 @@ export function monitorStability(options: {
   report: (role: Role, reason: Reason) => void;
 }, histogram: Pick<ReturnType<typeof monitorEventLoopDelay>, 'max' | 'reset' | 'enable' | 'disable'> = monitorEventLoopDelay({ resolution: 100 })) {
   const { tracker } = options;
+  const host = { platform: process.platform, arch: process.arch };
   const last = new Map<Role, number>();
   let outages: number[] = [];
   let pending = 0;
@@ -44,7 +45,7 @@ export function monitorStability(options: {
     last.set(role, now);
     if (start >= diagnosticsSince) options.report(role, reason);
     if (start >= usageSince) tracker?.capture('desktop_stall', {
-      process_role: role, duration_ms: duration,
+      ...host, process_role: role, stall_reason: reason, duration_ms: duration,
     }, { surface: 'desktop' });
   }
 
@@ -73,7 +74,7 @@ export function monitorStability(options: {
       // A slow recovery retains the original outage's window and sample decision.
       if (!pending) return;
       tracker.capture('desktop_sidecar_health', {
-        state, outages_5m: pending, flapping: pending >= 3,
+        ...host, state, outages_5m: pending, flapping: pending >= 3,
       }, { surface: 'desktop' });
       if (state === 'recovered') pending = 0;
     },

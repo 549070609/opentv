@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createReporter } from '../desktop/src/sentry.ts';
 import { monitorStability } from '../desktop/src/stability.ts';
+
+const host = { platform: process.platform, arch: process.arch };
 
 test('main and sidecar stalls and renderer hangs are independently throttled and stopped on quit', t => {
   t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: 1 });
@@ -25,7 +31,10 @@ test('main and sidecar stalls and renderer hangs are independently throttled and
   }
   assert.deepEqual(errors, [['main', 'event_loop_stall'], ['renderer', 'unresponsive'], ['sidecar', 'event_loop_stall']]);
   assert.deepEqual(events, ['main', 'renderer', 'sidecar'].map((process_role, i) => [
-    'desktop_stall', { process_role, duration_ms: [2501, 10000, 60000][i] }, { surface: 'desktop' },
+    'desktop_stall', {
+      ...host, process_role, duration_ms: [2501, 10000, 60000][i],
+      stall_reason: process_role === 'renderer' ? 'unresponsive' : 'event_loop_stall',
+    }, { surface: 'desktop' },
   ]));
   active = false;
   t.mock.timers.tick(300_000);
@@ -53,13 +62,13 @@ test('sidecar flapping counts separate outages only while analytics is permitted
       monitor.health('down');
       monitor.health('recovered');
     }
-    assert.deepEqual(events.at(-1), { state: 'recovered', outages_5m: 3, flapping: true });
+    assert.deepEqual(events.at(-1), { ...host, state: 'recovered', outages_5m: 3, flapping: true });
     active = false;
     monitor.health('down');
     active = true;
     monitor.health('down');
     assert.equal(events.length, 7);
-    assert.deepEqual(events.at(-1), { state: 'down', outages_5m: 1, flapping: false });
+    assert.deepEqual(events.at(-1), { ...host, state: 'down', outages_5m: 1, flapping: false });
   } finally { monitor.stop(); }
 });
 
@@ -74,7 +83,7 @@ test('sidecar recovery stays paired across window expiry, throttling and revoked
   monitor.health('down');
   t.mock.timers.tick(310_000);
   monitor.health('recovered');
-  assert.deepEqual(events.at(-1), { state: 'recovered', outages_5m: 1, flapping: false });
+  assert.deepEqual(events.at(-1), { ...host, state: 'recovered', outages_5m: 1, flapping: false });
   for (let i = 0; i < 5; i++) {
     monitor.health('down');
     monitor.health('recovered');
@@ -130,4 +139,30 @@ test('delayed IPC cannot release an old sidecar measurement after a grant', t =>
   assert.deepEqual(events, []);
   monitor.stall('sidecar', 20000, 30_001);
   assert.deepEqual(events, ['sidecar', 'desktop_stall']);
+});
+
+test('stackless stalls group by role and reason across launches without regrouping other errors', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'opentv-fingerprints-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const groups: unknown[] = [];
+  const reporter = createReporter({
+    dir, dsn: 'https://public@example.invalid/1', channel: 'stable', version: '1.0.0', ids: {},
+    allowed: () => true, hasDump: () => false,
+    transport: async (_url, init) => {
+      const event = JSON.parse(String(init?.body).split('\n')[2]);
+      if (event.event_id) groups.push(event.fingerprint);
+      return new Response(null, { status: 200 });
+    },
+  });
+  const empty = { name: 'Error', locations: [] };
+  for (const id of ['ABCD-EFGH', 'JKLM-NPQR']) {
+    reporter.capture('main', 'event_loop_stall', empty, id, false);
+    reporter.capture('sidecar', 'event_loop_stall', empty, id, false);
+    reporter.capture('renderer', 'unresponsive', empty, id, false);
+  }
+  reporter.capture('main', 'unhandled_rejection', empty, 'JKLM-NPQR', false);
+  reporter.capture('sidecar', 'unexpected_exit', empty, 'JKLM-NPQR', true);
+  await reporter.flush();
+  const expected = [['main', 'event_loop_stall'], ['sidecar', 'event_loop_stall'], ['renderer', 'unresponsive']];
+  assert.deepEqual(groups, [...expected, ...expected, undefined, undefined]);
 });
