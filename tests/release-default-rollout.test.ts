@@ -153,6 +153,8 @@ test('with #491, the Feishu card for the default start shows the 10% rollout', t
   assert.match(run.stdout, /推送范围：灰度 10%/);
   // Without the stored start the same card reports a full rollout.
   assert.match(runSync(t, 'card', { DRY_RUN: 'false', SYNCED: 'true', POINTERS_UPDATED: 'true', RELEASE_ACTOR: 'heggria' }).stdout, /推送范围：全量/);
+});
+
 test('paused and mixed live rollouts round-trip through the stored start', t => {
   const roundTrip = (mac: number, windows: number) => {
     const dir = temp(t);
@@ -172,11 +174,9 @@ test('only numeric stagingPercentage values from 0 to 100 are accepted from the 
   const raw = (value: string) => `stagingPercentage: ${value}\nversion: 0.1.4\nfiles:\n  - url: a.zip\npath: a.zip\n`;
   for (const value of ['', 'null', '~', 'false', 'true', '""', "'10'", '10.5', '-1', '101', '[10]']) {
     assert.throws(() => liveRollout('0.1.4', { mac: raw(value), windows: feed('0.1.4') }),
-      (error: Error & { cause?: Error }) => /latest-mac\.yml/.test(error.message + error.cause?.message) &&
-        /stagingPercentage/.test(error.message + error.cause?.message) && /staging_percentage/.test(error.message),
-      value);
+      /latest-mac\.yml has an invalid stagingPercentage.*Pass staging_percentage explicitly/, value);
     assert.throws(() => liveRollout('0.1.4', { mac: feed('0.1.4'), windows: raw(value) }),
-      (error: Error & { cause?: Error }) => /latest\.yml/.test(error.message + error.cause?.message), value);
+      /latest\.yml has an invalid stagingPercentage.*Pass staging_percentage explicitly/, value);
   }
   assert.equal(liveRollout('0.1.4', { mac: raw('0'), windows: raw('100') }) !== null, true);
 });
