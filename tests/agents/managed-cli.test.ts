@@ -90,3 +90,28 @@ test('source checkout cleanup also recognizes packaged launchers for both shells
   assert.deepEqual(await cleanupLocalIntegrations(opts.env), { ok: true, failedHosts: [] });
   assert.ok(!existsSync(shim.shimPath));
 });
+
+test('cleanup unlinks only installer-created PATH links that still target the managed launcher', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const opts = await fixture(t);
+  const install = (dir: string) => installManagedCliShim({ ...opts, linkToBinDir: path.join(opts.root, dir) });
+  const { shimPath, linkedPath } = await install('.local/bin');
+  const extra = await install('命令 bin');
+  const changed = await install('changed');
+  const replacement = await install('file');
+  await rm(changed.linkedPath!);
+  await fs.symlink('other', changed.linkedPath!);
+  await rm(replacement.linkedPath!);
+  await writeFile(replacement.linkedPath!, 'mine');
+  const ownLink = path.join(opts.root, 'mine', 'opentv');
+  await fs.mkdir(path.dirname(ownLink));
+  await fs.symlink(shimPath, ownLink);
+  await install('mine');
+  await installManagedCliShim({ ...opts, startup: true });
+  assert.equal((await cleanupLocalIntegrations(opts.env)).ok, true);
+  for (const link of [linkedPath!, extra.linkedPath!]) await assert.rejects(fs.lstat(link), { code: 'ENOENT' });
+  assert.equal(await fs.readlink(changed.linkedPath!), 'other');
+  assert.equal(await readFile(replacement.linkedPath!, 'utf8'), 'mine');
+  assert.equal(await fs.readlink(ownLink), shimPath);
+});

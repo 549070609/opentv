@@ -1,4 +1,4 @@
-import { chmod, lstat, mkdir, readFile, readlink, rm, symlink } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, readlink, rm, symlink, unlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -191,7 +191,14 @@ function isDirInPath(dir: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platf
     });
 }
 
+function managedLinks(state: { managedBy?: unknown; linkedPaths?: unknown }): string[] {
+  if (state.managedBy !== OPENTV_INSTALLER_OWNER || !Array.isArray(state.linkedPaths)) return [];
+  return state.linkedPaths.filter((link): link is string =>
+    typeof link === 'string' && path.isAbsolute(link) && path.basename(link) === 'opentv');
+}
+
 interface ExistingCliState {
+  linkedPaths?: string[];
   desktopAppPath?: string;
   appVersion?: string;
 }
@@ -208,10 +215,12 @@ async function readExistingCliState(cliStatePath: string): Promise<ExistingCliSt
   if (!existsSync(cliStatePath)) return {};
   try {
     const parsed = JSON.parse(await readFile(cliStatePath, 'utf8')) as {
+      managedBy?: unknown;
+      linkedPaths?: unknown;
       desktopAppPath?: unknown;
       appVersion?: unknown;
     };
-    const state: ExistingCliState = {};
+    const state: ExistingCliState = { linkedPaths: managedLinks(parsed) };
     if (typeof parsed.desktopAppPath === 'string' && parsed.desktopAppPath.trim() && existsSync(parsed.desktopAppPath.trim())) {
       state.desktopAppPath = parsed.desktopAppPath.trim();
     }
@@ -287,7 +296,8 @@ export async function installManagedCliShim(options: CliShimOptions = {}): Promi
       env.OPENTV_DESKTOP_APP_PATH?.trim() ||
       existingState.desktopAppPath;
 
-    await writeTextAtomic(
+    const linkedPaths = new Set(existingState.linkedPaths);
+    const saveState = () => writeTextAtomic(
       cliStatePath,
       JSON.stringify(
         {
@@ -298,6 +308,7 @@ export async function installManagedCliShim(options: CliShimOptions = {}): Promi
           binDir,
           shimPath: platform === 'win32' ? (cmdShimPath ?? posixShimPath) : posixShimPath,
           nodeCommand: nodeRuntime.command,
+          ...(linkedPaths.size ? { linkedPaths: [...linkedPaths] } : {}),
           ...(desktopAppPath ? { desktopAppPath } : {}),
           updatedAt: new Date().toISOString(),
         },
@@ -306,6 +317,7 @@ export async function installManagedCliShim(options: CliShimOptions = {}): Promi
       ) + '\n',
     );
 
+    await saveState();
     if (!options.startup) await rm(disabledFlag(home), { force: true });
 
     // Optionally create/refresh symlink inside a user PATH bin dir (handling dangling symlinks safely).
@@ -335,6 +347,8 @@ export async function installManagedCliShim(options: CliShimOptions = {}): Promi
       }
       if (canWriteLink) {
         await symlink(posixShimPath, targetLink);
+        linkedPaths.add(targetLink);
+        await saveState();
         linkedPath = targetLink;
       }
     }
@@ -360,8 +374,8 @@ export async function installManagedCliShim(options: CliShimOptions = {}): Promi
   });
 }
 
-// The desktop installs only these fixed paths. Never follow destinations from
-// cli-state.json or search the user's PATH for other installations.
+// Only delete regular files at the fixed install paths. Additional recorded
+// PATH entries have to be symlinks with the exact installer-generated target.
 export async function uninstallManagedCliShim(env: NodeJS.ProcessEnv) {
   const home = resolveOpenTvHome(env);
   const stateFile = path.join(home, 'cli-state.json');
@@ -393,6 +407,13 @@ export async function uninstallManagedCliShim(env: NodeJS.ProcessEnv) {
         [undefined, { ELECTRON_RUN_AS_NODE: '1' }].some(nodeEnv =>
           current.equals(Buffer.from(build({ repoRoot, projectsDir, nodeCommand, appVersion, nodeEnv, packaged })))));
       if (!matches) throw new Error('CLI shim has been modified');
+    }
+    for (const link of managedLinks(state)) {
+      try {
+        if ((await lstat(link)).isSymbolicLink() && await readlink(link) === posix) await unlink(link);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
     }
     for (const file of files) await rm(file, { force: true });
     await rm(stateFile);
