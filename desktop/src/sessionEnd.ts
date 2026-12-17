@@ -33,7 +33,7 @@ export function sessionEnd(previous: Session, userData: string, start: number) {
   // A dump alone cannot identify which process failed. Never infer uptime from the next launch.
   const duration = dump ? Math.round(dump - previous.startedAt) : clean || renderer ? previous.durationMs : undefined;
   return {
-    status: clean ? 'clean' : renderer || dump ? 'crashed' : 'abnormal',
+    status: clean ? 'exited' : renderer || dump ? 'crashed' : 'abnormal',
     process_role: clean ? 'main' : renderer ? 'renderer' : 'unknown',
     session_duration_ms: typeof duration === 'number' && Number.isSafeInteger(duration) && duration >= 0 ? duration : null,
     ...(typeof id === 'string' && /^[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$/.test(id) && { incident_id: id }),

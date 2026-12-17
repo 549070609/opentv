@@ -160,6 +160,7 @@ export function createSessionHealth(
     },
     async failed(error: unknown) {
       fail(error);
+      await recovered;
       if (tracker.isActive()) await tracker.flush(1000);
     },
   };

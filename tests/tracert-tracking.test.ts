@@ -444,9 +444,8 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
   it('reports a single launch and attributes the previous session to its original release', async t => {
     const collector = await startMockCollector();
     const dir = await makeTempDir('opentv-health-');
-    const configFilePath = path.join(dir, 'config.json');
     const tracker = new OpenTvTracker({
-      configFilePath, endpoint: collector.url, environment: 'test', forceAllowInTests: true,
+      configFilePath: path.join(dir, 'config.json'), endpoint: collector.url, environment: 'test', forceAllowInTests: true,
       env: {}, flushIntervalMs: 60_000,
     });
     t.after(async () => {
@@ -504,7 +503,8 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     assert.equal(facts[0].sidecar_ready_ms, 52);
     assert.equal(facts[0].window_revealed_ms, 71);
     assert.equal(facts[0].duration_ms, 80);
-    assert.partialDeepStrictEqual(facts[1], { status: 'clean', session_duration_ms: 80, process_role: 'main', incident_id: 'ABCD-EFGH' });
+    assert.equal(facts[1].status, 'exited');
+    assert.partialDeepStrictEqual(facts[1], { session_duration_ms: 80, process_role: 'main', incident_id: 'ABCD-EFGH' });
     assert.partialDeepStrictEqual(facts[3], { status: 'crashed', session_duration_ms: 80, process_role: 'renderer', incident_id: 'ABCD-EFGH' });
     assert.equal(facts[4].outcome, 'failure');
     assert.equal(facts[4].failure_stage, 'sidecar');

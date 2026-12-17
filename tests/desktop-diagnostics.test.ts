@@ -173,7 +173,7 @@ test('attributes test channel launches and completed sessions without accepting 
   next.end();
   assert.deepEqual(events, [
     ['desktop_launch_finished', '0.1.3-test.3', undefined],
-    ['desktop_session_ended', '0.1.3-test.3', 'clean'],
+    ['desktop_session_ended', '0.1.3-test.3', 'exited'],
   ]);
 });
 
@@ -231,7 +231,7 @@ test('recovery never borrows the new incident or forwards untrusted duration and
   }
   assert.equal(events.length, 3);
   for (const event of events) {
-    assert.equal(event.status, 'clean');
+    assert.equal(event.status, 'exited');
     assert.equal(event.process_role, 'main');
     assert.equal(event.session_duration_ms, null);
     assert.equal(event.incident_id, undefined);
@@ -282,4 +282,24 @@ test('revocation while loading session recovery discards both sessions even afte
   await next.recovered;
   assert.deepEqual(events, ['desktop_launch_finished']);
   assert.equal(existsSync(join(dir, 'desktop-session.json')), false);
+});
+
+test('an immediate startup failure flushes the prior session before quitting', async t => {
+  const dir = fixture(t);
+  const events: string[] = [];
+  const flushed: string[][] = [];
+  const tracker = {
+    isActive: () => true,
+    capture: (event: string) => events.push(event),
+    flush: async () => { flushed.push(events.slice()); },
+  };
+  const prior = createSessionHealth(tracker, dir, '0.1.3', 'stable');
+  prior.windowRevealed();
+  prior.loaded();
+  prior.end();
+  events.length = 0;
+  const next = createSessionHealth(tracker, dir, '0.1.4', 'stable');
+  await next.failed(new Error('early failure'));
+  assert.equal(flushed.length, 1);
+  assert.deepEqual(flushed[0].sort(), ['desktop_launch_finished', 'desktop_session_ended']);
 });

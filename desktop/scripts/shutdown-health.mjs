@@ -39,7 +39,7 @@ export function testShutdownHealth(desktopFixture) {
       });
       await recovery;
       const ended = next.healthEvents.find(event => event.event === 'desktop_session_ended');
-      assert.equal(ended?.status, 'clean');
+      assert.equal(ended?.status, 'exited');
       assert.equal(ended.incident_id, marker.incidentId);
       assert.equal(ended.session_duration_ms, marker.durationMs);
       assert.equal(ended.process_role, 'main');
