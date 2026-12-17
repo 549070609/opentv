@@ -326,7 +326,7 @@ async function probeHealth(
     });
     if (res.headers.get('X-OpenTV-Auth') === 'required') return { ok: false, occupied: true };
     if (!res.ok) {
-      return { ok: false, status: res.status };
+      return { ok: false, occupied: true, status: res.status };
     }
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (data?.ok !== true || typeof data.projectsDir !== 'string' || !path.isAbsolute(data.projectsDir) ||

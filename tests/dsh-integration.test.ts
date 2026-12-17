@@ -334,8 +334,10 @@ describe('DSH Cordis Plugin Build (integrations/dsh/build.ts)', () => {
     const plugin = await import(pathToFileURL(result.serverEntry).href);
     t.mock.method(globalThis, 'fetch', async () => Response.json({ ok: true, projectsDir: path.join(tempOut, 'other') }));
     const ctx = { logger: () => ({ info(message: string) { throw new Error(message); } }) };
-    await assert.rejects(plugin.apply(ctx, { root: REPO_ROOT, projectsDir: path.join(tempOut, '本地 projects') }),
-      /Starting OpenTV server at http:\/\/127\.0\.0\.1:0 /);
+    const open = () => plugin.apply(ctx, { root: REPO_ROOT, projectsDir: path.join(tempOut, '本地 projects') });
+    await assert.rejects(open(), /Starting OpenTV server at http:\/\/127\.0\.0\.1:0 /);
+    t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
+    await assert.rejects(open(), /Starting OpenTV server at http:\/\/127\.0\.0\.1:0 /);
   });
 
   it('registers all 5 native DSH Cordis UI slots and right-pane workflows on a mock ctx', async () => {

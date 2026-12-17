@@ -31,7 +31,7 @@ import type {
   ProjectMetadata,
 } from '../../shared/types.ts';
 import { isModelAvailable, NODE_RESOLUTIONS } from '../../shared/model-capabilities.ts';
-import { DEFAULT_OPENTV_PORT } from '../../shared/ports.ts';
+import { studioPreview } from './preview.ts';
 import { emitEvent, eventBus } from '../events.ts';
 import {
   detectRemakeShots,
@@ -90,35 +90,8 @@ import { redactSecrets } from './doctor.ts';
 import { DEFAULT_MCP_TOOL_TIMEOUT_SEC } from './hosts.ts';
 import { readRuntimeState, resolveOpenTvHome } from './runtime-state.ts';
 
-async function resolveStudioOrigin(): Promise<string> {
-  const envUrl = process.env.OPENTV_SERVER_URL?.trim();
-  if (envUrl) return envUrl.replace(/\/+$/, '');
-  const runtime = await readRuntimeState().catch(() => null);
-  if (runtime?.origin) return runtime.origin.replace(/\/+$/, '');
-  const port = Number(process.env.PORT) || DEFAULT_OPENTV_PORT;
-  return `http://127.0.0.1:${port}`;
-}
-
-function buildStudioPreviewUrl(
-  origin: string,
-  opts: { projectId?: string; canvasId?: string; view?: string },
-): string {
-  if (opts.projectId) {
-    const base = `${origin}/projects/${encodeURIComponent(opts.projectId)}/canvas`;
-    return opts.canvasId
-      ? `${base}/${encodeURIComponent(opts.canvasId)}?canvasId=${encodeURIComponent(opts.canvasId)}`
-      : base;
-  }
-  const viewPaths: Record<string, string> = {
-    home: '/',
-    projects: '/projects',
-    assets: '/assets',
-    plugins: '/plugins',
-    featured: '/featured',
-    settings: '/settings/providers',
-    canvas: '/',
-  };
-  return `${origin}${viewPaths[opts.view ?? 'home'] ?? '/'}`;
+function buildStudioPreviewUrl(opts: Parameters<typeof studioPreview>[1]) {
+  return studioPreview(process.env, opts);
 }
 
 function openExternalBrowserDetached(url: string): boolean {
@@ -1197,7 +1170,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         caller: deps.turn ? 'agent' : 'external_mcp',
         ctx: deps.trackingContext,
       });
-      const studioUrl = buildStudioPreviewUrl(await resolveStudioOrigin(), {
+      const studioUrl = await buildStudioPreviewUrl({
         projectId: result.project.id,
         canvasId: result.canvas.id,
       });
@@ -1221,7 +1194,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
           ? await deps.projectStore.getCanvas(result.project.id, String(args.canvasId))
           : result.canvas;
         rememberCurrent(deps, result.project.id, canvas.id);
-        const studioUrl = buildStudioPreviewUrl(await resolveStudioOrigin(), {
+        const studioUrl = await buildStudioPreviewUrl({
           projectId: result.project.id,
           canvasId: canvas.id,
         });
@@ -1233,7 +1206,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       const project = await deps.projectStore.getProject(String(args.projectId));
       const canvas = await deps.projectStore.getCanvas(project.id, args.canvasId);
       rememberCurrent(deps, project.id, canvas.id);
-      const studioUrl = buildStudioPreviewUrl(await resolveStudioOrigin(), {
+      const studioUrl = await buildStudioPreviewUrl({
         projectId: project.id,
         canvasId: canvas.id,
       });
@@ -2243,7 +2216,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         },
       );
       rememberCurrent(deps, result.canvas.projectId, result.canvas.id);
-      const studioUrl = buildStudioPreviewUrl(await resolveStudioOrigin(), {
+      const studioUrl = await buildStudioPreviewUrl({
         projectId: result.canvas.projectId,
         canvasId: result.canvas.id,
       });
@@ -2298,7 +2271,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         },
       );
       rememberCurrent(deps, result.canvas.projectId, result.canvas.id);
-      const studioUrl = buildStudioPreviewUrl(await resolveStudioOrigin(), {
+      const studioUrl = await buildStudioPreviewUrl({
         projectId: result.canvas.projectId,
         canvasId: result.canvas.id,
       });
@@ -3226,7 +3199,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
     name: 'opentv_open_preview',
     title: 'Open OpenDesign TV Studio Preview',
     description:
-      'Focus or open an OpenDesign TV Studio project canvas or view for external coding agents without a built-in split panel (e.g. Codex, Claude Code, OpenCode). If an OpenDesign TV browser tab is already connected via SSE, navigates it in place; otherwise launches the default OS browser (unless openBrowser=false or running inside DeepSeek Harness, where opentv_dsh_open_panel should be used instead). Always returns studioUrl.',
+      'Focus or open an OpenDesign TV Studio project canvas or view for external coding agents without a built-in split panel (e.g. Codex, Claude Code, OpenCode). If an OpenDesign TV browser tab is already connected via SSE, navigates it in place; otherwise launches the default OS browser (unless openBrowser=false or running inside DeepSeek Harness, where opentv_dsh_open_panel should be used instead). Returns studioUrl when an external link is available.',
     inputShape: {
       projectId: z.string().optional().describe('OpenDesign TV project ID to preview on the infinite canvas.'),
       canvasId: z.string().optional().describe('Optional canvas ID within the project.'),
@@ -3243,7 +3216,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       const projectId = args.projectId?.trim() || undefined;
       const canvasId = args.canvasId?.trim() || undefined;
       const view = args.view ?? (projectId ? 'canvas' : 'home');
-      const studioUrl = buildStudioPreviewUrl(await resolveStudioOrigin(), {
+      const studioUrl = await buildStudioPreviewUrl({
         projectId,
         canvasId,
         view,
@@ -3284,7 +3257,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         mode = 'desktop-focus';
       } else if (activeClients > 0) {
         mode = 'in-place-sse';
-      } else if (shouldOpenOsBrowser && openExternalBrowserDetached(studioUrl)) {
+      } else if (shouldOpenOsBrowser && studioUrl && openExternalBrowserDetached(studioUrl)) {
         mode = 'os-browser';
       }
 

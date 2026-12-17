@@ -76,6 +76,9 @@ test('desktop binds separate REST and MCP credentials to each launch and support
     const opened = await openStudioCanvas(cli, { env, projectId: 'test-project', openBrowser: false });
     assert.equal(opened.mode, 'desktop-focus');
     assert.equal(opened.studioUrl, 'opendesign-tv://open?project=test-project');
+    const preview = await cli.callTool('opentv_open_preview', { projectId: 'test-project', openBrowser: false });
+    assert.equal(preview.studioUrl, opened.studioUrl);
+    assert.equal((await cli.callTool('opentv_open_preview', { openBrowser: false })).studioUrl, undefined);
     if (!i) {
       const mock = t.mock.method(childProcess, 'spawn', () => ({ on() {}, unref() {} }));
       syncBuiltinESMExports();

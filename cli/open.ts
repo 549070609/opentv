@@ -1,3 +1,4 @@
+import { desktopLink } from '../server/mcp/preview.ts';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -235,14 +236,6 @@ async function spawnDetachedLocalServer(
     `Local OpenDesign TV server did not become healthy on ${fallbackOrigin} within ${Math.round(waitMs / 1000)}s.`,
     { exitCode: CLI_EXIT.ERROR },
   );
-}
-
-// Desktop HTTP links require Electron's header injector. Only published
-// project links have an equivalent external activation protocol.
-function desktopLink(profile: string | undefined, projectId?: string) {
-  if (!projectId || !/^[a-zA-Z0-9_-]{1,128}$/.test(projectId) || profile === 'development') return;
-  const scheme = profile?.startsWith('candidate-') ? 'opendesign-tv-candidate' : 'opendesign-tv';
-  return scheme + '://open?project=' + projectId;
 }
 
 export async function openStudioCanvas(
