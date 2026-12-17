@@ -4127,7 +4127,7 @@ function createAppStore(
   },
 
   refreshMcpConfig: async (reason) => {
-    if (reason === 'recovered') {
+    if (!mountedBuild && reason === 'recovered') {
       mcpSession++;
       set({ mcpConfig: null });
     }
@@ -4135,7 +4135,7 @@ function createAppStore(
     const mcpConfig = await api.getMcpConfig().catch(() => null);
     if (!mcpConfig || session !== mcpSession) return;
     set({ mcpConfig });
-    if (reason === 'boot' && mcpConfig.newHosts?.length)
+    if (!mountedBuild && reason === 'boot' && mcpConfig.newHosts?.length)
       get().pushToast(get().locale === 'zh-CN'
         ? `已自动连接 ${mcpConfig.newHosts.join('、')}。可在「设置 → 通用」撤销本机集成。`
         : `Automatically connected ${mcpConfig.newHosts.join(', ')}. Undo in Settings → General.`);
