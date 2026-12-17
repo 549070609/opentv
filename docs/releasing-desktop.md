@@ -33,7 +33,7 @@ gh api "repos/$repo/actions/variables" --jq '.variables[].name'
 在可信分支上运行以下命令。将 `test_platform` 设为 `windows`（默认）、`mac-arm64` 或 `linux`，只构建所选平台。同一个非 main 分支再次触发会取消旧候选构建，包括其他平台。main 的每次构建独立运行。
 
 ```sh
-gh workflow run desktop-candidate.yml -R github.com/nexu-io/opendesign-tv --ref "$(git branch --show-current)" \
+gh workflow run desktop-candidate.yml -R github.com/nexu-io/opentv --ref "$(git branch --show-current)" \
   -f profile=test -f test_platform=windows -f api_env=test
 ```
 
@@ -73,10 +73,10 @@ version=0.1.1
 ## 2. 在 main 上打候选包
 
 ```sh
-gh workflow run desktop-candidate.yml -R github.com/nexu-io/opendesign-tv --ref main -f include_mac_x64=true
+gh workflow run desktop-candidate.yml -R github.com/nexu-io/opentv --ref main -f include_mac_x64=true
 ```
 
-[Desktop candidates](https://github.com/nexu-io/opendesign-tv/actions/workflows/desktop-candidate.yml) 默认启用 macOS 签名和公证，默认 `api_env=prod`。正式版必须显式启用 Intel Mac 构建。`update_channel=auto` 默认按初始 API 环境选择更新源，prod 对应 stable，test 对应 test。允许 prod 显式选 test，拒绝 test 选 stable。测试环境包用 `-f api_env=test`，仅供测试，**不要用于正式发版**。
+[Desktop candidates](https://github.com/nexu-io/opentv/actions/workflows/desktop-candidate.yml) 默认启用 macOS 签名和公证，默认 `api_env=prod`。正式版必须显式启用 Intel Mac 构建。`update_channel=auto` 默认按初始 API 环境选择更新源，prod 对应 stable，test 对应 test。允许 prod 显式选 test，拒绝 test 选 stable。测试环境包用 `-f api_env=test`，仅供测试，**不要用于正式发版**。
 
 手动构建 Apple 芯片包时，`mac_arm64_runner` 默认使用 `blacksmith-6vcpu-macos-15`，也可改选 GitHub 托管的 `macos-15` 或 `macos-26`。这三个标签均可用于正式版证明。切换后重新核对 main SHA 和 run ID，勿混用两次产物。PR 预览仍使用 `macos-15`。
 
@@ -89,7 +89,7 @@ gh workflow run desktop-candidate.yml -R github.com/nexu-io/opendesign-tv --ref 
 用下面的命令找到刚触发的构建。核对 `headSha` 和运行链接，等 `conclusion` 为 `success`，复制该行的 `databaseId` 作为候选构建的 run ID。
 
 ```sh
-gh run list -R github.com/nexu-io/opendesign-tv --workflow desktop-candidate.yml --branch main \
+gh run list -R github.com/nexu-io/opentv --workflow desktop-candidate.yml --branch main \
   --limit 5 --json databaseId,headSha,conclusion,url
 ```
 
@@ -122,7 +122,7 @@ gh run list -R github.com/nexu-io/opendesign-tv --workflow desktop-candidate.yml
 将 `RUN_ID` 设为成功的 main 候选运行 ID，从 main 触发。以下命令先预演，核对摘要中的提交和文件并获得发布批准后才将 `dry_run` 改为 `false`。预演不会创建 Release，也不会调用同步工作流。
 
 ```sh
-gh workflow run desktop-release.yml -R github.com/nexu-io/opendesign-tv --ref main \
+gh workflow run desktop-release.yml -R github.com/nexu-io/opentv --ref main \
   -f candidate_run_id="$RUN_ID" -f tag=v0.1.1 -f publish_and_sync=true -f dry_run=true
 ```
 
@@ -137,11 +137,11 @@ gh workflow run desktop-release.yml -R github.com/nexu-io/opendesign-tv --ref ma
 ```sh
 printf 'Desktop candidates run ID: '
 read -r RUN_ID
-gh workflow run desktop-release.yml -R github.com/nexu-io/opendesign-tv --ref main \
+gh workflow run desktop-release.yml -R github.com/nexu-io/opentv --ref main \
   -f candidate_run_id="$RUN_ID" -f tag=v0.1.1 -f prerelease=false -f dry_run=false
 ```
 
-等[创建草稿的工作流](https://github.com/nexu-io/opendesign-tv/actions/workflows/desktop-release.yml)成功，在 [Releases](https://github.com/nexu-io/opendesign-tv/releases) 打开草稿。核对 tag、候选构建的目标提交和发布说明。默认不构建 Linux 时，应有以下 14 个资产。
+等[创建草稿的工作流](https://github.com/nexu-io/opentv/actions/workflows/desktop-release.yml)成功，在 [Releases](https://github.com/nexu-io/opentv/releases) 打开草稿。核对 tag、候选构建的目标提交和发布说明。默认不构建 Linux 时，应有以下 14 个资产。
 
 ```text
 OpenDesign-TV-0.1.1-mac-arm64.cdx.json
@@ -160,11 +160,11 @@ latest.yml
 SHA256SUMS.txt
 ```
 
-GitHub Release 持续保留全套文件，供同步工作流下载和校验。**已安装原版 0.1.0 的用户仍从 GitHub 检查更新。0.1.1 发布时曾清理更新文件，原版 0.1.0 无法自动升级到该版本，请从 [Releases](https://github.com/nexu-io/opendesign-tv/releases/latest) 手动下载安装新版。** 从 0.1.1 起，客户端只从 R2 检查更新。
+GitHub Release 持续保留全套文件，供同步工作流下载和校验。**已安装原版 0.1.0 的用户仍从 GitHub 检查更新。0.1.1 发布时曾清理更新文件，原版 0.1.0 无法自动升级到该版本，请从 [Releases](https://github.com/nexu-io/opentv/releases/latest) 手动下载安装新版。** 从 0.1.1 起，客户端只从 R2 检查更新。
 
 ## 4. 确认发布和 R2 同步
 
-使用 CI 自动发布时直接查看同一次运行的 `sync` 作业。若选择保留草稿，在草稿中取消勾选「Set as the latest release」，确认未勾选预发布，再点「Publish release」。发布会自动触发 [Sync desktop release](https://github.com/nexu-io/opendesign-tv/actions/workflows/release-sync.yml)。
+使用 CI 自动发布时直接查看同一次运行的 `sync` 作业。若选择保留草稿，在草稿中取消勾选「Set as the latest release」，确认未勾选预发布，再点「Publish release」。发布会自动触发 [Sync desktop release](https://github.com/nexu-io/opentv/actions/workflows/release-sync.yml)。
 
 确认对应 tag 的运行成功，并在摘要中核对 R2 已更新。正式版文件位于 `stable/0.1.1/`。全量同步还会更新 `stable/latest.json`、两个更新源 `stable/latest-mac.yml` 和 `stable/latest.yml`，以及 `stable/latest/` 下的三个固定下载地址。
 
@@ -192,7 +192,7 @@ CycloneDX 1.6 清单记录构建输入，包含根目录和 desktop 锁文件中
 先用以下命令预演，在运行摘要核对从 R2 补取的文件和两份更新清单。预演不会写入 R2、修改 Release 或发送通知。确认后将 `dry_run` 改为 `false` 重跑。
 
 ```sh
-gh workflow run release-sync.yml -R github.com/nexu-io/opendesign-tv --ref main \
+gh workflow run release-sync.yml -R github.com/nexu-io/opentv --ref main \
   -f tag=v0.1.1 -f dry_run=true -f notify=false
 ```
 

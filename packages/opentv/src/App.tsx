@@ -1,3 +1,4 @@
+import { BRAND } from '../../../shared/brand.ts';
 import { isBasePath, type ProductMount } from '@opendesignai/contracts';
 import { connectShell } from '@opendesignai/shell-sdk';
 import { ShellProvider } from '@opendesignai/shell-sdk/react';
@@ -17,8 +18,8 @@ import { shellPreferences } from './preferences';
 let mounted = false;
 
 export const mount: ProductMount = async (el, ctx) => {
-  if (typeof ctx.basePath !== 'string' || !isBasePath(ctx.basePath)) throw new Error('Invalid OpenDesign TV base path');
-  if (mounted) throw new Error('OpenDesign TV is already mounted');
+  if (typeof ctx.basePath !== 'string' || !isBasePath(ctx.basePath)) throw new Error(`Invalid ${BRAND.displayName} base path`);
+  if (mounted) throw new Error(`${BRAND.displayName} is already mounted`);
   mounted = true;
   const cleanup: Array<() => void | Promise<void>> = [];
   let disposal: Promise<void> | undefined;
@@ -33,7 +34,7 @@ export const mount: ProductMount = async (el, ctx) => {
       }
     }
     mounted = false;
-    if (errors.length) throw new AggregateError(errors, 'OpenDesign TV cleanup failed');
+    if (errors.length) throw new AggregateError(errors, `${BRAND.displayName} cleanup failed`);
   }
 
   try {
@@ -98,7 +99,7 @@ export const mount: ProductMount = async (el, ctx) => {
     try {
       await unmount();
     } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'OpenDesign TV mount and cleanup failed');
+      throw new AggregateError([error, cleanupError], `${BRAND.displayName} mount and cleanup failed`);
     }
     throw error;
   }

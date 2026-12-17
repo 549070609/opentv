@@ -8,7 +8,7 @@ Open **Settings → Local H3** to detect an existing service, start setup, cance
 | Signed Apple Silicon desktop, macOS 15+, 24 GB unified memory or more | Choose a folder on an internal or external SSD containing (or intended to contain) `FL2VA/`. Allow 140 GiB including cached files. Start setup to verify existing files and download missing or damaged files. |
 | Linux or a separately installed runtime | Start FreeVideo or ComfyUI on loopback port 8188, or SGLang on 30000 or 8000, then rescan and connect. |
 
-FreeVideo manages its own ComfyUI installation, models, updates and offline packs. Cancelling OpenTV setup after FreeVideo opens stops the readiness check. Use FreeVideo to manage its downloads. Stop local H3 or quit OpenDesign TV to close a FreeVideo process launched by this desktop session. Separately launched services stay running. The h3.c installer only manages FL2VA. Ref2VA and FreeVideo model packs are separate.
+FreeVideo manages its own ComfyUI installation, models, updates and offline packs. Cancelling OpenTV setup after FreeVideo opens stops the readiness check. Use FreeVideo to manage its downloads. Stop local H3 or quit OpenTV to close a FreeVideo process launched by this desktop session. Separately launched services stay running. The h3.c installer only manages FL2VA. Ref2VA and FreeVideo model packs are separate.
 
 Windows setup checks the pinned release size, SHA-256 and Windows Authenticode trust with the pinned FlashML LLC leaf certificate on each launch. OpenTV uses Windows PowerShell only for a fixed read-only signature query with no policy override. A blocked trust probe fails closed. OpenTV never searches the Desktop for programs to execute.
 

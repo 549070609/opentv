@@ -1,8 +1,14 @@
-const OPENTV_REPOSITORY_SLUG = 'nexu-io/opendesign-tv';
+import { BRAND } from '../../../shared/brand.ts';
+
+declare const __OPENTV_REPO_SLUG__: string;
+const OPENTV_REPOSITORY_SLUG = typeof __OPENTV_REPO_SLUG__ === 'string' && __OPENTV_REPO_SLUG__
+  ? __OPENTV_REPO_SLUG__ : BRAND.repositorySlug;
 export const OPENTV_GITHUB_REPOSITORY = `https://github.com/${OPENTV_REPOSITORY_SLUG}`;
 const STARS_API = `https://api.github.com/repos/${OPENTV_REPOSITORY_SLUG}`;
 const STARS_RELAY = '/api/github-stars';
-const CACHE_KEY = 'opentv.github-stars';
+// The local relay only knows the default repository.
+const useRelay = OPENTV_REPOSITORY_SLUG === BRAND.repositorySlug;
+const CACHE_KEY = useRelay ? 'opentv.github-stars' : `opentv.github-stars.${OPENTV_REPOSITORY_SLUG}`;
 
 export const STARS_REFRESH_MS = 5 * 60 * 1000;
 const CACHE_TTL = STARS_REFRESH_MS;
@@ -30,6 +36,7 @@ function validStars(count: unknown): number {
 }
 
 async function readRelayStars(): Promise<number> {
+  if (!useRelay) return readGitHubStars();
   let response: Response;
   try {
     response = await fetch(STARS_RELAY, {

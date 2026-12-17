@@ -20,6 +20,7 @@ import {
 import { extractProjectEntities } from '../server/projects/entities.ts';
 import { WorkflowExecutor } from '../server/workflows/executor.ts';
 import { makeValidPng } from './fixtures/media.ts';
+import { BRAND, CURRENT_MAC_HELPER, LEGACY_MAC_HELPERS, DISPLAY_NAMES } from '../shared/brand.ts';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -1855,7 +1856,7 @@ esac
     // Electron runtime fallback includes explicit ELECTRON_RUN_AS_NODE=1 when no system node is found
     const electronFallback = resolveExternalNodeRuntime({
       isElectron: true,
-      execPath: '/Applications/OpenDesign TV.app/Contents/Frameworks/OpenDesign TV Helper.app/Contents/MacOS/OpenDesign TV Helper',
+      execPath: `/Applications/${BRAND.internal.macBundleBaseName}.app/Contents/Frameworks/${CURRENT_MAC_HELPER}.app/Contents/MacOS/${CURRENT_MAC_HELPER}`,
       env: { PATH: '/nonexistent-dir-only' },
       platform: 'win32',
     });
@@ -2482,24 +2483,24 @@ esac
   it('supports desktop auto-sync, macOS Helper/Translocation guards, status matrix, clean uninstall, deeplinks, and 2026 plugin manifests', async () => {
     // 1. macOS Helper.app fallback avoids spawning a second Dock icon when system node is absent
     const helperExec =
-      '/Applications/OpenDesign TV.app/Contents/Frameworks/OpenDesign TV Helper.app/Contents/MacOS/OpenDesign TV Helper';
+      `/Applications/${BRAND.internal.macBundleBaseName}.app/Contents/Frameworks/${CURRENT_MAC_HELPER}.app/Contents/MacOS/${CURRENT_MAC_HELPER}`;
     const macHelperRuntime = resolveExternalNodeRuntime({
       platform: 'darwin',
-      execPath: '/Applications/OpenDesign TV.app/Contents/MacOS/OpenTV',
+      execPath: `/Applications/${BRAND.internal.macBundleBaseName}.app/Contents/MacOS/${BRAND.internal.macExecutableName}`,
       isElectron: true,
       env: { PATH: '' },
-      exists: (candidate) => candidate === helperExec || candidate === helperExec.replaceAll('OpenDesign TV Helper', 'OpenTV Helper'),
+      exists: (candidate) => candidate === helperExec || LEGACY_MAC_HELPERS.some(name => candidate === helperExec.replaceAll(CURRENT_MAC_HELPER, name)),
     });
     assert.equal(macHelperRuntime.command, helperExec);
     assert.deepEqual(macHelperRuntime.env, { ELECTRON_RUN_AS_NODE: '1' });
 
     // 2. macOS App Translocation detection blocks writing fragile temp paths
     const translocatedRoot =
-      '/private/var/folders/aa/bb/T/AppTranslocation/1234-5678/d/OpenDesign TV.app/Contents/Resources/app-server';
+      `/private/var/folders/aa/bb/T/AppTranslocation/1234-5678/d/${BRAND.internal.macBundleBaseName}.app/Contents/Resources/app-server`;
     assert.equal(
       isMacAppTranslocated({
         platform: 'darwin',
-        execPath: '/private/var/folders/aa/bb/T/AppTranslocation/1234-5678/d/OpenDesign TV.app/Contents/MacOS/OpenDesign TV',
+        execPath: `/private/var/folders/aa/bb/T/AppTranslocation/1234-5678/d/${BRAND.internal.macBundleBaseName}.app/Contents/MacOS/${BRAND.internal.macExecutableName}`,
         repoRoot: translocatedRoot,
       }),
       true,
@@ -2530,7 +2531,7 @@ esac
           home,
           projectsDir,
           platform: 'darwin',
-          execPath: '/private/var/folders/aa/bb/T/AppTranslocation/1234-5678/d/OpenDesign TV.app/Contents/MacOS/OpenDesign TV',
+          execPath: `/private/var/folders/aa/bb/T/AppTranslocation/1234-5678/d/${BRAND.internal.macBundleBaseName}.app/Contents/MacOS/${BRAND.internal.macExecutableName}`,
           env: isolatedEnv,
         }),
       (err: any) => err?.code === 'MCP_APP_TRANSLOCATED' && err?.statusCode === 409,
@@ -2638,7 +2639,7 @@ esac
       projectsDir,
       appVersion: '0.2.0',
       platform: 'darwin',
-      execPath: '/private/var/folders/aa/bb/T/AppTranslocation/1234-5678/d/OpenDesign TV.app/Contents/MacOS/OpenDesign TV',
+      execPath: `/private/var/folders/aa/bb/T/AppTranslocation/1234-5678/d/${BRAND.internal.macBundleBaseName}.app/Contents/MacOS/${BRAND.internal.macExecutableName}`,
       env: isolatedEnv,
     });
     assert.equal(translocatedSync.synced, false);
@@ -2856,9 +2857,11 @@ esac
     assert.equal(isAllowedExternalUrl(cursorCfg!.httpDeeplinkUrl!), true);
     assert.equal(isAllowedExternalUrl(vscodeCfg!.stdioDeeplinkUrl!), true);
     assert.equal(isAllowedExternalUrl(vscodeCfg!.httpDeeplinkUrl!), true);
-    assert.equal(isAllowedExternalUrl('https://github.com/nexu-io/opendesign-tv'), true);
+    for (const slug of BRAND.legacy.repositorySlugs) {
+      assert.equal(isAllowedExternalUrl(`https://github.com/${slug}`), true);
+      assert.equal(isAllowedWebExternalUrl(`https://github.com/${slug}`), true);
+    }
     // Web-only allowlist (setWindowOpenHandler) must reject cursor:/vscode:
-    assert.equal(isAllowedWebExternalUrl('https://github.com/nexu-io/opendesign-tv'), true);
     assert.equal(isAllowedWebExternalUrl(cursorCfg!.stdioDeeplinkUrl!), false);
     assert.equal(isAllowedWebExternalUrl(vscodeCfg!.stdioDeeplinkUrl!), false);
     // Security bypass attempts must all be rejected
@@ -4276,8 +4279,11 @@ describe('Desktop first-launch MCP auto-connect', () => {
 
 describe('desktop rename and managed MCP startup sync', () => {
   it('accepts the renamed Mac binaries in Cursor and VS Code links with only the managed argument', () => {
-    const contents = '/Applications/OpenDesign TV.app/Contents/';
-    for (const binary of ['MacOS/OpenTV', 'MacOS/OpenDesign TV', 'Frameworks/OpenDesign TV Helper.app/Contents/MacOS/OpenDesign TV Helper']) {
+    const contents = `/Applications/${BRAND.internal.macBundleBaseName}.app/Contents/`;
+    for (const binary of [
+      ...DISPLAY_NAMES.map(name => 'MacOS/' + name),
+      ...[CURRENT_MAC_HELPER, ...LEGACY_MAC_HELPERS].map(name => `Frameworks/${name}.app/Contents/MacOS/${name}`),
+    ]) {
       const entry = { command: contents + binary, args: ['/Users/me/.opentv/run-mcp.mjs'], env: { ELECTRON_RUN_AS_NODE: '1' } };
       assert.ok(isAllowedExternalUrl(buildCursorMcpDeeplink('opentv', entry)));
       assert.ok(isAllowedExternalUrl(buildVsCodeMcpDeeplink({ name: 'opentv', type: 'stdio', ...entry })));
@@ -4321,8 +4327,10 @@ describe('desktop rename and managed MCP startup sync', () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'opentv-deeplink-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     const options = { home: path.join(root, '.opentv'), projectsDir: root, env: { HOME: root, USERPROFILE: root } };
-    const previous = path.join(root, 'OpenTV.app', 'Contents', 'Resources', 'app-server');
-    const repoRoot = previous.replace('OpenTV.app', 'OpenDesign TV.app');
+    const current = BRAND.internal.macBundleBaseName + '.app';
+    const legacy = BRAND.legacy.macBundleNames.find(bundle => bundle !== current)!;
+    const previous = path.join(root, legacy, 'Contents', 'Resources', 'app-server');
+    const repoRoot = path.join(root, current, 'Contents', 'Resources', 'app-server');
     const { launcherPath } = await setupMcpHost({ ...options, host: 'cursor', launcherOnly: true, repoRoot: previous });
     const result = await syncInstalledMcpHosts({ ...options, repoRoot });
     assert.equal(result.launcherUpdated, true);
@@ -4333,7 +4341,7 @@ describe('desktop rename and managed MCP startup sync', () => {
     assert.equal(await readFile(launcherPath, 'utf8'), '// custom');
   });
 
-  for (const bundle of ['OpenDesign TV.app', 'OpenTV.app', 'My TV.app', 'Windows']) {
+  for (const bundle of [...BRAND.legacy.macBundleNames, 'My TV.app', 'Windows']) {
     it(`repairs only registered launchers using the runtime in ${bundle}`, async t => {
       const root = await mkdtemp(path.join(os.tmpdir(), 'opentv-migration-'));
       t.after(() => rm(root, { recursive: true, force: true }));
@@ -4343,16 +4351,16 @@ describe('desktop rename and managed MCP startup sync', () => {
       const platform = win ? 'win32' : 'darwin';
       const install = path.join(root, 'OpenTV');
       const contents = path.join(root, bundle, 'Contents');
-      const oldContents = path.join(root, 'OpenTV.app', 'Contents');
+      const oldContents = path.join(root, BRAND.legacy.macBundleNames.find(name => name !== BRAND.internal.macBundleBaseName + '.app')!, 'Contents');
       const helper = (dir: string, name: string) =>
-        path.join(dir, 'Frameworks', name + ' Helper.app', 'Contents', 'MacOS', name + ' Helper');
-      const old = win ? path.join(install, 'OpenTV.exe') : helper(oldContents, 'OpenTV');
-      const current = win ? old : helper(contents, 'OpenDesign TV');
+        path.join(dir, 'Frameworks', name + '.app', 'Contents', 'MacOS', name);
+      const old = win ? path.join(install, 'OpenTV.exe') : helper(oldContents, LEGACY_MAC_HELPERS[0]);
+      const current = win ? old : helper(contents, CURRENT_MAC_HELPER);
       const repoRoot = win ? path.join(install, 'resources', 'app-server') : path.join(contents, 'Resources', 'app-server');
       const previous = win ? repoRoot : path.join(oldContents, 'Resources', 'app-server');
       await mkdir(path.dirname(current), { recursive: true });
       await writeFile(current, '');
-      if (bundle === 'OpenDesign TV.app' || bundle === 'OpenTV.app') {
+      if (BRAND.legacy.macBundleNames.includes(bundle)) {
         // A manual drag can leave both apps. An in-place update ships both Helpers.
         await mkdir(path.dirname(old), { recursive: true });
         await writeFile(old, '');

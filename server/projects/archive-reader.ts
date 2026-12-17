@@ -1,3 +1,4 @@
+import { BRAND } from '../../shared/brand.ts';
 import { MAX_ARCHIVE_BYTES } from '../../shared/project-archive.ts';
 import { createWriteStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
@@ -43,11 +44,11 @@ export async function archiveEntries(zip: ZipFile) {
         entry.fileName.split('/').some(p => p === '__MACOSX' || p === '.DS_Store')) continue;
     entries.push(entry);
   }
-  if (!entries.length) throw new Error('Invalid OpenDesign TV archive: no files found');
+  if (!entries.length) throw new Error(`Invalid ${BRAND.displayName} archive: no files found`);
   const prefix = entries.some(e => e.fileName === 'project.json') ? '' : entries[0].fileName.split('/')[0] + '/';
   const files = new Map<string, Entry>();
   for (const entry of entries) {
-    if (!entry.fileName.startsWith(prefix)) throw new Error('Invalid OpenDesign TV archive: missing project.json');
+    if (!entry.fileName.startsWith(prefix)) throw new Error(`Invalid ${BRAND.displayName} archive: missing project.json`);
     const name = entry.fileName.slice(prefix.length);
     // Old uploads could end in a dot. Allow it only on an asset leaf, keeping
     // the original path for references but rejecting Windows aliases in either order.

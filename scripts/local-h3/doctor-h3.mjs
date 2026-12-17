@@ -20,6 +20,10 @@ import { existsSync, readdirSync, readFileSync, statfsSync, statSync } from 'nod
 import os from 'node:os';
 import path from 'node:path';
 
+// The packaged doctor is copied without the source tree. The sidecar supplies its brand.
+const displayName = process.env.OPENTV_DOCTOR_DISPLAY_NAME ||
+  (await import('../../shared/brand.json', { with: { type: 'json' } })).default.brand.displayName;
+
 const DEFAULT_PORT = 8188;
 const PROBE_TIMEOUT_MS = 1500;
 
@@ -453,7 +457,7 @@ function evaluateRecommendation(hardware, services) {
     canRunLocally = true;
     recommendedEngine = activeService.engine;
     recommendationCode = 'running_service_detected';
-    summary = `Detected running local ${activeService.engine} service at ${activeService.endpoint}. Ready to connect to OpenDesign TV.`;
+    summary = `Detected running local ${activeService.engine} service at ${activeService.endpoint}. Ready to connect to ${displayName}.`;
   } else if (hardware.appleSilicon && hardware.totalRamGb >= 24) {
     recommendationCode = 'apple_h3c_os_unsupported';
     summary = 'Local h3.c requires macOS 15 or later. Upgrade macOS or connect to a running service.';
@@ -467,7 +471,7 @@ function evaluateRecommendation(hardware, services) {
         : hardware.appleSilicon
           ? `${hardware.gpuName || 'Apple Silicon'} (${hardware.totalRamGb} GB RAM)`
           : `${hardware.cpuModel || hardware.arch} (${hardware.totalRamGb} GB RAM, no CUDA GPU)`;
-    summary = `${hwDesc} is below the recommended local threshold (NVIDIA >= 8GB VRAM Compute 8.0+ or Apple Silicon >= 24GB unified RAM). Use OpenDesign TV cloud MiniMax H3 (minimax/h3-developer at $0.015/s) instead.`;
+    summary = `${hwDesc} is below the recommended local threshold (NVIDIA >= 8GB VRAM Compute 8.0+ or Apple Silicon >= 24GB unified RAM). Use ${displayName} cloud MiniMax H3 (minimax/h3-developer at $0.015/s) instead.`;
   }
 
   return {
@@ -494,7 +498,7 @@ function printPretty(report) {
     : { reset: '', bold: '', dim: '', green: '', yellow: '', cyan: '', red: '' };
 
   const hw = report.hardware;
-  console.log(`\n${c.bold}${c.cyan}OpenDesign TV Local MiniMax H3 Doctor${c.reset}`);
+  console.log(`\n${c.bold}${c.cyan}${displayName} Local MiniMax H3 Doctor${c.reset}`);
   console.log(`${c.dim}Checked at ${report.checkedAt}${c.reset}\n`);
 
   console.log(`${c.bold}Hardware${c.reset}`);

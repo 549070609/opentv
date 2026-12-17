@@ -1,3 +1,4 @@
+import { BRAND } from '../../shared/brand.ts';
 import type { ZipFile } from 'yauzl';
 import { archiveEntries, extractFile, readDocument, withArchive } from './archive-reader.ts';
 export { MAX_ARCHIVE_BYTES } from './archive-reader.ts';
@@ -532,7 +533,7 @@ async function projectArchive(
     await addWorkflowRecords(rootFolder, project, serialize);
   }
 
-  return { zip, filename: `${slug}.opendesign-tv.zip` };
+  return { zip, filename: `${slug}${BRAND.internal.primaryArchiveExt}` };
 }
 
 const compression = { compression: 'DEFLATE', compressionOptions: { level: 6 } } as const;
@@ -569,7 +570,7 @@ export async function streamProjectZip(
 async function parseArchiveZip(zip: ZipFile) {
   const fileMap = await archiveEntries(zip);
   const meta = fileMap.get('project.json');
-  if (!meta) throw new Error('Invalid OpenDesign TV archive: missing project.json');
+  if (!meta) throw new Error(`Invalid ${BRAND.displayName} archive: missing project.json`);
   const parsedMeta = parseProjectFile('project', (await readDocument(zip, meta)).toString('utf8'));
   // Legacy bundles may carry tasks belonging to the exporting account.
   delete parsedMeta.videoOrders;
@@ -827,7 +828,7 @@ async function importCanvas(
     (activeRef ? canvases.get(activeRef.file) : undefined) ??
     [...canvases.values()][0];
   if (!sourceCanvas) {
-    throw new Error('Invalid OpenDesign TV template archive: no canvas found');
+    throw new Error(`Invalid ${BRAND.displayName} template archive: no canvas found`);
   }
 
   // Copy bundle assets into the target project directory without clobbering existing files.

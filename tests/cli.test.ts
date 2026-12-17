@@ -1,3 +1,4 @@
+import { BRAND } from '../shared/brand.ts';
 import assert from 'node:assert/strict';
 import childProcess, { execFile, type SpawnOptions } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
@@ -12,7 +13,7 @@ import { CLI_EXIT, getBoolFlag, getNumberFlag, getStringFlag, getStringListFlag,
 import { CliClient } from '../cli/client.ts';
 import { PROJECT_BINDING_FILENAME, readProjectBinding } from '../cli/context.ts';
 import { isDirectCliEntry, runCli } from '../cli/index.ts';
-import { buildStudioUrl, spawnDesktopDetached } from '../cli/open.ts';
+import { buildStudioUrl, discoverDesktopAppPath, spawnDesktopDetached } from '../cli/open.ts';
 import { checkClientUpdate, compareSemver, getDesktopDownloadUrl, parseUpdateManifestYaml } from '../cli/update-check.ts';
 import { createServer } from '../server/index.ts';
 import { eventBus } from '../server/events.ts';
@@ -34,6 +35,24 @@ const TINY_PNG_BYTES = Buffer.from(
 );
 
 describe('OpenDesign TV CLI (opentv)', () => {
+  it('prefers the current install and discovers historical macOS and Linux locations', async () => {
+    const current = BRAND.internal.macBundleBaseName + '.app';
+    const find = (platform: NodeJS.Platform, paths: string[]) =>
+      discoverDesktopAppPath({ platform, env: {}, exists: candidate => paths.includes(candidate) });
+    for (const bundle of BRAND.legacy.macBundleNames) {
+      const previous = path.join('/Applications', bundle);
+      const user = path.join(os.homedir(), 'Applications', current);
+      assert.equal(await find('darwin', [previous]), previous);
+      if (bundle !== current) assert.equal(await find('darwin', [previous, user]), user);
+    }
+    for (const name of BRAND.legacy.displayNames) {
+      const previous = path.join('/opt', name, 'opentv');
+      const preferred = path.join('/opt', BRAND.displayName, 'opentv');
+      assert.equal(await find('linux', [previous]), previous);
+      assert.equal(await find('linux', [previous, preferred]), preferred);
+    }
+  });
+
   it('launches the desktop GUI without inheriting the CLI shim Node mode', (t) => {
     const parent = t.mock.property(process, 'env');
     parent.env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', OPENTV_LAUNCH_MARKER: 'keep' };
@@ -630,7 +649,7 @@ describe('OpenDesign TV CLI (opentv)', () => {
       CODEX_HOME: path.join(fakeHome, '.codex'),
     };
 
-    const fakeDesktopApp = path.join(tmpRoot, 'OpenDesign TV.app');
+    const fakeDesktopApp = path.join(tmpRoot, BRAND.internal.macBundleBaseName + '.app');
     await mkdir(fakeDesktopApp, { recursive: true });
 
     // Pre-create a dangling symlink in localBin to verify safe replacement (no EEXIST crash)
@@ -800,9 +819,9 @@ describe('OpenDesign TV CLI (opentv)', () => {
     assert.ok(compareSemver('0.2.0', '0.1.1') > 0);
     assert.ok(compareSemver('0.1.1', '0.1.1-beta.1') > 0);
     assert.equal(compareSemver('v0.1.1', '0.1.1'), 0);
-    assert.ok(getDesktopDownloadUrl('darwin', 'arm64').endsWith('OpenDesign-TV-mac-arm64.dmg'));
-    assert.ok(getDesktopDownloadUrl('darwin', 'x64').endsWith('OpenDesign-TV-mac-x64.dmg'));
-    assert.ok(getDesktopDownloadUrl('win32', 'x64').endsWith('OpenDesign-TV-win-x64-setup.exe'));
+    assert.ok(getDesktopDownloadUrl('darwin', 'arm64').endsWith(BRAND.artifactPrefix + '-mac-arm64.dmg'));
+    assert.ok(getDesktopDownloadUrl('darwin', 'x64').endsWith(BRAND.artifactPrefix + '-mac-x64.dmg'));
+    assert.ok(getDesktopDownloadUrl('win32', 'x64').endsWith(BRAND.artifactPrefix + '-win-x64-setup.exe'));
     assert.deepEqual(parseUpdateManifestYaml("version: 0.2.0\nreleaseDate: '2026-12-20T00:00:00Z'\n"), {
       version: '0.2.0',
       releaseDate: '2026-12-20T00:00:00Z',

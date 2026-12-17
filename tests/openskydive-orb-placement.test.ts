@@ -1,3 +1,4 @@
+import { BRAND } from '../shared/brand.ts';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -135,15 +136,17 @@ describe('OpenSkydive compact orb default placement', () => {
           return found;
         }, ctx);
       };
+      const panel = `aside[aria-label="${BRAND.displayName} Agent"]`;
+      const textarea = panel + ' textarea';
       const composerVisible = (p: Page) =>
-        p.$eval('aside[aria-label="OpenDesign TV Agent"] textarea', (el) => el.getBoundingClientRect().width > 0)
+        p.$eval(textarea, (el) => el.getBoundingClientRect().width > 0)
           .catch(() => false);
 
       const sizes = [[1280, 800], [1440, 920], [1920, 1080]] as const;
       for (const [width, height] of sizes) {
         await page.setViewport({ width, height });
         await page.goto(`${url}/projects/${project.id}/canvas`, { waitUntil: 'domcontentloaded' });
-        await page.waitForSelector('aside[aria-label="OpenDesign TV Agent"] textarea', { timeout: 20_000 });
+        await page.waitForSelector(textarea, { timeout: 20_000 });
         assert.ok(await composerVisible(page));
         assert.deepEqual(await overlaps(`canvas+agent ${width}x${height}`), []);
       }
@@ -155,10 +158,10 @@ describe('OpenSkydive compact orb default placement', () => {
       }
 
       // Collapsing the Agent panel frees the corner again.
-      await page.click('aside[aria-label="OpenDesign TV Agent"] [aria-label="收起对话面板"]');
+      await page.click(panel + ' [aria-label="收起对话面板"]');
       await page.waitForFunction(
-        () => !document.querySelector('aside[aria-label="OpenDesign TV Agent"] textarea')?.getBoundingClientRect().width,
-        { timeout: 5_000 },
+        selector => !document.querySelector(selector)?.getBoundingClientRect().width,
+        { timeout: 5_000 }, textarea,
       );
       assert.deepEqual(await overlaps('canvas, agent collapsed'), []);
 

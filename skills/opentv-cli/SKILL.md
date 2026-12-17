@@ -21,12 +21,12 @@ command -v opentv || ls -l ~/.opentv/bin/opentv
   - **macOS (Apple Silicon / M1–M4)**: https://releases.open-design.ai/opentv/desktop/stable/latest/OpenDesign-TV-mac-arm64.dmg
   - **macOS (Intel)**: https://releases.open-design.ai/opentv/desktop/stable/latest/OpenDesign-TV-mac-x64.dmg
   - **Windows (x64)**: https://releases.open-design.ai/opentv/desktop/stable/latest/OpenDesign-TV-win-x64-setup.exe
-  - **Linux / All versions & release notes**: https://github.com/nexu-io/opendesign-tv/releases/latest
+  - **Linux / All versions & release notes**: https://github.com/nexu-io/opentv/releases/latest
 - After downloading and installing:
   1. Open **OpenDesign TV** once (on macOS, drag it into `/Applications` first so it does not run from App Translocation).
   2. Launching the app automatically writes `~/.opentv/bin/opentv` (Windows: `%USERPROFILE%\.opentv\bin\opentv.cmd`).
   3. Optional: add `~/.opentv/bin` to `PATH` or run `~/.opentv/bin/opentv install-shim` so plain `opentv` works everywhere.
-- *(Source checkout fallback for contributors)*: `git clone https://github.com/nexu-io/opendesign-tv.git && cd opendesign-tv && npm ci && npm run cli -- install-shim`.
+- *(Source checkout fallback for contributors)*: `git clone https://github.com/nexu-io/opentv.git && cd opentv && npm ci && npm run cli -- install-shim`.
 
 ### Step B: Check for Client Updates Before Starting Work
 

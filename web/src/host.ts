@@ -1,3 +1,4 @@
+import { BRAND } from '../../shared/brand.ts';
 import { storageGroups, type StorageAction, type StorageGroup } from '../../shared/storage.ts';
 import type {
   CapabilityId, HostInvokeResult, UniversalHostBridge,
@@ -302,7 +303,7 @@ let current: ProductHost | undefined;
 export function getHost(): ProductHost {
   if (!current) {
     if (typeof __OPENTV_MOUNTED__ !== 'undefined' && __OPENTV_MOUNTED__) {
-      throw new Error('OpenDesign TV host is not bound');
+      throw new Error(`${BRAND.displayName} host is not bound`);
     }
     try {
       current = createStandaloneHost(typeof window === 'undefined' ? undefined : window as HostWindow);

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Repository guidance for coding agents working in `nexu-io/opendesign-tv`.
+Repository guidance for coding agents working in `nexu-io/opentv`.
 
 ## Architecture & Verification
 

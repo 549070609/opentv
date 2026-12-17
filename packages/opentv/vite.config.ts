@@ -1,3 +1,4 @@
+import { BRAND, BRAND_HOST, BRAND_KEYWORDS, DISPLAY_NAMES, LEGACY_STORAGE_PREFIXES, brandViteDefine } from '../../shared/brand.ts';
 import { resolve } from 'node:path';
 import { esmExternalRequirePlugin } from 'rolldown/plugins';
 import { defineConfig, normalizePath } from 'vite';
@@ -9,7 +10,7 @@ const storeReact = (id: string, importer?: string) =>
 export default defineConfig({
   base: './',
   publicDir: false,
-  define: { __OPENTV_MOUNTED__: 'true', 'process.env.NODE_ENV': JSON.stringify('production') },
+  define: { ...brandViteDefine(process.env), __OPENTV_MOUNTED__: 'true', 'process.env.NODE_ENV': JSON.stringify('production') },
   resolve: {
     alias: {
       // Library mode bundles static CSS into the entry. Keep settings & voice companion in their lazy chunks.
@@ -20,6 +21,20 @@ export default defineConfig({
     },
   },
   plugins: [
+    {
+      // Emit only the shared brand values used by the mounted UI. Keeping each export
+      // separate lets the bundler drop standalone metadata and desktop-only contracts.
+      name: 'opentv:mounted-brand',
+      load(id) {
+        if (id !== normalizePath(resolve(import.meta.dirname, '../../shared/brand.ts'))) return;
+        const { displayName, websiteUrl, slug, repositorySlug } = BRAND;
+        const values = {
+          BRAND: { displayName, websiteUrl, slug, repositorySlug, legacy: { archiveExtensions: BRAND.legacy.archiveExtensions } },
+          DISPLAY_NAMES, BRAND_HOST, BRAND_KEYWORDS, LEGACY_STORAGE_PREFIXES,
+        };
+        return Object.entries(values).map(([key, value]) => `export const ${key} = ${JSON.stringify(value)};`).join('\n');
+      },
+    },
     {
       name: 'opentv:store-react-peer',
       enforce: 'pre',
@@ -32,7 +47,7 @@ export default defineConfig({
   build: {
     // Keep lazy import specifiers as string literals for the remote module checker.
     minify: 'terser',
-    terserOptions: { maxWorkers: 4, compress: { passes: 2 } },
+    terserOptions: { maxWorkers: 4, module: true, ecma: 2022, compress: { passes: 3 } },
     lib: { entry: 'src/App.tsx', formats: ['es'], fileName: 'App', cssFileName: 'opentv' },
     rolldownOptions: {
       output: { assetFileNames: '[name]-[hash][extname]' },

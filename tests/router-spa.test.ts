@@ -1,3 +1,4 @@
+import { BRAND } from '../shared/brand.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -1756,7 +1757,7 @@ describe('OpenDesign TV History Router & SPA Fallback Tests', () => {
       await page.waitForSelector('.tv-estimates b', { visible: true });
       await page.evaluate(() => document.fonts.ready);
       assert.equal(await page.evaluate(() => location.pathname), '/pricing');
-      assert.equal(await page.title(), '料金 · OpenDesign TV');
+      assert.equal(await page.title(), `料金 · ${BRAND.displayName}`);
       assert.ok(requestedAssets.some(p => p.includes('PricingPage')));
       assert.equal(await page.$$eval('.tv-packs article', cards => cards.length), 5);
       assert.equal(await page.$$eval('.tv-estimates b', nodes => nodes.length), 40);

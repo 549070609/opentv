@@ -1,3 +1,4 @@
+import { BRAND } from '../../../shared/brand.ts';
 import type { RunConfirmation, RunReview } from '@shared/run-review';
 import { apiFetch, apiUrl } from './transport';
 import { ApiError, pollJob } from './job-poll';
@@ -1023,7 +1024,7 @@ export const api = {
     }
     const disposition = res.headers.get('content-disposition') ?? '';
     const match = disposition.match(/filename="([^"]+)"/);
-    const filename = match?.[1] || 'opendesign-tv-diagnostics.zip';
+    const filename = match?.[1] || `${BRAND.slug}-diagnostics.zip`;
     return { blob: await res.blob(), filename };
   },
 

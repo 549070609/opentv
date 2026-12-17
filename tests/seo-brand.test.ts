@@ -1,3 +1,4 @@
+import { BRAND, BRAND_HOST, BRAND_KEYWORDS, DISPLAY_NAMES, LEGACY_STORAGE_PREFIXES, resolveGitHubRepository } from '../shared/brand.ts';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { glob, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -5,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { startTestViteProxy } from './helpers/vite-loader.ts';
 import { launchBrowser } from './helpers/browser.ts';
 import { createServer } from '../server/index.ts';
 
@@ -46,38 +48,49 @@ test('MCP copy in both locales avoids fixed tool totals and numeric fallbacks', 
   }
 });
 
-test('OpenDesign TV SEO TDK, OG tags, Structured Data, and Icon Assets', async () => {
+test('Vite dev serves the committed brand manifest and boot metadata', async t => {
+  const vite = await startTestViteProxy(t);
+  const origin = vite.resolvedUrls!.local[0];
+  const response = await fetch(new URL('/site.webmanifest', origin));
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).short_name, BRAND.shortName);
+  const html = await (await fetch(origin)).text();
+  assert.ok(html.includes(`<title>${BRAND.displayName}`));
+  for (const prefix of LEGACY_STORAGE_PREFIXES) assert.ok(html.includes(prefix + 'theme'));
+});
+
+test('Studio SEO TDK, OG tags, Structured Data, and Icon Assets', async () => {
   const indexPath = path.join(WEB_DIST_DIR, 'index.html');
   assert.ok(existsSync(indexPath), 'web/dist/index.html must exist (run npm run build)');
   const html = await readFile(indexPath, 'utf8');
   const manifest = JSON.parse(await readFile(path.join(WEB_DIST_DIR, 'site.webmanifest'), 'utf8'));
-  assert.match(manifest.name, /^OpenDesign TV\b/);
-  assert.equal(manifest.short_name, 'OpenDesign TV');
+  assert.ok(manifest.name.startsWith(BRAND.displayName + ' — '));
+  assert.equal(manifest.short_name, BRAND.shortName);
 
   // Core TDK & canonical/alternates
-  assert.match(html, /<title>[^<]*OpenDesign TV[^<]*<\/title>/i);
+  assert.ok(html.match(/<title>([^<]*)<\/title>/i)?.[1].includes(BRAND.displayName));
   assert.match(html, /<meta\s+name="description"\s+content="[^"]{40,}"/i);
-  assert.match(html, /<meta\s+name="keywords"\s+content="[^"]*OpenDesign TV, OpenTV[^"]*"/i);
-  assert.match(html, /<link\s+rel="canonical"\s+href="https:\/\/opendesign\.tv\/"/i);
+  assert.ok(html.match(/<meta\s+name="keywords"\s+content="([^"]*)"/i)?.[1].startsWith(BRAND_KEYWORDS + ','));
+  assert.ok(html.includes(`<link rel="canonical" href="${BRAND.websiteUrl}/"`));
   assert.match(html, /hreflang="zh-CN"/i);
   assert.match(html, /hreflang="en"/i);
 
   // Open Graph & Twitter Cards
   assert.match(html, /property="og:title"/i);
   assert.match(html, /property="og:description"/i);
-  assert.match(html, /property="og:image"\s+content="https:\/\/opendesign\.tv\/og-image\.png"/i);
+  assert.ok(html.includes(`property="og:image" content="${BRAND.websiteUrl}/og-image.png"`));
   assert.match(html, /property="og:image:width"\s+content="1200"/i);
   assert.match(html, /property="og:image:height"\s+content="630"/i);
   assert.match(html, /name="twitter:card"\s+content="summary_large_image"/i);
-  assert.match(html, /name="twitter:image"\s+content="https:\/\/opendesign\.tv\/og-image-en\.png"/i);
+  assert.ok(html.includes(`name="twitter:image" content="${BRAND.websiteUrl}/og-image-en.png"`));
 
   // JSON-LD SoftwareApplication
   const jsonLd = html.match(/<script\s+type="application\/ld\+json">([\s\S]*?)<\/script>/i);
   assert.ok(jsonLd, 'Expected application/ld+json in the built HTML');
   const application = JSON.parse(jsonLd[1]);
   assert.equal(application['@type'], 'SoftwareApplication');
-  assert.equal(application.name, 'OpenDesign TV');
-  assert.deepEqual(application.alternateName, ['OpenTV', 'opendesign.tv']);
+  assert.equal(application.name, BRAND.displayName);
+  assert.deepEqual(application.alternateName, [...DISPLAY_NAMES.slice(1), BRAND_HOST]);
 
   // Favicons & Manifest links
   for (const href of [
@@ -154,7 +167,7 @@ test('OpenDesign TV SEO TDK, OG tags, Structured Data, and Icon Assets', async (
   }
 });
 
-test('OpenDesign TV runtime SEO TDK, ?lang=en switch, theme-color, and Settings title in headless Chrome', async (t) => {
+test('Studio runtime SEO TDK, ?lang=en switch, theme-color, and Settings title in headless Chrome', async (t) => {
   const chromePath = resolveChromeBinary();
   if (!chromePath) {
     t.skip('No Chrome/Chromium binary found on host');
@@ -189,7 +202,7 @@ test('OpenDesign TV runtime SEO TDK, ?lang=en switch, theme-color, and Settings 
     // Keep the settings and metadata checks independent of GitHub availability.
     await page.setRequestInterception(true);
     page.on('request', (request) => {
-      if (request.url() === 'https://api.github.com/repos/nexu-io/opendesign-tv') {
+      if (request.url() === `https://api.github.com/repos/${resolveGitHubRepository()}`) {
         void request.respond({
           contentType: 'application/json',
           headers: { 'Access-Control-Allow-Origin': '*' },
@@ -239,14 +252,14 @@ test('OpenDesign TV runtime SEO TDK, ?lang=en switch, theme-color, and Settings 
       };
     });
 
-    assert.ok(zhMeta.title.includes('OpenDesign TV'), `Unexpected zh title: ${zhMeta.title}`);
+    assert.ok(zhMeta.title.includes(BRAND.displayName), `Unexpected zh title: ${zhMeta.title}`);
     assert.ok(
       zhMeta.title.includes('Open-Source Alternative to Higgsfield & LibTV'),
       `Unexpected zh title: ${zhMeta.title}`,
     );
     assert.ok(!zhMeta.description.includes('开源版'), `zh description should say 开源替代, got: ${zhMeta.description}`);
     assert.equal(zhMeta.lang, 'zh-CN');
-    assert.match(zhMeta.keywords, /^OpenDesign TV, OpenTV,/);
+    assert.ok(zhMeta.keywords.startsWith(BRAND_KEYWORDS + ','));
     assert.ok(zhMeta.description.length >= 40);
     assert.ok(zhMeta.ogImage.endsWith('/og-image.png'), `Unexpected og:image: ${zhMeta.ogImage}`);
     assert.equal(zhMeta.twitterCard, 'summary_large_image');
@@ -292,7 +305,7 @@ test('OpenDesign TV runtime SEO TDK, ?lang=en switch, theme-color, and Settings 
       };
     });
     assert.equal(enMeta.lang, 'en');
-    assert.match(enMeta.keywords, /^OpenDesign TV, OpenTV,/);
+    assert.ok(enMeta.keywords.startsWith(BRAND_KEYWORDS + ','));
     assert.ok(
       enMeta.title.includes('Open-Source Alternative to Higgsfield & LibTV'),
       `Unexpected en title: ${enMeta.title}`,

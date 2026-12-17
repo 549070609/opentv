@@ -1,3 +1,4 @@
+import { BRAND } from '../../../shared/brand.ts';
 import { safeAuthorizationUrl, type LoginError } from '../../../shared/account-login.ts';
 import { initialRuntimeConfig, type RuntimeConfig } from '@shared/runtime-config';
 import type { RunConfirmation, RunReview } from '@shared/run-review';
@@ -1200,7 +1201,7 @@ function productLocale(locale: string): Locale {
 let activeStore: ReturnType<typeof createAppStore> | undefined;
 
 function currentStore() {
-  if (!activeStore) throw new Error('OpenDesign TV is not mounted');
+  if (!activeStore) throw new Error(`${BRAND.displayName} is not mounted`);
   return activeStore;
 }
 
@@ -1528,7 +1529,7 @@ function createAppStore(
       );
 
   const provided = host?.capabilities ?? standalone;
-  if (!provided) throw new Error('Mounted OpenDesign TV requires host capabilities');
+  if (!provided) throw new Error(`Mounted ${BRAND.displayName} requires host capabilities`);
   const initial = provided;
   let capabilities = initial;
   let unsubscribe: (() => void)[] = [];

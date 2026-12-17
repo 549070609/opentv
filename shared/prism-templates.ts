@@ -1,3 +1,4 @@
+import { BRAND } from './brand.ts';
 import {
   WORKFLOW_TEMPLATE_CATEGORIES,
   type AspectRatio,
@@ -358,7 +359,7 @@ export function mapPrismPublicationToTemplates(
         : [],
       builtin: true,
       source: 'prism',
-      author: primary.author || 'OpenDesign TV',
+      author: primary.author || BRAND.displayName,
       badge: primary.badge,
       estCost: primary.estCost,
       nodeCount: primary.nodeCount ?? nodes.length,

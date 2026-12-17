@@ -1,3 +1,4 @@
+import { BRAND } from '../shared/brand.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,16 +13,16 @@ const readmes = ['README.md', 'README.zh-CN.md', 'README.ja.md', 'README.ko.md']
 
 test('each Quick Start links to stable desktop installers before the GitHub fallback', async () => {
   const base = 'https://releases.open-design.ai/opentv/desktop/stable/latest/';
-  const releases = 'https://github.com/nexu-io/opentv/releases';
+  const releases = `https://github.com/${BRAND.repositorySlug}/releases`;
   for (const file of readmes) {
     const markdown = await readFile(join(root, file), 'utf8');
     const quickStart = markdown.split('<a id="quick-start"></a>')[1]?.split('```sh')[0] ?? '';
     const links = [...quickStart.matchAll(/\[([^\]]+)\]\((https:\/\/[^)]+)\)/g)]
       .filter(([, , url]) => url.startsWith(base) || url.startsWith(releases));
     assert.deepEqual(links.map(([, , url]) => url), [
-      base + 'OpenDesign-TV-mac-arm64.dmg',
-      base + 'OpenDesign-TV-mac-x64.dmg',
-      base + 'OpenDesign-TV-win-x64-setup.exe',
+      base + BRAND.artifactPrefix + '-mac-arm64.dmg',
+      base + BRAND.artifactPrefix + '-mac-x64.dmg',
+      base + BRAND.artifactPrefix + '-win-x64-setup.exe',
       releases,
     ], file);
     assert.match(links[0][1], /Apple/, file);
