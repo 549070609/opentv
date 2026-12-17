@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { createServer as createHttpServer, type Server } from 'node:http';
+import { startMockCollector } from './helpers/tracert-collector.ts';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
-import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -72,116 +71,6 @@ const WEB_DIST_DIR = path.join(REPO_ROOT, 'web', 'dist');
 const CHROME_PATH =
   process.env.CHROME_PATH ||
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-
-interface MockCollectorBatch {
-  schema_version: number;
-  spmA: string | number;
-  batch: Array<{
-    id: string;
-    type: string;
-    event?: string;
-    identity?: {
-      anonymous_id?: string | null;
-      user_id?: string | null;
-      session_id?: string | null;
-      device_id?: string | null;
-    };
-    context?: {
-      environment?: string;
-      app_version?: string;
-      sdk?: { name?: string; version?: string };
-      page?: { path?: string; url?: string };
-      attribution?: Record<string, unknown>;
-    };
-    properties?: Record<string, unknown>;
-  }>;
-}
-
-interface MockCollectorHandle {
-  url: string;
-  batches: MockCollectorBatch[];
-  events: MockCollectorBatch['batch'];
-  reset: () => void;
-  close: () => Promise<void>;
-}
-
-async function startMockCollector(): Promise<MockCollectorHandle> {
-  const batches: MockCollectorBatch[] = [];
-  const events: MockCollectorBatch['batch'] = [];
-
-  const server: Server = createHttpServer((req, res) => {
-    const origin = req.headers.origin;
-    const corsHeaders: Record<string, string> = origin
-      ? {
-          'Access-Control-Allow-Origin': origin,
-          'Access-Control-Allow-Methods': 'POST, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-          Vary: 'Origin',
-        }
-      : {};
-
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204, corsHeaders);
-      res.end();
-      return;
-    }
-
-    if (req.method !== 'POST' || req.url !== '/t/events') {
-      res.writeHead(404, { 'Content-Type': 'application/json', ...corsHeaders });
-      res.end(JSON.stringify({ error: 'Not found' }));
-      return;
-    }
-
-    const chunks: Buffer[] = [];
-    req.on('data', (chunk: Buffer) => chunks.push(chunk));
-    req.on('end', () => {
-      try {
-        const raw = Buffer.concat(chunks).toString('utf8');
-        const payload = JSON.parse(raw) as MockCollectorBatch;
-        batches.push(payload);
-        const batchList = Array.isArray(payload.batch) ? payload.batch : [];
-        events.push(...batchList);
-
-        res.writeHead(200, { 'Content-Type': 'application/json', ...corsHeaders });
-        res.end(
-          JSON.stringify({
-            schema_version: 1,
-            request_id: randomUUID(),
-            results: batchList.map((item, index) => ({
-              index,
-              id: item.id,
-              status: 'accepted',
-            })),
-          }),
-        );
-      } catch {
-        res.writeHead(400, { 'Content-Type': 'application/json', ...corsHeaders });
-        res.end(JSON.stringify({ error: 'Invalid JSON' }));
-      }
-    });
-  });
-
-  await new Promise<void>((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve());
-  });
-  const addr = server.address() as AddressInfo;
-
-  return {
-    url: `http://127.0.0.1:${addr.port}/t/events`,
-    batches,
-    events,
-    reset: () => {
-      batches.length = 0;
-      events.length = 0;
-    },
-    close: async () => {
-      server.closeAllConnections?.();
-      await new Promise<void>((resolve, reject) => {
-        server.close((err) => (err ? reject(err) : resolve()));
-      });
-    },
-  };
-}
 
 async function waitForCondition(
   predicate: () => boolean,
@@ -1569,6 +1458,35 @@ exec sleep 30`);
     assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
     await waitForCondition(() => collector.events.some(e => e.event === 'account_sign_in_result'));
     assert.deepEqual(collector.events.filter(e => e.event === 'account_sign_in_result').map(e => e.properties?.outcome), ['cancelled']);
+  });
+
+  it('stamps platform context on all terminal events for Node and stdio MCP', async t => {
+    const collector = await startMockCollector();
+    t.after(() => collector.close());
+    const configDir = await makeTempDir('opentv-platform-');
+    const names = [
+      'generation_finished', 'turn_finished', 'tool_call_finished', 'workflow_run_finished',
+      'export_finished', 'work_created', 'account_sign_in_result',
+    ];
+    for (const sdkName of ['tracert-node', 'tracert-mcp-stdio']) {
+      const tracker = new OpenTvTracker({
+        configDir, sdkName, endpoint: collector.url, environment: 'test', forceAllowInTests: true,
+      });
+      for (const name of names) tracker.capture(name);
+      await tracker.shutdown();
+      const events = collector.events.filter(e => e.context?.sdk?.name === sdkName);
+      assert.deepEqual(events.map(e => e.event), names);
+      for (const e of events) {
+        assert.equal(e.context?.device?.os, process.platform);
+        assert.equal(e.context?.device?.os_version, e.properties?.os_version);
+        for (const fields of [e.context?.custom, e.properties]) {
+          assert.equal(fields?.platform, process.platform);
+          assert.equal(fields?.arch, process.arch);
+          assert.equal(fields?.release_channel, 'standalone');
+          assert.equal(fields?.os_version, os.release().match(/^\d+(?:\.\d+){0,3}/)?.[0] ?? 'unknown');
+        }
+      }
+    }
   });
 
   it('reports server & MCP events to mock Tracert Collector with session correlation and opt-out gate', async () => {

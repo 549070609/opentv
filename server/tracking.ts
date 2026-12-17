@@ -61,6 +61,19 @@ import {
   type UtmTouch,
 } from '../shared/tracking-config.ts';
 
+declare const __OPENTV_UPDATE_CHANNEL__: 'stable' | 'test' | 'none';
+
+function runtimePlatform() {
+  return {
+    platform: process.platform,
+    arch: process.arch,
+    release_channel: typeof __OPENTV_UPDATE_CHANNEL__ === 'undefined' ? 'standalone'
+      : __OPENTV_UPDATE_CHANNEL__ === 'stable' ? 'stable' : 'candidate',
+    // A custom kernel suffix can contain a hostname or a local build label.
+    os_version: os.release().match(/^\d+(?:\.\d+){0,3}/)?.[0] ?? 'unknown',
+  };
+}
+
 const DEFAULT_TRACKING_CONFIG: TrackingConfigFile = defaultTrackingConfig;
 const MAX_HEADER_ID_LENGTH = 256;
 const MAX_APP_VERSION_LENGTH = 128;
@@ -480,32 +493,16 @@ function resolveRuntime(options: OpenTvTrackerOptions): ResolvedTrackerRuntime {
     readPackageVersion()
   ).slice(0, MAX_APP_VERSION_LENGTH);
 
-  if (!endpoints.tracert || isTelemetryForceDisabled(env)) {
-    return {
-      spmA: null,
-      browserEndpoint: null,
-      nodeEndpoint: null,
-      environment: null,
-      appVersion,
-      locked: true,
-      reason: 'environment',
-      configured: false,
-    };
-  }
+  const disabled = (reason: TrackingLockReason): ResolvedTrackerRuntime => ({
+    spmA: null, browserEndpoint: null, nodeEndpoint: null, environment: null,
+    appVersion, locked: reason === 'environment', reason, configured: false,
+  });
+  if (!endpoints.tracert || isTelemetryForceDisabled(env)) return disabled('environment');
 
   const hasExplicitOverride = options.spmA !== undefined || options.forceAllowInTests === true;
   const devDisabled = !hasExplicitOverride && isDevModeTelemetryDisabled(env, argv);
   if (devDisabled || (!hasExplicitOverride && isAutomatedTestRuntime(env, execArgv))) {
-    return {
-      spmA: null,
-      browserEndpoint: null,
-      nodeEndpoint: null,
-      environment: null,
-      appVersion,
-      locked: false,
-      reason: devDisabled ? 'dev_mode' : 'unconfigured',
-      configured: false,
-    };
+    return disabled(devDisabled ? 'dev_mode' : 'unconfigured');
   }
 
   const fileCfg = DEFAULT_TRACKING_CONFIG;
@@ -538,16 +535,7 @@ function resolveRuntime(options: OpenTvTrackerOptions): ResolvedTrackerRuntime {
   const environment = normalizeTracertEnvironment(rawEnv);
 
   if (spmA === null || browserEndpoint === null || environment === null) {
-    return {
-      spmA: null,
-      browserEndpoint: null,
-      nodeEndpoint: null,
-      environment: null,
-      appVersion,
-      locked: false,
-      reason: 'unconfigured',
-      configured: false,
-    };
+    return disabled('unconfigured');
   }
 
   return {
@@ -811,7 +799,9 @@ export class OpenTvTrackingClient {
       const utmContext = buildUtmContextAttribution({ firstTouch, sessionUtm });
       const defaultSurface: TrackingSurface =
         this.sdkName === 'tracert-mcp-stdio' ? 'external_mcp' : 'server';
+      const platform = runtimePlatform();
       const cleanedProps = sanitizeTrackingProperties({
+        ...platform,
         product: OPENTV_PRODUCT,
         surface: ctx?.surface ?? defaultSurface,
         ...utmProps,
@@ -825,7 +815,11 @@ export class OpenTvTrackingClient {
           sessionId,
           ...(userId ? { userId } : { userId: null }),
         },
-        ...(utmContext ? { context: { attribution: sanitizeTrackingProperties(utmContext) } } : {}),
+        context: {
+          custom: platform,
+          device: { os: platform.platform, os_version: platform.os_version },
+          ...(utmContext ? { attribution: sanitizeTrackingProperties(utmContext) } : {}),
+        },
         properties: cleanedProps,
       });
     } catch {
