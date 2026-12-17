@@ -755,7 +755,7 @@ export class OpenTvTrackingClient {
   capture(
     event: string,
     properties?: Record<string, unknown>,
-    ctx?: RequestTrackingContext,
+    ctx?: RequestTrackingContext & { eventUuid?: string },
   ): void {
     if (ctx?.dnt) return;
     try {
@@ -786,7 +786,7 @@ export class OpenTvTrackingClient {
         is_packaged: this.buildChannel !== 'source',
       });
       client.capture({
-        event,
+        event, uuid: ctx?.eventUuid,
         identity: {
           anonymousId,
           deviceId: anonymousId,
@@ -851,7 +851,7 @@ function createStartSampler() {
 export class OpenTvTracker extends OpenTvTrackingClient {
   private readonly starts = { generation_started: createStartSampler(), export_started: createStartSampler() };
 
-  override capture(event: string, properties?: Record<string, unknown>, ctx?: RequestTrackingContext): void {
+  override capture(event: string, properties?: Record<string, unknown>, ctx?: Parameters<OpenTvTrackingClient['capture']>[2]): void {
     if (event === 'generation_started' || event === 'export_started') {
       if (ctx?.dnt || !this.isActive() || !this.starts[event](performance.now())) return;
     }
