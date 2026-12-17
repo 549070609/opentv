@@ -1,4 +1,4 @@
-import { automaticSkillTarget, readSkillMarker, skillDirectoryKey, type ManagedSkillMarker } from './skill-target.ts';
+import { automaticSkillTarget, inspectSkillTarget, readSkillMarker, skillDirectoryKey, type ManagedSkillMarker } from './skill-target.ts';
 import { SwitchError } from '../agent-models/error.ts';
 import { macHelperNames } from '../../shared/mac-helpers.ts';
 import { decode, hash, readBytes, withConfigLock } from '../agent-models/engine/io.ts';
@@ -841,7 +841,7 @@ async function setupMcpHostUnlocked(
     changes.unshift(await change(launcherPath, launcher),
       ...await stageManagedSkills(plan, { home, repoRoot, host, appVersion }));
     changes.push({ file: statePath, before: stateBytes, after: jsonText(nextState) });
-    await tx.apply(changes);
+    await tx.apply(changes, plan);
   }
   return {
     ok: true, host, adapter: isSupportedMcpHost(host) ? host : 'generic', transport: transportMode, dryRun,
@@ -954,11 +954,12 @@ async function inspectManagedSkillsInDir(options: {
   let upToDate = options.availableSkills.length > 0;
   for (const skillName of options.availableSkills) {
     const targetDir = path.join(options.skillsDirectory, skillName);
-    if (!existsSync(path.join(targetDir, 'SKILL.md'))) {
-      upToDate = false;
+    const marker = await inspectSkillTarget(targetDir);
+    if (marker === 'conflict') continue;
+    if (marker === 'missing' || !existsSync(path.join(targetDir, 'SKILL.md'))) {
+      if (marker === 'missing' || marker?.managedBy === OPENTV_INSTALLER_OWNER) upToDate = false;
       continue;
     }
-    const marker = await readJsonTolerant<ManagedSkillMarker>(path.join(targetDir, 'opentv-install.json'));
     if (marker?.managedBy === OPENTV_INSTALLER_OWNER) {
       installedSkills.push(skillName);
       if (marker.origin === 'hosted') continue;
@@ -1858,7 +1859,7 @@ async function syncSkillsNonDestructive(options: {
     }
   }
   if (toCopy.length > 0) {
-    await new InstallTransaction(options.home).apply(await stageManagedSkills(toCopy, options));
+    await new InstallTransaction(options.home).apply(await stageManagedSkills(toCopy, options), toCopy);
     for (const item of toCopy) options.updatedSkills.add(item.skillName);
   }
 }
