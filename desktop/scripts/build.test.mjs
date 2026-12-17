@@ -269,6 +269,46 @@ test('switching the bundle back to OpenTV preserves the primary Helper and rever
   }
 });
 
+test('local signing reuses the original certificate after a rename and never replaces a missing identity',
+  { skip: process.platform === 'win32' }, async t => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'opentv-local-sign-'));
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const script = path.join(home, 'desktop/scripts/local-sign.sh');
+    const keychain = path.join(home, 'Library/Keychains/opentv-local-signing.keychain-db');
+    const passfile = path.join(home, 'Library/Application Support/OpenTV/local-signing.pass');
+    const config = path.join(home, 'shared/brand.json');
+    for (const file of [script, keychain, passfile, config]) await mkdir(path.dirname(file), { recursive: true });
+    await copyFile(path.join(import.meta.dirname, 'local-sign.sh'), script);
+    await writeFile(config, JSON.stringify({ brand: { displayName: 'OpenTV' }, internal: { macBundleBaseName: 'OpenTV' } }));
+    await writeFile(keychain, 'original');
+    await writeFile(passfile, 'fixture');
+    const run = found => spawnSync('bash', ['--noprofile', '--norc', '-c', `
+      security() {
+        case "$1" in
+          find-certificate)
+            [[ "$3" == 'OpenDesign TV Local Signing' && "$FOUND" == yes ]] || return 1 # brand-compat
+            echo "SHA-1 hash: ORIGINAL" ;;
+          unlock-keychain|list-keychains) ;;
+          *) return 42 ;;
+        esac
+      }
+      openssl() { echo unexpected-generation; return 42; }
+      codesign() { echo "$*"; }
+      source "$0" OpenTV.app entitlements.plist
+    `, script], { encoding: 'utf8', env: { HOME: home, PATH: process.env.PATH, TMPDIR: home, FOUND: found } });
+    const reused = run('yes');
+    assert.equal(reused.status, 0, reused.stderr);
+    assert.match(reused.stdout, /--sign ORIGINAL /);
+    const missing = run('no');
+    assert.notEqual(missing.status, 0);
+    assert.doesNotMatch(missing.stdout, /unexpected-generation/);
+    assert.equal(await readFile(keychain, 'utf8'), 'original');
+    assert.equal(await readFile(passfile, 'utf8'), 'fixture');
+    await rm(passfile);
+    assert.match(run('yes').stderr, /password is missing/);
+    assert.equal(await readFile(keychain, 'utf8'), 'original');
+  });
+
 test('desktop notices cover both production locks and embedded license texts', () => {
   const text = generateLicenses(path.resolve(import.meta.dirname, '..'));
   assert.ok(text.startsWith(BRAND.displayName + ' desktop — third-party npm licenses'));
