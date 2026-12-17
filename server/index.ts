@@ -1,3 +1,5 @@
+import { validateLoopbackMcpEndpoint } from './mcp/endpoint.ts';
+import { apiSession, matchesToken, mcpSession, sessionToken } from './local-auth.ts';
 import { installDesktopExtraCa } from './desktop-extra-ca.ts';
 import { cleanupLocalIntegrations } from './mcp/cleanup.ts';
 import { ChildProcessRegistry } from './child-processes.ts';
@@ -228,6 +230,7 @@ export interface ServerOptions {
 }
 
 export interface OpenTvServerHandle {
+  apiToken?: string;
   app: Hono;
   server: ReturnType<typeof createAdaptorServer>;
   port: number;
@@ -252,30 +255,6 @@ function resolveRequestOrigin(req: Request, fallbackUrl: string): string {
     return `${proto}://${host}`;
   }
   return fallbackUrl;
-}
-
-function validateLoopbackMcpEndpoint(rawUrl: string): string {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    throw new McpSetupError('MCP_ENDPOINT_INVALID', `Invalid MCP endpoint URL: ${rawUrl}`, 400);
-  }
-  const allowedHosts = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
-  if (
-    parsed.protocol !== 'http:' ||
-    !allowedHosts.has(parsed.hostname.toLowerCase()) ||
-    parsed.pathname !== '/mcp' ||
-    parsed.search ||
-    parsed.hash
-  ) {
-    throw new McpSetupError(
-      'MCP_ENDPOINT_INVALID',
-      'Only loopback http://127.0.0.1:<port>/mcp or http://localhost:<port>/mcp endpoints are allowed.',
-      400,
-    );
-  }
-  return parsed.toString();
 }
 
 // The new asynchronous composer, queued follow-ups and the blocking API
@@ -340,6 +319,8 @@ export async function createServer(
 
   const store = new ProjectStore(options.projectsDir, { hosted: !!options.canAccessProject });
   const desktopApp = process.env.OPENTV_DESKTOP_APP === '1';
+  const apiToken = desktopApp ? sessionToken() : undefined;
+  const mcpToken = desktopApp ? sessionToken() : undefined;
   const templateStore = new TemplateStore(options.templatesPath, options.prismCatalog);
   const runtime = options.canAccessProject ? undefined : options.runtimeConfig ?? desktopRuntimeConfig();
   const config = () => runtime?.current() ?? defaultRuntimeConfig;
@@ -438,6 +419,8 @@ export async function createServer(
   const app = new Hono();
   const children = new ChildProcessRegistry();
   app.use('*', (_, next) => children.run(next));
+  if (apiToken) app.use(standaloneApiPrefix + '/*', apiSession(apiToken));
+  if (mcpToken) app.use('/mcp', mcpSession(mcpToken));
   // Also covers /api/opentv and the independently mounted billing and remake routes.
   app.use(standaloneApiPrefix + '/*', guardApiRequests(!!options.canAccessProject, options.trustedOrigins));
   const api = new Hono();
@@ -554,6 +537,9 @@ export async function createServer(
 
   api.get('/health', async (c) => {
     if (desktop) c.header('X-OpenTV-Instance', desktop.instance);
+    if (apiToken && !matchesToken(c.req.raw.headers.get('X-OpenTV-Token'), apiToken)) {
+      return c.json({ ok: true, version: healthVersion(), pid: process.pid });
+    }
     const media = c.req.query('media') === '0' ? {} : await getMediaToolStatus();
     return c.json({
       ok: true,
@@ -3863,12 +3849,12 @@ export async function createServer(
           projectsDir: store.projectsRoot,
           version: OPENTV_INSTALLER_APP_VERSION,
           startedAt: new Date().toISOString(),
-          desktop,
+          desktop, apiToken, mcpToken,
           managedBy: process.env.OPENTV_DESKTOP_APP === '1' ? 'desktop-sidecar' : 'server',
           ...(desktopAppPath ? { desktopAppPath } : {}),
         },
         runtimeStatePath,
-      ).catch(() => undefined);
+      ).catch(() => console.warn('Cannot publish private Studio runtime state'));
       const mcpStartupOptions = {
         repoRoot: REPO_ROOT,
         projectsDir: store.projectsRoot,
@@ -3936,6 +3922,7 @@ export async function createServer(
   return {
     app,
     server,
+    apiToken,
     get port() {
       return actualPort;
     },
@@ -3987,9 +3974,9 @@ if (entryArg && path.resolve(entryArg) === path.resolve(__filename)) {
         process.exit(0);
       });
       if (desktopShutdown && process.connected) {
-        process.on('message', message => { void desktopRequest(handle.port, message); });
+        process.on('message', message => { void desktopRequest(handle.port, message, handle.apiToken); });
       }
-      if (desktopShutdown) announceDesktopReady(handle.url, desktopShutdown);
+      if (desktopShutdown) announceDesktopReady(handle.url, desktopShutdown, handle.apiToken);
       process.once('SIGINT', shutdown);
       process.once('SIGTERM', shutdown);
     })

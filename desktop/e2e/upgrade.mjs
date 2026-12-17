@@ -62,7 +62,7 @@ try {
   const before = await readRuntime(runtime, new URL(page.url()).origin);
   assert.equal(before.projectsDir, projects);
   assert.equal(await page.evaluate(async () => (await window.__OPENTV_DESKTOP__.getAppInfo()).appVersion), previous);
-  seed = await seedProject(before.origin);
+  seed = await seedProject(before.origin, before.apiToken);
 
   // Join/finish the DNS-blocked startup check before replacing the session
   // listener. Nothing in this harness is bundled with a distributed client.
@@ -93,7 +93,7 @@ try {
   assert.ok(message.includes(feed.version), message);
   assert.ok(feed.stats.manifests && (feed.stats.ranges || feed.stats.full), 'Expected a real payload transfer');
   assert.equal(installedVersion(), previous);
-  await verifyProject(seed, config, before.origin);
+  await verifyProject(seed, config, before.origin, before.apiToken);
   let stagedInstaller;
   if (win && mode === 'quit') {
     stagedInstaller = await app.evaluate(({ app }) => {
@@ -133,7 +133,7 @@ try {
     await windowAction('Window', current.pid);
     return current;
   });
-  await verifyProject(seed, config, updated.origin);
+  await verifyProject(seed, config, updated.origin, updated.apiToken);
   if (win) windows('Verify');
   const summary = { previous, version: feed.version, mode, ...feed.stats };
   await writeFile(join(reports, 'upgrade.json'), JSON.stringify(summary));

@@ -8,7 +8,7 @@ import { mediaEnv } from './lifecycle.mjs';
 import { seedProject, verifyProject } from './install.mjs';
 import { test, expect, candidate, missing } from './fixture.mjs';
 
-async function checkExport(origin, project, health, home) {
+async function checkExport(origin, project, health, home, apiToken) {
   const clip = path.join(home, 'sample.mp4');
   const audio = path.join(home, 'sample.wav');
   const options = { env: mediaEnv(home), encoding: 'utf8', timeout: 30000 };
@@ -17,7 +17,7 @@ async function checkExport(origin, project, health, home) {
   generate('color=s=320x180:d=0.5:r=24', '-c:v', 'mpeg4', clip);
   generate('sine=duration=1', audio);
   const response = await fetch(`${origin}/api/projects/${project.id}/canvases/${project.activeCanvasId}/stitch?wait=1`, {
-    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+    method: 'POST', headers: { 'X-OpenTV-Token': apiToken, Origin: origin, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       clipPaths: [clip, clip], audioPaths: [audio, audio],
       subtitles: [{ startSec: 0, endSec: 0.8, text: 'Smoke' }],
@@ -65,7 +65,7 @@ test('installed sidecar, MCP, media, saved project and clean restart', async ({ 
   }
   await expect(ui('api-environment-badge')).toHaveCount(candidate ? 1 : 0);
   expect(await page.evaluate(() => typeof window.__OPENTV_DESKTOP__.switchApiEnvironment === 'function')).toBe(candidate);
-  const check = await page.request.post(origin + '/api/mcp/check', { headers: { Origin: origin }, data: { mode: 'both' } });
+  const check = await page.request.post(origin + '/api/mcp/check', { headers: { 'X-OpenTV-Token': runtime.apiToken, Origin: origin }, data: { mode: 'both' } });
   expect(await check.json()).toMatchObject({ http: { ok: true }, stdio: { ok: true } });
   await ui('home-import-menu').click();
   await ui('link-folder-btn').click();
@@ -75,14 +75,14 @@ test('installed sidecar, MCP, media, saved project and clean restart', async ({ 
   await expect(ui('settings-api-environment')).toHaveCount(candidate ? 1 : 0);
   await page.goto(origin + '/settings/privacy');
   await expect(page.locator('body')).toContainText(missing ? /FFmpeg missing|缺少 FFmpeg/ : /FFmpeg Ready|FFmpeg 已就绪/);
-  const seed = await seedProject(origin);
+  const seed = await seedProject(origin, runtime.apiToken);
   const { project } = seed;
-  if (!missing) await checkExport(origin, project, health, desktop.home);
+  if (!missing) await checkExport(origin, project, health, desktop.home, runtime.apiToken);
   await stop();
   const next = await desktop.start({ measure: 'reopen' });
   if (process.platform === 'linux') await sampleMemory(next, 'reopen-home');
-  await verifyProject(seed, desktop.config, next.origin);
-  const opened = await next.page.request.get(next.origin + '/api/projects/' + project.id);
+  await verifyProject(seed, desktop.config, next.origin, next.runtime.apiToken);
+  const opened = await next.page.request.get(next.origin + '/api/projects/' + project.id, { headers: { 'X-OpenTV-Token': next.runtime.apiToken } });
   expect(await opened.json()).toMatchObject({ project: { name: project.name }, activeCanvas: { id: project.activeCanvasId } });
   await next.page.goto(next.origin + '/projects/' + project.id + '/canvas/' + project.activeCanvasId);
   await expect(next.ui('canvas-sub-bar')).toBeVisible();

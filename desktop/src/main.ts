@@ -274,7 +274,7 @@ async function drainActivations(): Promise<void> {
           await navigateTo(mainWindow, activation.route);
           continue;
         }
-        const payload = await uploadBundle(sidecarAppUrl, activation.file) as {
+        const payload = await uploadBundle(sidecarAppUrl, activation.file, sidecar.apiToken) as {
           project?: { id?: string; activeCanvasId?: string };
           canvas?: { id?: string };
         };
@@ -792,10 +792,10 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
   );
   currentTheme = startupTheme.resolved;
   nativeTheme.themeSource = startupTheme.themeSource;
-
   const win = new BrowserWindow(buildWindowOptions(preloadPath));
   timing.mark('window_shown');
   secureWindow(win, () => sidecarAppUrl, session.defaultSession, url => shell.openExternal(url), {
+    apiToken: () => sidecar.apiToken,
     onPermissionRequest: (permission, callback) =>
       void loadPermissionGuide().then(mod => mod.answerMediaPermission(permission, callback), () => callback(false)),
     onDisplayMediaRequest: (_request, callback) =>
@@ -814,7 +814,7 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
       try {
         win.setWindowButtonPosition({ x: 16, y: 14 });
       } catch {
-        // Ignore on unsupported Electron states.
+        // fail-open: Unsupported window states keep the default controls.
       }
     }
   });
@@ -931,7 +931,7 @@ app.on('before-quit', event => {
   event.preventDefault();
   const win = mainWindow;
   void afterCanvasSave('quit', async () => {
-    if (updates?.mandatory && await updateReadiness(sidecar.origin) === 'busy') {
+    if (updates?.mandatory && await updateReadiness(sidecar.origin, sidecar.apiToken) === 'busy') {
       const t = strings();
       const { response } = await dialog.showMessageBox(win, {
         type: 'warning', message: t.stopTasks,
@@ -947,7 +947,7 @@ app.on('before-quit', event => {
 
 const restartAndInstall: typeof shutdown.restartAndInstall = async (updater, version) => {
   if (updates.staged?.target !== version) return;
-  if (await updateReadiness(sidecar.origin) !== 'idle') {
+  if (await updateReadiness(sidecar.origin, sidecar.apiToken) !== 'idle') {
     if (!updates.mandatory) dialog.showErrorBox('OpenDesign TV', strings().waitForTasks);
     return;
   }
@@ -997,7 +997,7 @@ function createUpdates() {
     },
     async required(version, ready, url) {
       const t = strings();
-      const state = await updateReadiness(sidecar.origin);
+      const state = await updateReadiness(sidecar.origin, sidecar.apiToken);
       if (shutdown.active) return;
       const message = t.required(version);
       if (state === 'busy') {

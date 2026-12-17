@@ -53,9 +53,10 @@ export function manualInstaller(channel: UpdateChannel, platform: NodeJS.Platfor
   return feedUrl(channel) + 'latest/OpenDesign-TV-' + suffix;
 }
 
-export async function updateReadiness(origin: string) {
+export async function updateReadiness(origin: string, token?: string) {
   try {
     const response = await fetch(origin + '/api/update-readiness', {
+      headers: token ? { 'X-OpenTV-Token': token } : {},
       signal: AbortSignal.timeout(3000), redirect: 'error', cache: 'no-store',
     });
     if (!response.ok) return 'unavailable';

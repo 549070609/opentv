@@ -34,7 +34,7 @@ export function monitorDesktopFaults() {
     desktopFault(origin === 'unhandledRejection' ? 'unhandled_rejection' : 'uncaught_exception', error));
 }
 
-export async function desktopRequest(port: number, message: unknown) {
+export async function desktopRequest(port: number, message: unknown, apiToken?: string) {
   const request = message as { type?: string; id?: string; client?: unknown };
   if (request?.type !== 'diagnostics' || typeof request.id !== 'string') return;
   try {
@@ -42,7 +42,7 @@ export async function desktopRequest(port: number, message: unknown) {
     // choose the host, path or redirect destination of this internal POST.
     const response = await fetch('http://127.0.0.1:' + port + '/api/diagnostics/export', {
       redirect: 'error', signal: AbortSignal.timeout(3000),
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { ...(apiToken && { 'X-OpenTV-Token': apiToken }), 'Content-Type': 'application/json' },
       body: JSON.stringify({ client: request.client }),
     });
     if (response.ok) {

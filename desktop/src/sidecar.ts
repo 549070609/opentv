@@ -188,6 +188,7 @@ export class DesktopSidecarManager {
   onUnexpectedExit?: () => void;
   private stopTask?: Promise<void>;
   private lastPort?: number;
+  private sessionToken?: string;
   private _origin = '';
   private _appUrl = '';
 
@@ -227,9 +228,11 @@ export class DesktopSidecarManager {
       options.preferredPort ??
       (Number.isInteger(envPort) && envPort > 0 && envPort <= 65535
         ? envPort
-        // Leave the conventional MCP port to the stable profile, even if the
-        // candidate starts first or both apps probe for a port at once.
-        : (desktopEnvironment?.candidate || desktopEnvironment?.testChannel) ? 0 : DEFAULT_SIDECAR_PORT);
+        : 0);
+  }
+
+  get apiToken() {
+    return this.isRunning() ? this.sessionToken : undefined;
   }
 
   get origin(): string {
@@ -281,15 +284,14 @@ export class DesktopSidecarManager {
     }
 
     const [{ port }, desktopPath, networkEnv] = await Promise.all([
-      resolvePreferredPort('127.0.0.1', this.lastPort ?? this.preferredPort),
+      this.preferredPort ? resolvePreferredPort('127.0.0.1', this.lastPort ?? this.preferredPort) : { port: 0 },
       process.env.PATH === '' ? '' : augmentDesktopPath(),
       sidecarNetworkEnv({ ...process.env, OPENTV_EXTRA_CA_CERTS: this.extraCa }, this.resolveProxy),
       this.packaged && prewarmAppImage(this.appRoot),
     ]);
     if (signal?.aborted || this.stopping) throw new Error('Sidecar startup cancelled');
-    const origin = `http://127.0.0.1:${port}`;
-    this._origin = origin;
-    this._appUrl = origin;
+    this._origin = this._appUrl = '';
+    this.sessionToken = undefined;
 
     const installMarkerCandidates = [
       path.join(this.appRoot, 'shared', 'install-attribution.json'),
@@ -389,8 +391,10 @@ export class DesktopSidecarManager {
     });
 
     try {
-      await waitForSidecar(child, origin, this.packaged ? 90_000 : 45_000, signal);
+      const result = await waitForSidecar(child, port ? 'http://127.0.0.1:' + port : '', this.packaged ? 90_000 : 45_000, signal);
       if (this.child !== child || !this.isRunning()) throw new Error('Sidecar startup cancelled');
+      this._origin = this._appUrl = result.url;
+      this.sessionToken = result.apiToken;
       this.lastPort = port;
       ready = true;
       this.diagnostics?.ready();
@@ -399,7 +403,7 @@ export class DesktopSidecarManager {
       throw spawnError ?? error;
     }
 
-    return { appUrl: origin, apiOrigin: origin, managed: true };
+    return { appUrl: this.appUrl, apiOrigin: this.origin, managed: true };
   }
 
   refreshProjects(): void {

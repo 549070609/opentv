@@ -93,8 +93,8 @@ test('Windows resolves both installed protocols to the installed executable', as
 });
 
 test('a cold launch with a project protocol URL opens the requested canvas', async ({ desktop }) => {
-  const { page, origin, stop } = await desktop.start();
-  const created = await page.request.post(origin + '/api/projects', { headers: { Origin: origin }, data: { name: 'Cold launch' } });
+  const { page, origin, runtime, stop } = await desktop.start();
+  const created = await page.request.post(origin + '/api/projects', { headers: { 'X-OpenTV-Token': runtime.apiToken, Origin: origin }, data: { name: 'Cold launch' } });
   const { project } = await created.json();
   await stop();
 
@@ -106,7 +106,7 @@ test('a cold launch with a project protocol URL opens the requested canvas', asy
 });
 
 test('second launch restores the original window, imports bundles and rejects unsafe URLs', async ({ desktop }) => {
-  const { app, page, second, origin, stop } = await desktop.start();
+  const { app, page, second, origin, runtime, stop } = await desktop.start();
   const calls = await app.evaluateHandle(({ app, BrowserWindow, shell, dialog }) => {
     const calls = { id: BrowserWindow.getAllWindows()[0].id, instances: 0, errors: [], urls: [] };
     app.on('second-instance', () => calls.instances++);
@@ -137,15 +137,15 @@ test('second launch restores the original window, imports bundles and rejects un
   await writeFile(bundle, 'corrupt');
   await second(bundle);
   await expect.poll(() => calls.evaluate(c => c.errors)).toEqual([expect.stringContaining('Failed to import bundle')]);
-  const created = await page.request.post(origin + '/api/projects', { headers: { Origin: origin }, data: { name: 'Import' } });
+  const created = await page.request.post(origin + '/api/projects', { headers: { 'X-OpenTV-Token': runtime.apiToken, Origin: origin }, data: { name: 'Import' } });
   const { project } = await created.json();
-  const archive = await page.request.get(origin + '/api/projects/' + project.id + '/export?wait=1');
+  const archive = await page.request.get(origin + '/api/projects/' + project.id + '/export?wait=1', { headers: { 'X-OpenTV-Token': runtime.apiToken } });
   expect(archive.ok()).toBe(true);
   await writeFile(bundle, await archive.body());
   await second(bundle);
   await expect(page.locator('.react-flow')).toBeVisible();
-  const count = async session => (await (await session.page.request.get(session.origin + '/api/projects')).json()).projects.length;
-  expect(await count({ page, origin })).toBe(2);
+  const count = async session => (await (await session.page.request.get(session.origin + '/api/projects', { headers: { 'X-OpenTV-Token': session.runtime.apiToken } })).json()).projects.length;
+  expect(await count({ page, origin, runtime })).toBe(2);
   await stop();
   const next = await desktop.start({ activation: bundle });
   expect(await count(next)).toBe(3);
@@ -153,8 +153,8 @@ test('second launch restores the original window, imports bundles and rejects un
 });
 
 test('login fails offline, local canvas still saves and retry recovers without live auth', async ({ desktop }) => {
-  const { app, origin, page, ui, stop } = await desktop.start();
-  const { account } = await (await page.request.get(origin + '/api/account/status?refresh=true')).json();
+  const { app, origin, runtime, page, ui, stop } = await desktop.start();
+  const { account } = await (await page.request.get(origin + '/api/account/status?refresh=true', { headers: { 'X-OpenTV-Token': runtime.apiToken } })).json();
   expect(account).toMatchObject({ signedIn: false, connectorInstalled: true, connectorVersion: '0.1.14' });
   if (candidate) {
     const prompt = await app.evaluateHandle(({ dialog }) => {
