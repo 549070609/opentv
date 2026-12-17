@@ -148,11 +148,13 @@ test('DSH stdio preview and panel use the embedded process alongside an authenti
   const stream = events.body!.getReader();
   await stream.read();
   const preview = await client.callTool({ name: 'opentv_open_preview', arguments: { openBrowser: false } });
-  assert.equal(preview.structuredContent?.studioUrl, origin + '/');
-  assert.equal(preview.structuredContent?.mode, 'in-place-sse');
+  const result = preview.structuredContent;
+  assert.ok(result && typeof result === 'object' && 'studioUrl' in result && 'mode' in result && 'hint' in result);
+  assert.equal(result.studioUrl, origin + '/');
+  assert.equal(result.mode, 'in-place-sse');
   assert.match(new TextDecoder().decode((await stream.read()).value), /event: studio:open/);
   await stream.cancel();
-  assert.match(String(preview.structuredContent?.hint), /opentv_dsh_open_panel/);
+  assert.match(String(result.hint), /opentv_dsh_open_panel/);
 });
 
 test('does not invent a desktop URL when runtime publication is late', async t => {
