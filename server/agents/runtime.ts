@@ -2855,38 +2855,19 @@ ${choiceHint}
         const filename = `final-${randomUUID()}.mp4`;
         const outputPath = path.join(root, 'assets', 'videos', filename);
         await mkdir(path.dirname(outputPath), { recursive: true });
-        const stitchStartedAt = Date.now();
+        const finishExport = this.tracker?.startExport({
+          workId: projectId, exportKind: 'video_stitch', caller: 'agent', ctx: guard?.trackingContext,
+        });
         try {
           await ffmpegMedia.stitchClips({
             clips,
             ...(audioTracks ? { audioTracks } : {}),
             outputPath,
           });
-          this.tracker?.trackExportFinished({
-            workId: projectId,
-            exportKind: 'video_stitch',
-            format: 'mp4',
-            caller: 'agent',
-            durationMs: Date.now() - stitchStartedAt,
-            outcome: 'success',
-            clipCount: clips.length,
-            hasSubtitles: false,
-            ctx: guard?.trackingContext,
-          });
+          finishExport?.({ outcome: 'success', clipCount: clips.length, hasSubtitles: false });
         } catch (error) {
           const aborted = Boolean(this.activeRuns.get(runKey(projectId, session.id))?.abortController.signal.aborted);
-          this.tracker?.trackExportFinished({
-            workId: projectId,
-            exportKind: 'video_stitch',
-            format: 'mp4',
-            caller: 'agent',
-            durationMs: Date.now() - stitchStartedAt,
-            outcome: aborted ? 'cancelled' : 'failure',
-            clipCount: clips.length,
-            hasSubtitles: false,
-            error,
-            ctx: guard?.trackingContext,
-          });
+          finishExport?.({ outcome: aborted ? 'cancelled' : 'failure', clipCount: clips.length, hasSubtitles: false, error });
           throw error;
         }
         const rel = `videos/${filename}`;
@@ -3324,7 +3305,9 @@ ${choiceHint}
         );
         const outName = `final-${randomUUID()}.mp4`;
         const outAbs = path.join(root, 'assets', 'videos', outName);
-        const stitchStartedAt = Date.now();
+        const finishExport = this.tracker?.startExport({
+          workId: projectId, exportKind: 'video_stitch', caller: 'agent', ctx: guard?.trackingContext,
+        });
         let stitched;
         try {
           stitched = await ffmpegMedia.stitchClips({
@@ -3334,31 +3317,10 @@ ${choiceHint}
             width: dims.width,
             height: dims.height,
           });
-          this.tracker?.trackExportFinished({
-            workId: projectId,
-            exportKind: 'video_stitch',
-            format: 'mp4',
-            caller: 'agent',
-            durationMs: Date.now() - stitchStartedAt,
-            outcome: 'success',
-            clipCount: resolvedClips.length,
-            hasSubtitles: false,
-            ctx: guard?.trackingContext,
-          });
+          finishExport?.({ outcome: 'success', clipCount: resolvedClips.length, hasSubtitles: false });
         } catch (error) {
           const aborted = Boolean(this.activeRuns.get(runKey(projectId, session.id))?.abortController.signal.aborted);
-          this.tracker?.trackExportFinished({
-            workId: projectId,
-            exportKind: 'video_stitch',
-            format: 'mp4',
-            caller: 'agent',
-            durationMs: Date.now() - stitchStartedAt,
-            outcome: aborted ? 'cancelled' : 'failure',
-            clipCount: resolvedClips.length,
-            hasSubtitles: false,
-            error,
-            ctx: guard?.trackingContext,
-          });
+          finishExport?.({ outcome: aborted ? 'cancelled' : 'failure', clipCount: resolvedClips.length, hasSubtitles: false, error });
           throw error;
         }
         const saved = await this.projectStore.registerExistingAsset(projectId, path.relative(root, stitched.outputPath), {

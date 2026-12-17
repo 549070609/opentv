@@ -1716,6 +1716,11 @@ exec sleep 30`);
 
       const exportEvt = collector.events.find((e) => e.event === 'export_finished');
       assert.ok(exportEvt, 'Expected export_finished event');
+      const starts = collector.events.filter(e => e.event === 'export_started');
+      assert.equal(starts.length, 1);
+      assert.ok(starts[0].properties?.export_id);
+      assert.equal(starts[0].properties?.export_id, exportEvt.properties?.export_id);
+      assert.equal(starts[0].properties?.work_id, created.project.id);
       assert.equal(exportEvt.properties?.export_kind, 'project_zip');
       assert.equal(exportEvt.properties?.outcome, 'success');
       await waitForCondition(() => collector.events.some(e => e.event === 'export_finished'
@@ -3181,6 +3186,9 @@ exec sleep 30`);
       assert.equal(mcpGen?.properties?.run_scope, 'single_node');
       assert.equal(mcpExport?.properties?.work_id, mcpProjectId);
       assert.equal(mcpExport?.properties?.format, 'zip');
+      const mcpStart = collector.events.find(e => e.event === 'export_started' && e.properties?.caller === 'external_mcp');
+      assert.ok(mcpStart?.properties?.export_id);
+      assert.equal(mcpStart.properties.export_id, mcpExport.properties?.export_id);
 
       // 6. Agent turn feedback emits feedback_submitted with action rate -> update and strips private note text
       collector.reset();
@@ -3597,6 +3605,16 @@ exec sleep 30`);
           e.properties?.outcome === 'failure',
       );
       assert.ok(failedStitch, 'Pre-stitch validation failure must emit export_finished with failure outcome');
+      const starts = collector.events.filter(e => e.event === 'export_started');
+      assert.equal(starts.length, 1);
+      assert.equal(starts[0].properties?.export_id, failedStitch.properties?.export_id);
+      const empty = await fetch(`${url}/api/projects/${created.project.id}/canvases/${created.canvas.id}/stitch?wait=1`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clipPaths: [] }),
+      });
+      assert.equal(empty.status, 400);
+      await handle.tracker.flush();
+      assert.equal(collector.events.filter(e => e.event === 'export_started').length, 2);
+      assert.equal(collector.events.filter(e => e.event === 'export_finished').length, 2);
     } finally {
       await handle.close();
       await collector.close();

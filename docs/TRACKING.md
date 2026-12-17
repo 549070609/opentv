@@ -94,6 +94,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 | `work_created` | 业务事实 | Node 服务端 / MCP | 项目创建（空白 / 首页 Prompt / 模板 / 目录关联 / ZIP 导入）成功，含 UI 与外部 MCP | [`server/index.ts`](../server/index.ts)、[`server/mcp/tools.ts`](../server/mcp/tools.ts) | 发起创作数、入口来源分布、模板复用率 |
 | `generation_finished` | 业务事实 | Node 服务端 / MCP | 任意画布节点执行到达终态（统一收口在 `WorkflowExecutor.runNode`，覆盖单节点、整图批量子节点、Agent 与 MCP，零双计） | [`server/workflows/executor.ts`](../server/workflows/executor.ts) | 节点生成成功率、模型/渠道分布、重试率与成本 |
 | `workflow_run_finished` | 业务事实 | Node 服务端 / MCP | 画布工作流批量执行到达终态（统一收口在 `WorkflowExecutor.runWorkflow`，含节点完成/失败/取消明细计数） | [`server/workflows/executor.ts`](../server/workflows/executor.ts) | 端到端批量出片成功率、中断率与耗时 |
+| `export_started` | 业务事实 | Node 服务端 / MCP | ZIP 打包或成片拼接进入执行 | 同下 | 导出尝试数和转化分母 |
 | `export_finished` | 业务事实 | Node 服务端 / MCP | FFmpeg 成片拼接（`video_stitch`）或项目归档导出（`project_zip`）到达终态，覆盖 UI、Agent 与 MCP | [`server/index.ts`](../server/index.ts)、[`server/agents/runtime.ts`](../server/agents/runtime.ts)、[`server/mcp/tools.ts`](../server/mcp/tools.ts) | 成片导出成功率与交付转化 |
 | `turn_finished` | 业务事实 | Node 服务端 | Agent 实际执行的一轮任务结束时上报一次（`success` / `failure` / `cancelled`），含工具与卡片诊断字段 | [`server/agents/runtime.ts`](../server/agents/runtime.ts) | Agent 对话成功率、模型分布、改画布率与取消率 |
 | `feedback_submitted` | 业务事实 | Node 服务端 | 用户在 Agent 轮次底部提交或修改点赞/点踩反馈 | [`server/index.ts`](../server/index.ts)（`POST .../agent/sessions/:sid/feedback`） | AI 助手满意度与负面归因标签分布 |
@@ -236,7 +237,8 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
   - `work_id`: 项目 ID；`chat_id` / `turn_id`: 仅 Agent 触发时附带；`caller`: `'ui' | 'agent' | 'external_mcp'`
   - `total_nodes` / `executed_nodes` / `succeeded_nodes` / `failed_nodes` / `cancelled_nodes`: 节点计数明细
   - `duration_ms`: 整数毫秒；`outcome`: `'success' | 'failure' | 'cancelled'`；`error_category`: 仅非 `success` 时上报
-- **`export_finished`**
+- **`export_started` / `export_finished`**
+  - `export_id` 为每次执行独立生成的 UUID，用于关联同一导出的开始与结束。排队未执行不计。仅终态包含耗时、结果、片段、字幕和错误字段。
   - `work_id`: 项目 ID；`export_kind`: `'video_stitch' | 'project_zip'`；`format`: `'mp4' | 'zip'`；`caller`: `'ui' | 'agent' | 'external_mcp'`
   - 覆盖完整 `POST .../stitch`（含 pre-stitch 校验失败）、`POST .../export`、Remake 成片拼接与自动补拍重拼，以及 MCP 导出/合成。
   - `duration_ms`: 整数毫秒；`outcome`: `'success' | 'failure' | 'cancelled'`；`clip_count` / `has_subtitles`（仅 `video_stitch`）；`error_category`: 仅非 `success` 时上报

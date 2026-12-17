@@ -1262,23 +1262,16 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       outputPath: z.string().optional(),
     },
     handler: async (args, deps) => {
-      const startedAt = Date.now();
       const canAccessProject = projectAccessFor(deps, String(args.projectId));
       const project = await deps.projectStore.getProject(String(args.projectId));
-      const caller = deps.turn ? 'agent' : 'external_mcp';
+      const finishExport = deps.tracker?.startExport({
+        workId: project.id, exportKind: 'project_zip', caller: deps.turn ? 'agent' : 'external_mcp', ctx: deps.trackingContext,
+      });
       try {
         const { buffer, filename } = await exportProjectZip(deps.projectStore, project.id, {}, canAccessProject);
         if (deps.projectScope) {
           const relativePath = await deps.projectScope.writeArchive(filename, buffer);
-          deps.tracker?.trackExportFinished({
-            workId: project.id,
-            exportKind: 'project_zip',
-            format: 'zip',
-            caller,
-            durationMs: Date.now() - startedAt,
-            outcome: 'success',
-            ctx: deps.trackingContext,
-          });
+          finishExport?.({ outcome: 'success' });
           return { projectId: project.id, filename: path.basename(relativePath), relativePath, sizeBytes: buffer.length };
         }
         const targetPath = args.outputPath
@@ -1286,15 +1279,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
           : path.join(project.rootDir, filename);
         await mkdir(path.dirname(targetPath), { recursive: true });
         await writeFile(targetPath, buffer);
-        deps.tracker?.trackExportFinished({
-          workId: project.id,
-          exportKind: 'project_zip',
-          format: 'zip',
-          caller,
-          durationMs: Date.now() - startedAt,
-          outcome: 'success',
-          ctx: deps.trackingContext,
-        });
+        finishExport?.({ outcome: 'success' });
         return {
           projectId: project.id,
           filename,
@@ -1302,16 +1287,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
           sizeBytes: buffer.length,
         };
       } catch (error) {
-        deps.tracker?.trackExportFinished({
-          workId: project.id,
-          exportKind: 'project_zip',
-          format: 'zip',
-          caller,
-          durationMs: Date.now() - startedAt,
-          outcome: deps.signal?.aborted ? 'cancelled' : 'failure',
-          error,
-          ctx: deps.trackingContext,
-        });
+        finishExport?.({ outcome: deps.signal?.aborted ? 'cancelled' : 'failure', error });
         throw error;
       }
     },
@@ -2814,8 +2790,9 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       const outputPath = path.join(project.rootDir, relativePath);
       await mkdir(path.dirname(outputPath), { recursive: true });
 
-      const stitchStartedAt = Date.now();
-      const caller = deps.turn ? 'agent' : 'external_mcp';
+      const finishExport = deps.tracker?.startExport({
+        workId: project.id, exportKind: 'video_stitch', caller: deps.turn ? 'agent' : 'external_mcp', ctx: deps.trackingContext,
+      });
       const hasSubtitles = Boolean(args.subtitlesSrt || args.subtitles?.length);
       let stitchResult;
       try {
@@ -2832,60 +2809,39 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
           keepClipAudio: args.keepClipAudio ?? true,
         });
         deps.signal?.throwIfAborted();
-      } catch (error) {
-        deps.tracker?.trackExportFinished({
-          workId: project.id,
-          exportKind: 'video_stitch',
-          format: 'mp4',
-          caller,
-          durationMs: Date.now() - stitchStartedAt,
-          outcome: deps.signal?.aborted ? 'cancelled' : 'failure',
-          clipCount: resolvedClips.length,
-          hasSubtitles,
-          error,
-          ctx: deps.trackingContext,
+
+        const asset = await deps.projectStore.registerExistingAsset(
+          project.id,
+          relativePath,
+          {
+            kind: 'video',
+            category: 'final',
+            role: 'final',
+            canvasId: args.canvasId,
+            source: 'generated',
+            width: stitchResult.width,
+            height: stitchResult.height,
+            durationSec: stitchResult.durationSec,
+          },
+        );
+
+        emitEvent({
+          type: 'assets:updated',
+          projectId: project.id,
+          canvasId: args.canvasId,
+          payload: { asset },
         });
+
+        finishExport?.({ outcome: 'success', clipCount: resolvedClips.length, hasSubtitles });
+
+        return {
+          asset,
+          stitch: stitchResult,
+        };
+      } catch (error) {
+        finishExport?.({ outcome: deps.signal?.aborted ? 'cancelled' : 'failure', clipCount: resolvedClips.length, hasSubtitles, error });
         throw error;
       }
-
-      const asset = await deps.projectStore.registerExistingAsset(
-        project.id,
-        relativePath,
-        {
-          kind: 'video',
-          category: 'final',
-          role: 'final',
-          canvasId: args.canvasId,
-          source: 'generated',
-          width: stitchResult.width,
-          height: stitchResult.height,
-          durationSec: stitchResult.durationSec,
-        },
-      );
-
-      emitEvent({
-        type: 'assets:updated',
-        projectId: project.id,
-        canvasId: args.canvasId,
-        payload: { asset },
-      });
-
-      deps.tracker?.trackExportFinished({
-        workId: project.id,
-        exportKind: 'video_stitch',
-        format: 'mp4',
-        caller,
-        durationMs: Date.now() - stitchStartedAt,
-        outcome: 'success',
-        clipCount: resolvedClips.length,
-        hasSubtitles,
-        ctx: deps.trackingContext,
-      });
-
-      return {
-        asset,
-        stitch: stitchResult,
-      };
     },
   },
   {

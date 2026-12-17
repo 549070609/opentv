@@ -1007,11 +1007,26 @@ export class OpenTvTracker extends OpenTvTrackingClient {
     );
   }
 
-  trackExportFinished(input: ExportFinished): void {
+  startExport(input: Pick<ExportFinished, 'workId' | 'exportKind' | 'caller' | 'ctx'>) {
+    const exportId = randomUUID();
+    const started = Date.now();
+    this.capture('export_started', {
+      export_id: exportId,
+      work_id: toTrackingWorkId(input.workId),
+      export_kind: input.exportKind,
+      format: input.exportKind === 'video_stitch' ? 'mp4' : 'zip',
+      caller: input.caller ?? 'ui',
+    }, input.ctx);
+    return (result: Pick<ExportFinished, 'outcome' | 'error' | 'clipCount' | 'hasSubtitles'>) =>
+      this.trackExportFinished({ ...input, ...result, durationMs: Date.now() - started }, exportId);
+  }
+
+  trackExportFinished(input: ExportFinished, exportId?: string): void {
     const workId = toTrackingWorkId(input.workId);
     this.capture(
       'export_finished',
       {
+        export_id: exportId,
         ...(workId ? { work_id: workId } : {}),
         export_kind: input.exportKind,
         format: input.format ?? (input.exportKind === 'video_stitch' ? 'mp4' : 'zip'),

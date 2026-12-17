@@ -156,7 +156,9 @@ export async function repairOnce(opts: RetakeOptions): Promise<CanvasNode[] | un
     if (!probe.hasVideo || !probe.hasAudio || !probe.durationSec ||
         Math.abs(probe.durationSec - clip.durationSec) > 0.25) return keep('kept');
     report('正在审片，核对补拍前后衔接…');
-    const stitchStartMs = Date.now();
+    const finishExport = opts.tracker?.startExport({
+      workId: project.id, exportKind: 'video_stitch', caller: opts.tracking?.caller, ctx: opts.tracking?.ctx,
+    });
     const hasSubtitles = editor.data.burnSubtitles !== false;
     let stitched;
     try {
@@ -168,30 +170,9 @@ export async function repairOnce(opts: RetakeOptions): Promise<CanvasNode[] | un
           ? buildSrtFromShots(clips.map(c => sequence.entries.get(c.nodeId)!.shot), clips.map(c => c.durationSec))
           : undefined,
       });
-      opts.tracker?.trackExportFinished({
-        workId: project.id,
-        exportKind: 'video_stitch',
-        format: 'mp4',
-        caller: opts.tracking?.caller ?? 'ui',
-        durationMs: Date.now() - stitchStartMs,
-        outcome: 'success',
-        clipCount: clips.length,
-        hasSubtitles,
-        ctx: opts.tracking?.ctx,
-      });
+      finishExport?.({ outcome: 'success', clipCount: clips.length, hasSubtitles });
     } catch (error) {
-      opts.tracker?.trackExportFinished({
-        workId: project.id,
-        exportKind: 'video_stitch',
-        format: 'mp4',
-        caller: opts.tracking?.caller ?? 'ui',
-        durationMs: Date.now() - stitchStartMs,
-        outcome: signal.aborted ? 'cancelled' : 'failure',
-        clipCount: clips.length,
-        hasSubtitles,
-        error,
-        ctx: opts.tracking?.ctx,
-      });
+      finishExport?.({ outcome: signal.aborted ? 'cancelled' : 'failure', clipCount: clips.length, hasSubtitles, error });
       throw error;
     }
     const reviewVideo: NonNullable<ProviderGatewayLike['reviewVideo']> = input =>

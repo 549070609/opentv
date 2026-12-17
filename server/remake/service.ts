@@ -1371,9 +1371,9 @@ export class RemakeService {
   private async stitch(run: Run) {
     const { job, record: r, abort, trackingCtx } = run;
     const resolve = (p: string) => this.store.resolveAssetAbsolutePath(r.projectId, p);
-    const startedMs = Date.now();
     job.phase = 'stitch';
     await this.save(r);
+    const finishExport = this.tracker?.startExport({ workId: r.projectId, exportKind: 'video_stitch', ctx: trackingCtx });
     try {
       await temporary(async dir => {
         const clips = await Promise.all(r.shots.map(async s => {
@@ -1408,30 +1408,9 @@ export class RemakeService {
         r.usage.reusedOriginalShots = r.shots.filter(s => s.keepOriginal).length;
         job.completedUnits++;
       });
-      this.tracker?.trackExportFinished({
-        workId: r.projectId,
-        exportKind: 'video_stitch',
-        format: 'mp4',
-        caller: 'ui',
-        durationMs: Date.now() - startedMs,
-        outcome: 'success',
-        clipCount: r.shots.length,
-        hasSubtitles: false,
-        ctx: trackingCtx,
-      });
+      finishExport?.({ outcome: 'success', clipCount: r.shots.length, hasSubtitles: false });
     } catch (error) {
-      this.tracker?.trackExportFinished({
-        workId: r.projectId,
-        exportKind: 'video_stitch',
-        format: 'mp4',
-        caller: 'ui',
-        durationMs: Date.now() - startedMs,
-        outcome: abort.signal.aborted ? 'cancelled' : 'failure',
-        clipCount: r.shots.length,
-        hasSubtitles: false,
-        error,
-        ctx: trackingCtx,
-      });
+      finishExport?.({ outcome: abort.signal.aborted ? 'cancelled' : 'failure', clipCount: r.shots.length, hasSubtitles: false, error });
       throw error;
     }
   }
