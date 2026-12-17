@@ -300,12 +300,13 @@ export async function voiceReady(endpoint?: string, speech = false) {
     const check = (method: string) => fetch(url, { ...options, method });
     const res = await check(speech ? 'HEAD' : 'GET');
     // Confirm POST-only routes without any audio before requesting microphone access.
-    if (speech && res.status === 404) {
+    if (speech && [404, 405, 501].includes(res.status)) {
+      if (res.status === 405 && res.headers.get('allow')?.split(',').some(method => method.trim() === 'POST')) return true;
       const probe = await check('POST');
       await probe.body?.cancel();
       return probe.ok || [400, 415, 422].includes(probe.status);
     }
-    return res.ok || (speech && [405, 501].includes(res.status));
+    return res.ok;
   } catch {
     // fail-open: Optional external services are reported as unavailable.
     return false;

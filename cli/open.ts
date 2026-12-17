@@ -262,7 +262,7 @@ export async function openStudioCanvas(
       view,
       openBrowser: allowBrowser,
     });
-    const studioUrl = client.runtime?.apiToken ? desktopLink(client.runtime.mcpProfile, options.projectId)
+    const studioUrl = client.runtime?.apiToken ? desktopLink(client.runtime.mcpProfile, options)
       : preview.studioUrl || buildStudioUrl(client.origin, { projectId: options.projectId, canvasId: options.canvasId, view });
     if (isDshHost) {
       return {
@@ -326,7 +326,7 @@ export async function openStudioCanvas(
           ok: true,
           mode: 'desktop-launch',
           ...(live
-            ? { studioUrl: live.runtime?.apiToken ? desktopLink(live.runtime.mcpProfile, options.projectId)
+            ? { studioUrl: live.runtime?.apiToken ? desktopLink(live.runtime.mcpProfile, options)
               : buildStudioUrl(live.origin, { projectId: options.projectId, canvasId: options.canvasId, view }) }
             : { hint: 'Studio is starting. Its URL is not yet available. Retry after the window opens.' }),
           ...(options.projectId ? { projectId: options.projectId } : {}),

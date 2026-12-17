@@ -63,10 +63,13 @@ test('explicit transcription servers can omit GET / while still accepting audio'
     if (!status.whisperReady || result.text !== 'hello') process.exitCode = 1;
     globalThis.fetch = async (url, init) => new Response(null, {
       status: new URL(url).pathname === '/v1/audio/transcriptions' && init?.method === 'HEAD' ? 405 : 401,
+      headers: { Allow: 'OPTIONS, POST' },
     });
     if (!(await (await routes.request('/status?speech=1')).json()).whisperReady) process.exitCode = 1;
-    globalThis.fetch = async () => new Response(null, { status: 404 });
-    if ((await (await routes.request('/status?speech=1')).json()).whisperReady) process.exitCode = 1;
+    for (const code of [404, 405, 501]) {
+      globalThis.fetch = async (url, init) => new Response(null, { status: init?.method === 'HEAD' ? code : 404 });
+      if ((await (await routes.request('/status?speech=1')).json()).whisperReady) process.exitCode = 1;
+    }
   `;
   for (const origin of ['http://localhost:9012', 'https://speech.example.org']) {
     const child = spawn(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', script], {

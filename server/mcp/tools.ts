@@ -1172,7 +1172,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       });
       const studioUrl = await buildStudioPreviewUrl({
         projectId: result.project.id,
-        canvasId: result.canvas.id,
+        canvasId: result.canvas.id, activeCanvasId: result.project.activeCanvasId,
       });
       return { ...result, project: clientProject(result.project), studioUrl };
     },
@@ -1196,7 +1196,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         rememberCurrent(deps, result.project.id, canvas.id);
         const studioUrl = await buildStudioPreviewUrl({
           projectId: result.project.id,
-          canvasId: canvas.id,
+          canvasId: canvas.id, activeCanvasId: result.project.activeCanvasId,
         });
         return { project: clientProject(result.project), canvas, studioUrl };
       }
@@ -1208,7 +1208,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       rememberCurrent(deps, project.id, canvas.id);
       const studioUrl = await buildStudioPreviewUrl({
         projectId: project.id,
-        canvasId: canvas.id,
+        canvasId: canvas.id, activeCanvasId: project.activeCanvasId,
       });
       return { project: clientProject(project), canvas, studioUrl };
     },

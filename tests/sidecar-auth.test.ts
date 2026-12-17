@@ -78,6 +78,11 @@ test('desktop binds separate REST and MCP credentials to each launch and support
     assert.equal(opened.studioUrl, 'opendesign-tv://open?project=test-project');
     const preview = await cli.callTool('opentv_open_preview', { projectId: 'test-project', openBrowser: false });
     assert.equal(preview.studioUrl, opened.studioUrl);
+    const specific = { projectId: 'test-project', canvasId: 'another', openBrowser: false };
+    const exact = await cli.callTool('opentv_open_preview', specific);
+    assert.equal(exact.canvasId, specific.canvasId);
+    assert.equal(exact.studioUrl, undefined);
+    assert.equal((await openStudioCanvas(cli, { ...specific, env })).studioUrl, undefined);
     assert.equal((await cli.callTool('opentv_open_preview', { openBrowser: false })).studioUrl, undefined);
     if (!i) {
       const mock = t.mock.method(childProcess, 'spawn', () => ({ on() {}, unref() {} }));
