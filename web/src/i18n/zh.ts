@@ -1,3 +1,4 @@
+import { zhAgentToolTitles } from './agent-tool-titles.ts';
 import { credentialsZh } from './credentials.ts';
 import { zhEditorSave } from './editor-save.ts';
 import { zhExportTask } from './export-task.ts';
@@ -10,6 +11,10 @@ export const zh = {
   editorSave: zhEditorSave,
   stageActors: zhStageActors,
   editorCaptions: { applyAll: '应用到全部字幕', burnHint: '合成 MP4 时将字幕烧录到画面并生成 .srt 字幕文件' },
+  agentStatus: {
+    step: '逐步确认', auto: '自动放行', change: '点击切换确认策略',
+    unread: (count: number) => `${count} 条未读`,
+  },
   agentFeedback: {
     destinationChanged: '画布或会话已变更，请返回原对话后继续。',
     modelsFailed: '模型列表加载失败。',
@@ -17,18 +22,7 @@ export const zh = {
     providerReady: '模型服务已就绪',
     sendFailed: '发送消息失败',
     chooseModel: '请重新选择模型',
-    toolTitles: {
-      opentv_write_canvas_file: '写入或覆盖画布脚本',
-      opentv_build_3d_sculta: '在本机运行 Sculta（可能下载软件）',
-      opentv_render_3d_views: '渲染 3D 视图（可能下载并运行 Sculta）',
-      opentv_stage_update: '更新 3D 舞台（可能下载并运行 Sculta）',
-      opentv_run_node: '运行画布节点',
-      opentv_run_workflow: '运行画布工作流',
-      opentv_extract_entities: '提取故事实体',
-      opentv_delete_node: '删除画布节点',
-      opentv_disconnect_nodes: '断开节点连线',
-      opentv_batch_build_workflow: '替换现有工作流',
-    },
+    toolTitles: zhAgentToolTitles,
     openFailed: '无法打开充值页面',
     stopped: '已停止生成。',
     dshMissingProvider: '请为 Agent 选择模型和服务商后重试。',
