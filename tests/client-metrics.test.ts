@@ -75,3 +75,66 @@ it('inherits only the consented W3C sampling flag and never inbound IDs', async 
   assert.match(withTraceSampling('bad', () => true, send), /-00$/);
   assert.match(send(), /-00$/);
 });
+
+it('uses the same moderation signals for UI, media and tracking', async () => {
+  const { isContentSafetyError } = await import('../web/src/utils/errorDisplay.ts');
+  for (const [signal, category] of [
+    ['output_policy', 'output_policy_rejected'],
+    ['InputImageSensitiveContentDetected.PrivacyInformation', 'input_policy_rejected'],
+    ['input  policy', 'input_policy_rejected'],
+    ['nsfw', 'content_policy'],
+    ['safety_system', 'content_policy'],
+    ['violates the safety policy', 'content_policy'],
+    ['moderation', 'content_policy'],
+    ['content-filter', 'content_policy'],
+    ['sensitive content', 'content_policy'],
+  ]) {
+    assert.equal(isContentSafetyError(signal), true, signal);
+    assert.equal(classifyTrackingError(signal), category, signal);
+    const media = new OpenDesignMediaError('video', 403, signal);
+    assert.equal(media.billing, undefined);
+    assert.equal(classifyTrackingError(media), category);
+  }
+  assert.equal(isContentSafetyError('tier_limit_exceeded'), false);
+});
+
+it('preserves the full-body verdict when a mixed rejection is truncated for display', () => {
+  const mixed = 'input_policy ' + 'x'.repeat(300) + ' output_policy';
+  const error = new OpenDesignMediaError('image', 400, mixed);
+  assert.equal(error.policyCategory, 'content_policy');
+  assert.doesNotMatch(error.message, /output_policy/);
+  assert.equal(classifyTrackingError(error), 'content_policy');
+  assert.equal(classifyTrackingError({ policyCategory: 'private input_policy', code: 'output_policy' }), 'output_policy_rejected');
+  for (const [status, category] of [[401, 'auth_expired'], [402, 'insufficient_balance'], [429, 'rate_limit']] as const) {
+    assert.equal(classifyTrackingError(new LinkError(status, { error: { code: 'input_policy' } })), category);
+  }
+});
+
+it('extracts Link policy signals before redacting nested, string and flat errors', () => {
+  for (const [body, category] of [
+    [{ error: { type: 'input_policy', message: 'private' } }, 'input_policy_rejected'],
+    [{ error: 'input_policy', message: 'private' }, 'input_policy_rejected'],
+    [{ code: 'output_policy', message: 'private' }, 'output_policy_rejected'],
+    [{ error: 'invalid_request', message: 'private OutputVideoSensitiveContentDetected.Other' }, 'output_policy_rejected'],
+    [{ error: { type: 'input_policy' }, code: 'output_policy' }, 'content_policy'],
+  ] as const) {
+    for (const status of [400, 403]) {
+      const error = new LinkError(status, body);
+      assert.equal(classifyTrackingError(error), category);
+      assert.doesNotMatch(error.message + JSON.stringify(error), /private|SensitiveContentDetected/);
+    }
+  }
+  assert.equal(classifyTrackingError(new LinkError(403, { error: { details: 'input_policy' } })), 'tier_limit_exceeded');
+});
+
+it('rejects non-HTTP gateway redirects before a second fetch', async t => {
+  const { amrFetch } = await import('../server/providers/link.ts');
+  const gateway = 'https://amr-api.open-design.ai/content';
+  for (const destination of ['data:text/plain,example', 'file:///example', 'ftp://example.invalid/']) {
+    const send = t.mock.method(globalThis, 'fetch', async (url: string) =>
+      url === gateway ? Response.redirect(destination) : new Response('unexpected'));
+    await assert.rejects(amrFetch(gateway, {}), /Unexpected gateway redirect protocol/);
+    assert.equal(send.mock.callCount(), 1);
+    send.mock.restore();
+  }
+});

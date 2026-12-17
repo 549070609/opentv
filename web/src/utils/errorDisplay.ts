@@ -1,3 +1,4 @@
+import { contentPolicyCategory } from '../../../shared/content-policy.ts';
 import type { Locale } from '../i18n/locale.ts';
 
 export type UserErrorLocale = Locale;
@@ -147,7 +148,7 @@ const ZH_EXACT_FALLBACKS: Array<[RegExp, string]> = [
 // Content moderation rejections, including input-image privacy checks
 // (e.g. `input_policy`, `InputImageSensitiveContentDetected.PrivacyInformation`).
 export function isContentSafetyError(raw: string): boolean {
-  return /content[_\s]*policy|input[_\s]*policy|sensitive[_\s]*content|safety[_\s]*(filter|check|system)|moderation|nsfw|violates?\s+.*policy/i.test(raw);
+  return contentPolicyCategory(raw) !== undefined;
 }
 
 export function formatUserError(

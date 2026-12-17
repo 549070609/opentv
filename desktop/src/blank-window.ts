@@ -15,7 +15,9 @@ let lastReport = -Infinity;
 const check = `(() => {
   const root = document.getElementById('root');
   return document.readyState === 'complete' && !document.hidden && !!root &&
-    !root.firstElementChild && !root.textContent.trim() && !window.flushCanvasSaves;
+    !window.flushCanvasSaves &&
+    !Array.from(root.children).some(el => el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) &&
+    !root.innerText.trim();
 })()`;
 
 export function guardBlankWindow(

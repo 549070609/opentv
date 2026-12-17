@@ -120,8 +120,12 @@ export class LinkError extends Error {
       : messages[code === 'insufficient_balance' ? 402 : status ?? 0] ?? 'Request failed. Please retry. 请求失败，请重试。';
     super(`OpenDesign Link${status ? ' HTTP ' + status : ''}: ${message}`);
     this.status = status;
-    const detail = (body as { error?: { code?: unknown; message?: unknown } })?.error;
-    this.policyCategory = contentPolicyCategory([detail?.code, detail?.message].filter(v => typeof v === 'string').join(' '));
+    const root = body as { code?: unknown; message?: unknown; error?: string | {
+      code?: unknown; type?: unknown; message?: unknown;
+    } } | undefined;
+    const detail = root?.error;
+    const fields = typeof detail === 'string' ? [detail] : [detail?.code, detail?.type, detail?.message];
+    this.policyCategory = contentPolicyCategory([...fields, root?.code, root?.message].filter(v => typeof v === 'string').join(' '));
     if (code) {
       this.billing = {
         code,
@@ -182,6 +186,7 @@ export async function amrFetch(target: string, init: RequestInit) {
     await response.body?.cancel();
     if (hops >= 20) throw new Error('Too many gateway redirects');
     const next = new URL(location, target);
+    if (next.protocol !== 'https:' && next.protocol !== 'http:') throw new Error('Unexpected gateway redirect protocol');
     if (response.status === 303 || (response.status <= 302 && request.method === 'POST')) {
       const headers = new Headers(request.headers);
       headers.delete('content-type');

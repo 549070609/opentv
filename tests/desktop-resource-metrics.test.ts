@@ -137,7 +137,7 @@ test('white-screen confirmation cannot cross a route change or reload an editor 
   let url = origin;
   let reloads = 0;
   const window = { flushCanvasSaves: undefined as undefined | (() => void) };
-  const root = { firstElementChild: null, textContent: '' };
+  const root = { children: [], innerText: '' };
   const document = { readyState: 'complete', hidden: false, getElementById: (id: string) => id === 'root' && root };
   const webContents = Object.assign(new EventEmitter(), {
     getURL: () => url, executeJavaScript: async (code: string) => runInNewContext(code, { document, window }),
@@ -158,5 +158,42 @@ test('white-screen confirmation cannot cross a route change or reload an editor 
   webContents.emit('did-finish-load');
   await tick(15_000);
   await tick(5000);
+  assert.equal(reloads, 1);
+});
+
+test('only a hidden tooltip does not conceal a blank workspace, visible content prevents recovery', async t => {
+  const { guardBlankWindow } = await import('../desktop/src/blank-window.ts');
+  const { runInNewContext } = await import('node:vm');
+  const { EventEmitter } = await import('node:events');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const origin = 'http://localhost:10000';
+  const tooltip = { checkVisibility: () => false };
+  const visible = { checkVisibility: () => true };
+  const root = { firstElementChild: tooltip, children: [tooltip, visible], textContent: '', innerText: '' };
+  const document = { readyState: 'complete', hidden: false, getElementById: () => root };
+  const webContents = Object.assign(new EventEmitter(), {
+    getURL: () => origin, executeJavaScript: async (code: string) => runInNewContext(code, { document, window: {} }),
+  });
+  let reloads = 0;
+  guardBlankWindow(Object.assign(new EventEmitter(), {
+    webContents, isDestroyed: () => false, isVisible: () => true, isMinimized: () => false,
+  }), () => origin, () => { reloads++; });
+  const check = async () => {
+    webContents.emit('did-finish-load');
+    for (const delay of [15_000, 5000]) {
+      t.mock.timers.tick(delay);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  };
+  await check();
+  assert.equal(reloads, 0);
+  root.children.pop();
+  root.innerText = root.textContent = 'Loading';
+  await check();
+  assert.equal(reloads, 0);
+  root.innerText = root.textContent = '';
+  await check();
+  assert.equal(reloads, 1);
+  await check();
   assert.equal(reloads, 1);
 });
