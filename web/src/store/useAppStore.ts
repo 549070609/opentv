@@ -846,7 +846,7 @@ export interface AppState extends ConfirmationState {
   announcementDismissed: boolean;
 
   // Actions
-  bootstrap: () => Promise<void>;
+  bootstrap: (until?: 'local') => Promise<void>;
   setTheme: (theme: ThemeMode, options?: { persist?: boolean }) => void;
   toggleTheme: () => void;
   setLocale: (locale: LanguagePreference, options?: { persist?: boolean }) => void;
@@ -1442,6 +1442,7 @@ function createAppStore(
   }
 
   let bootstrapPromise: Promise<void> | null = null;
+  let localBootstrap: Promise<void>;
   let workspaceNavSeq = 0;
   let templatesRequest = 0;
   const takeSelectionSeqByNode = new Map<string, number>();
@@ -1827,12 +1828,12 @@ function createAppStore(
   defaultResolution: '720p',
   announcementDismissed: false,
 
-  bootstrap: async () => {
-    if (bootstrapPromise) return bootstrapPromise;
+  bootstrap: async (until) => {
+    const waitForLocal = !mountedBuild && until === 'local';
+    if (bootstrapPromise) return waitForLocal ? localBootstrap : bootstrapPromise;
 
     const run = (async () => {
-      // Load projects immediately without blocking on slower remote account checks,
-      // and merge non-destructively so projects created mid-bootstrap are never wiped.
+      // Merge projects created while local reads and remote account checks are in flight.
       const projectsPromise = api
         .listProjects((message) => get().pushToast(message, 'error'))
         .then((fetchedProjects) => {
@@ -1840,10 +1841,7 @@ function createAppStore(
             const localOnly = state.projects.filter(
               (p) => !fetchedProjects.some((fp) => fp.id === p.id),
             );
-            return {
-              projectsLoaded: true,
-              projects: [...localOnly, ...fetchedProjects],
-            };
+            return { projectsLoaded: true, projects: [...localOnly, ...fetchedProjects] };
           });
         })
         .catch(() => {
@@ -1853,20 +1851,12 @@ function createAppStore(
       const accountAtStart = ++accountRequest;
       const billingAtStart = billingVersion;
       const settingsVersion = permissionVersion;
-      const fastPromise = Promise.allSettled([
-        api.getHealth(),
-        accountSnapshot(capabilities),
-        api.getSettings(),
-        api.listProviders(),
-      ]).then(([healthR, accountR, settingsR, providersR]) => {
+      const account = Promise.allSettled([accountSnapshot(capabilities)]);
+      const local = Promise.allSettled([api.getHealth(), api.getSettings(), api.listProviders()]).then(([healthR, settingsR, providersR]) => {
         set((state) => {
           const nextSettings = settingsR.status === 'fulfilled' ? settingsSnapshot(settingsR.value, settingsVersion) : state.userSettings;
           return {
             health: healthR.status === 'fulfilled' ? healthR.value : state.health,
-            ...(accountR.status === 'fulfilled' && accountR.value.ok && accountAtStart === accountRequest
-              ? { accountStatus: accountR.value.data.accountStatus,
-                  billing: billingAtStart === billingVersion ? accountR.value.data.billing : state.billing }
-              : {}),
             modelDefaults: state.standalone ? modelDefaults(state.models, nextSettings.defaultModels) : state.modelDefaults,
             providers: providersR.status === 'fulfilled' ? providersR.value : state.providers,
             userSettings: nextSettings,
@@ -1874,8 +1864,7 @@ function createAppStore(
             defaultResolution: nextSettings.defaultResolution ?? state.defaultResolution,
           };
         });
-        if (host) return;
-        if (uiPrefsSync && settingsR.status === 'fulfilled') {
+        if (!host && uiPrefsSync && settingsR.status === 'fulfilled') {
           uiPrefsSync.reconcileSettings(settingsR.value, {
             applyPatch: (patch) => set(patch),
             applyTheme: (mode) => applyThemeToDom(mode),
@@ -1885,6 +1874,15 @@ function createAppStore(
             },
           });
         }
+        return settingsR;
+      });
+      if (!mountedBuild) localBootstrap = Promise.allSettled([projectsPromise, local]).then(() => undefined);
+      const accountReady = Promise.all([local, account]).then(([settingsR, [accountR]]) => {
+        if (accountR.status === 'fulfilled' && accountR.value.ok && accountAtStart === accountRequest) {
+          const { accountStatus, billing } = accountR.value.data;
+          set(billingAtStart === billingVersion ? { accountStatus, billing } : { accountStatus });
+        }
+        if (mountedBuild || host) return;
         const currentState = get();
         if (accountAtStart === accountRequest && currentState.accountStatus?.loginPending) {
           startLoginPoll(currentState.accountStatus);
@@ -1892,7 +1890,7 @@ function createAppStore(
         void initWebTracking({
           telemetryEnabled:
             settingsR.status === 'fulfilled'
-              ? Boolean(settingsR.value.telemetryEnabled)
+              ? Boolean(currentState.userSettings.telemetryEnabled)
               : false,
           clearStoredOnDisable: settingsR.status === 'fulfilled',
           locale: currentState.locale,
@@ -1923,7 +1921,7 @@ function createAppStore(
           : Promise.resolve(),
       ]);
 
-      await Promise.allSettled([projectsPromise, fastPromise]);
+      await Promise.allSettled([projectsPromise, accountReady]);
       set({ bootstrapped: true, projectsLoaded: true });
     })().finally(() => {
       if (bootstrapPromise === run) {
@@ -1932,7 +1930,7 @@ function createAppStore(
     });
 
     bootstrapPromise = run;
-    return run;
+    return waitForLocal ? localBootstrap : run;
   },
 
   setTheme: (theme, options) => {

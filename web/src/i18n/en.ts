@@ -67,6 +67,10 @@ export const en = {
     undoFailed: 'Could not restore the node. Refresh the canvas and try again.',
   },
   app: {
+    retryVoice: 'Retry loading OpenSkydive',
+    voiceLoadFailed: 'OpenSkydive could not load. Try again.',
+    expandVoice: 'Expand OpenSkydive',
+    voiceOrbTip: 'Click to expand OpenSkydive · Drag to move · ⌥Space to speak',
     name: BRAND.displayName,
     tagline: 'Local-First · Agent-Native Infinite-Canvas AI Video & Short Drama Studio',
     home: 'Create',

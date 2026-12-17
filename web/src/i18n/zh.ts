@@ -67,6 +67,10 @@ export const zh = {
     undoFailed: '未能恢复节点，请刷新画布后重试。',
   },
   app: {
+    retryVoice: '重新加载 OpenSkydive',
+    voiceLoadFailed: 'OpenSkydive 加载失败，请重试。',
+    expandVoice: '展开 OpenSkydive',
+    voiceOrbTip: '点击展开 OpenSkydive · 按住可拖动 · ⌥Space 说话',
     name: BRAND.displayName,
     tagline: '本地优先 · Agent 原生无限画布 AI 视频与短剧工作室',
     home: '创作',
