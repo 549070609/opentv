@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { compareVersions } from '../../shared/desktop-version.ts';
 import { digest } from './feed.mjs';
-import { json } from './lifecycle.mjs';
+import { json, until } from './lifecycle.mjs';
 import { run, windowTool } from './window.mjs';
 
 export const hasRestartNotice = previous => compareVersions(previous, '0.1.3') >= 0;
@@ -25,6 +25,61 @@ export async function waitForUpgradeExit(child, timeout) {
       child.once('exit', exited);
     });
   assert.equal(code, 0, 'Unexpected native upgrade exit: ' + (signal || 'exit code ' + code));
+}
+
+export async function canUseMacDialogs(binary, exec = run) {
+  try {
+    await exec(binary, ['Accessibility'], 10_000);
+    return true;
+  } catch (error) {
+    if (error.code === 3) return false;
+    throw error;
+  }
+}
+
+export function macUpgradeMode(previous, mode, dialogs, allowLegacyQuit) {
+  if (dialogs || hasRestartNotice(previous) || mode === 'quit') return mode;
+  assert.ok(allowLegacyQuit, 'Legacy Mac restart requires Accessibility permission. Run quit on this host.');
+  return 'quit';
+}
+
+// Without Accessibility, a manual check would block on an undismissable
+// NSAlert. Exercise the real startup check twice, once offline and once online.
+export async function backgroundCheck(feed, close) {
+  await until(() => assert.ok(feed.offlineChecks, 'Missing offline startup check'));
+  assert.equal(feed.stats.manifests, 0);
+  await close();
+  feed.setOffline(false);
+}
+
+export function verifyShipIt(request, root, version, readVersion) {
+  assert.equal(request.bundleIdentifier, 'io.opentv.desktop');
+  assert.equal(resolve(fileURLToPath(request.targetBundleURL)), resolve(root));
+  assert.equal(request.launchAfterInstallation, false);
+  assert.equal(readVersion(resolve(fileURLToPath(request.updateBundleURL))), version);
+}
+
+function verifyTransfer(feed) {
+  assert.ok(feed.stats.manifests && (feed.stats.ranges || feed.stats.full), 'Expected a real payload transfer');
+  if (feed.requireRanges) {
+    assert.ok(feed.stats.ranges > 0 && feed.stats.full === 0, 'Expected differential download without full fallback');
+  }
+}
+
+export async function stageMacUpdate(page, previous, feed, mode, waitForShipIt) {
+  if (!hasRestartNotice(previous)) {
+    assert.equal(mode, 'quit');
+    await waitForShipIt();
+    verifyTransfer(feed);
+    return;
+  }
+  const notice = page.getByTestId('update-ready-notice');
+  await notice.waitFor({ state: 'visible', timeout: 180_000 });
+  assert.ok((await notice.textContent()).includes(feed.version), 'Expected update notice for ' + feed.version);
+  verifyTransfer(feed);
+  if (mode === 'restart') return () => page.getByTestId('update-ready-restart').click({ timeout: 30_000 });
+  await page.getByTestId('update-ready-later').click({ timeout: 30_000 });
+  await notice.waitFor({ state: 'hidden', timeout: 30_000 });
 }
 
 export async function chooseDialog(pid, executable, message, button) {
@@ -54,11 +109,7 @@ export async function stageUpdate(page, previous, feed, dialog) {
   assert.ok(feed.offlineChecks, 'Expected an offline request to the local feed');
   feed.setOffline(false);
   await check(confirm, 'Later');
-  assert.ok(feed.stats.manifests && (feed.stats.ranges || feed.stats.full), 'Expected a real payload transfer');
-
-  if (feed.requireRanges) {
-    assert.ok(feed.stats.ranges > 0 && feed.stats.full === 0, 'Expected differential download without full fallback');
-  }
+  verifyTransfer(feed);
 
   // 0.1.2 predates the in-app notice. Rechecking opens its restart dialog.
   return hasRestartNotice(previous)

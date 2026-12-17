@@ -1,26 +1,28 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { launchPackaged } from './launch.mjs';
-import { chooseDialog, stageUpdate, stagedInstaller, waitForUpgradeExit } from './upgrade-driver.mjs';
+import {
+  backgroundCheck, canUseMacDialogs, chooseDialog, macUpgradeMode, stageMacUpdate,
+  stageUpdate, stagedInstaller, verifyShipIt, waitForUpgradeExit,
+} from './upgrade-driver.mjs';
 import { serveUpdate, versionParts } from './feed.mjs';
 import { alive } from './fixture.mjs';
 import { checkMacUser, json, readRuntime, until } from './lifecycle.mjs';
 import { windowAction as macWindowAction, windowTool } from './window.mjs';
 import { installation, reports, seedProject, verifyProject, win } from './install.mjs';
 
-const [baseline, candidateDir, mode = 'restart'] = process.argv.slice(2);
-assert.ok(['restart', 'quit'].includes(mode));
+const [baseline, candidateDir, requestedMode = 'restart'] = process.argv.slice(2);
+assert.ok(['restart', 'quit'].includes(requestedMode));
 const previous = /^OpenDesign-TV-(\d+\.\d+\.\d+)-/.exec(basename(baseline))?.[1];
 versionParts(previous);
 assert.equal((await readFile(join(candidateDir, 'candidate-api-env.txt'), 'utf8')).trim(), 'prod');
-if (process.platform === 'darwin') {
-  checkMacUser(homedir());
-  await windowTool();
-}
+if (process.platform === 'darwin') checkMacUser(homedir());
+const dialogs = win || await canUseMacDialogs(await windowTool());
+const mode = macUpgradeMode(previous, requestedMode, dialogs, process.argv.includes('--allow-legacy-quit'));
 const target = await installation(resolve(baseline), process.argv.includes('--legacy'));
 const { root, executable, work, windows } = target;
 const state = join(homedir(), '.opentv');
@@ -42,32 +44,56 @@ async function windowAction(action, pid) {
   await macWindowAction(parent, executable, action, 30_000);
 }
 
-function installedVersion() {
+function installedVersion(bundle = root) {
   if (win) return execFileSync('pwsh', ['-NoProfile', '-Command',
     '(Get-Item -LiteralPath $env:CHECK_EXE).VersionInfo.ProductVersion'],
   { env: { ...env, CHECK_EXE: executable }, encoding: 'utf8' }).trim();
-  return execFileSync('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', join(root, 'Contents/Info.plist')],
+  return execFileSync('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', join(bundle, 'Contents/Info.plist')],
     { encoding: 'utf8' }).trim();
 }
 
 let app, seed, updated;
 try {
+  if (mode !== requestedMode) {
+    const warning = 'No Mac Accessibility permission. Testing legacy quit installation only. Restart is untested.';
+    console.warn(warning);
+    if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, warning + '\n');
+  }
   await target.install();
   assert.equal(installedVersion(), previous);
   await mkdir(state, { recursive: true });
   await writeFile(config, JSON.stringify({ settings: { telemetryEnabled: false, locale: 'en-US' } }), { flag: 'wx' });
-  app = await launchPackaged({ ...options, args: [
-    '--user-data-dir=' + join(work, 'chromium'), '--no-proxy-server', ...feed.args, '--noerrdialogs',
-  ] });
-  const { page, child } = app;
-  await page.getByTestId('home-view').waitFor();
-  const before = await readRuntime(runtime, new URL(page.url()).origin);
-  assert.equal(before.projectsDir, projects);
-  assert.equal(await page.evaluate(async () => (await window.__OPENTV_DESKTOP__.getAppInfo()).appVersion), previous);
+  async function launchBaseline() {
+    app = await launchPackaged({ ...options, args: [
+      '--user-data-dir=' + join(work, 'chromium'), '--no-proxy-server', ...feed.args, '--noerrdialogs',
+    ] });
+    const { page } = app;
+    await page.getByTestId('home-view').waitFor();
+    const current = await readRuntime(runtime, new URL(page.url()).origin);
+    assert.equal(current.projectsDir, projects);
+    assert.equal(await page.evaluate(async () => (await window.__OPENTV_DESKTOP__.getAppInfo()).appVersion), previous);
+    return current;
+  }
+  let before = await launchBaseline();
   seed = await seedProject(before.origin);
-
-  const restart = await stageUpdate(page, previous, feed, (message, button) =>
-    chooseDialog(child.pid, executable, message, button));
+  if (!dialogs) {
+    await backgroundCheck(feed, async () => {
+      await app.close();
+      assert.equal(app.child.exitCode, 0);
+      await until(() => assert.ok(!alive(before.pid) && !existsSync(runtime)));
+      app = undefined;
+    });
+    assert.equal(installedVersion(), previous);
+    before = await launchBaseline();
+  }
+  const { page, child } = app;
+  const restart = dialogs
+    ? await stageUpdate(page, previous, feed, (message, button) => chooseDialog(child.pid, executable, message, button))
+    : await stageMacUpdate(page, previous, feed, mode, () => until(async () => {
+      // Squirrel writes this JSON request after validating the staged bundle.
+      const request = await json(join(homedir(), 'Library/Caches/io.opentv.desktop.ShipIt/ShipItState.plist'));
+      verifyShipIt(request, root, feed.version, installedVersion);
+    }, 180_000));
   assert.equal(installedVersion(), previous);
   await verifyProject(seed, config, before.origin);
   const staged = win && mode === 'quit' ? await stagedInstaller(root, env.LOCALAPPDATA, feed) : undefined;
@@ -102,7 +128,7 @@ try {
   });
   await verifyProject(seed, config, updated.origin);
   if (win) windows('Verify');
-  const summary = { previous, version: feed.version, mode, ...feed.stats };
+  const summary = { previous, version: feed.version, requestedMode, mode, dialogs, offlineChecks: feed.offlineChecks, ...feed.stats };
   await writeFile(join(reports, 'upgrade.json'), JSON.stringify(summary));
   console.log(summary);
 } finally {

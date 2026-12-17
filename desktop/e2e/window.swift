@@ -2,6 +2,11 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 
+// Probe without prompting or changing TCC. Hosted runners use startup checks.
+if CommandLine.arguments[1] == "Accessibility" {
+  exit(AXIsProcessTrusted() ? 0 : 3)
+}
+
 // A Dock entry or a healthy helper alone cannot prove that ShipIt reopened the UI.
 let pid = pid_t(CommandLine.arguments[1])!
 let expected = URL(fileURLWithPath: CommandLine.arguments[2]).resolvingSymlinksInPath()
@@ -22,20 +27,31 @@ if CommandLine.arguments[3] == "Dialog" {
   func children(_ item: AXUIElement) -> [AXUIElement] {
     attribute(item, kAXChildrenAttribute) as? [AXUIElement] ?? []
   }
-  while !app.isTerminated {
+  func controls(_ parent: AXUIElement, _ depth: Int = 0) -> [AXUIElement] {
+    var result = [AXUIElement]()
+    for child in children(parent) {
+      if depth < 8 && attribute(child, kAXRoleAttribute) as? String == kAXGroupRole {
+        result.append(contentsOf: controls(child, depth + 1))
+      } else {
+        result.append(child)
+      }
+    }
+    return result
+  }
+  while !app.isTerminated && kill(pid, 0) == 0 {
     let windows = attribute(target, kAXWindowsAttribute) as? [AXUIElement] ?? []
     for window in windows {
       // NSAlert attached to the installed BrowserWindow is an AXSheet.
-      for sheet in children(window) where attribute(sheet, kAXRoleAttribute) as? String == kAXSheetRole {
-        let controls = children(sheet)
-        guard controls.contains(where: { attribute($0, kAXValueAttribute) as? String == message }) else { continue }
-        if let action = controls.first(where: {
+      for sheet in controls(window) where attribute(sheet, kAXRoleAttribute) as? String == kAXSheetRole {
+        let items = controls(sheet)
+        guard items.contains(where: { attribute($0, kAXValueAttribute) as? String == message }) else { continue }
+        if let action = items.first(where: {
           attribute($0, kAXRoleAttribute) as? String == kAXButtonRole &&
           attribute($0, kAXTitleAttribute) as? String == button
         }), AXUIElementPerformAction(action, kAXPressAction as CFString) == .success { exit(0) }
       }
     }
-    Thread.sleep(forTimeInterval: 0.25)
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
   }
   exit(4)
 }

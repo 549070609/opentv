@@ -108,6 +108,7 @@ jobs:
             if [[ -f candidate/candidate-api-env.txt ]]; then dirs=(candidate); fi
             [[ ${#dirs[@]} -eq 1 ]]
             args=()
+            if [[ "$RUNNER_OS" == macOS ]]; then args+=(--allow-legacy-quit); fi
             if [[ "$RUNNER_OS" == macOS && "$LEGACY" == true ]]; then args+=(--legacy); fi
             node desktop/e2e/upgrade.mjs "$BASELINE" "${dirs[0]}" "$MODE" "${args[@]}"
           fi

@@ -197,3 +197,81 @@ test('only the pinned baseline gets a disposable Chromium data directory', async
   assert.match(source, /launchPackaged\(\{ \.\.\.options, args: \[[^\]]*'--user-data-dir=' \+ join\(work, 'chromium'\)[^\]]*\.\.\.feed.args/);
   assert.equal(source.match(/--user-data-dir/g)?.length, 1);
 });
+
+test('Mac probes Accessibility before opening dialogs and keeps native automation on trusted hosts', async () => {
+  const { canUseMacDialogs, macUpgradeMode } = await import('./upgrade-driver.mjs');
+  assert.equal(await canUseMacDialogs('helper', async () => {}), true);
+  const denied = async () => { throw Object.assign(new Error('untrusted'), { code: 3 }); };
+  assert.equal(await canUseMacDialogs('helper', denied), false);
+  await assert.rejects(canUseMacDialogs('helper', async () => { throw new Error('bad helper'); }), /bad helper/);
+  assert.equal(macUpgradeMode('0.1.3', 'restart', false, true), 'restart');
+  assert.equal(macUpgradeMode('0.1.2', 'restart', true, true), 'restart');
+  assert.equal(macUpgradeMode('0.1.2', 'quit', false, false), 'quit');
+  assert.throws(() => macUpgradeMode('0.1.2', 'restart', false, false), /Accessibility/);
+  assert.equal(macUpgradeMode('0.1.2', 'restart', false, true), 'quit');
+  const source = await readFile(new URL('./window.swift', import.meta.url), 'utf8');
+  assert.match(source, /"Accessibility"[\s\S]*AXIsProcessTrusted\(\)/);
+  assert.match(source, /kAXGroupRole[\s\S]*controls\(child,/);
+  assert.match(source, /RunLoop\.current\.run/);
+  assert.doesNotMatch(source, /Thread\.sleep/);
+});
+
+test('Mac without Accessibility checks a real startup 503, then stages via the in-app notice', async () => {
+  const { backgroundCheck, stageMacUpdate } = await import('./upgrade-driver.mjs');
+  const events = [];
+  const feed = {
+    version: '0.1.4', offlineChecks: 1, stats: { manifests: 0, ranges: 0, full: 0 },
+    setOffline(value) { events.push(['offline', value]); },
+  };
+  await backgroundCheck(feed, async () => events.push('close'));
+  assert.deepEqual(events.splice(0), ['close', ['offline', false]]);
+  const page = {
+    getByTestId(id) {
+      return {
+        async waitFor({ state }) { events.push([id, state]); },
+        async textContent() { return 'OpenDesign TV 0.1.4 is ready'; },
+        async click() { events.push(id); },
+      };
+    },
+  };
+  await assert.rejects(stageMacUpdate(page, '0.1.3', feed, 'restart'), /payload transfer/);
+  feed.stats = { manifests: 1, ranges: 0, full: 1 };
+  await assert.rejects(stageMacUpdate(page, '0.1.3', { ...feed, version: '0.1.5' }, 'restart'), /0.1.5/);
+  events.length = 0;
+  const restart = await stageMacUpdate(page, '0.1.3', feed, 'restart');
+  assert.deepEqual(events.splice(0), [['update-ready-notice', 'visible']]);
+  await restart();
+  assert.deepEqual(events.splice(0), ['update-ready-restart']);
+  await stageMacUpdate(page, '0.1.3', feed, 'quit');
+  assert.deepEqual(events.splice(0), [['update-ready-notice', 'visible'], 'update-ready-later', ['update-ready-notice', 'hidden']]);
+  await stageMacUpdate(page, '0.1.2', feed, 'quit', async () => events.push('ShipIt'));
+  assert.deepEqual(events, ['ShipIt']);
+  await assert.rejects(stageMacUpdate(page, '0.1.2', feed, 'restart'), /quit/);
+});
+
+test('Mac background upgrade is explicitly enabled for hosted legacy installs and recorded', async () => {
+  const source = await readFile(new URL('./upgrade.mjs', import.meta.url), 'utf8');
+  const workflow = await readFile(new URL('../../.github/workflows/desktop-install-check.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /RUNNER_OS.*macOS.*--allow-legacy-quit/);
+  assert.match(source, /--allow-legacy-quit/);
+  assert.match(source, /backgroundCheck\(feed,[\s\S]*app\.close\(\)[\s\S]*launchBaseline\(\)/);
+  assert.match(source, /requestedMode, mode,.*dialogs/);
+  assert.match(source, /GITHUB_STEP_SUMMARY/);
+});
+
+test('legacy background quit requires ShipIt to target this installation and candidate version', async t => {
+  const { verifyShipIt } = await import('./upgrade-driver.mjs');
+  const { pathToFileURL } = await import('node:url');
+  const root = await workspace(t);
+  const target = join(root, 'OpenDesign TV.app');
+  const update = join(root, 'new candidate.app');
+  const request = {
+    targetBundleURL: pathToFileURL(target).href + '/', updateBundleURL: pathToFileURL(update).href,
+    launchAfterInstallation: false, bundleIdentifier: 'io.opentv.desktop',
+  };
+  const version = path => { assert.equal(path, update); return '0.1.4'; };
+  verifyShipIt(request, target, '0.1.4', version);
+  assert.throws(() => verifyShipIt(request, root, '0.1.4', version));
+  assert.throws(() => verifyShipIt(request, target, '0.1.5', version));
+  assert.throws(() => verifyShipIt({ ...request, launchAfterInstallation: true }, target, '0.1.4', version));
+});
