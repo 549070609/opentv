@@ -428,7 +428,9 @@ test('R2 protects other versions from conflicts and checks public sizes before c
     return 'etag';
   };
   writes.length = 0;
-  await publish(manifest, dir, store);
+  const result = await publish(manifest, dir, store);
+  assert.equal(result.pointersUpdated, true);
+  assert.match(result.status, /^Updated /);
   const rendered = readFileSync(join(dir, 'install.sh'), 'utf8');
   assert.match(rendered, /PINNED_TEAM_ID="ABCD123456"/);
   assert.doesNotMatch(rendered, /__APPLE_TEAM_ID__|mirror\.example/);
@@ -440,13 +442,13 @@ test('R2 protects other versions from conflicts and checks public sizes before c
     writeFileSync(path, JSON.stringify({ ...manifest, version: '0.1.0-test.10', publishedAt: '2026-01-01T00:00:00Z' }));
     return 'etag';
   };
-  await publish(manifest, dir, store);
+  assert.equal((await publish(manifest, dir, store)).pointersUpdated, false);
   assert.ok(!writes.includes(latest));
   assert.ok(!writes.includes(installScript));
 
   assert.equal(writes.length, manifest.files.length);
   writes.length = 0;
-  await publish(manifest, dir, store, false);
+  assert.equal((await publish(manifest, dir, store, false)).pointersUpdated, false);
   assert.equal(writes.length, manifest.files.length);
 });
 
@@ -611,7 +613,7 @@ test('a rebuilt v0.1.0 cannot replace immutable bytes even with equal file sizes
     await verify(manifest, files);
     writeFileSync(join(dir, 'latest.json'), JSON.stringify(manifest));
     writes.length = checks.length = 0;
-    await publish(manifest, dir, store);
+    assert.equal((await publish(manifest, dir, store)).pointersUpdated, true);
     return manifest;
   }
 
@@ -905,7 +907,7 @@ test('independent OS staging preserves both public download pointers until full 
   objects.set(root + 'latest.json', previous);
   const tag = manifest.tag;
   const options = { channel: 'stable', feedsOnly: true, tag };
-  await publish(manifest, dir, store, true, rollout('', '10', '0'));
+  assert.equal((await publish(manifest, dir, store, true, rollout('', '10', '0'))).pointersUpdated, true);
   assert.equal(parse(objects.get(root + 'latest-mac.yml')!).stagingPercentage, 10);
   assert.equal(parse(objects.get(root + 'latest.yml')!).stagingPercentage, 0);
   await updatePointers(dir, { ...options, percentage: rollout('', '100', '50') }, store);

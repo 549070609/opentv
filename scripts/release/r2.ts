@@ -5,6 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { channelObjects, compareVersions, partial, setFloor, type Rollout } from './channel.ts';
 import { sha256, type Manifest } from './manifest.ts';
+import { retryPublic } from './verify-public.ts';
 
 const testInstallScriptPath = fileURLToPath(new URL('./install-test-mac.sh', import.meta.url));
 
@@ -58,11 +59,13 @@ export function r2Store(bucket: string, endpoint: string): Store {
     copy(source, key, headers) {
       aws('copy-object', key, '--copy-source', `${bucket}/${source}`, '--metadata-directive', 'REPLACE', ...metadata(headers));
     },
-    async check(url, size) {
-      const response = await fetch(url, { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(30_000) });
-      if (!response.ok || Number(response.headers.get('content-length')) !== size) {
-        throw new Error(`Public size check failed for ${url} (HTTP ${response.status})`);
-      }
+    check(url, size) {
+      return retryPublic(url, [2_000, 5_000], async () => {
+        const response = await fetch(url, { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(30_000) });
+        if (response.status !== 200 || Number(response.headers.get('content-length')) !== size) {
+          throw new Error(`Public size check failed (HTTP ${response.status})`);
+        }
+      });
     },
   };
 }
@@ -108,8 +111,8 @@ export async function publish(manifest: Manifest, dir: string, store: Store, lat
     }
     await store.check(file.url, file.size);
   }
-  if (!latestRelease) return 'Kept newer GitHub release pointers';
-  if (newerVersion) return 'Kept newer latest.json';
+  if (!latestRelease) return { pointersUpdated: false, status: 'Kept newer GitHub release pointers' };
+  if (newerVersion) return { pointersUpdated: false, status: 'Kept newer latest.json' };
   const objects = channelObjects(manifest, join(dir, 'files'), percentage);
   if (partial(percentage)) {
     if (!etag) throw new Error('Staging requires an existing full release');
@@ -118,10 +121,13 @@ export async function publish(manifest: Manifest, dir: string, store: Store, lat
     writeFileSync(path, JSON.stringify(manifest));
     store.put(staged, path, store.get(staged, previous), { contentType: 'application/json', cacheControl: 'no-cache' });
     writePointers(manifest, objects, dir, store, etag, 'feeds');
-    return 'Staged updater feeds only';
+    return { pointersUpdated: true, status: 'Staged updater feeds only' };
   }
   writePointers(manifest, objects, dir, store, etag, 'publish', installer);
-  return `Updated ${key}, ${objects.copies.length} downloads and ${objects.feeds.length} updater feeds`;
+  return {
+    pointersUpdated: true,
+    status: `Updated ${key}, ${objects.copies.length} downloads and ${objects.feeds.length} updater feeds`,
+  };
 }
 
 export function writePointers(manifest: Manifest, { copies, feeds }: ReturnType<typeof channelObjects>,

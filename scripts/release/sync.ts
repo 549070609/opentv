@@ -31,7 +31,7 @@ function listReleases() {
 
 function promoted(release: Release) {
   if (!staged && !release.prerelease) moveLatest(release);
-  appendFileSync(env.GITHUB_OUTPUT!, 'synced=true\nfull=' + !staged + '\n');
+  appendFileSync(env.GITHUB_OUTPUT!, 'synced=true\npointers_updated=true\nfull=' + !staged + '\n');
 }
 
 function summary(message: string) {
@@ -128,9 +128,9 @@ switch (process.argv[2]) {
     if (!['true', 'false'].includes(env.LATEST_RELEASE ?? '')) throw new Error('Missing latest release check');
     const manifest: Manifest = JSON.parse(readFileSync(latest, 'utf8'));
     const release: Release = JSON.parse(readFileSync(snapshot, 'utf8'));
-    const status = await publish(manifest, dir, r2Store(BUCKET, ENDPOINT), env.LATEST_RELEASE === 'true', percentage, env.MIN_VERSION);
+    const { status, pointersUpdated } = await publish(manifest, dir, r2Store(BUCKET, ENDPOINT), env.LATEST_RELEASE === 'true', percentage, env.MIN_VERSION);
     summary(`R2 synchronized. ${status}.`);
-    if (status.startsWith('Kept')) appendFileSync(env.GITHUB_OUTPUT!, 'synced=true\nfull=false\n');
+    if (!pointersUpdated) appendFileSync(env.GITHUB_OUTPUT!, 'synced=true\npointers_updated=false\nfull=false\n');
     else promoted(release);
     break;
   }
