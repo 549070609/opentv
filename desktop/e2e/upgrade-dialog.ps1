@@ -13,7 +13,12 @@ $owner = [System.Windows.Automation.AndCondition]::new(
   $property::new($element::ClassNameProperty, '#32770'))
 $label = $property::new($element::NameProperty, $Message)
 $action = [System.Windows.Automation.AndCondition]::new(
-  $property::new($element::NameProperty, $Button),
+  # Windows localizes standard OK (IDOK). Electron supplies the custom labels.
+  $(if ($Button -eq 'OK') {
+    $property::new($element::AutomationIdProperty, '1')
+  } else {
+    $property::new($element::NameProperty, $Button)
+  }),
   $property::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
   $property::new($element::IsEnabledProperty, $true))
 while (!$app.HasExited) {

@@ -309,3 +309,11 @@ test('Windows upgrade preflight rejects the actual roaming OpenTV profile before
   const source = await readFile(new URL('./upgrade.mjs', import.meta.url), 'utf8');
   assert.match(source, /if \(win\) checkWindowsUser\(\);[\s\S]+checkMacUser\(homedir\(\)\)[\s\S]+await target.install\(\)/);
 });
+
+test('Windows standard OK uses the language-independent Win32 IDOK instead of the localized label', async () => {
+  const script = await readFile(new URL('./upgrade-dialog.ps1', import.meta.url), 'utf8');
+  const action = script.slice(script.indexOf('$action ='), script.indexOf('while ('));
+  assert.match(action, /if \(\$Button -eq 'OK'\) \{\s*\$property::new\(\$element::AutomationIdProperty, '1'\)\s*\} else \{\s*\$property::new\(\$element::NameProperty, \$Button\)/);
+  assert.match(action, /ControlTypeProperty, .*::Button[\s\S]+IsEnabledProperty, \$true/);
+  assert.equal(action.match(/NameProperty/g)?.length, 1);
+});
