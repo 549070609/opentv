@@ -21,6 +21,7 @@ export interface NativePermissionSnapshot {
 
 interface Preload {
   startupLocale?: string;
+  resumeLocale?: boolean;
   platform?: ClientPlatform;
   insetLeft?: number;
   storage?: StorageAction;
@@ -87,6 +88,7 @@ export interface ProductHost extends UniversalHostBridge {
   platform: ClientPlatform;
   surface: 'web' | 'desktop';
   startupLocale?: UiLocale;
+  resumeLocale?: boolean;
   insets?: { paddingLeft?: number; paddingRight?: number };
 }
 
@@ -257,6 +259,7 @@ export function createStandaloneHost(win?: HostWindow): ProductHost {
   return {
     platform, insets, surface: desktop ? 'desktop' : 'web',
     startupLocale: parseUiLocale(desktop?.startupLocale),
+    resumeLocale: desktop?.resumeLocale,
     info: async () => ({
       // A legacy folder picker alone does not establish a desktop surface.
       hostKind: desktop ? 'electron' : 'web',

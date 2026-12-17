@@ -48,7 +48,7 @@ import type {
   WorkflowTemplate,
 } from '@shared/types';
 import type { OpenTvHookId } from '@shared/tracking-config';
-import type { UiPreferenceSource } from '@shared/ui-preferences';
+import type { UiPreferenceWriteSource } from '@shared/ui-preferences';
 import type {
   AgentId,
   AgentModelsStatus,
@@ -992,7 +992,7 @@ export const api = {
 
   async updateSettings(
     patch: Partial<UserSettingsConfig>,
-    options?: { keepalive?: boolean; uiPreferenceSource?: UiPreferenceSource | 'initial-locale' },
+    options?: { keepalive?: boolean; uiPreferenceSource?: UiPreferenceWriteSource },
   ): Promise<UserSettingsConfig> {
     const data = await request<unknown>('/settings', {
       method: 'PATCH',
