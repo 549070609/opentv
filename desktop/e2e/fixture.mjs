@@ -75,7 +75,6 @@ export const test = base.extend({
     const { env } = options;
     const config = candidate ? join(env.OPENTV_HOME, 'desktop-candidate', 'test', 'config.json') : env.OPENTV_CONFIG_PATH;
     const errors = [];
-    const linux = process.platform === 'linux';
     let current;
     async function start({ locale = 'en-US', settings, providers, activation, measure } = {}) {
       expect(current).toBeUndefined();
@@ -102,7 +101,7 @@ export const test = base.extend({
       page.setDefaultTimeout(30_000);
       const ui = id => page.getByTestId(id);
       let healthyMs;
-      if (linux && measure) {
+      if (measure) {
         // The first window may still be displaying the local startup page.
         await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\//, { waitUntil: 'commit' });
         const probe = await page.request.get(new URL('/api/health', page.url()).href);
@@ -110,7 +109,7 @@ export const test = base.extend({
         healthyMs = Math.ceil(performance.now() - started);
       }
       await (activation ? page.locator('.react-flow') : ui('home-view')).waitFor();
-      if (linux && measure) checkBudgets(measure, { healthyMs, homeMs: Math.ceil(performance.now() - started) });
+      if (measure) checkBudgets(measure, { healthyMs, homeMs: Math.ceil(performance.now() - started) });
       const origin = new URL(page.url()).origin;
       expect(new URL(origin).hostname).toBe('127.0.0.1');
       const info = await page.evaluate(() => window.__OPENTV_DESKTOP__.getAppInfo());
