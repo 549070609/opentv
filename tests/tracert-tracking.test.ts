@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { startMockCollector } from './helpers/tracert-collector.ts';
+import { startMockCollector, waitForCondition } from './helpers/tracert-collector.ts';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,6 +21,7 @@ import { cancelPendingLogin, clearOpenDesignCaches, isLoginPending, startLogin }
 import { NodeValidationError, WorkflowExecutor } from '../server/workflows/executor.ts';
 import {
   OpenTvTracker,
+  extractRequestTrackingContext,
   readTrackingIdentitySync,
   saveInstallationAttribution,
 } from '../server/tracking.ts';
@@ -71,19 +72,6 @@ const WEB_DIST_DIR = path.join(REPO_ROOT, 'web', 'dist');
 const CHROME_PATH =
   process.env.CHROME_PATH ||
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-
-async function waitForCondition(
-  predicate: () => boolean,
-  timeoutMs = 8_000,
-  intervalMs = 50,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
-  }
-  assert.ok(predicate(), `Condition not met within ${timeoutMs}ms`);
-}
 
 describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
   it('reports one monotonic desktop launch and bounded memory totals, stopping on opt-out and quit', async t => {
@@ -373,6 +361,18 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
       assert.equal(event.context?.custom?.install_id, join.install_id);
       assert.equal(event.context?.custom?.tracert_session_id, join.tracert_session_id);
       assert.equal(event.identity?.session_id, join.tracert_session_id);
+    }
+    const sdkSession = randomUUID();
+    for (const header of [undefined, 'legacy-session', sdkSession]) {
+      const headers = new Headers({ 'X-OpenTV-Surface': 'desktop' });
+      if (header) headers.set('X-Tracert-Session-Id', header);
+      tracker.capture('work_created', {}, extractRequestTrackingContext(new Request('http://localhost/', { headers })));
+      await tracker.flush();
+      const api = collector.events.at(-1)!;
+      assert.equal(api.event, 'work_created');
+      assert.equal(api.identity?.session_id, header ?? tracker.processSessionId);
+      assert.equal(api.context?.custom?.install_id, join.install_id);
+      assert.equal(api.context?.custom?.tracert_session_id, header === sdkSession ? sdkSession : undefined);
     }
     launch.end();
     const marker = path.join(dir, 'desktop-session.json');

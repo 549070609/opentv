@@ -98,6 +98,7 @@ export interface SaveInstallationAttributionOptions {
 }
 
 export interface RequestTrackingContext {
+  readonly fromRequest?: boolean;
   readonly sessionArch?: string;
   readonly sessionId?: string | null; // null means an unattributed replay, undefined uses this process.
   readonly anonymousId?: string;
@@ -474,6 +475,7 @@ export function extractRequestTrackingContext(
       ? 'first_touch'
       : undefined;
   return {
+    fromRequest: true,
     ...(sessionId ? { sessionId } : {}),
     ...(anonymousId ? { anonymousId } : {}),
     surface,
@@ -791,6 +793,8 @@ export class OpenTvTrackingClient {
       const identity = this.getTrackingIdentity();
       const anonymousId = ctx?.anonymousId || identity.installation_id;
       const sessionId = ctx?.sessionId === null ? null : ctx?.sessionId || this.processSessionId;
+      // A sidecar process UUID is not a renderer session when SDK headers are absent.
+      const joinSession = ctx?.fromRequest ? ctx.sessionId : sessionId;
       const userId = ctx?.userId !== undefined ? ctx.userId : (this.getUserId?.() ?? null);
       const localFirstTouch = identityToUtmTouch(identity);
       const requestFirstTouch = sanitizeUtmTouch(ctx?.firstTouch ?? null);
@@ -811,16 +815,11 @@ export class OpenTvTrackingClient {
       });
       client.capture({
         event,
-        identity: {
-          anonymousId,
-          deviceId: anonymousId,
-          sessionId,
-          ...(userId ? { userId } : { userId: null }),
-        },
+        identity: { anonymousId, deviceId: anonymousId, sessionId, userId: userId || null },
         context: {
           custom: ctx?.surface === 'desktop'
             ? { ...platform, install_id: identity.installation_id,
-                ...(sessionId && UUID_RE.test(sessionId) ? { tracert_session_id: sessionId } : {}) }
+                ...(joinSession && UUID_RE.test(joinSession) ? { tracert_session_id: joinSession } : {}) }
             : platform,
           device: { os: platform.platform, os_version: platform.os_version },
           ...(utmContext ? { attribution: sanitizeTrackingProperties(utmContext) } : {}),

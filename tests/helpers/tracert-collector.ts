@@ -1,6 +1,20 @@
+import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+
+export async function waitForCondition(
+  predicate: () => boolean,
+  timeoutMs = 8_000,
+  intervalMs = 50,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+  assert.ok(predicate(), `Condition not met within ${timeoutMs}ms`);
+}
 
 interface MockCollectorBatch {
   schema_version: number;
