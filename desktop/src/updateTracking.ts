@@ -2,7 +2,7 @@ import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createDesktopTracker, releaseVersion } from './desktopTracking.ts';
 import { parseTrackingUuid } from '../../shared/tracking-config.ts';
-import { getUiClickSpec, getUiViewSpec } from '../../shared/tracking-registry.ts';
+import { DESKTOP_UPDATE_PROMPT } from '../../shared/tracking-registry.ts';
 
 export type UpdateTrigger = 'startup' | 'scheduled' | 'manual';
 const categories = [
@@ -42,12 +42,12 @@ export function createUpdateTracking(
     if (event.type === 'prompt_shown' || event.type === 'prompt_choice') {
       const area = 'desktop_update';
       const element = 'prompt';
-      const ui = { ...common, page: 'other', area, element, prompt_kind: event.prompt };
+      const ui = { ...common, page: 'other', area, element, prompt_kind: event.prompt, ui_tier: DESKTOP_UPDATE_PROMPT.tier };
       if (event.type === 'prompt_shown') {
-        tracker.capture('element_viewed', { ...ui, ui_tier: getUiViewSpec(area, element).tier }, ctx);
+        tracker.capture('element_viewed', ui, ctx);
       } else {
         tracker.capture('element_clicked', {
-          ...ui, ui_tier: getUiClickSpec(area, element).tier, option_value: event.choice,
+          ...ui, option_value: event.choice,
           nav_target: event.choice === 'open_download' ? 'external' : 'none',
         }, ctx);
       }

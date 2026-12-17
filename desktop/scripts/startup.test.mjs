@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { createServer } from '../../tests/fixtures/server.ts';
 import { cacheDirectory, pruneOldCaches } from '../src/compile-cache.ts';
 import { isFuseMount } from '../src/prewarm.ts';
+import { startMemorySampler } from '../src/memory-sampler.ts';
 import { readSidecarRss, waitForSidecar } from '../src/sidecar-ipc.ts';
 import { createDesktopUpdates } from '../src/updates.ts';
 import { checkBudgets } from './budgets.cjs';
@@ -61,6 +62,37 @@ test('reads only a numeric sidecar RSS response and releases the listener', asyn
   assert.equal(await sample, 321);
   assert.deepEqual(child.eventNames(), []);
   assert.equal(await readSidecarRss(null), undefined);
+});
+
+test('memory sampling loads on demand, retries a failed import and cancels a pending sample', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  let active = false, loads = 0, requests = 0, captures = 0;
+  const tracker = { isActive: () => active, capture() { captures++; } };
+  const pending = Promise.withResolvers();
+  const stop = startMemorySampler(tracker, () => [], async () => ++requests, async () => {
+    if (++loads === 1) throw new Error('missing memory chunk');
+    if (loads === 2) await pending.promise;
+    return import('../src/memory-sample.ts');
+  });
+  const tick = async ms => {
+    t.mock.timers.tick(ms);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await tick(30_000);
+  assert.equal(loads, 0);
+  active = true;
+  await tick(60_000);
+  assert.equal(loads, 1);
+  assert.equal(requests, 0);
+  await tick(60_000);
+  assert.equal(loads, 2);
+  stop();
+  pending.resolve();
+  await import('../src/memory-sample.ts');
+  await tick(60_000);
+  assert.equal(loads, 2);
+  assert.equal(requests, 0);
+  assert.equal(captures, 0);
 });
 
 test('AppImage warming respects nested and escaped mount points and skips drifting caches', async t => {

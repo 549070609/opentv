@@ -20,8 +20,7 @@ import { RUNTIME_SESSIONS } from '../server/projects/session-files.ts';
 import { cancelPendingLogin, clearOpenDesignCaches, isLoginPending, startLogin } from '../server/providers/opendesign.ts';
 import { NodeValidationError, WorkflowExecutor } from '../server/workflows/executor.ts';
 import {
-  OpenTvTracker,
-  extractRequestTrackingContext,
+  OpenTvTracker, extractRequestTrackingContext,
   readTrackingIdentitySync,
   saveInstallationAttribution,
 } from '../server/tracking.ts';
@@ -103,9 +102,10 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     let requests = 0;
     const stop = startMemorySampler(tracker, () => ['Tab', 'Tab', 'GPU', 'Utility', 'private'].map(type =>
       ({ type, pid: 12345, memory: { workingSetSize: 10 } })), async () => { requests++; return 123; });
-    const tick = async (ms: number) => { t.mock.timers.tick(ms); await Promise.resolve(); };
+    const tick = async (ms: number) => { t.mock.timers.tick(ms); await new Promise(resolve => setImmediate(resolve)); };
     await tick(29_999);
     assert.equal(requests, 0);
+    await import('../desktop/src/memory-sample.ts');
     await tick(1);
     assert.equal(events[1].event, 'desktop_memory_sample');
     const props = events[1].properties!;

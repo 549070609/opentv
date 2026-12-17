@@ -23,6 +23,20 @@ test('desktop tracking bundles without server event builders or login allowlists
   assert.doesNotMatch(bundle, /account_sign_in_result|credential_persist_result|vela_binary_missing/);
 });
 
+test('desktop update prompts exclude the web registries and memory sampling stays outside startup', async () => {
+  const { outputFiles } = await build({
+    entryPoints: ['updateTracking', 'memory-sampler'].map(name => path.resolve(import.meta.dirname, '../src/' + name + '.ts')),
+    platform: 'node', format: 'esm', bundle: true, splitting: true, write: false, outdir: 'out',
+  });
+  const chunk = outputFiles.find(file => file.text.includes('desktop_memory_sample'));
+  assert.ok(chunk);
+  const startup = outputFiles.filter(file => file !== chunk).map(file => file.text).join('\n');
+  assert.doesNotMatch(startup, /UI_CLICK_REGISTRY|UI_VIEW_REGISTRY|renderer_rss_bytes/);
+  assert.match(startup, /import\(.*memory-sample-/);
+  assert.match(startup, /element_clicked/);
+  assert.match(startup, /element_viewed/);
+});
+
 test('main smoke checks the first app call and evaluates the whole split entry', async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'opentv-main-'));
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
