@@ -1,6 +1,6 @@
 import { BRAND, MAC_APP_NAME } from '../../shared/brand.ts';
 import { SwitchError } from '../agent-models/error.ts';
-import { macHelperNames } from '../../shared/mac-helpers.ts';
+import { isLegacyMacHelper, macHelperNames } from '../../shared/mac-helpers.ts';
 import { decode, hash, readBytes, withConfigLock } from '../agent-models/engine/io.ts';
 import { fingerprint, lookup, parseConfig, patch } from '../agent-models/engine/patch.ts';
 import { snapshotName, type Change } from '../agent-models/engine/transaction.ts';
@@ -1627,7 +1627,7 @@ async function syncInstalledMcpHostsUnlocked(options: {
     // that case, but must not run the new sidecar. Use the runtime from the
     // running bundle even when Squirrel retained its original outer name.
     const oldHelper = platform === 'darwin' && repoRoot.endsWith('.app/Contents/Resources/app-server') &&
-      existing.command.endsWith('/OpenTV Helper.app/Contents/MacOS/OpenTV Helper') &&
+      isLegacyMacHelper(existing.command) &&
       existing.command !== nodeRuntime.command;
     if (!staleCommand && !staleElectronMain && !oldHelper && record.launcherPath === launcherPath) continue;
 

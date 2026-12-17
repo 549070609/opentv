@@ -1,3 +1,4 @@
+import { BRAND } from '../../shared/brand.ts';
 import { app, crashReporter, dialog, shell, type BrowserWindow, type MessageBoxOptions, type SaveDialogOptions } from 'electron';
 import { writeFile } from 'node:fs/promises';
 import { mkdirSync, watchFile, unwatchFile } from 'node:fs';
@@ -52,10 +53,10 @@ export function startDiagnostics(options: {
   let uploading = Boolean(native);
   try {
     crashReporter.start({
-      productName: 'OpenDesign TV', uploadToServer: uploading, compress: uploading, rateLimit: true,
+      productName: BRAND.displayName, uploadToServer: uploading, compress: uploading, rateLimit: true,
       ...(native && { submitURL: native.minidump }),
       globalExtra: {
-        'sentry[release]': 'opendesign-tv-desktop@' + version, 'sentry[environment]': channel,
+        'sentry[release]': BRAND.internal.sentryReleasePrefix + '@' + version, 'sentry[environment]': channel,
         'sentry[tags][release_channel]': channel, 'sentry[tags][incident_id]': id,
         'sentry[tags][host_platform]': process.platform, 'sentry[tags][host_arch]': process.arch,
         'sentry[tags][shell_version]': version,
@@ -126,7 +127,7 @@ export function startDiagnostics(options: {
         includeMemory = choice.response === 1;
       }
       const result = await showSaveDialog({
-        defaultPath: 'OpenDesign-TV-' + incident + (includeMemory ? '-private' : '') + '.zip',
+        defaultPath: `${BRAND.artifactPrefix}-` + incident + (includeMemory ? '-private' : '') + '.zip',
         filters: [{ name: 'ZIP', extensions: ['zip'] }],
       }, parent);
       if (result.canceled || !result.filePath) return;
@@ -134,20 +135,20 @@ export function startDiagnostics(options: {
       const data = await createDesktopArchive({ logs, crashDumps, includeMemory, incidentId: incident, version, channel, gpu, marker: snapshot, sidecar });
       await writeFile(result.filePath, data, { mode: 0o600 });
     } catch {
-      if (!parent?.isDestroyed()) dialog.showErrorBox('OpenDesign TV', t.saveDiagnosticsFailed);
+      if (!parent?.isDestroyed()) dialog.showErrorBox(BRAND.displayName, t.saveDiagnosticsFailed);
     } finally { exporting = false; }
   }
 
   async function openLogs() {
     if (await shell.openPath(logs).catch(() => 'failed')) {
-      dialog.showErrorBox('OpenDesign TV', nativeStrings[locale()].openLogsFailed);
+      dialog.showErrorBox(BRAND.displayName, nativeStrings[locale()].openLogsFailed);
     }
   }
 
   async function showStartupFailure() {
     const t = nativeStrings[locale()];
     const result = await showMessage({
-      type: 'info', title: 'OpenDesign TV',
+      type: 'info', title: BRAND.displayName,
       message: t.startFailed,
       detail: t.incidentId + ' ' + id,
       buttons: [t.quit, t.exportDiagnostics + '…', t.openLogs],
