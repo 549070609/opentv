@@ -31,8 +31,8 @@ async function fixture(t, show) {
     stop: id => actions.push('stop-' + id),
   };
   const send = (id, status, progress = 0) => child.emit('message', { type: 'opentv:activity', id, status, progress });
-  watchTasks(child, power, notice, () => win, () => actions.push('focus'), () => 'en-US');
-  return { actions, win, child, send };
+  const refresh = watchTasks(child, power, notice, () => win, () => actions.push('focus'), () => 'en-US');
+  return { actions, win, child, send, refresh };
 }
 
 test('parallel jobs share one blocker, report progress, notify in background and ignore duplicates', async t => {
@@ -75,4 +75,15 @@ test('notifications release native listeners after a missing close or synchronou
   assert.equal(notices[0].listenerCount('click'), 1);
   t.mock.timers.tick(5 * 60 * 1000);
   assert.equal(notices[0].listenerCount('click'), 0);
+});
+
+test('a replacement window receives retained progress without starting another blocker', async t => {
+  const { actions, win, send, refresh, child } = await fixture(t);
+  win.isDestroyed = () => true;
+  send('one', 'running', 70);
+  win.isDestroyed = () => false;
+  refresh();
+  child.emit('disconnect');
+  refresh();
+  assert.deepEqual(actions, ['prevent-app-suspension', 0.7, 'stop-0', -1]);
 });

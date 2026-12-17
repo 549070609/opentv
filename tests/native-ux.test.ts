@@ -58,11 +58,18 @@ test('desktop accessibility and connection feedback', async t => {
     });
     await page.waitForFunction(() => document.querySelector<HTMLElement>('.otv-announcement, .otv-row1')?.style.paddingRight === '116px', { timeout: 2000 });
     assert.ok(await page.$eval('.otv-announcement, .otv-row1', el => el.getBoundingClientRect().height >= 80));
+    await fire('offline');
+    await page.waitForSelector('[data-connection="offline"]');
+    const belowTabs = () => page.evaluate(() => document.querySelector('.otv-connection')!.getBoundingClientRect().top >
+      document.querySelector('.otv-row1')!.getBoundingClientRect().bottom);
+    assert.ok(await belowTabs());
     if (await page.$('[data-testid="dismiss-banner"]')) {
       await page.click('[data-testid="dismiss-banner"]');
       await page.waitForSelector('.otv-announcement', { hidden: true });
       assert.ok(await page.$eval('.otv-row1', el => el.getBoundingClientRect().height >= 80));
+      assert.ok(await belowTabs());
     }
+    await fire('online');
   });
   await t.test('project tabs have a name and keyboard activation', async () => {
     assert.deepEqual(await page.$eval('.otv-tab-pill', el => [(el as HTMLElement).tabIndex, el.getAttribute('aria-label')]), [0, 'Project A']);

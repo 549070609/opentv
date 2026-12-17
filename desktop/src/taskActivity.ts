@@ -85,4 +85,5 @@ export function watchTasks(
   child.on('message', receive);
   child.once('exit', stop);
   child.once('disconnect', stop);
+  return () => { if (active.size) update(); };
 }

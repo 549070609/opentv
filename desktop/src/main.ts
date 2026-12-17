@@ -182,6 +182,7 @@ const diagnostics = startDiagnostics({
   locale: currentLocale, window: () => mainWindow, stopping: () => startupFailed || !!shutdown?.active,
   archive: client => sidecar.archive(client),
 });
+let refreshTaskProgress: (() => void) | undefined;
 const sidecar: DesktopSidecarManager = new DesktopSidecarManager({
   extraCa,
   diagnostics: diagnostics.sidecar,
@@ -191,7 +192,7 @@ const sidecar: DesktopSidecarManager = new DesktopSidecarManager({
     timing.mark('sidecar_spawn');
     void import('./taskActivity.ts').then(({ watchTasks }) => {
       if (!child.connected) return;
-      watchTasks(child, powerSaveBlocker, Notification, () => mainWindow, () => {
+      refreshTaskProgress = watchTasks(child, powerSaveBlocker, Notification, () => mainWindow, () => {
         if (shutdown.active) return;
         if (mainWindow) focusMainWindow(mainWindow);
         else void openMainWindow();
@@ -776,6 +777,7 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
       void loadPermissionGuide().then(mod => mod.pickDisplaySource(callback), () => callback({})),
   });
   mainWindow = win;
+  refreshTaskProgress?.();
   win.webContents.on('did-finish-load', sendUpdateStatus);
   void win.webContents.setVisualZoomLevelLimits(1, 3);
   win.webContents.on('context-menu', (_event, params) => {

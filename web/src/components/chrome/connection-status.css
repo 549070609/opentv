@@ -1,7 +1,13 @@
+.otv-row1,
+.otv-row1 + [role="status"] {
+  anchor-name: --otv-chrome;
+}
+
 .otv-connection:not(:empty) {
   position: fixed;
   z-index: 90;
-  top: calc(var(--otv-row1-h, 44px) + var(--od-space-12));
+  top: calc(var(--otv-row-1-h) + var(--od-space-12));
+  top: calc(anchor(--otv-chrome bottom, var(--otv-row-1-h)) + var(--od-space-12));
   left: 50%;
   transform: translateX(-50%);
   max-width: 92vw;
