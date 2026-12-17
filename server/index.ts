@@ -1,6 +1,6 @@
 import { sessionProfile } from './mcp/session.ts';
 import { validateLoopbackMcpEndpoint } from './mcp/endpoint.ts';
-import { apiSession, matchesToken, mcpSession, sessionToken } from './local-auth.ts';
+import { apiSession, listenerOrigin, matchesToken, mcpSession, sessionToken } from './local-auth.ts';
 import { installDesktopExtraCa } from './desktop-extra-ca.ts';
 import { cleanupLocalIntegrations } from './mcp/cleanup.ts';
 import { ChildProcessRegistry } from './child-processes.ts';
@@ -380,7 +380,7 @@ export async function createServer(
   );
 
   const jobs = new HttpJobs(executor, options.jobLimits);
-  let currentBaseUrl = `http://${host}:${configuredPort || DEFAULT_OPENTV_PORT}`;
+  let currentBaseUrl = listenerOrigin(host, configuredPort || DEFAULT_OPENTV_PORT);
   // The Studio CLI runs on the same machine as this server. Hosted clients
   // can arrive through a different site, protocol and port.
   const localMcpUrl = (address: string, port: number) => {
@@ -3836,7 +3836,7 @@ export async function createServer(
         if (addr && typeof addr.port === 'number') {
           actualPort = addr.port;
         }
-        currentBaseUrl = `http://${targetHost}:${actualPort}`;
+        currentBaseUrl = listenerOrigin(targetHost, actualPort);
         agentRuntime.setMcpUrl(localMcpUrl(targetHost, actualPort));
         resolve();
       };

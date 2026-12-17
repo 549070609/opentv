@@ -2,6 +2,11 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { MiddlewareHandler } from 'hono';
 import { standaloneApiPrefix } from '../shared/api-prefix.ts';
 
+export function listenerOrigin(host: string, port: number) {
+  const address = host.includes(':') && !host.startsWith('[') ? '[' + host + ']' : host;
+  return 'http://' + address + ':' + port;
+}
+
 export const sessionToken = () => randomBytes(32).toString('base64url');
 
 export function matchesToken(value: string | null, token: string) {

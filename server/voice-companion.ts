@@ -1159,8 +1159,9 @@ export function voiceCompanionRoutes(providers?: ProviderService): Hono {
   routes.get('/status', async (c) => {
     const speechOnly = c.req.query('speech') === '1';
     const [streamingAsrReady, sensevoiceReady, whisperReady, livekitEouReady, dexterReady] = await Promise.all([
-      voice.streaming, voice.sensevoice, voice.whisper, ...(speechOnly ? [] : [voice.livekit, voice.dexter]),
-    ].map(endpoint => voiceReady(endpoint, endpoint === voice.whisper || endpoint === voice.sensevoice)));
+      voiceReady(voice.streaming, 'stream'), voiceReady(voice.sensevoice, 'speech'), voiceReady(voice.whisper, 'speech'),
+      ...(speechOnly ? [] : [voiceReady(voice.livekit), voiceReady(voice.dexter)]),
+    ]);
     const speech = { streamingAsrReady, streamingAsrWsUrl: streamingAsrWsUrl(), sensevoiceReady, whisperReady };
     if (speechOnly) return c.json(speech);
     const locale = c.req.query('locale');

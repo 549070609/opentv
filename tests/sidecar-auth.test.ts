@@ -296,3 +296,31 @@ test('a web listener respects the configured preview URL while DSH stays on the 
   assert.equal(await studioPreview(env, {}, local), env.OPENTV_SERVER_URL);
   assert.equal(await studioPreview(env, {}, local, true), local + '/');
 });
+
+test('HTTP MCP diagnostics use a bracketed IPv6 listener even without runtime publication', async t => {
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+  const dir = await mkdtemp(path.join(tmpdir(), 'studio ipv6 '));
+  const studio = fork(new URL('./fixtures/desktop-sidecar.ts', import.meta.url), ['--ipv6'], {
+    env: { HOME: dir, USERPROFILE: dir, OPENTV_HOME: dir, OPENTV_PROJECTS_DIR: path.join(dir, 'projects'),
+      OPENTV_CONFIG_PATH: path.join(dir, 'config.json'), OPENTV_TELEMETRY: '0', OPENTV_PRISM_ENV: 'off', CI: '1' },
+    timeout: 30000,
+  });
+  const client = new Client({ name: 'ipv6', version: '1' });
+  t.after(async () => {
+    await client.close();
+    if (studio.connected) {
+      studio.send('close');
+      await once(studio, 'exit');
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+  const [{ port, url }] = await once(studio, 'message');
+  const origin = 'http://[::1]:' + port;
+  await client.connect(new StreamableHTTPClientTransport(new URL(origin + '/mcp')));
+  const info = (await client.callTool({ name: 'opentv_doctor', arguments: {} })).structuredContent;
+  assert.ok(info && typeof info === 'object' && 'runtime' in info);
+  assert.ok(info.runtime && typeof info.runtime === 'object' && 'origin' in info.runtime);
+  assert.equal(info.runtime.origin, origin);
+  assert.equal(url, origin);
+});

@@ -292,11 +292,13 @@ async function hasPartFiles(targetPath: string, depth = 0): Promise<boolean> {
   }
 }
 
-export async function voiceReady(endpoint?: string, speech = false) {
+export async function voiceReady(endpoint?: string, kind: 'speech' | 'stream' | 'base' = 'base') {
   if (!endpoint) return false;
   try {
     const options = { redirect: 'error', signal: AbortSignal.timeout(800) } as const;
-    const url = speech ? endpoint : new URL('/', endpoint);
+    const speech = kind === 'speech';
+    const url = kind === 'stream' ? new URL('/', endpoint) : new URL(endpoint);
+    if (kind === 'base' && !url.pathname.endsWith('/')) url.pathname += '/';
     const check = (method: string) => fetch(url, { ...options, method });
     const res = await check(speech ? 'HEAD' : 'GET');
     // Confirm POST-only routes without any audio before requesting microphone access.
@@ -323,7 +325,7 @@ export async function listLocalModels(locale?: string): Promise<{
     MODEL_SPECS.map(async (spec): Promise<LocalModelEntry> => {
       const [bytes, running, hasParts] = await Promise.all([
         getSpecWeightBytes(spec),
-        spec.id === BUILTIN_LOCAL_VLM_MODEL_ID ? visionHealthy(localVlmState.proc) : voiceReady(spec.healthUrl, spec.id === 'sensevoice'),
+        spec.id === BUILTIN_LOCAL_VLM_MODEL_ID ? visionHealthy(localVlmState.proc) : voiceReady(spec.healthUrl, spec.id === 'sensevoice' ? 'speech' : spec.id === 'streaming-asr' ? 'stream' : 'base'),
         hasPartFiles(spec.localPath),
       ]);
       const installedMbExact = bytes / (1024 * 1024);

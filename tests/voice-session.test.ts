@@ -134,3 +134,15 @@ test('loaded local settings and the model inventory agree on POST-only SenseVoic
   });
   assert.deepEqual(await once(child, 'exit'), [0, null]);
 });
+
+test('voice base health probes retain the configured proxy path', async t => {
+  const { voiceReady } = await import('../server/local-models.ts');
+  const observed: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string | URL) => {
+    observed.push(String(url));
+    return new Response(null, { status: new URL(url).pathname === '/speech/' ? 200 : 404 });
+  });
+  assert.equal(await voiceReady('http://localhost:9012/speech'), true);
+  assert.equal(await voiceReady('https://proxy.example.test/speech/'), true);
+  assert.deepEqual(observed, ['http://localhost:9012/speech/', 'https://proxy.example.test/speech/']);
+});
