@@ -12,9 +12,9 @@ export function createHomeDraftTracking() {
     return draft;
   }
   return {
-    edit(scope: string, value: string) {
+    edit(scope: string, value: string, attachments = 0) {
       if (!value.trim()) {
-        drafts.delete(scope);
+        if (!attachments) drafts.delete(scope);
         return;
       }
       const draft = current(scope);

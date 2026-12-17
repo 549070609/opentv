@@ -127,7 +127,7 @@ export function HomeView() {
   }, [scope, storageKey, drafts, prompt]);
   const markDraftEditedIfNeeded = (value: string) => {
     if (composingRef.current) return;
-    const draftId = draftTracking.edit(scope, value);
+    const draftId = draftTracking.edit(scope, value, stagedFiles.length);
     if (draftId) trackDraftEdited('home_composer', 'text', { page: 'home', draft_id: draftId });
   };
   const [files, updateFiles] = useState<Record<string, StagedLocalFile[]>>({});

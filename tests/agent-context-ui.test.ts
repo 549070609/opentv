@@ -1300,3 +1300,14 @@ test('clearing the last attachment ends only an otherwise empty draft', async t 
   assert.notEqual(tracking.id('team'), id);
   assert.equal(tracking.id('personal'), otherId);
 });
+
+test('removing text while an attachment remains keeps the original edited draft', async t => {
+  const vite = await createTestViteModuleLoader(t);
+  const { createHomeDraftTracking } = await vite.ssrLoadModule('/src/tracking/homeDraft.ts');
+  const tracking = createHomeDraftTracking();
+  const id = tracking.edit('local', 'start');
+  tracking.edit('local', '', 1);
+  tracking.filesChanged('local', '', 1);
+  assert.equal(tracking.id('local'), id);
+  assert.equal(tracking.edit('local', 'again', 1), undefined);
+});

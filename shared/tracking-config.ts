@@ -588,11 +588,14 @@ export function normalizeTrackingProvider(
   return 'custom_byok';
 }
 
+// The mounted product delegates analytics to its host and never sends model IDs.
+declare const __OPENTV_MOUNTED__: boolean;
 export function normalizeTrackingModelId(
   modelId?: string | null,
   billingRoute?: TrackingBillingRoute,
   providerId?: string | null,
 ): string | undefined {
+  if (typeof __OPENTV_MOUNTED__ !== 'undefined' && __OPENTV_MOUNTED__) return undefined;
   if (typeof modelId !== 'string') return undefined;
   const trimmed = modelId.trim();
   if (!trimmed) return undefined;
