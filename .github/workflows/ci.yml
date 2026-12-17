@@ -73,7 +73,7 @@ jobs:
           echo "base_ref=$BASE_SHA" >> "$GITHUB_OUTPUT"
 
           run_harness=false
-          if [[ "$EVENT_NAME" == "pull_request" && "$PR_BASE_REF" == "main" ]]; then
+          if [[ "$EVENT_NAME" != "pull_request" || "$PR_BASE_REF" == "main" ]]; then
             run_harness=true
           fi
           echo "run_harness=$run_harness" >> "$GITHUB_OUTPUT"
@@ -263,22 +263,24 @@ jobs:
 
       - id: install
         if: needs.scope.outputs.run_core != 'false' || needs.scope.outputs.run_readme == 'true' || needs.scope.outputs.run_release == 'true' || needs.scope.outputs.run_templates != 'false' || needs.scope.outputs.run_harness == 'true'
-        # An install needed only for harness must not fail a docs-only PR.
-        continue-on-error: ${{ needs.scope.outputs.run_core == 'false' && needs.scope.outputs.run_readme == 'false' && needs.scope.outputs.run_release == 'false' && needs.scope.outputs.run_templates == 'false' }}
         run: npm ci --include=optional --ignore-scripts --no-audit --no-fund
 
       - name: Harness unavailable
         if: ${{ !cancelled() && needs.scope.outputs.run_harness == 'true' && steps.install.outcome != 'success' }}
         run: |
-          echo "::warning::Harness unavailable. Dependency installation failed and verification did not run."
-          echo "Harness unavailable. Dependency installation failed and verification did not run." >> "$GITHUB_STEP_SUMMARY" || true
+          message="Harness unverified. Dependency installation failed before od-harness could run."
+          echo "::error::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY" || true
+          exit 2
 
       # Check the clean merge before builds or tests can write files. Its first
       # parent is the target actually merged, even on a rerun with a stale event SHA.
       - name: Check harness on changed files
         if: ${{ !cancelled() && needs.scope.outputs.run_harness == 'true' && steps.install.outcome == 'success' }}
         env:
-          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || needs.scope.outputs.base_ref }}
+          # The scope fallback HEAD~1 can silently omit earlier commits in a push.
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: bash .github/scripts/check-harness.sh "$BASE"
 
       - name: Validate OpenTV templates index
