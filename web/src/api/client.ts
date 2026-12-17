@@ -907,6 +907,10 @@ export const api = {
     return readAccount(data);
   },
 
+  async cancelAccountLogin(loginId: string): Promise<void> {
+    await request('/account/login/cancel', { method: 'POST', body: JSON.stringify({ loginId }) });
+  },
+
   async logoutAccount(): Promise<AccountStatus> {
     const data = await request<unknown>('/account/logout', {
       method: 'POST',
