@@ -1,3 +1,4 @@
+import { authorization, isStudioEndpoint, type McpSession } from './session.ts';
 import { SwitchError } from '../agent-models/error.ts';
 import { macHelperNames } from '../../shared/mac-helpers.ts';
 import { decode, hash, readBytes, withConfigLock } from '../agent-models/engine/io.ts';
@@ -251,6 +252,7 @@ function normalizeHostList(value: unknown): string[] {
 }
 
 export interface SetupMcpHostOptions {
+  session?: McpSession;
   host: string;
   transport?: 'stdio' | 'http';
   endpoint?: string;
@@ -516,9 +518,11 @@ function isMacMainAppElectronBinary(command: string | undefined, platform: NodeJ
 
 type Transport = SetupMcpHostResult['transportConfig'];
 
-function hostEntry(host: SupportedMcpHost, transport: Transport) {
+function hostEntry(host: SupportedMcpHost, transport: Transport, session?: McpSession) {
+  const auth = transport.type === 'http' ? authorization(transport.url, session) : {};
+  const headers = auth.Authorization ? { [host === 'codex' ? 'http_headers' : 'headers']: auth } : {};
   if (host === 'opencode') {
-    return transport.type === 'http' ? { type: 'remote', url: transport.url, enabled: true } : {
+    return transport.type === 'http' ? { type: 'remote', url: transport.url, ...headers, enabled: true } : {
       type: 'local', command: [transport.command, ...transport.args],
       ...(transport.env ? { environment: transport.env } : {}), enabled: true,
     };
@@ -526,7 +530,7 @@ function hostEntry(host: SupportedMcpHost, transport: Transport) {
   const { type, ...fields } = transport;
   return {
     ...(host === 'claude' ? { type } : {}),
-    ...fields,
+    ...fields, ...headers,
     ...(host === 'agy' ? { timeoutSeconds: DEFAULT_MCP_TOOL_TIMEOUT_SEC } : {}),
     ...(host === 'codex' ? { tool_timeout_sec: DEFAULT_MCP_TOOL_TIMEOUT_SEC } : {}),
   };
@@ -740,7 +744,7 @@ async function setupMcpHostUnlocked(
     options.projectsDir ?? env.OPENTV_PROJECTS_DIR ?? path.join(os.homedir(), 'OpenTVProjects'),
   );
   const endpoint = (
-    options.endpoint?.trim() || `http://127.0.0.1:${DEFAULT_OPENTV_PORT}/mcp`
+    options.endpoint?.trim() || options.session?.endpoint || `http://127.0.0.1:${DEFAULT_OPENTV_PORT}/mcp`
   ).replace(/\/+$/, '');
   const launcherPath = path.join(home, 'run-mcp.mjs');
   const statePath = path.join(home, 'install-state.json');
@@ -797,7 +801,7 @@ async function setupMcpHostUnlocked(
     const previous = saved?.configFile === configFile ? saved : undefined;
     const owned = entry === undefined || (previous?.entryHash ? previous.entryHash === fingerprint(entry)
       : isOwnedEntry(entry, saved, launcherPath, endpoint, repoRoot));
-    const next = hostEntry(host, transportConfig);
+    const next = hostEntry(host, transportConfig, options.session);
     const repair = internalOpts.repair && transportConfig.type === 'stdio' &&
       entryReferencesPath(entry, saved?.launcherPath ?? launcherPath);
     if (!owned && !force && !repair) {
@@ -1460,16 +1464,10 @@ export interface SyncInstalledMcpHostsResult {
   skippedSkills: string[];
 }
 
-export async function syncInstalledMcpHosts(options: {
-  repoRoot?: string;
-  home?: string;
-  projectsDir?: string;
-  appVersion?: string;
-  platform?: NodeJS.Platform;
-  execPath?: string;
-  nodeBinary?: string;
-  env?: NodeJS.ProcessEnv;
-} = {}): Promise<SyncInstalledMcpHostsResult> {
+interface SyncOptions extends Pick<SetupMcpHostOptions,
+  'repoRoot' | 'home' | 'projectsDir' | 'appVersion' | 'platform' | 'execPath' | 'nodeBinary' | 'env' | 'session'> {}
+
+export async function syncInstalledMcpHosts(options: SyncOptions = {}): Promise<SyncInstalledMcpHostsResult> {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
   const execPath = options.execPath ?? process.execPath;
@@ -1511,16 +1509,7 @@ export async function syncInstalledMcpHosts(options: {
   return queueSetup(() => withInstallLock(options, () => syncInstalledMcpHostsUnlocked(options)));
 }
 
-async function syncInstalledMcpHostsUnlocked(options: {
-  repoRoot?: string;
-  home?: string;
-  projectsDir?: string;
-  appVersion?: string;
-  platform?: NodeJS.Platform;
-  execPath?: string;
-  nodeBinary?: string;
-  env?: NodeJS.ProcessEnv;
-}): Promise<SyncInstalledMcpHostsResult> {
+async function syncInstalledMcpHostsUnlocked(options: SyncOptions): Promise<SyncInstalledMcpHostsResult> {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
   const execPath = options.execPath ?? process.execPath;
@@ -1604,7 +1593,7 @@ async function syncInstalledMcpHostsUnlocked(options: {
   const defaultEndpoint = `http://127.0.0.1:${DEFAULT_OPENTV_PORT}/mcp`;
 
   for (const [host, record] of hostEntries) {
-    if (!isSupportedMcpHost(host) || record.transport !== 'stdio') continue;
+    if (!isSupportedMcpHost(host)) continue;
     let configFile: string;
     try {
       configFile = path.resolve(record.configFile ?? defaultHostConfigPath(host, env, platform));
@@ -1615,6 +1604,18 @@ async function syncInstalledMcpHostsUnlocked(options: {
     const existing = await readExistingHostEntry(host, configFile);
     if (existing.invalid) {
       failedHosts.push(host);
+      continue;
+    }
+    if (record.transport === 'http') {
+      const session = options.session;
+      if (!session || !existing.present || !isStudioEndpoint(record.endpoint ?? defaultEndpoint)) continue;
+      if (existing.transport !== 'http' || !isStudioEndpoint(existing.url)) { failedHosts.push(host); continue; }
+      const next = hostEntry(host, { type: 'http', url: session.endpoint }, session);
+      if (fingerprint(existing.raw) === fingerprint(next)) continue;
+      try {
+        await setupMcpHostUnlocked({ ...options, host, transport: 'http', configFile, installSkills: false });
+        updatedHosts.push(host);
+      } catch { failedHosts.push(host); }
       continue;
     }
     if (!existing.present || existing.transport !== 'stdio') continue;
@@ -1634,23 +1635,8 @@ async function syncInstalledMcpHostsUnlocked(options: {
 
     try {
       await setupMcpHostUnlocked(
-        {
-          host,
-          transport: 'stdio',
-          endpoint: record.endpoint ?? defaultEndpoint,
-          repoRoot,
-          home,
-          projectsDir,
-          configFile,
-          skillsDirectory: record.skillsDirectory,
-          installSkills: false,
-          force: false,
-          nodeBinary: options.nodeBinary,
-          appVersion,
-          platform,
-          execPath,
-          env,
-        },
+        { ...options, host, transport: 'stdio', endpoint: record.endpoint ?? defaultEndpoint,
+          repoRoot, home, projectsDir, configFile, skillsDirectory: record.skillsDirectory, installSkills: false },
         { repair: true },
       );
       updatedHosts.push(host);
@@ -1811,6 +1797,7 @@ export function detectInstalledMcpHosts(
 }
 
 export interface BootstrapMcpHostsOptions {
+  session?: McpSession;
   repoRoot?: string;
   home?: string;
   projectsDir?: string;
@@ -2045,14 +2032,14 @@ async function bootstrapDetectedMcpHostsUnlocked(
     const hostTransport: 'stdio' | 'http' =
       existing.present && existing.transport === 'http' ? 'http' : 'stdio';
     const hostEndpoint =
-      hostTransport === 'http' && existing.url ? existing.url.replace(/\/+$/, '') : endpoint;
+      !options.session && hostTransport === 'http' && existing.url ? existing.url.replace(/\/+$/, '') : endpoint;
     const skillsDirectory = installSkills
       ? path.resolve(defaultHostSkillsDir(host, env))
       : undefined;
 
     try {
       const result = await setupMcpHostUnlocked({
-        host, transport: hostTransport, endpoint: hostEndpoint, repoRoot, home, projectsDir, configFile,
+        host, transport: hostTransport, session: options.session, endpoint: hostEndpoint, repoRoot, home, projectsDir, configFile,
         skillsDirectory, installSkills, dryRun, nodeBinary: options.nodeBinary, appVersion, platform, execPath, env,
       }, { auto: !existing.present, skipConflicts: skippedSkills });
       connectedHosts.push(host);

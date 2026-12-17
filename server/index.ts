@@ -385,6 +385,7 @@ export async function createServer(
     const loopback = address === 'localhost' ? 'localhost' : address.includes(':') ? '[::1]' : '127.0.0.1';
     return `http://${loopback}:${port}/mcp`;
   };
+  const session = () => mcpToken ? { endpoint: currentBaseUrl + '/mcp', token: mcpToken } : undefined;
   const shouldWriteRuntimeState =
     options.writeRuntimeState ?? process.env.OPENTV_WRITE_RUNTIME_STATE === '1';
   const desktop = desktopSecrets && desktopApp
@@ -3454,11 +3455,12 @@ export async function createServer(
 
   api.get('/mcp/config', async (c) => {
     await waitForStartupMcpReady();
-    const origin = resolveRequestOrigin(c.req.raw, currentBaseUrl);
+    const origin = mcpToken ? currentBaseUrl : resolveRequestOrigin(c.req.raw, currentBaseUrl);
     const { listMcpResourceCatalogAsync } = await import('./mcp/tools.ts');
     const { getClientConfigs } = await import('./mcp/http.ts');
     const resources = await listMcpResourceCatalogAsync(skillStore);
-    const baseConfig = getClientConfigs(origin, REPO_ROOT, resources);
+    const baseConfig = getClientConfigs(origin, REPO_ROOT, resources, session());
+    if (mcpToken) c.header('Cache-Control', 'no-store');
     const statusReport = await inspectMcpHostStatuses({
       repoRoot: REPO_ROOT,
       projectsDir: store.projectsRoot,
@@ -3499,7 +3501,7 @@ export async function createServer(
   };
 
   api.post('/mcp/check', async (c) => {
-    const origin = resolveRequestOrigin(c.req.raw, currentBaseUrl);
+    const origin = mcpToken ? currentBaseUrl : resolveRequestOrigin(c.req.raw, currentBaseUrl);
     const body = (await c.req.json().catch(() => ({}))) as {
       mode?: 'both' | 'http' | 'stdio';
       endpoint?: string;
@@ -3514,7 +3516,7 @@ export async function createServer(
       : defaultEndpoint;
     const nodeRuntime = resolveExternalNodeRuntime();
     const [httpCheck, stdioCheck] = await Promise.all([
-      mode === 'stdio' ? Promise.resolve(null) : checkHttpMcpEndpoint(endpoint),
+      mode === 'stdio' ? Promise.resolve(null) : checkHttpMcpEndpoint(endpoint, { session: session() }),
       mode === 'http'
         ? Promise.resolve(null)
         : probeStdio({
@@ -3540,7 +3542,7 @@ export async function createServer(
   });
 
   api.post('/mcp/setup', async (c) => {
-    const origin = resolveRequestOrigin(c.req.raw, currentBaseUrl);
+    const origin = mcpToken ? currentBaseUrl : resolveRequestOrigin(c.req.raw, currentBaseUrl);
     const body = (await c.req.json().catch(() => ({}))) as {
       host?: string;
       transport?: 'stdio' | 'http';
@@ -3557,6 +3559,7 @@ export async function createServer(
       return c.json({ error: 'Invalid transport; expected "stdio" or "http"' }, 400);
     }
     const result = await setupMcpHost({
+      session: session(),
       host: body.host,
       transport: body.transport ?? 'stdio',
       endpoint: `${origin.replace(/\/+$/, '')}/mcp`,
@@ -3571,7 +3574,7 @@ export async function createServer(
     if (body.verify !== false && !result.dryRun) {
       verification =
         result.transport === 'http'
-          ? await checkHttpMcpEndpoint(result.endpoint)
+          ? await checkHttpMcpEndpoint(result.endpoint, { session: session() })
           : await probeStdio(result.transportConfig as any);
     }
     return c.json({ setup: result, verification });
@@ -3611,6 +3614,7 @@ export async function createServer(
 
   api.post('/mcp/sync', async (c) => {
     const sync = await syncInstalledMcpHosts({
+      session: session(),
       repoRoot: REPO_ROOT,
       projectsDir: store.projectsRoot,
       appVersion: OPENTV_INSTALLER_APP_VERSION,
@@ -3856,6 +3860,7 @@ export async function createServer(
         runtimeStatePath,
       ).catch(() => console.warn('Cannot publish private Studio runtime state'));
       const mcpStartupOptions = {
+        session: session(),
         repoRoot: REPO_ROOT,
         projectsDir: store.projectsRoot,
         appVersion: OPENTV_INSTALLER_APP_VERSION,

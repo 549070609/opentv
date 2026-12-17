@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { setupMcpHost } from '../server/mcp/hosts.ts';
 import { CliClient } from '../cli/client.ts';
 import { DesktopSidecarManager } from '../desktop/src/sidecar.ts';
 
@@ -20,6 +21,9 @@ test('desktop binds separate REST and MCP credentials to each launch and support
     OPENTV_CONFIG_PATH: path.join(dir, 'config.json'), OPENTV_DESKTOP_APP: '1',
     OPENTV_TELEMETRY: '0', OPENTV_PRISM_ENV: 'off', OPENTV_AUTO_CONNECT_MCP: '0',
   };
+  const configFile = path.join(dir, 'legacy.json');
+  await setupMcpHost({ home: env.OPENTV_HOME, projectsDir: env.OPENTV_PROJECTS_DIR, env,
+    host: 'cursor', transport: 'http', configFile, appVersion: '0.1.2' });
   let previous: string | undefined;
   for (let i = 0; i < 2; i++) {
     const child = fork(new URL('./fixtures/desktop-sidecar.ts', import.meta.url), [], { env, timeout: 30000 });
@@ -45,8 +49,18 @@ test('desktop binds separate REST and MCP credentials to each launch and support
       assert.equal((await request('/mcp', { Authorization: 'Bearer ' + apiToken }, method)).status, 401);
       assert.equal((await request('/mcp', {}, method)).status, 401);
     }
+    const api = { 'X-OpenTV-Token': apiToken };
+    const config = await (await request('/api/mcp/config', api)).json();
+    for (const client of config.clients) {
+      assert.ok(client.httpConfigText.includes(mcpToken), client.id);
+      assert.ok(!JSON.stringify(client.httpDeeplinkUrl ?? '').includes(mcpToken));
+    }
+    const installed = JSON.parse(await readFile(configFile, 'utf8')).mcpServers.opentv;
+    assert.equal(installed.url, url + '/mcp');
+    assert.ok(installed.headers.Authorization === 'Bearer ' + mcpToken);
     const cli = await CliClient.connect({ env });
     assert.equal(cli.mode, 'http');
+    assert.equal((await cli.getAccountDetails()).signedIn, false);
     await cli.callTool('opentv_account_status');
     await cli.close();
     previous = apiToken;
