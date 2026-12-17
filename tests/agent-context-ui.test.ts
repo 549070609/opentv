@@ -1267,3 +1267,21 @@ test('attachment and restored home submissions keep their ID through retries and
   tracking.reset('local');
   assert.notEqual(tracking.id('local'), submitted);
 });
+
+test('development browser blocks project draft IDs when the collector is production', async t => {
+  const { api, vite } = await loadUi(t);
+  const tracking = await vite.ssrLoadModule('/src/tracking/tracert.ts');
+  let body: Record<string, unknown> | undefined;
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (String(url).endsWith('/tracking/config')) return Response.json({
+      enabled: true, locked: false, tracert: { spmA: 99, endpoint: 'http://127.0.0.1:1/track', environment: 'prod' },
+    });
+    body = JSON.parse(String(init.body));
+    return Response.json({ project: { id: 'proj-11111111' } });
+  });
+  tracking.registerTrackingLoader(async () => { throw new Error('blocked'); });
+  await tracking.initWebTracking({ telemetryEnabled: true });
+  assert.equal(tracking.getTrackingRuntimeStatus().configured, true);
+  await api.createProject({ name: 'project', draftId: 'cbfc04a2-00c9-4e49-854d-af833af9a2fe' });
+  assert.deepEqual(body, { name: 'project' });
+});

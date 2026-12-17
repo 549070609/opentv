@@ -376,9 +376,9 @@ function isViteDevBlockedForProd(cfg: BrowserTrackingRuntimeConfig | null | unde
   }
 }
 
-function shouldCollectNow(): boolean {
+export function shouldCollectNow(): boolean {
   return Boolean(
-    loadTracking &&
+    !mounted && loadTracking &&
       runtimeConfig?.enabled &&
       runtimeConfig.tracert &&
       !runtimeConfig.locked &&

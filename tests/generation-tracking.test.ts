@@ -171,3 +171,29 @@ test('local previous-frame extraction ignores the unused cloud binding', t => {
   assert.equal(result().model_provider, 'unknown');
   assert.equal(result().model_provider_unknown_reason, 'no_model_required');
 });
+
+test('a successful video receipt retains its estimate if the download fails', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'tracking-receipt-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const tracker = new OpenTvTracker({ spmA: null });
+  const capture = t.mock.method(tracker, 'capture');
+  const store = new ProjectStore(dir);
+  const { project, canvas } = await store.createProject({ name: 'receipt' });
+  const model = 'opendesign:magi-2';
+  await store.updateCanvas(project.id, canvas.id, {
+    nodes: [{ id: 'clip', type: 'video', position: { x: 0, y: 0 },
+      data: { nodeType: 'video', label: 'clip', prompt: 'test', mode: 'text-to-video', model, status: 'idle' } }],
+    edges: [],
+  });
+  const unexpected = async (): Promise<never> => { throw new Error('unexpected provider'); };
+  const executor = new WorkflowExecutor(store, {
+    generateText: unexpected, generateImage: unexpected, generateAudio: unexpected,
+    generateVideo: async input => {
+      await input.onReceipt?.({ modelId: model, status: 'succeeded', estimatedCostUsd: 0.18, taskId: 'task-1', accountHash: 'test' });
+      throw new Error('download failed');
+    },
+  }, {}, tracker);
+  await assert.rejects(executor.runNode(project.id, canvas.id, 'clip'), /download failed/);
+  const event = capture.mock.calls.find(c => c.arguments[0] === 'generation_finished')!;
+  assert.equal(event.arguments[1]?.estimated_cost_usd, 0.18);
+});

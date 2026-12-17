@@ -59,7 +59,7 @@ import type {
 import {
   detectClientSurface,
   getTrackingAttributionHeaders,
-  getTrackingRuntimeStatus,
+  shouldCollectNow,
   isBrowserDntEnabled,
 } from '../tracking/tracert';
 import {
@@ -363,7 +363,7 @@ export const api = {
     const { draftId, ...projectInput } = input;
     const data = await request<Record<string, unknown>>('/projects', {
       method: 'POST',
-      body: JSON.stringify({ ...projectInput, draftId: draftId && getTrackingRuntimeStatus().active ? draftId : undefined }),
+      body: JSON.stringify({ ...projectInput, draftId: draftId && shouldCollectNow() ? draftId : undefined }),
     });
     return { project: unwrap<ProjectMetadata>(data, 'project'), canvas: data.canvas as CanvasDocument | undefined };
   },
