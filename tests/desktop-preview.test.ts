@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import * as planeCli from '../scripts/ci/preview-plane.ts';
 import { test } from 'node:test';
 import { parse } from 'yaml';
+import { BRAND } from '../shared/brand.ts';
 import { comment, evidence, plan, repo } from '../.github/scripts/desktop-preview.ts';
 import { handoff, workItem } from '../scripts/ci/preview-plane.ts';
 
@@ -15,7 +16,7 @@ const pr = {
   base: { ref: 'main' }, head: { repo: { full_name: repo }, ref: 'feature/preview', sha },
 };
 const env = {
-  GITHUB_REPOSITORY: repo, GITHUB_REPOSITORY_ID: '1496612577', GITHUB_EVENT_NAME: 'issue_comment',
+  GITHUB_REPOSITORY: repo, GITHUB_REPOSITORY_ID: BRAND.repositoryId, GITHUB_EVENT_NAME: 'issue_comment',
   GITHUB_ACTOR: 'developer', GITHUB_TRIGGERING_ACTOR: 'developer',
 };
 const request = {
@@ -38,7 +39,7 @@ function grant(path: string) {
 }
 const digest = 'sha256:' + 'c'.repeat(64);
 const artifacts = [
-  { id: 10, name: `test-pr-32-${sha}-OpenDesign-TV-windows-2025-x64`, digest, expired: false },
+  { id: 10, name: `test-pr-32-${sha}-desktop-windows-2025-x64`, digest, expired: false },
   { id: 11, name: 'ui-smoke-screenshots-stage-Windows-x64', digest, expired: false },
 ];
 
@@ -86,7 +87,7 @@ test('preview requires the canonical repository ID and follows a rename for PR a
 test('preview rejects dot segments when resolving the repository', () => {
   for (const GITHUB_REPOSITORY of ['./repo', '../repo', 'org/.', 'org/..']) {
     const lookup = (path: string) => path === 'pulls/32'
-      ? { ...pr, head: { ...pr.head, repo: { full_name: 'nexu-io/opentv' } } } : grant(path);
+      ? { ...pr, head: { ...pr.head, repo: { full_name: BRAND.repositorySlug } } } : grant(path);
     assert.equal(plan(request, { ...env, GITHUB_REPOSITORY }, lookup)?.sha, sha);
   }
 });
@@ -136,8 +137,11 @@ test('preview workflow isolates signing, comment permissions and optional test-c
   assert.equal(jobs.build.secrets.OPENTV_TEST_ENDPOINTS, '${{ secrets.OPENTV_TEST_ENDPOINTS }}');
   assert.match(jobs.build.secrets.APPLE_SIGNING_CERTIFICATE_BASE64, /matrix.platform == 'mac-arm64'/);
   for (const job of [jobs.request, jobs.comment]) {
+    assert.deepEqual(job.steps[0].with['sparse-checkout'].trim().split('\n'), ['.github/scripts', 'shared']);
     assert.equal(job.steps.at(-1).env.GITHUB_REPOSITORY_ID, '${{ github.repository_id }}');
   }
+  assert.equal(jobs.request.outputs.artifact_prefix, '${{ steps.plan.outputs.artifact_prefix }}');
+  assert.equal(jobs.nightly.steps.at(-1).env.ARTIFACT_PREFIX, '${{ needs.request.outputs.artifact_prefix }}');
   assert.equal(jobs.comment.permissions['pull-requests'], 'write');
   assert.equal(jobs.request.permissions['pull-requests'], 'read');
   assert.equal(jobs.request.permissions.actions, 'read');
@@ -145,6 +149,22 @@ test('preview workflow isolates signing, comment permissions and optional test-c
   assert.match(jobs.nightly.if, /event_name == 'schedule'.*refs\/heads\/main.*DESKTOP_NIGHTLY_R2/);
   assert.match(jobs.nightly.steps.at(-1).run, /opentv\/desktop\/test\/nightly\//);
   assert.doesNotMatch(jobs.nightly.steps.at(-1).run, /latest|stable/);
+});
+
+test('nightly CLI includes the public artifact prefix without changing the plan contract', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'opentv-nightly-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const output = join(dir, 'output');
+  const event = join(dir, 'event.json');
+  writeFileSync(event, '{}');
+  execFileSync(process.execPath, ['.github/scripts/desktop-preview.ts', 'plan'], {
+    env: {
+      ...env, GITHUB_EVENT_NAME: 'schedule', GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sha,
+      GITHUB_OUTPUT: output, GITHUB_EVENT_PATH: event,
+    },
+  });
+  assert.equal(readFileSync(output, 'utf8'),
+    `id=nightly\nsha=${sha}\nplatforms=["mac-arm64","windows"]\nartifact_prefix=${BRAND.artifactPrefix}\n`);
 });
 
 test('PR comment uses GitHub artifact digests and only updates the bot’s platform comment', () => {

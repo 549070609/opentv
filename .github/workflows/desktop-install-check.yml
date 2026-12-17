@@ -27,9 +27,9 @@ jobs:
       matrix:
         include:
           - os: windows-2025
-            artifact: OpenDesign-TV-windows-2025-x64
+            artifact: desktop-windows-2025-x64
           - os: macos-15
-            artifact: OpenDesign-TV-*-arm64
+            artifact: desktop-*-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -90,7 +90,11 @@ jobs:
             node desktop/e2e/install.mjs "$BASELINE" --public
           else
             shopt -s nullglob
-            dirs=(candidate/OpenDesign-TV-*/)
+            # The arm64 glob can also match desktop-symbols and desktop-e2e reports.
+            dirs=()
+            for marker in candidate/desktop-*/candidate-api-env.txt; do
+              dirs+=("$(dirname "$marker")")
+            done
             if [[ -f candidate/candidate-api-env.txt ]]; then dirs=(candidate); fi
             [[ ${#dirs[@]} -eq 1 ]]
             args=()
