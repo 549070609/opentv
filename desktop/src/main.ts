@@ -296,7 +296,7 @@ async function drainActivations(): Promise<void> {
 }
 // Installation errors can arrive after the sidecar has exited.
 const health = tracker && createSessionHealth(
-  tracker, profile, app.getVersion(), isCandidate ? 'candidate' : 'stable', undefined, tracker.processSessionId);
+  tracker, profile, app.getVersion(), isCandidate ? 'candidate' : 'stable', { sessionId: tracker.processSessionId });
 app.on('quit', () => health?.end());
 // Launch health and performance share a tracker independent of the lazy updater.
 const performanceTracker = !candidate && updateChannel === 'stable' ? tracker : undefined;
@@ -323,7 +323,7 @@ const recovery = desktopRecovery({
   publish: url => { sidecarAppUrl = url; },
   ready() {
     diagnostics.logger.log('main', 'info', 'window_loaded');
-    if (mainWindow) void reportHome(mainWindow).catch(() => {}); // fail-open: a lost home sample must not block activation.
+    if (mainWindow) void reportHome(mainWindow).catch(() => diagnostics.logger.log('main', 'warn', 'home_timing_unavailable'));
     void drainActivations();
   },
 });

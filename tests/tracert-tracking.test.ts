@@ -363,7 +363,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     assert.equal(join.install_id, readTrackingIdentitySync(dir)?.installation_id);
     assert.ok(join.tracert_session_id);
     assert.doesNotMatch(JSON.stringify(tracker.getBrowserRuntimeConfig()), /install_id|tracert_session_id/);
-    const launch = createSessionHealth(tracker, dir, '0.1.4', 'stable', undefined, tracker.processSessionId);
+    const launch = createSessionHealth(tracker, dir, '0.1.4', 'stable', { sessionId: tracker.processSessionId });
     launch.windowRevealed();
     launch.loaded();
     tracker.capture('desktop_startup', {}, { surface: 'desktop' });
@@ -378,7 +378,9 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     const marker = path.join(dir, 'desktop-session.json');
     const previousArch = process.arch === 'arm64' ? 'x64' : 'arm64';
     await writeFile(marker, JSON.stringify({ ...JSON.parse(await readFile(marker, 'utf8')), arch: previousArch }));
-    createSessionHealth(tracker, dir, '0.1.4', 'stable').end();
+    const next = createSessionHealth(tracker, dir, '0.1.4', 'stable');
+    await next.recovered;
+    next.end();
     await tracker.flush();
     const recovered = collector.events.find(e => e.event === 'desktop_session_ended');
     assert.equal(recovered?.properties?.arch, previousArch);
@@ -400,7 +402,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
       await collector.close();
     });
     let ms = 0;
-    const start = (version: string) => createSessionHealth(tracker, dir, version, 'stable', () => ms);
+    const start = (version: string) => createSessionHealth(tracker, dir, version, 'stable', { elapsed: () => ms });
     const first = start('v0.1.0');
     ms = 12;
     first.electronReady();
@@ -473,7 +475,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
       isActive: () => true, flush: async () => null,
       capture: (_event: string, props?: Record<string, unknown>) => { if (props) facts.push(props); },
     };
-    const start = () => createSessionHealth(tracker, dir, '0.1.0', 'candidate', () => 0);
+    const start = () => createSessionHealth(tracker, dir, '0.1.0', 'candidate', { elapsed: () => 0 });
     const run = () => {
       const session = start();
       session.electronReady();
@@ -2363,6 +2365,8 @@ exec sleep 30`);
       );
       assert.ok(firstPageView);
       assert.ok(firstPageView.properties?.locale);
+      assert.ok(Object.hasOwn(firstPageView.properties, 'locale'));
+      assert.match(firstPageView.properties.locale as string, /^(zh-CN|en-US|ja-JP|ko-KR)$/);
       assert.equal(firstPageView.context?.page?.locale, firstPageView.properties.locale);
       assert.equal(firstPageView.context?.custom?.tracert_session_id, firstPageView.identity?.session_id);
       assert.equal(firstPageView.context?.custom?.install_id, undefined);

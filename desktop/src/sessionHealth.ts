@@ -39,8 +39,8 @@ function hasDump(dir: string, start: number, end: number): boolean {
 export function createSessionHealth(
   tracker: Pick<OpenTvTracker, 'capture' | 'isActive' | 'flush'>,
   userData: string, version: string, channel: Channel,
-  elapsed = () => Math.round(process.uptime() * 1000),
-  sessionId = randomUUID(),
+  { elapsed = () => Math.round(process.uptime() * 1000), sessionId = randomUUID() }:
+    { elapsed?: () => number; sessionId?: string } = {},
 ) {
   const marker = path.join(userData, 'desktop-session.json');
   const start = Date.now() - elapsed();
@@ -111,7 +111,7 @@ export function createSessionHealth(
     } catch { /* First launch, invalid or unavailable record. */ }
   }
 
-  consumePrevious();
+  const recovered = Promise.resolve(consumePrevious());
   persist('electron');
   const timing: { electron_ready_ms?: number; sidecar_ready_ms?: number; window_revealed_ms?: number } = {};
   let loaded = false;
@@ -143,6 +143,7 @@ export function createSessionHealth(
   }
 
   return {
+    recovered,
     electronReady() {
       if (finished || current.state !== 'electron') return;
       timing.electron_ready_ms = elapsed();
