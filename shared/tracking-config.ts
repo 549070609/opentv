@@ -725,6 +725,7 @@ export function classifyTrackingError(error: unknown): string {
       code?: unknown;
       status?: unknown;
       statusCode?: unknown;
+      linkStatus?: unknown;
       authExpired?: unknown;
       billing?: { code?: unknown };
     };
@@ -741,26 +742,37 @@ export function classifyTrackingError(error: unknown): string {
       return 'auth_expired';
     }
     if (errCode === 'aborted' || errCode === 'cancelled') return 'cancelled';
+    // AgentTurnError uses rate_limited for both 429 and 503 but retains the HTTP status.
+    const httpStatus = status ?? rec.linkStatus;
+    if (typeof httpStatus === 'number' && Number.isInteger(httpStatus) && httpStatus >= 500 && httpStatus < 600) {
+      return 'server_error';
+    }
     if (errCode === 'rate_limited' || status === 429) return 'rate_limit';
     if (status === 403) return 'tier_limit_exceeded';
   }
   const message = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
   if (!message) return 'unknown';
   if (message.includes('abort') || message.includes('cancel')) return 'cancelled';
-  if (message.includes('timeout') || message.includes('timed out')) return 'timeout';
-  if (message.includes('insufficient_balance') || message.includes('insufficient balance') || message.includes('402')) {
+  // An explicit status takes precedence over gateway wording and numbers in the response body.
+  const statusMatch = /\b(?:http(?:\/\d(?:\.\d)?)?|status(?: code)?)[\s:=]+([45]\d{2})\b|\b(?:failed to (?:fetch|download) [^()]+|error) \(([45]\d{2})\)/.exec(message);
+  const textStatus = statusMatch?.[1] ?? statusMatch?.[2];
+  const gatewayError = /\b(?:internal server error|bad gateway|service unavailable|gateway time-?out)\b/.test(message);
+  if (textStatus?.startsWith('5') || (!textStatus && gatewayError)) return 'server_error';
+  const hasStatus = (code: string) => textStatus ? textStatus === code : message.includes(code);
+  if (!gatewayError && (message.includes('timeout') || message.includes('timed out'))) return 'timeout';
+  if (message.includes('insufficient_balance') || message.includes('insufficient balance') || hasStatus('402')) {
     return 'insufficient_balance';
   }
   if (message.includes('tier_limit_exceeded') || message.includes('plan limit')) {
     return 'tier_limit_exceeded';
   }
-  if (message.includes('401') || message.includes('unauthorized') || message.includes('session expired')) {
+  if (hasStatus('401') || message.includes('unauthorized') || message.includes('session expired')) {
     return 'auth_expired';
   }
-  if (message.includes('403') || message.includes('api key')) {
+  if (hasStatus('403') || message.includes('api key')) {
     return 'auth';
   }
-  if (message.includes('429') || message.includes('rate limit') || message.includes('quota') || message.includes('balance')) {
+  if (hasStatus('429') || message.includes('rate limit') || message.includes('quota') || message.includes('balance')) {
     return 'rate_limit';
   }
   if (message.includes('ffmpeg') || message.includes('ffprobe')) return 'media_tool';
