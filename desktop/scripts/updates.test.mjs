@@ -767,7 +767,7 @@ describe('desktop update entry points', () => {
       mainFrame: { url: 'http://localhost/projects/one' },
       getURL() { return this.mainFrame.url; },
       async executeJavaScript(code) {
-        if (code.includes('home-view')) return true;
+        if (code.includes('home-view') || code.includes('checkVisibility')) return code.includes('home-view');
         actions.push('save');
         return true;
       },
