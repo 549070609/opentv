@@ -19,7 +19,7 @@ on:
         description: Release notes file in the workflow revision (required for stable publish_and_sync; drafts get generated notes)
         type: string
       staging_percentage:
-        description: Initial rollout percentage (1-100, blank for full)
+        description: Initial rollout percentage (1-100). Blank starts stable releases at 10% (100 for full) and test builds at full.
         type: string
       mac_percentage:
         description: Initial macOS percentage (0-100, supply both OS fields instead of common percentage)

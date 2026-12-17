@@ -557,7 +557,7 @@ test('manual backfills are silent by default and previews use the requested comm
   assert.equal(inputs.feeds_only.default, false);
   assert.equal(inputs.staging_percentage.type, 'string');
   assert.equal(inputs.rollback_to.type, 'string');
-  assert.match(workflow.jobs.sync.steps.at(-1).if, /steps.upload.outputs.full == 'true'/);
+  assert.match(workflow.jobs.sync.steps.at(-1).if, /steps.upload.outputs.pointers_updated == 'true'/);
   assert.equal(inputs.dry_run.default, true);
   assert.equal(workflow.concurrency.queue, 'max');
   const steps = workflow.jobs.sync.steps;
