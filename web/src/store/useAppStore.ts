@@ -1909,7 +1909,7 @@ function createAppStore(
         void initWebTracking({
           telemetryEnabled:
             settingsR.status === 'fulfilled'
-              ? Boolean(settingsR.value.telemetryEnabled)
+              ? Boolean(currentState.userSettings.telemetryEnabled)
               : false,
           clearStoredOnDisable: settingsR.status === 'fulfilled',
           locale: currentState.locale,
