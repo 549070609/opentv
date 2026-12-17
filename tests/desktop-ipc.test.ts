@@ -83,11 +83,11 @@ test('desktop IPC requests the full diagnostics archive over a JSON loopback POS
 test('only watchdog diagnostics forward a bounded stall measurement to the shell', t => {
   const messages: unknown[] = [];
   mockParent(t, (message, done) => { messages.push(message); done(); });
-  const event = { ts: '', scope: 'server_error', errorCategory: 'timeout', durationMs: 2501, route: '/private' } as const;
+  const event = { ts: new Date(12345).toISOString(), scope: 'server_error', errorCategory: 'timeout', durationMs: 2501, route: '/private' } as const;
   desktopFailure({ ...event, code: 'event_loop_stall' });
   desktopFailure({ ...event, code: 'private' });
   assert.deepEqual(JSON.parse(JSON.stringify(messages)), [
-    { type: 'diagnostic', scope: 'server_error', category: 'timeout', stallMs: 2501 },
+    { type: 'diagnostic', scope: 'server_error', category: 'timeout', stallMs: 2501, stallSince: 12345 },
     { type: 'diagnostic', scope: 'server_error', category: 'timeout' },
   ]);
 });

@@ -30,7 +30,7 @@ export function monitorStability(options: {
   }
   let stopped = false;
   let resumed = -Infinity;
-  function stall(role: Role, ms: number) {
+  function stall(role: Role, ms: number, start: number | undefined) {
     if (stopped || !Number.isFinite(ms) || ms <= 2000) return;
     const now = Date.now();
     if (now - resumed < 30_000) return;
@@ -39,7 +39,7 @@ export function monitorStability(options: {
     options.log(role, reason, duration);
     if (now - (last.get(role) ?? -Infinity) < windowMs) return;
     syncConsent();
-    const start = now - (role === 'renderer' ? ms : Math.max(ms, 30_000));
+    if (start === undefined || !Number.isFinite(start) || start > now || start < resumed) return;
     if (start < usageSince && start < diagnosticsSince) return;
     last.set(role, now);
     if (start >= diagnosticsSince) options.report(role, reason);
@@ -48,16 +48,19 @@ export function monitorStability(options: {
     }, { surface: 'desktop' });
   }
 
+  let started = Date.now();
   histogram.enable();
   const timer = setInterval(() => {
     const duration = Math.round(histogram.max / 1e6);
+    const since = started;
+    started = Date.now();
     histogram.reset();
-    stall('main', duration);
+    stall('main', duration, since);
   }, 30_000);
   timer.unref?.();
   return {
     stall, syncConsent,
-    resume() { resumed = Date.now(); histogram.reset(); },
+    resume() { resumed = Date.now(); started = resumed; histogram.reset(); },
     forget,
     health(state: 'down' | 'recovered') {
       if (stopped || !tracker?.isActive()) return forget();

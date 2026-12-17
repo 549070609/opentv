@@ -12,7 +12,8 @@ export function desktopConsentChanged() {
 
 export function desktopFailure(event: DiagnosticEvent) {
   const stallMs = event.scope === 'server_error' && event.code === 'event_loop_stall' ? event.durationMs : undefined;
-  send({ type: 'diagnostic', scope: event.scope, category: event.errorCategory, status: event.status, stallMs });
+  const stallSince = stallMs === undefined ? undefined : Date.parse(event.ts);
+  send({ type: 'diagnostic', scope: event.scope, category: event.errorCategory, status: event.status, stallMs, stallSince });
 }
 
 export function desktopFault(reason: typeof sidecarFaults[number], error: unknown) {

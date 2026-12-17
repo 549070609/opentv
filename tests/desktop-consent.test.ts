@@ -79,3 +79,15 @@ it('browser DNT pauses usage while keeping the desktop diagnostic preference rev
   await Promise.all([page.waitForResponse(r => r.url().endsWith('/api/settings') && r.request().method() === 'PATCH'), page.click(basic)]);
   assert.equal(server.tracker.isDiagnosticsActive(), false);
 });
+
+it('malformed consent PATCH values disable both channels before any defaults are applied', async t => {
+  const { ProviderService } = await import('../server/providers/store.ts');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-bad-patch-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const service = new ProviderService(path.join(dir, 'config.json'));
+  for (const patch of [{ telemetryEnabled: null }, { telemetryEnabled: 'false' }, { diagnosticsEnabled: 0 }]) {
+    await service.updateUserSettings({ telemetryEnabled: true, diagnosticsEnabled: true });
+    await service.updateUserSettings(JSON.parse(JSON.stringify(patch)));
+    assert.partialDeepStrictEqual(await service.getUserSettings(), { telemetryEnabled: false, diagnosticsEnabled: false });
+  }
+});

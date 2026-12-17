@@ -1067,11 +1067,13 @@ export class ProviderService {
           patch.autoGenerateMultimodal !== undefined
             ? patch.autoGenerateMultimodal
             : (prev.autoGenerateMultimodal ?? true),
-        telemetryEnabled: patch.telemetryEnabled === undefined ? prior.telemetryEnabled : patch.telemetryEnabled === true,
-        // A legacy client can still revoke both channels in a single PATCH.
-        diagnosticsEnabled: patch.diagnosticsEnabled === undefined
-          ? prior.diagnosticsEnabled && (patch.telemetryEnabled !== false || patch.usageOnly === true)
-          : patch.diagnosticsEnabled === true,
+        ...telemetryConsent({
+          telemetryEnabled: patch.telemetryEnabled === undefined ? prior.telemetryEnabled : patch.telemetryEnabled,
+          // A legacy client can still revoke both channels in a single PATCH.
+          diagnosticsEnabled: patch.diagnosticsEnabled === undefined
+            ? prior.diagnosticsEnabled && (patch.telemetryEnabled !== false || patch.usageOnly === true)
+            : patch.diagnosticsEnabled,
+        }),
         defaultAspectRatio: patch.defaultAspectRatio ?? prev.defaultAspectRatio ?? '16:9',
         defaultResolution: patch.defaultResolution ?? prev.defaultResolution ?? '720p',
         customAgentModels:

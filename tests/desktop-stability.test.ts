@@ -15,13 +15,13 @@ test('main and sidecar stalls and renderer hangs are independently throttled and
     log: (...args) => local.push(args),
   }, histogram);
   t.mock.timers.tick(30_000);
-  for (const invalid of [2000, Infinity, NaN, -1]) monitor.stall('sidecar', invalid);
+  for (const invalid of [2000, Infinity, NaN, -1]) monitor.stall('sidecar', invalid, 1);
   assert.deepEqual(events, []);
   histogram.max = 2.501e9;
   t.mock.timers.tick(30_000);
   for (let i = 0; i < 2; i++) {
-    monitor.stall('renderer', 10000);
-    monitor.stall('sidecar', 98000);
+    monitor.stall('renderer', 10000, Date.now() - 10_000);
+    monitor.stall('sidecar', 98000, 1);
   }
   assert.deepEqual(errors, [['main', 'event_loop_stall'], ['renderer', 'unresponsive'], ['sidecar', 'event_loop_stall']]);
   assert.deepEqual(events, ['main', 'renderer', 'sidecar'].map((process_role, i) => [
@@ -29,11 +29,11 @@ test('main and sidecar stalls and renderer hangs are independently throttled and
   ]));
   active = false;
   t.mock.timers.tick(300_000);
-  monitor.stall('renderer', 10000);
+  monitor.stall('renderer', 10000, Date.now() - 10_000);
   assert.equal(events.length, 3);
   assert.equal(errors.length, 4);
   monitor.resume();
-  monitor.stall('sidecar', 4200);
+  monitor.stall('sidecar', 4200, 1);
   assert.equal(errors.length, 4);
   monitor.stop();
   histogram.max = 3e9;
@@ -104,11 +104,30 @@ test('a new grant never releases a pending stall from an earlier sampling interv
   t.mock.timers.tick(29_000);
   granted = true;
   t.mock.timers.tick(1000);
-  monitor.stall('sidecar', 3100);
-  monitor.stall('renderer', 10000);
+  monitor.stall('sidecar', 3100, Date.now() - 30_000);
+  monitor.stall('renderer', 10000, Date.now() - 10_000);
   assert.deepEqual(sent, []);
   histogram.max = 3e9;
   t.mock.timers.tick(30_000);
-  monitor.stall('sidecar', 3100);
+  monitor.stall('sidecar', 3100, Date.now() - 30_000);
   assert.deepEqual(sent, ['main', 'desktop_stall', 'sidecar', 'desktop_stall']);
+});
+
+test('delayed IPC cannot release an old sidecar measurement after a grant', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1 });
+  let granted = false;
+  const events: unknown[] = [];
+  const monitor = monitorStability({
+    tracker: { isActive: () => granted, capture: event => events.push(event) },
+    diagnosticsAllowed: () => granted, report: role => events.push(role), log() {},
+  });
+  t.after(monitor.stop);
+  t.mock.timers.tick(20_000);
+  granted = true;
+  monitor.syncConsent();
+  t.mock.timers.tick(60_000);
+  monitor.stall('sidecar', 20000, 1);
+  assert.deepEqual(events, []);
+  monitor.stall('sidecar', 20000, 30_001);
+  assert.deepEqual(events, ['sidecar', 'desktop_stall']);
 });

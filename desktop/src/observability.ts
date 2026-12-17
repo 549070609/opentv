@@ -248,14 +248,14 @@ export function startDiagnostics(options: {
         sidecarFault = false;
       },
       message(message: unknown) {
-        const entry = message as { type: string; reason: string; fault: unknown; scope: string; category: string; status?: number; stallMs?: number };
+        const entry = message as { type: string; reason: string; fault: unknown; scope: string; category: string; status?: number; stallMs?: number; stallSince?: number };
         if (message === 'opentv:consent-changed') refreshConsent();
         if (entry?.type === 'fault' && sidecarFaults.some(reason => reason === entry.reason)) {
           sidecarFailure(entry.reason, entry.fault);
         }
         if (entry?.type === 'diagnostic' && /^[a-z_]{1,24}$/.test(entry.scope) && /^[a-z_]{1,32}$/.test(entry.category)) {
           if (stability && entry.scope === 'server_error' && entry.category === 'timeout' && typeof entry.stallMs === 'number') {
-            return stability.stall('sidecar', entry.stallMs);
+            return stability.stall('sidecar', entry.stallMs, entry.stallSince);
           }
           logger.log('sidecar', 'warn', entry.scope, {
             category: entry.category, status: Number.isInteger(entry.status) ? entry.status : undefined,
@@ -267,8 +267,8 @@ export function startDiagnostics(options: {
       },
     },
     serviceUnhealthy() { sidecarFailure('health_check_failed'); },
-    rendererHung() {
-      if (stability) stability.stall('renderer', 10_000);
+    rendererHung(since: number) {
+      if (stability) stability.stall('renderer', 10_000, since);
       else logger.log('renderer', 'warn', 'unresponsive');
     },
     rendererLoadFailed() {
