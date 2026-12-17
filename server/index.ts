@@ -2574,17 +2574,20 @@ export async function createServer(
       },
       onFinish: (record) => {
         tracker.trackAccountSignInFinished({
-          hookId: record.hookId,
-          entryId: record.entryId,
-          entryOccurredAt: record.entryOccurredAt,
-          outcome: record.outcome,
-          durationMs: record.durationMs,
-          ...(record.error !== undefined ? { error: record.error } : {}),
+          ...record,
           ctx,
         });
       },
     });
     return c.json({ account });
+  });
+
+  api.post('/account/login/cancel', async (c) => {
+    const body = await c.req.json<{ loginId?: unknown }>().catch(() => null);
+    const loginId = body?.loginId;
+    if (typeof loginId !== 'string' || !loginId.trim()) return c.json({ error: 'Missing login ID' }, 400);
+    await cancelPendingLogin(loginId);
+    return c.json({ ok: true });
   });
 
   api.post('/account/logout', async (c) => {

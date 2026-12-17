@@ -16,6 +16,7 @@ import { BillingProvider } from '../components/billing/Billing';
 import { ProjectActionsProvider } from '../components/chrome/ProjectActions';
 import { ProjectTabBar } from '../components/chrome/ProjectTabBar';
 import { LazyBoundary } from '../components/common/RouteBoundary';
+import { LoginNotice } from '../components/chrome/LoginNotice';
 import { LazyModalHost } from '../components/modals/LazyModalHost';
 const LazyVoiceCompanion = lazy(() =>
   import('../components/voice/VoiceCompanion').then((m) => ({ default: m.VoiceCompanion })),
@@ -29,6 +30,9 @@ import { ACCOUNT_CHANGE_KEY, confirmCanvasLeave, useAppStore, type HomeTab } fro
 import { useRuntimeConfig } from '../store/useRuntimeConfig';
 import { useI18n } from '../store/useI18n';
 import { isHostChromeMode } from '../utils/hostChrome';
+
+declare const __OPENTV_MOUNTED__: boolean;
+const mountedBuild = typeof __OPENTV_MOUNTED__ !== 'undefined' && __OPENTV_MOUNTED__;
 
 const HOST_HOME_VIEWS = new Set<HomeTab>([
   'home',
@@ -499,6 +503,7 @@ export function RootLayout() {
       </ProjectActionsProvider>
 
       <LazyModalHost />
+      {!mountedBuild && !hosted && <LoginNotice />}
       {!hosted && (
         <Suspense fallback={null}>
           <LazyVoiceCompanion />
