@@ -10,7 +10,7 @@ declare global {
     statusRequests: AbortSignal[];
     render(settings: boolean): void;
     setPlatform(platform: string): void;
-    writeOpenSkydivePrefs(prefs: { hidden: boolean }): void;
+    writeOpenSkydivePrefs(prefs: { hidden: boolean; collapsed?: boolean }): void;
   }
 }
 
@@ -56,9 +56,23 @@ async function openCompanion(t: TestContext) {
   return { page, errors, engineRequests };
 }
 
-test('OpenSkydive leaves idle sessions, editing shortcuts and background pages alone', {
-  skip: !process.env.CHROME_PATH, timeout: 60_000,
-}, async t => {
+const browserOptions = { skip: !process.env.CHROME_PATH, timeout: 60_000 };
+
+test('OpenSkydive honors a second setting change while the voice chunk loads', browserOptions, async t => {
+  const { page, errors, engineRequests } = await openCompanion(t);
+  const original = await page.$('.otv-sk-mini-orb');
+  assert.ok(original);
+  await page.evaluate(() => {
+    window.writeOpenSkydivePrefs({ hidden: false, collapsed: false });
+    window.writeOpenSkydivePrefs({ hidden: false, collapsed: true });
+  });
+  await page.waitForFunction(element => !element.isConnected, {}, original);
+  await page.waitForSelector('.otv-sk-mini-orb');
+  assert.equal(engineRequests.length, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('OpenSkydive leaves idle sessions, editing shortcuts and background pages alone', browserOptions, async t => {
   const { page, errors, engineRequests } = await openCompanion(t);
   const doubleEscape = () => page.evaluate(() => {
     const handled = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
@@ -120,9 +134,7 @@ test('OpenSkydive leaves idle sessions, editing shortcuts and background pages a
   assert.deepEqual(errors, []);
 });
 
-test('double Escape still stops the Agent after the first press cancels a mic-off drive', {
-  skip: !process.env.CHROME_PATH, timeout: 60_000,
-}, async t => {
+test('double Escape still stops the Agent after the first press cancels a mic-off drive', browserOptions, async t => {
   const { page, errors } = await openCompanion(t);
   await page.evaluate(() => {
     navigator.mediaDevices.getDisplayMedia = async () => {
