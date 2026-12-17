@@ -13,7 +13,7 @@
 - **默认采集入口**：`https://tracert-analytics.com/t/events`
 - **基础配置文件**：[`shared/tracking-config.json`](../shared/tracking-config.json)
 
-桌面候选包或源码选择 Test API 环境时，OpenDesign TV 强制关闭 Node、MCP 和渲染进程的 Tracert 上报，锁定遥测开关，出站链接不附带归因参数。切换环境会重启。Prod 继续使用下表的配置和用户授权。挂载版只使用宿主的埋点机制。
+桌面候选包或源码选择 Test API 环境时，OpenDesign TV 强制关闭 Node、MCP 和渲染进程的 Tracert 上报，锁定遥测开关，出站链接不附带归因参数。切换环境会重启。Prod API 下，正式包和更新渠道为 `test` 的候选包按下表配置和用户授权采集。本地包（更新渠道 `none`）只允许显式选择测试采集环境。挂载版只使用宿主的埋点机制。
 
 ### 环境变量与启动参数说明
 
@@ -22,7 +22,7 @@
 | `OPENTV_TRACERT_SPM_A` | Tracert 站点标识（正整数或 1–256 字符非空串）；非空时覆盖 `shared/tracking-config.json`（默认 `9`）。留空沿用默认配置；如需停用请设 `OPENTV_TELEMETRY=0` 或 `DO_NOT_TRACK=1` | 留空（走默认 `9`） | 同左 |
 | `OPENTV_TRACERT_ENV` | 上报环境标签（`prod` / `production` 归一为 `prod`，`test` 为测试） | `prod` | `test`（必填，显式放行本地开发联调并隔离生产数仓） |
 | `OPENTV_TRACERT_ENDPOINT` | 可选，覆盖采集地址（服务端仅允许绝对 `https://` 或 loopback `http://`；浏览器额外允许同源相对路径如 `/t/events`） | 留空（走默认地址） | 留空或指向本地 Mock Collector |
-| `OPENTV_DEV_MODE` / `--dev` | 本地开发静默标记（`npm run dev`、`npm run dev:server` 与未打包 Electron sidecar 自动注入）。仅在**未显式设置 `OPENTV_TRACERT_ENV`** 时关闭上报，防止研发本地启动污染 `prod` 数仓；浏览器端叠加 `import.meta.env.DEV && environment === 'prod'` 防护 | 留空（打包发布与 `npm start` 不设置） | 配合 `OPENTV_TRACERT_ENV=test` 放行 |
+| `OPENTV_DEV_MODE` / `--dev` | 本地开发静默标记（`npm run dev`、`npm run dev:server` 与未打包 Electron sidecar 自动注入）。仅放行 `OPENTV_TRACERT_ENV=test`，防止研发本地启动污染 `prod` 数仓；浏览器端叠加 `import.meta.env.DEV && environment === 'prod'` 防护 | 留空（打包发布与 `npm start` 不设置） | 配合 `OPENTV_TRACERT_ENV=test` 放行 |
 | `OPENTV_APP_VERSION` | 可选，覆盖上报 `context.app_version`（默认回退 `package.json` 版本，上限 128 字符） | Electron 桌面端或发版脚本注入 | 留空 |
 | `OPENTV_TELEMETRY` | 设为 `0` / `false` / `off` 时强制关闭全部端上报，锁定设置页隐私开关，且禁止一切 UTM 落盘 | 留空 | 留空 |
 | `DO_NOT_TRACK` | 设为 `1` / `true` 时同 `OPENTV_TELEMETRY=0`，强制关闭并锁定开关 | 留空 | 留空 |
@@ -58,8 +58,11 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
    - 若启动期拉取 `/api/settings` 失败或本地 `config.json` 损坏，均 **fail-closed（不采集、不写 `localStorage`/`sessionStorage`/`tracking-identity.json`、不覆写已有 `denied` 决定）**。
 2. **DNT / GPC 联动**：浏览器检测到 `navigator.doNotTrack === '1'` 或 `navigator.globalPrivacyControl === true` 时暂停前端采集、清除/禁写 UTM 存储、退化出站链接为干净 URL、锁定设置页开关，并向 API 附带 `X-OpenTV-DNT: 1`；服务端识别 `DNT: 1`、`Sec-GPC: 1`、`X-OpenTV-DNT: 1` 并跳过对应请求的上报。
 3. **测试、CI 与本地开发静默隔离**：
-   - 检测到 `NODE_ENV=test`、`NODE_TEST_CONTEXT`、`JEST_WORKER_ID`、`VITEST`、`CI=true|1` 或 `process.execArgv` 含 `--test` / `--test-*` 时自动关闭上报，且禁用/未配置状态下**不会向磁盘写入 `tracking-identity.json`**。
-   - 本地开发模式（`npm run dev` / `npm run dev:server` 传入 `--dev`，或未打包 Electron sidecar 注入 `OPENTV_DEV_MODE=1`）在未显式设置 `OPENTV_TRACERT_ENV` 时自动静默（`lockReason: 'dev_mode'`），前端额外拦截 `import.meta.env.DEV && environment === 'prod'`；研发联调需显式设置 `OPENTV_TRACERT_ENV=test`。
+   - 检测到 `NODE_ENV=test`、`NODE_TEST_CONTEXT`、`JEST_WORKER_ID`、`VITEST`、Playwright 的 `TEST_WORKER_INDEX`、`CI=true|1` 或 `process.execArgv` 含 `--test` / `--test-*` 时自动关闭上报，且禁用/未配置状态下**不会向磁盘写入 `tracking-identity.json`**。
+   - 本地开发模式（`npm run dev` / `npm run dev:server` 传入 `--dev`，或未打包 Electron sidecar 注入 `OPENTV_DEV_MODE=1`）在上报环境不为 `test` 时自动静默（`lockReason: 'dev_mode'`），前端额外拦截 `import.meta.env.DEV && environment === 'prod'`；研发联调需显式设置 `OPENTV_TRACERT_ENV=test`。
+   - 更新渠道 `test` 和 `none` 都标为 `candidate`。只有 `none` 禁止主进程、sidecar、渲染器和打包的 MCP 向生产 Tracert 上报，联调时显式指定 `OPENTV_TRACERT_ENV=test`。签发的 `test.N` 候选包使用 Prod API 时默认上报 prod，供发版放行看板使用。Sentry 沿用独立的授权和环境检查。
+   - 源码桌面进程、源码下的 `NODE_ENV=development` 和显式 `OPENTV_DESKTOP_PACKAGED=0` 适用开发静默规则。已打包程序继承的 `NODE_ENV=development` 不影响上报。旧版受管 MCP 启动器只设置 `OPENTV_DESKTOP_APP=1` 和应用版本，缺少打包变量时按编译渠道处理，无需重写启动器。
+   - 仅显式指定 `forceAllowInTests: true` 且上报环境为 `test` 的自动化测试可联调。单独指定站点 ID 不能绕过隔离。浏览器识别到 `navigator.webdriver=true` 且尚未确认上报环境为 `test` 时，按 DNT 处理，禁用 SDK 并随 API 请求发送 `X-OpenTV-DNT: 1`，登录终态等关联事件同步停报。自动化标志本身不清除已存归因，仍按用户授权、DNT 和 GPC 决定是否清除。
    - 本地 E2E/演示脚本（`scripts/browser-e2e.mjs`、`scripts/run-dramas.ts`）显式传入 `tracking: { spmA: null }`，防止污染 `prod` 数仓。
 4. **字段脱敏与自由命名白名单红线**：
    - 前后端统一经过 [`sanitizeTrackingProperties`](../shared/tracking-config.ts) 递归过滤，**严禁采集**以下敏感键名（忽略大小写）：
@@ -113,6 +116,8 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 | 字段 | 类型 | 枚举 / 说明 | 所在位置 |
 | --- | --- | --- | --- |
 | `product` | `string` | 固定 `'opentv'`（用于数仓与其他 OpenDesign 产品隔离） | `properties.product` / `context.runtime` |
+| `build_channel` | `string` | `source` 源码或未打包开发进程，`stable` 正式更新渠道桌面包，`candidate` 测试渠道或关闭更新的桌面包。按构建配置判定，浏览器沿用服务端来源，外部 MCP 运行打包版时沿用包渠道 | `properties.build_channel` |
+| `is_packaged` | `boolean` | `stable` 和 `candidate` 为 true，`source` 为 false。统计正式包登录时筛选 `build_channel=stable` 且 `context.environment=prod`。旧服务端缺少构建信息时浏览器省略两项，不按源码统计 | `properties.is_packaged` |
 | `surface` | `string` | `'web' \| 'desktop' \| 'external_mcp' \| 'server'` | `properties.surface` / `context.runtime` |
 | `page` | `string` | **全浏览器事件自动注入**（含自动 `page_view` / `page_engagement` / `page_performance` 与全部自定义事件，优先取事件自身 `context.page.path` 防软路由切页串位），17 值闭集：`home \| projects \| canvas \| storyboard \| interactive \| featured \| remake \| academy \| challenge \| skills \| assets \| mcp \| plugins \| pricing \| usage \| settings \| other` | `properties.page` |
 | `scene` | `string` | 可选，多子页路由自动注入的受控子场景（如设置中心 `/settings/models` → `'providers'`、`/settings/feedback` → `'help'`，白名单闭集） | `properties.scene` |
@@ -294,7 +299,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 
 ### 4.7 桌面启动与会话健康
 
-[主进程](../desktop/src/main.ts) 获得单实例锁后，启动、会话和原生更新共用一个 [OpenTvTracker](../desktop/src/desktopTracking.ts)。健康事件带 `surface=desktop`、`current_version`（三段数字，可带 `-test.N` 后缀，N 为 1–6 位数字。去除可选前缀 `v`，无法解析时为 `unknown`）、`release_channel`（`stable` 正式构建或 `candidate` 测试渠道、关闭更新或可切环境的候选构建）、`platform`、`arch`。分发来源另用已有的 `first_utm_source`。候选包只有使用 Prod API 时才可能记录健康事件。更新渠道独立选择，只有 stable 渠道上报更新事件。开发版、Test API、CI、环境禁用、缺少站点配置或配置损坏均停报。首次安装还没有 config.json 时沿用使用统计默认开启的规则，不另设诊断通道。
+[主进程](../desktop/src/main.ts) 获得单实例锁后，启动、会话和原生更新共用一个 [OpenTvTracker](../desktop/src/desktopTracking.ts)。健康事件带 `surface=desktop`、`current_version`（三段数字，可带官方 `-test.N` 后缀，无法解析时为 `unknown`）、`release_channel`（`stable` 正式构建或 `candidate` 测试渠道、关闭更新或可切环境的候选构建）、`platform`、`arch`。分发来源另用已有的 `first_utm_source`。候选包只有使用 Prod API 时才可能记录健康事件。更新渠道独立选择，只有 stable 渠道上报更新事件。开发版、Test API、CI、环境禁用、缺少站点配置或配置损坏均停报。首次安装还没有 config.json 时沿用使用统计默认开启的规则，不另设诊断通道。
 
 - `desktop_launch_finished` 每个主进程至多一次。首次 `loadURL` 成功且窗口已在 `ready-to-show` 显示后记 `outcome=success`。以进程启动为零点，`electron_ready_ms`、`sidecar_ready_ms`、`window_revealed_ms` 是各节点累计整数毫秒，`duration_ms` 为到终态的总耗时。该指标衡量窗口启动，不代表 React 已可交互。重开窗口不重复计数。
 - 启动异常记 `outcome=failure`、`failure_stage=electron / sidecar / window`、`classifyTrackingError` 分类的 `error_category` 和已到达节点耗时，退出前最多排空 1 秒。若进程消失且只留下启动阶段，下次启动补记 `error_category=interrupted`，不推测耗时。用户确认退出或关闭尚在加载的窗口后取消启动记录，不算失败。选择「留下」则继续记录启动结果。启动失败不再计入运行期会话。

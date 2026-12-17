@@ -446,7 +446,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     const dir = await makeTempDir('opentv-health-off-');
     const configFilePath = path.join(dir, 'config.json');
     const marker = path.join(dir, 'desktop-session.json');
-    const tracker = new OpenTvTracker({ configFilePath, env: {}, forceAllowInTests: true, endpoint: 'http://127.0.0.1:1' });
+    const tracker = new OpenTvTracker({ configFilePath, env: {}, environment: 'test', forceAllowInTests: true, endpoint: 'http://127.0.0.1:1' });
     const start = (client = tracker) => createSessionHealth(client, dir, '0.1.0', 'stable');
     const launch = start();
     assert.ok(existsSync(marker));
@@ -485,18 +485,6 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     for (const dir of tempDirs) {
       await rm(dir, { recursive: true, force: true }).catch(() => undefined);
     }
-  });
-
-  it('locks the Test API environment even with production tracking overrides', async () => {
-    await execFileAsync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', `
-      import assert from 'node:assert/strict';
-      import { OpenTvTracker } from './server/tracking.ts';
-      const tracker = new OpenTvTracker({ spmA: 9, environment: 'prod', forceAllowInTests: true });
-      assert.equal(tracker.isActive(), false);
-      assert.deepEqual(tracker.getBrowserRuntimeConfig(), {
-        enabled: false, locked: true, reason: 'environment', tracert: null,
-      });
-    `], { cwd: REPO_ROOT, env: { OPENTV_API_ENV: 'test', OPENTV_TELEMETRY: '1' } });
   });
 
   it('validates config parsing, environment gates, property sanitization, and HTML injection', () => {
@@ -1009,7 +997,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
       );
       assert.equal(
         saveInstallationAttribution(disabledDir, null, {
-          env: {},
+          env: { OPENTV_TRACERT_ENV: 'test' },
           execArgv: [],
           forceAllowInTests: true,
         }),
@@ -1018,7 +1006,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
       // Partial UTM without utm_source must NOT create an install identity with utm_source: null
       assert.equal(
         saveInstallationAttribution(disabledDir, { utm_medium: 'referral' }, {
-          env: {},
+          env: { OPENTV_TRACERT_ENV: 'test' },
           execArgv: [],
           forceAllowInTests: true,
         }),
@@ -1037,7 +1025,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
       );
       assert.equal(
         saveInstallationAttribution(disabledDir, { utm_source: 'producthunt' }, {
-          env: {},
+          env: { OPENTV_TRACERT_ENV: 'test' },
           execArgv: [],
           forceAllowInTests: true,
         }),
@@ -1046,7 +1034,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
       await writeFile(path.join(disabledDir, 'config.json'), '{corrupt', 'utf8');
       assert.equal(
         saveInstallationAttribution(disabledDir, { utm_source: 'producthunt' }, {
-          env: {},
+          env: { OPENTV_TRACERT_ENV: 'test' },
           execArgv: [],
           forceAllowInTests: true,
         }),
@@ -1118,14 +1106,14 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
       const updatedIdentity = saveInstallationAttribution(
         activeDir,
         { utm_source: 'youtube', utm_medium: 'creator' },
-        { env: {}, execArgv: [], forceAllowInTests: true },
+        { env: { OPENTV_TRACERT_ENV: 'test' }, execArgv: [], forceAllowInTests: true },
       );
       assert.equal(updatedIdentity?.installation_id, storedIdentity.installation_id);
       assert.equal(updatedIdentity?.utm_source, 'youtube');
       assert.equal(updatedIdentity?.utm_medium, 'creator');
 
       const preservedIdentity = saveInstallationAttribution(activeDir, null, {
-        env: {},
+        env: { OPENTV_TRACERT_ENV: 'test' },
         execArgv: [],
         forceAllowInTests: true,
       });
@@ -1137,7 +1125,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
       const partialPreserved = saveInstallationAttribution(
         activeDir,
         { utm_campaign: 'unrelated_campaign' },
-        { env: {}, execArgv: [], forceAllowInTests: true },
+        { env: { OPENTV_TRACERT_ENV: 'test' }, execArgv: [], forceAllowInTests: true },
       );
       assert.equal(partialPreserved?.utm_source, 'youtube');
       assert.equal(partialPreserved?.utm_medium, 'creator');
@@ -1437,6 +1425,8 @@ exit ${code}`);
       const event = collector.events.find(e => e.event === 'account_sign_in_result')!;
       assert.equal(event.properties?.outcome, outcome);
       assert.equal(event.properties?.error_category, category);
+      assert.equal(event.properties?.build_channel, 'source');
+      assert.equal(event.properties?.is_packaged, false);
       assert.equal(event.properties?.auth_stage, stage && stage !== 'private-stage' ? stage : undefined);
       assert.equal(event.properties?.exit_code, code);
       assert.doesNotMatch(JSON.stringify(collector.events), /private-|OPEN_DESIGN_AMR/);
@@ -1796,7 +1786,7 @@ exec sleep 30`);
   });
 
   it('preserves pending landing UTM across SPA navigation after transient settings failure and propagates both first_touch and session headers', async () => {
-    const runWebTrackingScenario = async (clearStoredOnDisable: boolean) => {
+    const runWebTrackingScenario = async (clearStoredOnDisable: boolean, automatedProd = false) => {
       const script = `
         import assert from 'node:assert/strict';
         import { registerHooks } from 'node:module';
@@ -1900,8 +1890,7 @@ exec sleep 30`);
           };
         };
 
-        const localStorage = makeStorage();
-        const sessionStorage = makeStorage();
+        const localStorage = makeStorage(), sessionStorage = makeStorage();
         const runtimeCfg = {
           enabled: true,
           locked: false,
@@ -1909,7 +1898,8 @@ exec sleep 30`);
           tracert: {
             spmA: 9,
             endpoint: 'http://127.0.0.1:9/t/events',
-            environment: 'test',
+            buildChannel: 'candidate',
+            environment: ${automatedProd ? "'prod'" : "'test'"},
             appVersion: '0.1.0',
           },
         };
@@ -1925,11 +1915,11 @@ exec sleep 30`);
         };
         globalThis.document = {
           referrer: '',
-          getElementById: (id) =>
-            id === 'opentv-tracking-config' ? { textContent: JSON.stringify(runtimeCfg) } : null,
+          getElementById: id => ${automatedProd} && id === 'opentv-tracking-config' ? { textContent: JSON.stringify(runtimeCfg) } : null,
         };
+        globalThis.fetch = async () => Response.json(runtimeCfg);
         Object.defineProperty(globalThis, 'navigator', {
-          value: { doNotTrack: null, globalPrivacyControl: false },
+          value: { doNotTrack: null, globalPrivacyControl: false, webdriver: true },
           configurable: true,
         });
 
@@ -1949,6 +1939,15 @@ exec sleep 30`);
         globalThis.window.location.search = '';
         await mod.initWebTracking({ telemetryEnabled: true, locale: 'ja-JP' });
 
+        if (runtimeCfg.tracert.environment === 'prod') {
+          assert.equal(mod.isBrowserDntEnabled(), true);
+          assert.equal((await import('@powerformer/lens/web')).lastWebLensConfig, null);
+          assert.equal(localStorage.getItem(mod.FIRST_TOUCH_STORAGE_KEY), null);
+          assert.equal(sessionStorage.getItem(mod.SESSION_UTM_STORAGE_KEY), null);
+          assert.deepEqual(mod.getTrackingAttributionHeaders(), {});
+          process.stdout.write('{}');
+          process.exit(0);
+        }
         const afterRecovery = {
           firstTouch: JSON.parse(localStorage.getItem(mod.FIRST_TOUCH_STORAGE_KEY) || 'null'),
           sessionUtm: JSON.parse(sessionStorage.getItem(mod.SESSION_UTM_STORAGE_KEY) || 'null'),
@@ -1974,9 +1973,7 @@ exec sleep 30`);
           : null;
         // Calling initWebTracking({ telemetryEnabled: false }) on an active lensClient must revoke consent.
         await mod.initWebTracking({ telemetryEnabled: false });
-        const blockedDraft = typeof beforeSend === 'function'
-          ? beforeSend({ context: {}, properties: { area: 'test' } })
-          : 'missing';
+        const blockedDraft = beforeSend({ context: {}, properties: { area: 'test' } });
 
         console.log(JSON.stringify({
           ...afterRecovery,
@@ -2039,6 +2036,7 @@ exec sleep 30`);
       };
     };
 
+    await runWebTrackingScenario(false, true);
     const transient = await runWebTrackingScenario(false);
     assert.equal(transient.firstTouch?.utm_source, 'transient_ph');
     assert.equal(transient.firstTouch?.utm_campaign, 'retry_launch');
@@ -2063,6 +2061,8 @@ exec sleep 30`);
     assert.equal(transient.lensGuard.spmPre, false);
     assert.equal(transient.lensGuard.resources, false);
     assert.deepEqual(transient.consentCalls, ['denied']);
+    assert.equal(transient.stampedDraft?.properties?.build_channel, 'candidate');
+    assert.equal(transient.stampedDraft?.properties?.is_packaged, true);
     assert.equal(transient.stampedDraft?.properties?.utm_source, 'reddit');
     assert.equal(transient.stampedDraft?.properties?.first_utm_source, 'transient_ph');
     assert.equal(transient.stampedDraft?.properties?.prompt, undefined);

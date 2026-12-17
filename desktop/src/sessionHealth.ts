@@ -3,7 +3,7 @@ import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { OpenTvTracker } from '../../server/tracking.ts';
 import { classifyTrackingError } from '../../shared/tracking-config.ts';
-import { releaseVersion } from './desktopTracking.ts';
+import { desktopVersion } from './desktopTracking.ts';
 
 type Channel = 'stable' | 'candidate';
 const stages = ['electron', 'sidecar', 'window'] as const;
@@ -29,7 +29,7 @@ export function createSessionHealth(
   const marker = path.join(userData, 'desktop-session.json');
   const start = Date.now() - elapsed();
   const current: Session = {
-    sessionId: randomUUID(), incidentId, startedAt: start, current_version: releaseVersion(version) ?? 'unknown',
+    sessionId: randomUUID(), incidentId, startedAt: start, current_version: desktopVersion(version) ?? 'unknown',
     release_channel: channel, arch: process.arch, state: 'electron',
   };
   let active = tracker.isActive();
@@ -76,7 +76,7 @@ export function createSessionHealth(
       const raw = readFileSync(marker, 'utf8');
       unlinkSync(marker);
       const previous: Session = JSON.parse(raw);
-      const previousVersion = releaseVersion(previous.current_version);
+      const previousVersion = desktopVersion(previous.current_version);
       if (previous.release_channel !== channel || !previousVersion ||
           !['x64', 'arm64', 'ia32', 'arm'].includes(previous.arch) ||
           !Number.isSafeInteger(previous.startedAt) || previous.startedAt <= 0 ||

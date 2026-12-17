@@ -166,6 +166,7 @@ export type TrackingLockReason = 'environment' | 'unconfigured' | 'dev_mode' | n
 export type TrackingSurface = 'web' | 'desktop' | 'external_mcp' | 'server';
 
 export interface BrowserTracertConfig {
+  readonly buildChannel?: 'source' | 'stable' | 'candidate';
   readonly spmA: string | number;
   readonly endpoint: string;
   readonly environment: TracertEnvironment;
@@ -416,14 +417,9 @@ export function isTelemetryForceDisabled(
   env: Readonly<Record<string, string | undefined>>,
 ): boolean {
   const rawTelemetry = env.OPENTV_TELEMETRY?.trim().toLowerCase();
-  if (rawTelemetry === '0' || rawTelemetry === 'false' || rawTelemetry === 'off') {
-    return true;
-  }
+  if (rawTelemetry === '0' || rawTelemetry === 'false' || rawTelemetry === 'off') return true;
   const dnt = env.DO_NOT_TRACK?.trim().toLowerCase();
-  if (dnt === '1' || dnt === 'true') {
-    return true;
-  }
-  return false;
+  return dnt === '1' || dnt === 'true';
 }
 
 export function isAutomatedTestRuntime(
@@ -431,9 +427,8 @@ export function isAutomatedTestRuntime(
   execArgv: readonly string[] = [],
 ): boolean {
   if (env.NODE_ENV?.trim().toLowerCase() === 'test') return true;
-  if (env.NODE_TEST_CONTEXT) return true;
-  if (env.JEST_WORKER_ID) return true;
-  if (env.VITEST) return true;
+  if (env.NODE_TEST_CONTEXT || env.JEST_WORKER_ID) return true;
+  if (env.VITEST || env.TEST_WORKER_INDEX) return true;
   const ci = env.CI?.trim().toLowerCase();
   if (ci === '1' || ci === 'true') return true;
   return execArgv.some((arg) => arg === '--test' || arg.startsWith('--test-'));
@@ -442,11 +437,14 @@ export function isAutomatedTestRuntime(
 export function isDevModeTelemetryDisabled(
   env: Readonly<Record<string, string | undefined>>,
   argv: readonly string[] = [],
+  environment = normalizeTracertEnvironment(env.OPENTV_TRACERT_ENV),
+  bundled = false,
 ): boolean {
-  if (env.OPENTV_TRACERT_ENV?.trim()) return false;
+  if (environment === 'test') return false;
+  if (env.OPENTV_DESKTOP_PACKAGED === '0') return true;
+  if (!bundled && (env.NODE_ENV?.trim().toLowerCase() === 'development' || env.OPENTV_DESKTOP_APP === '1')) return true;
   const rawDev = env.OPENTV_DEV_MODE?.trim().toLowerCase();
-  if (rawDev === '1' || rawDev === 'true') return true;
-  return argv.includes('--dev');
+  return rawDev === '1' || rawDev === 'true' || argv.includes('--dev');
 }
 
 export function resolveTrackingPage(pathname?: string | null): OpenTvTrackingPage {
@@ -837,6 +835,7 @@ export function parseBrowserTrackingRuntimeConfig(
   }
 
   const rawTracert = record.tracert as Record<string, unknown>;
+  const { buildChannel } = rawTracert;
   const spmA = parseTracertSpmA(rawTracert.spmA);
   const endpoint = parseTracertEndpoint(rawTracert.endpoint);
   const environment = normalizeTracertEnvironment(rawTracert.environment);
@@ -857,6 +856,7 @@ export function parseBrowserTrackingRuntimeConfig(
     locked,
     reason: null,
     tracert: Object.freeze({
+      ...(buildChannel === 'source' || buildChannel === 'stable' || buildChannel === 'candidate' ? { buildChannel } : {}),
       spmA,
       endpoint,
       environment,
