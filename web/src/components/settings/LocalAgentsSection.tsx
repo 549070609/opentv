@@ -20,11 +20,13 @@ import type { LocalAgentInfo } from '@shared/types';
 import { useAppStore } from '../../store/useAppStore';
 import type { AgentModelsStatus } from '@shared/agent-models';
 import { AgentAvatar, ModelAvatar, ProviderAvatar } from '../common/BrandIcons';
+import { getLocalAgentProbeCopy } from '../../i18n/local-agents';
 import { AgentModelsPanel } from './AgentModelsPanel';
 
 export function LocalAgentsSection() {
   const locale = useAppStore((s) => s.locale);
   const isZh = locale === 'zh-CN';
+  const probeCopy = getLocalAgentProbeCopy(locale);
   const supportedAgents = useAppStore((s) => s.localAgents);
   const customAgents = useAppStore((s) => s.customAgents);
   const localAgents = useMemo(() => [...supportedAgents, ...customAgents], [supportedAgents, customAgents]);
@@ -112,41 +114,20 @@ export function LocalAgentsSection() {
     );
   }, [activeAgent, activeAgentModelItems, modelQuery]);
 
-  const handleInspectActive = async () => {
-    if (!activeAgent) return;
-    const targetId = activeAgent.id;
+  const inspectSingle = async (targetId: string, silent = false) => {
     setInspectingId(targetId);
     try {
       const updated = await inspectLocalAgent(targetId);
-      if (updated) {
+      if (updated && !silent) {
         const state = getLocalAgentProbeState(updated);
         if (state === 'auth_required') {
-          pushToast(
-            isZh
-              ? `${updated.label} 需要先登录，完成后可手动重新检测`
-              : `${updated.label} requires sign-in. Retry manually after signing in.`,
-            'warning',
-          );
+          pushToast(probeCopy.toastAuthRequired(updated.label), 'warning');
         } else if (state === 'failed') {
-          pushToast(
-            updated.discoveryError ||
-              (isZh
-                ? `${updated.label} 检测失败，请手动重试`
-                : `Failed to inspect ${updated.label}. Retry manually.`),
-            'error',
-          );
+          pushToast(updated.discoveryError || probeCopy.toastFailed(updated.label), 'error');
         } else if (!updated.installed) {
-          pushToast(
-            isZh ? `未在本机检测到 ${updated.label}` : `${updated.label} is not installed`,
-            'warning',
-          );
+          pushToast(probeCopy.toastNotInstalled(updated.label), 'warning');
         } else {
-          pushToast(
-            isZh
-              ? `已检测 ${updated.label}（识别 ${getAgentModelItems(updated).length} 个模型）`
-              : `Inspected ${updated.label} (${getAgentModelItems(updated).length} models)`,
-            'success',
-          );
+          pushToast(probeCopy.toastInspected(updated.label, getAgentModelItems(updated).length), 'success');
         }
       }
     } finally {
@@ -154,11 +135,16 @@ export function LocalAgentsSection() {
     }
   };
 
+  const handleInspectActive = async () => {
+    if (!activeAgent) return;
+    await inspectSingle(activeAgent.id, false);
+  };
+
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
       await refreshAgents(true);
-      pushToast(isZh ? '已刷新本机 Agent 安装情况' : 'Local Agent installation list refreshed', 'success');
+      pushToast(probeCopy.toastRescanned, 'success');
     } finally {
       setRefreshing(false);
     }
@@ -304,8 +290,8 @@ export function LocalAgentsSection() {
               variant="ghost"
               size="xs"
               data-testid="local-agents-rescan-btn"
-              title={isZh ? '重新扫描安装情况' : 'Rescan installed Agents'}
-              aria-label={isZh ? '重新扫描安装情况' : 'Rescan installed Agents'}
+              title={probeCopy.rescanTooltip}
+              aria-label={probeCopy.rescanTooltip}
               icon={<RiRadarLine size={12} aria-hidden="true" />}
               onClick={() => void handleRefresh()}
             />
@@ -324,22 +310,7 @@ export function LocalAgentsSection() {
                   : probeState === 'failed'
                     ? 'otv-sc-dot otv-sc-dot--danger'
                     : 'otv-sc-dot otv-sc-dot--unchecked';
-            const dotTitle =
-              probeState === 'ready'
-                ? isZh
-                  ? '已就绪'
-                  : 'Ready'
-                : probeState === 'auth_required'
-                  ? isZh
-                    ? '需要登录'
-                    : 'Sign-in required'
-                  : probeState === 'failed'
-                    ? isZh
-                      ? '检测失败'
-                      : 'Check failed'
-                    : isZh
-                      ? '已安装 · 未检测'
-                      : 'Installed · Not checked';
+            const dotTitle = probeCopy.statusLabel[probeState];
             return (
               <Button
                 key={agent.id}
@@ -354,6 +325,9 @@ export function LocalAgentsSection() {
                   setSelectedId(agent.id);
                   setModelQuery('');
                   setAddingModel(false);
+                  if (agent.installed && agent.probeState === 'unchecked') {
+                    void inspectSingle(agent.id, true);
+                  }
                 }}
               >
                 <AgentAvatar agent={agent} size="sm" />
@@ -490,25 +464,7 @@ export function LocalAgentsSection() {
                           : 'otv-sc-pill'
                   }
                 >
-                  {activeProbeState === 'ready'
-                    ? isZh
-                      ? '已就绪'
-                      : 'Ready'
-                    : activeProbeState === 'unchecked'
-                      ? isZh
-                        ? '已安装 · 未检测'
-                        : 'Installed · Not checked'
-                      : activeProbeState === 'auth_required'
-                        ? isZh
-                          ? '需要登录'
-                          : 'Sign-in required'
-                        : activeProbeState === 'failed'
-                          ? isZh
-                            ? '检测失败'
-                            : 'Check failed'
-                          : isZh
-                            ? '未安装'
-                            : 'Not installed'}
+                  {probeCopy.statusLabel[activeProbeState]}
                 </span>
               </div>
 
@@ -561,7 +517,7 @@ export function LocalAgentsSection() {
                         icon={inspecting ? undefined : <RiRadarLine size={13} aria-hidden="true" />}
                         onClick={() => void handleInspectActive()}
                       >
-                        <span>{isZh ? '重新检测' : 'Check again'}</span>
+                        <span>{probeCopy.recheck}</span>
                       </Button>
                       {inspecting && (
                         <Button
@@ -571,7 +527,7 @@ export function LocalAgentsSection() {
                           data-testid="local-agent-cancel-inspect-btn"
                           onClick={() => cancelInspectLocalAgent(activeAgent.id)}
                         >
-                          <span>{isZh ? '取消' : 'Cancel'}</span>
+                          <span>{probeCopy.cancel}</span>
                         </Button>
                       )}
                     </div>
@@ -583,7 +539,7 @@ export function LocalAgentsSection() {
               <div className="otv-sc-card">
                 <div className="otv-sc-card-pad">
                   <div className="otv-sc-section-bar">
-                    <span className="otv-sc-card-title">{isZh ? '2 · 登录态与检测' : '2 · Sign in & check'}</span>
+                    <span className="otv-sc-card-title">{probeCopy.signInTitle}</span>
                     <span
                       data-testid="local-agent-auth-pill"
                       className={
@@ -596,68 +552,38 @@ export function LocalAgentsSection() {
                               : 'otv-sc-pill'
                       }
                     >
-                      {activeProbeState === 'ready'
-                        ? isZh
-                          ? '已就绪'
-                          : 'Ready'
-                        : activeProbeState === 'unchecked'
-                          ? isZh
-                            ? '未检测'
-                            : 'Not checked'
-                          : activeProbeState === 'auth_required'
-                            ? isZh
-                              ? '需要登录'
-                              : 'Sign-in required'
-                            : activeProbeState === 'failed'
-                              ? isZh
-                                ? '检测失败'
-                                : 'Check failed'
-                              : isZh
-                                ? '未安装'
-                                : 'Not installed'}
+                      {probeCopy.authStatusLabel[activeProbeState]}
                     </span>
                   </div>
                   <div className="otv-sc-row-desc">
                     {activeProbeState === 'failed' && activeAgent.discoveryError
                       ? activeAgent.discoveryError
-                      : activeProbeState === 'unchecked'
-                        ? isZh
-                          ? '为避免后台无故启动第三方 CLI，OpenDesign TV 仅在你主动检测或选用此 Agent 时检查登录态与模型列表。'
-                          : 'To avoid spawning unused CLIs in the background, OpenDesign TV only checks sign-in and models when you inspect or select this Agent.'
-                        : isZh
-                          ? '在 Agent 自己的终端或客户端完成登录。OpenDesign TV 不会复制或保存你的登录凭据。'
-                          : "Sign in inside the Agent's own terminal. OpenDesign TV never copies your login credentials."}
+                      : probeCopy.signInHint}
                   </div>
-                  <div className="otv-sc-row-actions">
-                    {activeAgent.loginHint && (
-                      <span className="otv-sc-kbd">
-                        <RiTerminalBoxLine size={12} style={{ marginRight: 'var(--od-space-6)' }} />
-                        {activeAgent.loginHint}
-                      </span>
-                    )}
-                    {activeAgent.installed && activeProbeState !== 'ready' && (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        data-testid="local-agent-manual-check-btn"
-                        loading={inspecting}
-                        disabled={inspecting}
-                        icon={inspecting ? undefined : <RiCrosshairLine size={13} aria-hidden="true" />}
-                        onClick={() => void handleInspectActive()}
-                      >
-                        <span>
-                          {activeProbeState === 'unchecked'
-                            ? isZh
-                              ? '立即检测'
-                              : 'Check now'
-                            : isZh
-                              ? '手动重试'
-                              : 'Retry check'}
+                  {(activeAgent.loginHint || (activeAgent.installed && (activeProbeState === 'failed' || activeProbeState === 'auth_required'))) && (
+                    <div className="otv-sc-row-actions">
+                      {activeAgent.loginHint && (
+                        <span className="otv-sc-kbd">
+                          <RiTerminalBoxLine size={12} style={{ marginRight: 'var(--od-space-6)' }} />
+                          {activeAgent.loginHint}
                         </span>
-                      </Button>
-                    )}
-                  </div>
+                      )}
+                      {activeAgent.installed && (activeProbeState === 'failed' || activeProbeState === 'auth_required') && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          data-testid="local-agent-manual-check-btn"
+                          loading={inspecting}
+                          disabled={inspecting}
+                          icon={inspecting ? undefined : <RiCrosshairLine size={13} aria-hidden="true" />}
+                          onClick={() => void handleInspectActive()}
+                        >
+                          <span>{probeCopy.retryCheck}</span>
+                        </Button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -688,7 +614,7 @@ export function LocalAgentsSection() {
                       icon={refreshing ? undefined : <RiRadarLine size={13} aria-hidden="true" />}
                       onClick={() => void handleRefresh()}
                     >
-                      <span>{isZh ? '扫描安装' : 'Rescan installed'}</span>
+                      <span>{probeCopy.rescanInstalled}</span>
                     </Button>
                     <IconButton
                       type="button"
