@@ -117,7 +117,7 @@ const marker = '<!-- opentv-upgrade ';
 const evidenceHash = (record: string) => createHash('sha256').update(record).digest('hex');
 type Promotion = { channel: string; version: string; tag: string; files: { name: string; sha256: string }[] };
 
-export function checkPromotion(manifest: Promotion, releaseId: number, repo: string, api = releaseApi(repo)) {
+export function checkPromotion(manifest: Promotion, releaseId: number, repo: string, api = releaseApi(repo), promoting = true) {
   if (manifest.channel !== 'stable' || compareVersions(manifest.version, '0.1.4') < 0) return;
   // A staged rollout or a long upload can outlive a change on GitHub.
   const release: Release = JSON.parse(api(`releases/${releaseId}`));
@@ -148,6 +148,7 @@ export function checkPromotion(manifest: Promotion, releaseId: number, repo: str
       JSON.parse(api(`git/ref/tags/${manifest.tag}`)).object.sha !== sha) {
     throw new Error('Upgrade evidence does not match the candidate build, tag or checksums');
   }
+  if (!promoting) return;
   // A new successful rehearsal against the new Latest can unblock an existing draft.
   console.log(`Rechecking candidate ${id} from draft baseline ${baseline} against GitHub Latest`);
   checkReleaseEvidence(run, 'promotion', api);

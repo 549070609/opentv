@@ -131,7 +131,7 @@ switch (process.argv[2]) {
     const manifest: Manifest = JSON.parse(readFileSync(latest, 'utf8'));
     const release: Release = JSON.parse(readFileSync(snapshot, 'utf8'));
     const { status, pointersUpdated } = await publish(manifest, dir, r2Store(BUCKET, ENDPOINT), env.LATEST_RELEASE === 'true',
-      percentage, env.MIN_VERSION, () => checkPromotion(manifest, release.id, repo));
+      percentage, env.MIN_VERSION, promoting => checkPromotion(manifest, release.id, repo, undefined, promoting));
     summary(`R2 synchronized. ${status}.`);
     if (!pointersUpdated) appendFileSync(env.GITHUB_OUTPUT!, 'synced=true\npointers_updated=false\nfull=false\n');
     else promoted(release);

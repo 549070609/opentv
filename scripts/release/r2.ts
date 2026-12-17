@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { channelObjects, compareVersions, partial, setFloor, type Rollout } from './channel.ts';
-import { sha256, type Manifest } from './manifest.ts';
+import { sha256, sums, type Manifest } from './manifest.ts';
 import { retryPublic } from './verify-public.ts';
 
 const testInstallScriptPath = fileURLToPath(new URL('./install-test-mac.sh', import.meta.url));
@@ -79,7 +79,7 @@ export function installScriptKey(manifest: Manifest) {
 }
 
 export async function publish(manifest: Manifest, dir: string, store: Store, latestRelease = true, percentage?: Rollout,
-  minVersion?: string, beforePromotion?: () => void) {
+  minVersion?: string, verifyEvidence?: (promoting: boolean) => void) {
   // Check the pin before writing even the first versioned object.
   const installer = latestRelease && manifest.channel === 'test' ? renderTestInstaller(process.env.APPLE_TEAM_ID) : undefined;
   const previous = join(dir, 'previous');
@@ -104,14 +104,23 @@ export async function publish(manifest: Manifest, dir: string, store: Store, lat
   setFloor(manifest, minVersion);
   // Versioned files cannot be overwritten. Reject invalid candidates before
   // their first write and recheck Latest after the potentially long upload.
-  const verify = latestRelease && !newerVersion && currentVersion !== manifest.version ? beforePromotion : undefined;
-  verify?.();
+  const promoting = latestRelease && !newerVersion && currentVersion !== manifest.version;
+  if (promoting) verifyEvidence?.(true);
+  let checkBackfill = !promoting && manifest.channel === 'stable' && !!verifyEvidence;
   for (const file of manifest.files) {
     const fileKey = new URL(file.url).pathname.slice(1);
     const fileEtag = store.get(fileKey, previous);
     // Multipart ETags guard against concurrent writes but do not identify the bytes.
     if (!fileEtag || await sha256(previous) !== file.sha256) {
       if (fileEtag) throw new Error(`Refusing to overwrite ${fileKey}`);
+      if (checkBackfill) {
+        // A previously published immutable checksum list anchors a repair even
+        // after the Actions record expires. An empty directory has no such pin.
+        const pin = manifest.files.find(item => item.name === sums);
+        if (!pin || !store.get(new URL(pin.url).pathname.slice(1), previous)) verifyEvidence?.(false);
+        else if (await sha256(previous) !== pin.sha256) throw new Error('Refusing to overwrite ' + sums);
+        checkBackfill = false;
+      }
       store.put(fileKey, join(dir, 'files', file.name), fileEtag);
     }
     await store.check(file.url, file.size);
@@ -119,7 +128,7 @@ export async function publish(manifest: Manifest, dir: string, store: Store, lat
   if (!latestRelease) return { pointersUpdated: false, status: 'Kept newer GitHub release pointers' };
   if (newerVersion) return { pointersUpdated: false, status: 'Kept newer latest.json' };
   const objects = channelObjects(manifest, join(dir, 'files'), percentage);
-  verify?.();
+  if (promoting) verifyEvidence?.(true);
   if (partial(percentage)) {
     if (!etag) throw new Error('Staging requires an existing full release');
     const staged = 'opentv/desktop/' + manifest.channel + '/rollout.json';

@@ -253,6 +253,8 @@ esac
   assert.throws(() => promote(), /evidence/);
   draft.head_branch = 'main';
   latest = 457;
+  // Backfilling a historical release checks its build without attempting a downgrade from Latest.
+  checkPromotion(manifest, release.id, repo, path => path === 'releases/777' ? JSON.stringify(release) : api(path), false);
   assert.throws(() => promote(), /upgrade.*release 457/);
   jobs = jobs.map(job => ({ ...job, name: job.name.replace('456', '457') }));
   promote();

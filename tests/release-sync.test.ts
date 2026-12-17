@@ -924,6 +924,35 @@ test('release API calls follow the current repository name from Actions', () => 
   }
 });
 
+test('a historical backfill needs build evidence before seeding an empty version directory', async t => {
+  const { manifest, store, root, objects, prefix } = existingChannel();
+  const dir = temp(t);
+  const files = join(dir, 'files');
+  mkdirSync(files);
+  for (const file of manifest.files) {
+    writeFileSync(join(files, file.name), objects.get(prefix + file.name)!);
+    objects.delete(prefix + file.name);
+  }
+  objects.set(root + 'latest.json', JSON.stringify({ ...manifest, tag: 'v0.1.1', version: '0.1.1' }));
+  const writes: string[] = [];
+  const writable = { ...store, put(key: string, path: string) {
+    writes.push(key);
+    objects.set(key, readFileSync(path, 'utf8'));
+  } };
+  for (const latest of [false, true]) {
+    await assert.rejects(publish(manifest, dir, writable, latest, undefined, undefined, promoting => {
+      assert.equal(promoting, false);
+      throw new Error('missing historical evidence');
+    }), /missing historical evidence/);
+    assert.deepEqual(writes, []);
+  }
+  // A previously trusted checksum list permits later repair after Actions artifacts expire.
+  objects.set(prefix + sums, readFileSync(join(files, sums), 'utf8'));
+  const result = await publish(manifest, dir, writable, false, undefined, undefined, () => assert.fail());
+  assert.equal(result.pointersUpdated, false);
+  assert.ok(writes.length && writes.every(key => key.startsWith(prefix)));
+});
+
 test('an empty version directory cannot be poisoned before checking the candidate evidence', async t => {
   const { manifest, store, root, objects, events, prefix } = existingChannel();
   const dir = temp(t);
