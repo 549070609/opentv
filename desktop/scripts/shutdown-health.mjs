@@ -1,9 +1,77 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 
 export function testShutdownHealth(desktopFixture) {
+  async function diagnosticsFixture(t, sessionFetch, startup = {}) {
+    const sentry = await import('../src/sentry.ts');
+    let reporter;
+    const mock = {
+      ...sentry,
+      createReporter(options) {
+        // Never fall through to a real Node request, even if the wiring regresses.
+        reporter = sentry.createReporter({
+          transport: async () => { throw new Error('missing session transport'); },
+          ...options, dsn: 'https://public@example.invalid/1', allowed: () => true,
+        });
+        return reporter;
+      },
+    };
+    const f = await desktopFixture(t, 'win32', false, 'silent', {}, 'system', {
+      ...startup, sessionFetch, mocks: { './sentry.ts': mock },
+    });
+    return { ...f, reporter, file: path.join(f.logs, 'sentry', 'stable', 'outbox.json') };
+  }
+
+  test('Sentry uses the default Electron session for both PAC and direct routes', async t => {
+    const requests = [];
+    const f = await diagnosticsFixture(t, async function (url, init) {
+      requests.push({ session: this, url, init });
+      return new Response(null);
+    });
+    f.reporter.capture('main', 'startup_failed', { name: 'Error', locations: [] }, 'ABCD-EFGH', true);
+    await f.reporter.flush();
+    assert.equal(requests.length, 2);
+    for (const { session, url, init } of requests) {
+      assert.equal(session, f.electron.session.defaultSession);
+      assert.equal(url, 'https://example.invalid/api/1/envelope/');
+      assert.equal(init.credentials, 'omit');
+      assert.equal(init.redirect, 'error');
+      assert.equal(init.method, 'POST');
+      assert.ok(init.signal);
+    }
+    assert.equal(existsSync(f.file), false);
+  });
+
+  test('a stalled proxy never blocks startup or quit and failed envelopes replay without proxy details', async t => {
+    const request = Promise.withResolvers();
+    const sidecar = Promise.withResolvers();
+    let attempts = 0;
+    const f = await diagnosticsFixture(t, () => { attempts++; return request.promise; }, { sidecar });
+    assert.equal(attempts, 1);
+    sidecar.reject(new Error('Sidecar timed out'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(f.actions, ['flush:1000', 'stop', 'quit']);
+    request.reject(new Error('http://private:secret@proxy.invalid'));
+    await f.reporter.flush();
+    const pending = readFileSync(f.file, 'utf8');
+    const event = JSON.parse(pending).queue.find(item => item.type === 'event');
+    assert.ok(event);
+    assert.doesNotMatch(pending + readFileSync(path.join(f.logs, 'main.log'), 'utf8'), /private|secret|proxy.invalid/);
+    const blocked = await diagnosticsFixture(t, async () => new Response(null, { status: 407 }), { previousHome: f.home });
+    await blocked.reporter.flush();
+    assert.ok(readFileSync(f.file, 'utf8').includes(event.id));
+    const delivered = [];
+    const retry = await diagnosticsFixture(t, async (_, init) => {
+      delivered.push(JSON.parse(init.body.split('\n')[2]));
+      return new Response(null);
+    }, { previousHome: f.home });
+    await retry.reporter.flush();
+    assert.equal(delivered.filter(item => item.event_id === event.id).length, 1);
+    assert.equal(existsSync(f.file), false);
+  });
+
   for (const platform of ['win32', 'darwin', 'linux']) {
     test(platform + ' closes both health records synchronously on system shutdown without will-quit', async t => {
       const sentry = await import('../src/sentry.ts');

@@ -37,7 +37,8 @@ function gpuContext(snapshot?: ReturnType<typeof gpuSnapshot>) {
 export function createReporter(options: {
   dsn: string; version: string; channel: string; dir: string; ids: Record<string, string>;
   gpu?: () => ReturnType<typeof gpuSnapshot> | undefined;
-  allowed: () => boolean; hasDump: (since: number) => boolean; transport?: typeof fetch;
+  allowed: () => boolean; hasDump: (since: number) => boolean; ready?: Promise<void>;
+  transport: (url: string, init: RequestInit) => Promise<Response>;
 }) {
   const { channel, ids } = options;
   const release = 'opendesign-tv-desktop@' + options.version;
@@ -56,6 +57,7 @@ export function createReporter(options: {
   const save = () => persist(file, queue.length ? { key, queue } : null);
 
   async function drain() {
+    if (options.ready) await options.ready;
     while (target && queue.length && enabled()) {
       const item = queue[0];
       const now = Date.now();
@@ -67,15 +69,15 @@ export function createReporter(options: {
       const header = { sent_at: new Date(now).toISOString(), event_id: item.type === 'event' ? item.id : undefined };
       const body = [header, { type: item.type }, item.payload].map(part => JSON.stringify(part)).join('\n') + '\n';
       try {
-        const response = await (options.transport ?? fetch)(target.envelope, {
-          method: 'POST', redirect: 'error', body,
+        const response = await options.transport(target.envelope, {
+          method: 'POST', redirect: 'error', credentials: 'omit', cache: 'no-store', body,
           headers: {
             'Content-Type': 'application/x-sentry-envelope',
             'X-Sentry-Auth': 'Sentry sentry_version=7, sentry_key=' + target.key,
           },
           signal: AbortSignal.any([AbortSignal.timeout(3000), controller.signal]),
         });
-        if (response.status >= 500 || response.status === 429) return;
+        if (response.status >= 500 || [407, 408, 429].includes(response.status)) return;
       } catch { return; }
       queue = queue.filter(entry => entry !== item);
       save();

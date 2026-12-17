@@ -1,4 +1,4 @@
-import { app, crashReporter, dialog, shell, type BrowserWindow, type MessageBoxOptions, type SaveDialogOptions } from 'electron';
+import { app, crashReporter, dialog, session, shell, type BrowserWindow, type MessageBoxOptions, type SaveDialogOptions } from 'electron';
 import { writeFile } from 'node:fs/promises';
 import { mkdirSync, watchFile, unwatchFile } from 'node:fs';
 import path from 'node:path';
@@ -64,6 +64,10 @@ export function startDiagnostics(options: {
   } catch { logger.log('main', 'warn', 'crashpad_unavailable'); }
   let gpu: ReturnType<typeof gpuSnapshot> | undefined;
   const reporter = createReporter({
+    // Persist pre-ready faults immediately. Let Chromium choose the system proxy
+    // or DIRECT for the ingest URL, including per-host PAC and bypass rules.
+    ready: app.whenReady(),
+    transport: (url, init) => session.defaultSession.fetch(url, init),
     gpu: () => gpu,
     dsn, version, channel, dir: path.join(logs, 'sentry'), ids,
     allowed: () => gate?.isActive() === true, hasDump: time => dumps(crashDumps).some(d => d.time >= time),
@@ -259,7 +263,7 @@ export function startDiagnostics(options: {
       if (!processCrashRecorded) {
         capture('main', 'startup_failed', faultSummary(error));
       }
-      await Promise.race([reporter.flush(), new Promise(resolve => setTimeout(resolve, 3500).unref())]);
+      // The outbox is durable. A stalled proxy must not delay the failure dialog or quit.
       await showStartupFailure();
     },
   };
