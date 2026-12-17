@@ -541,6 +541,7 @@ export async function createServer(
   api.get('/health', async (c) => {
     if (desktop) c.header('X-OpenTV-Instance', desktop.instance);
     if (apiToken && !matchesToken(c.req.raw.headers.get('X-OpenTV-Token'), apiToken)) {
+      c.header('X-OpenTV-Auth', 'required');
       return c.json({ ok: true, version: healthVersion(), pid: process.pid });
     }
     const media = c.req.query('media') === '0' ? {} : await getMediaToolStatus();
@@ -3966,7 +3967,8 @@ if (entryArg && path.resolve(entryArg) === path.resolve(__filename)) {
   installDesktopExtraCa();
   monitorDesktopFaults();
   const starting = startServer();
-  const desktopShutdown = process.env.OPENTV_DESKTOP_APP === '1'
+  const env = process.env;
+  const desktopShutdown = env.OPENTV_DESKTOP_APP === '1'
     ? watchDesktopParent(async () => (await starting).close(), () => {
       void starting.then(handle => handle.watcher.refresh(), () => {});
     }) : undefined;
@@ -3984,6 +3986,7 @@ if (entryArg && path.resolve(entryArg) === path.resolve(__filename)) {
         process.on('message', message => { void desktopRequest(handle.port, message, handle.apiToken); });
       }
       if (desktopShutdown) announceDesktopReady(handle.url, desktopShutdown, handle.apiToken);
+      else if (env.OPENTV_HOST === 'dsh' && process.connected) process.send?.({ origin: handle.url });
       process.once('SIGINT', shutdown);
       process.once('SIGTERM', shutdown);
     })

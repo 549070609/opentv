@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { embeddedOrigin, waitForHealth } from './studio-health.ts';
 import { studioOrigin } from '../../config.ts';
 import { DEFAULT_OPENTV_PORT } from '../../../../shared/ports.ts';
 
@@ -313,7 +314,7 @@ function collectPassthroughEnv(source: NodeJS.ProcessEnv): Record<string, string
 async function probeHealth(
   origin: string,
   timeoutMs = 1500,
-): Promise<{ ok: boolean; status?: number; data?: Record<string, unknown> }> {
+): Promise<{ ok: boolean; protected?: boolean; status?: number; data?: Record<string, unknown> }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   timer.unref?.();
@@ -323,6 +324,7 @@ async function probeHealth(
       signal: controller.signal,
       headers: { Accept: 'application/json' },
     });
+    if (res.headers.get('X-OpenTV-Auth') === 'required') return { ok: false, protected: true };
     if (!res.ok) {
       return { ok: false, status: res.status };
     }
@@ -332,45 +334,6 @@ async function probeHealth(
     return { ok: false };
   } finally {
     clearTimeout(timer);
-  }
-}
-
-async function waitForHealth(
-  origin: string,
-  child: ChildProcess,
-  timeoutMs: number,
-  getStderr: () => string,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  let exitInfo: string | null = null;
-
-  const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
-    exitInfo = `code=${code ?? 'null'} signal=${signal ?? 'null'}`;
-  };
-  child.once('exit', onExit);
-
-  try {
-    while (Date.now() < deadline) {
-      if (exitInfo) {
-        const stderrTail = getStderr().trim();
-        throw new Error(
-          `OpenDesign TV server exited before becoming healthy (${exitInfo})${stderrTail ? `: ${stderrTail}` : ''}`,
-        );
-      }
-      const probe = await probeHealth(origin, 1200);
-      if (probe.ok) {
-        return;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 300));
-    }
-    const stderrTail = getStderr().trim();
-    throw new Error(
-      `Timed out after ${timeoutMs}ms waiting for OpenDesign TV server at ${origin}/api/health${
-        stderrTail ? `: ${stderrTail}` : ''
-      }`,
-    );
-  } finally {
-    child.off('exit', onExit);
   }
 }
 
@@ -621,8 +584,8 @@ export async function apply(ctx: DshContextLike, config: OpenTvPluginConfig): Pr
   }
 
   const host = config.host?.trim() || '127.0.0.1';
-  const port = Number.isInteger(config.port) && (config.port ?? 0) > 0 ? Number(config.port) : DEFAULT_OPENTV_PORT;
-  const origin = studioOrigin(config.studioOrigin ?? `http://${host}:${port}`);
+  let port = Number.isInteger(config.port) && (config.port ?? 0) > 0 ? Number(config.port) : DEFAULT_OPENTV_PORT;
+  let origin = studioOrigin(config.studioOrigin ?? `http://${host}:${port}`);
   const projectsDir = path.resolve(
     config.projectsDir?.trim() || process.env.OPENTV_PROJECTS_DIR || path.join(os.homedir(), 'OpenTVProjects'),
   );
@@ -639,14 +602,21 @@ export async function apply(ctx: DshContextLike, config: OpenTvPluginConfig): Pr
   // 1. Ensure the local OpenTV HTTP server is listening on loopback.
   const initialHealth = await probeHealth(origin, 1500);
   if (!initialHealth.ok) {
+    // The iframe has no Electron header injector. Give it its own loopback server.
+    if (initialHealth.protected) {
+      port = 0;
+      origin = 'http://127.0.0.1:0';
+    }
     log?.info?.(`Starting OpenTV server at ${origin} from ${serverEntry}`);
     managedChild = spawn(executable, ['--experimental-strip-types', serverEntry], {
       cwd: root,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: port ? ['ignore', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe', 'ipc'],
       windowsHide: true,
       env: {
         ...collectPassthroughEnv(process.env),
         HOST: host,
+        ...(!port && { OPENTV_HOST: 'dsh' }),
+        OPENTV_PORT: String(port),
         PORT: String(port),
         OPENTV_PROJECTS_DIR: projectsDir,
       },
@@ -660,7 +630,16 @@ export async function apply(ctx: DshContextLike, config: OpenTvPluginConfig): Pr
     const childRef = managedChild;
     disposers.push(() => stopChildGracefully(childRef));
 
-    await waitForHealth(origin, childRef, startupTimeoutMs, () => serverStderr);
+    try {
+      if (!port) {
+        origin = await embeddedOrigin(childRef, startupTimeoutMs);
+        port = Number(new URL(origin).port);
+      }
+      await waitForHealth(probeHealth, origin, childRef, startupTimeoutMs, () => serverStderr);
+    } catch (error) {
+      stopChildGracefully(childRef);
+      throw error;
+    }
   }
 
   // 2. Attach OpenTV's stdio MCP server (exposing 22+ opentv_* tools as mcp__opentv__*).
@@ -676,6 +655,7 @@ export async function apply(ctx: DshContextLike, config: OpenTvPluginConfig): Pr
       OPENTV_PROJECTS_DIR: projectsDir,
       OPENTV_SERVER_URL: origin,
       OPENTV_HOST: 'dsh',
+      OPENTV_PORT: String(port),
       PORT: String(port),
     },
     failOnStartupError: true,

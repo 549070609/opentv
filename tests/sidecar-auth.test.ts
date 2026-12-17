@@ -8,6 +8,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { runtimeSession } from '../server/mcp/session.ts';
 import { setupMcpHost } from '../server/mcp/hosts.ts';
+import { embeddedOrigin } from '../integrations/dsh/plugin/src/studio-health.ts';
 import { CliClient } from '../cli/client.ts';
 import { DesktopSidecarManager } from '../desktop/src/sidecar.ts';
 
@@ -37,7 +38,9 @@ test('desktop binds separate REST and MCP credentials to each launch and support
     assert.equal((await request('/api/settings')).status, 401);
     assert.equal((await request('/api/opentv/settings')).status, 401);
     assert.equal((await request('/api/health', {}, 'POST')).status, 401);
-    const health = await (await request('/api/health')).json();
+    const response = await request('/api/health');
+    assert.equal(response.headers.get('X-OpenTV-Auth'), 'required');
+    const health = await response.json();
     assert.deepEqual(Object.keys(health).sort(), ['ok', 'pid', 'version']);
     const { apiToken, mcpToken } = runtime;
     assert.equal(runtimeSession(runtime)?.profile, 'stable');
@@ -83,4 +86,25 @@ test('desktop binds separate REST and MCP credentials to each launch and support
     child.send('close');
     await once(child, 'exit');
   }
+});
+
+test('an embedded Studio child announces the actual ephemeral port to its host', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'studio dsh '));
+  const child = fork(new URL('../server/index.ts', import.meta.url), [], { timeout: 15000, env: {
+    HOME: dir, USERPROFILE: dir, OPENTV_HOME: path.join(dir, '.opentv'), OPENTV_PROJECTS_DIR: path.join(dir, 'projects'),
+    OPENTV_CONFIG_PATH: path.join(dir, 'config.json'), OPENTV_PORT: '0', OPENTV_HOST: 'dsh',
+    OPENTV_TELEMETRY: '0', OPENTV_PRISM_ENV: 'off', OPENTV_AUTO_CONNECT_MCP: '0',
+  } });
+  t.after(async () => {
+    if (child.exitCode === null && !child.signalCode) {
+      child.kill();
+      await once(child, 'exit');
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+  const origin = await embeddedOrigin(child, 12000);
+  assert.match(origin, /^http:\/\/127\.0\.0\.1:[1-9]\d*$/);
+  const response = await fetch(origin + '/api/health?media=0');
+  assert.equal(response.headers.get('X-OpenTV-Auth'), null);
+  assert.equal(response.ok, true);
 });
