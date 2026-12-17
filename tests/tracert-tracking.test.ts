@@ -526,7 +526,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
       isActive: () => true, flush: async () => null,
       capture: (_event: string, props?: Record<string, unknown>) => { if (props) facts.push(props); },
     };
-    const start = () => createSessionHealth(tracker, dir, '0.1.0', 'candidate', () => 0);
+    const start = () => createSessionHealth(tracker, dir, '0.1.3-test.3', 'candidate', () => 0);
     const run = () => {
       const session = start();
       session.electronReady();

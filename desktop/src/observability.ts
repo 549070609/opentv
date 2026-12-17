@@ -184,12 +184,16 @@ export function startDiagnostics(options: {
     if (options.stopping() || details.reason === 'clean-exit' || details.reason === 'killed') return;
     capture(details.type === 'GPU' ? 'gpu' : 'child', details.reason, null, true, details.exitCode);
   });
+  // OS logout may terminate the process without delivering will-quit.
+  function endSession() {
+    reporter.end();
+    logger.state('session-state.json', { active: false, incidentId: id });
+  }
   app.on('will-quit', () => {
     process.removeListener('uncaughtException', uncaught);
     process.removeListener('unhandledRejection', rejection);
     if (gate) unwatchFile(config, refreshConsent);
-    reporter.end();
-    logger.state('session-state.json', { active: false, incidentId: id });
+    endSession();
     logger.log('main', 'info', 'quit');
   });
 
@@ -207,7 +211,7 @@ export function startDiagnostics(options: {
     capture('sidecar', reason, fault, true, code);
   }
   return {
-    logger, incidentId: id, exportArchive, openLogs,
+    logger, incidentId: id, exportArchive, openLogs, endSession,
     sidecar: {
       logger,
       ready() { sidecarFault = false; },

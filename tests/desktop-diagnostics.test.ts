@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import JSZip from 'jszip';
 import { createDesktopArchive, gpuSnapshot, incidentId, sidecarArchive } from '../desktop/src/diagnostics.ts';
+import { createSessionHealth } from '../desktop/src/sessionHealth.ts';
 import { DesktopLogger, logFiles, redactDesktopText } from '../desktop/src/logger.ts';
 import { faultSummary, validatedFault } from '../shared/desktop-fault.ts';
 
@@ -134,4 +135,42 @@ test('a candidate session closes against its original prerelease version', async
   sessionHealth(dir, 'opendesign-tv-desktop@0.1.3', 'candidate-prod', item => events.push(item)).start(() => false);
   assert.equal(events.length, 2);
   assert.partialDeepStrictEqual(events[0], { status: 'exited', attrs: { release } });
+});
+
+test('release health reports the saved session duration in seconds, including after upgrade', async t => {
+  const { sessionHealth } = await import('../desktop/src/sentry-session.ts');
+  const dir = fixture(t);
+  const release = 'opendesign-tv-desktop@0.1.3-test.3';
+  const file = join(dir, 'session.json');
+  for (const [end, duration] of [[1250, 1.25], [-100, 0]]) {
+    writeFileSync(file, JSON.stringify({
+      sid: '00000000-0000-4000-8000-000000000000', started: new Date(1000), end: new Date(1000 + end),
+      release, channel: 'candidate-prod',
+    }));
+    const events: object[] = [];
+    sessionHealth(dir, release, 'candidate-prod', event => events.push(event)).start(() => false);
+    assert.partialDeepStrictEqual(events[0], { status: 'exited', duration });
+  }
+});
+
+test('attributes test channel launches and completed sessions without accepting arbitrary labels', async t => {
+  const { releaseVersion } = await import('../desktop/src/desktopTracking.ts');
+  for (const suffix of ['test', 'test.1234567', 'test.1+private', 'private.1', 'test.1/secret']) {
+    assert.equal(releaseVersion('0.1.3-' + suffix), undefined);
+  }
+  const dir = fixture(t);
+  const events: unknown[] = [];
+  const tracker = {
+    isActive: () => true, flush: async () => null,
+    capture: (name: string, props?: Record<string, unknown>) => events.push([name, props?.current_version, props?.status]),
+  };
+  const session = createSessionHealth(tracker, dir, 'v0.1.3-test.3', 'candidate');
+  session.loaded();
+  session.windowRevealed();
+  session.end();
+  createSessionHealth(tracker, dir, '0.1.4-test.1', 'candidate').end();
+  assert.deepEqual(events, [
+    ['desktop_launch_finished', '0.1.3-test.3', undefined],
+    ['desktop_session_ended', '0.1.3-test.3', 'exited'],
+  ]);
 });
