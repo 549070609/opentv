@@ -343,7 +343,7 @@ shutdown = createShutdown(
   },
   {
     report: event => updateTracking?.report(event),
-    flush: () => updateTracking?.flush(),
+    flush: () => updateTracking ? updateTracking.flush() : health?.flushLaunch(),
     staged: () => updates?.staged,
   },
   async mode => updates ? updates.prepareInstall(mode) : { status: 'withdrawn' },

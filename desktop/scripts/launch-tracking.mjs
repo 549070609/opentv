@@ -113,6 +113,18 @@ export function testLaunchTracking(desktopFixture) {
     assert.deepEqual(events, ['desktop_launch_finished', 'desktop_session_ended']);
   });
 
+  test('quitting a candidate flushes the pending launch without an updater', async t => {
+    const quit = Promise.withResolvers();
+    const f = await desktopFixture(t, 'linux', false, 'silent', {}, 'system', {
+      channel: 'none', frame: Promise.withResolvers(), quit,
+    });
+    f.window.emit('ready-to-show');
+    f.app.emit('before-quit', { preventDefault() {} });
+    await quit.promise;
+    assert.deepEqual(f.healthEvents.map(e => e.outcome), ['success']);
+    assert.deepEqual(f.actions.slice(-3), ['stop', 'flush:1000', 'quit']);
+  });
+
   test('an unresponsive renderer cannot lose a launch or report it twice on quit', async t => {
     const frame = Promise.withResolvers();
     const f = await desktopFixture(t, 'linux', false, 'silent', {}, 'system', { frame });

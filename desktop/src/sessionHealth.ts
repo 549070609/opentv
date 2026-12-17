@@ -214,6 +214,10 @@ export function createSessionHealth(
       if (current.state === 'running') persist('crashed');
     },
     cancelLaunch,
+    // Candidates and early quits can have launch events without an updater.
+    flushLaunch() {
+      if (finished && active && tracker.isActive()) return tracker.flush(1000);
+    },
     end() {
       reportSuccess();
       if (!finished) return cancelLaunch();
