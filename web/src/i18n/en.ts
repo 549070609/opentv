@@ -53,6 +53,8 @@ export const en = {
     undoFailed: 'Could not restore the node. Refresh the canvas and try again.',
   },
   app: {
+    expandVoice: 'Expand OpenSkydive',
+    voiceOrbTip: 'Click to expand OpenSkydive · Drag to move · ⌥Space to speak',
     name: 'OpenDesign TV',
     tagline: 'Local-First · Agent-Native Infinite-Canvas AI Video & Short Drama Studio',
     home: 'Create',

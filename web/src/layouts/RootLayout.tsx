@@ -20,9 +20,7 @@ import { LoginNotice } from '../components/chrome/LoginNotice';
 import { LazyModalHost } from '../components/modals/LazyModalHost';
 import { useUpdateReady } from '../components/updates/updateReady';
 const LazyUpdateReadyNotice = lazy(() => import('../components/updates/UpdateReadyNotice'));
-const LazyVoiceCompanion = lazy(() =>
-  import('../components/voice/VoiceCompanion').then((m) => ({ default: m.VoiceCompanion })),
-);
+const VoiceLauncher = lazy(() => import('../components/voice/VoiceLauncher'));
 import { registerAppNavigate } from '../router/navigation';
 import { buildWorkspacePath, homeTabToPath, pathToHomeTab } from '../router/paths';
 import { useDocumentMeta } from '../seo/useDocumentMeta';
@@ -518,7 +516,7 @@ export function RootLayout() {
       )}
       {!hosted && (
         <Suspense fallback={null}>
-          <LazyVoiceCompanion />
+          <VoiceLauncher />
         </Suspense>
       )}
 
