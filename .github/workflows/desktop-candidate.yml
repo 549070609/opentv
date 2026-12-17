@@ -285,14 +285,33 @@ jobs:
       - name: Read desktop brand
         id: brand
         shell: bash
+        env:
+          PREVIEW_SHA: ${{ inputs.preview_sha }}
         run: |
           node --input-type=module >> "$GITHUB_OUTPUT" <<'NODE'
-          import { BRAND, CURRENT_MAC_HELPER, LEGACY_MAC_HELPERS } from './shared/brand.ts';
-          console.log('brand_display_name=' + BRAND.displayName);
-          console.log('artifact_prefix=' + BRAND.artifactPrefix);
-          console.log('mac_app_name=' + BRAND.internal.macBundleBaseName + '.app');
+          import { existsSync, readFileSync } from 'node:fs';
+          // Only PR heads predating both brand files may use the old package metadata.
+          let displayName, prefix, bundle, helpers;
+          if (process.env.PREVIEW_SHA && !existsSync('shared/brand.ts') && !existsSync('shared/brand.json')) {
+            bundle = JSON.parse(readFileSync('desktop/package.json', 'utf8')).productName;
+            displayName = bundle;
+            prefix = bundle.replaceAll(' ', '-');
+            helpers = [...new Set([bundle + ' Helper', 'OpenTV Helper'])];
+          } else {
+            const { BRAND, CURRENT_MAC_HELPER, LEGACY_MAC_HELPERS } = await import('./shared/brand.ts');
+            displayName = BRAND.displayName;
+            prefix = BRAND.artifactPrefix;
+            bundle = BRAND.internal.macBundleBaseName;
+            helpers = [CURRENT_MAC_HELPER, ...LEGACY_MAC_HELPERS];
+          }
+          if (![displayName, prefix, bundle, ...helpers].every(value =>
+            typeof value === 'string' && value.trim() && !/[\r\n/\\]/.test(value)) ||
+            !/^[A-Za-z0-9-]+$/.test(prefix) || helpers.includes('HELPERS')) throw new Error('Invalid desktop brand');
+          console.log('brand_display_name=' + displayName);
+          console.log('artifact_prefix=' + prefix);
+          console.log('mac_app_name=' + bundle + '.app');
           console.log('mac_helpers<<HELPERS');
-          for (const name of [CURRENT_MAC_HELPER, ...LEGACY_MAC_HELPERS]) console.log(name);
+          for (const name of helpers) console.log(name);
           console.log('HELPERS');
           NODE
       - name: Set build timestamp from the candidate commit

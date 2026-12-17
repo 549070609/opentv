@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, matchesGlob } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { parse, stringify } from 'yaml';
+import { manualInstaller } from '../desktop/src/updatePolicy.ts';
+import { channelObjects } from '../scripts/release/channel.ts';
 import { BRAND } from '../shared/brand.ts';
 import { checkInstalledClients } from '../scripts/release/compatibility.ts';
 import { assemble } from '../scripts/release/assemble.ts';
@@ -94,6 +96,48 @@ esac
   }
 });
 
+test('candidate workflow supports pre-brand previews but rejects incomplete or broken branding', t => {
+  const { steps } = parse(readFileSync('.github/workflows/desktop-candidate.yml', 'utf8')).jobs.package;
+  const step = steps.find((step: { id?: string }) => step.id === 'brand');
+  const dir = mkdtempSync(join(tmpdir(), 'opentv-preview-brand-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const output = join(dir, 'outputs');
+  function run(sha: string) {
+    writeFileSync(output, '');
+    return spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', step.run], {
+      cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH, PREVIEW_SHA: sha, GITHUB_OUTPUT: output },
+    });
+  }
+  const sha = 'a'.repeat(40);
+  mkdirSync(join(dir, 'desktop'));
+  mkdirSync(join(dir, 'shared'));
+  writeFileSync(join(dir, 'desktop/package.json'), '{"productName":"OpenDesign TV"}');
+  assert.notEqual(run('').status, 0);
+  const old = run(sha);
+  assert.equal(old.status, 0, old.stderr);
+  assert.equal(readFileSync(output, 'utf8'), 'brand_display_name=OpenDesign TV\nartifact_prefix=OpenDesign-TV\n' +
+    'mac_app_name=OpenDesign TV.app\nmac_helpers<<HELPERS\nOpenDesign TV Helper\nOpenTV Helper\nHELPERS\n');
+  assert.equal(step.env.PREVIEW_SHA, '${{ inputs.preview_sha }}');
+  const config = join(dir, 'shared/brand.json');
+  writeFileSync(config, '{}');
+  assert.notEqual(run(sha).status, 0);
+  writeFileSync(join(dir, 'shared/brand.ts'), readFileSync('shared/brand.ts'));
+  writeFileSync(config, '{broken');
+  assert.notEqual(run(sha).status, 0);
+  const flipped = JSON.parse(readFileSync('shared/brand.json', 'utf8'));
+  flipped.brand.displayName = flipped.brand.artifactPrefix = flipped.internal.macBundleBaseName = 'OpenTV';
+  writeFileSync(config, JSON.stringify(flipped));
+  for (const ref of [sha, '']) {
+    const current = run(ref);
+    assert.equal(current.status, 0, current.stderr);
+    assert.equal(readFileSync(output, 'utf8'), 'brand_display_name=OpenTV\nartifact_prefix=OpenTV\n' +
+      'mac_app_name=OpenTV.app\nmac_helpers<<HELPERS\nOpenTV Helper\nOpenDesign TV Helper\nHELPERS\n');
+  }
+  delete flipped.brand.artifactPrefix;
+  writeFileSync(config, JSON.stringify(flipped));
+  assert.notEqual(run(sha).status, 0);
+});
+
 test('release title follows the verified candidate across a brand change', t => {
   const { steps } = parse(readFileSync('.github/workflows/desktop-release.yml', 'utf8')).jobs.release;
   const prepare = steps.find((step: { id?: string }) => step.id === 'prepare');
@@ -109,7 +153,9 @@ test('release title follows the verified candidate across a brand change', t => 
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const sha = 'a'.repeat(40);
   const output = join(dir, 'outputs');
+  symlinkSync(process.execPath, join(dir, 'node'));
   writeFileSync(join(dir, 'gh'), `#!/bin/sh
+[ "$PATH" = "$MOCK_BIN" ] || exit 43
 if [ "$LISTING" = unavailable ]; then exit 1; fi
 case "$2" in
   'repos/${repo}/contents/shared?ref=${sha}') printf '%s' "$LISTING" ;;
@@ -119,9 +165,11 @@ esac
 `, { mode: 0o755 });
   function run(config: string, listing = '[{"name":"brand.json"}]') {
     writeFileSync(output, '');
-    const result = spawnSync('bash', ['-eo', 'pipefail', '-c', brand.run], {
+    // Only the fixture gh and this Node executable may run, even in a remote shell.
+    const script = 'export PATH="$MOCK_BIN"\n' + brand.run;
+    const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
       encoding: 'utf8', env: {
-        PATH: dir + ':' + process.env.PATH, CANDIDATE_SHA: sha, GITHUB_REPOSITORY: repo,
+        PATH: process.env.PATH, MOCK_BIN: dir, CANDIDATE_SHA: sha, GITHUB_REPOSITORY: repo,
         GITHUB_OUTPUT: output, CONFIG: config, LISTING: listing,
       },
     });
@@ -231,6 +279,29 @@ for (const prerelease of [false, true]) {
     assert.equal(manifest.files.filter(file => file.name.endsWith('.cdx.json')).length, prerelease ? 4 : 3);
   });
 }
+
+test('manual installer URLs resolve to published channel objects on both channels', async t => {
+  for (const channel of ['stable', 'test'] as const) {
+    const prerelease = channel === 'test';
+    const { output, linux, options, expected, build } = fixture(t, prerelease, prerelease ? '0.1.4-test.1' : '0.1.4');
+    linux();
+    await build();
+    const assets = await Promise.all(expected.map(async name => ({
+      name, size: readFileSync(join(output, name)).length, digest: 'sha256:' + await sha256(join(output, name)),
+    })));
+    const manifest = plan({ tag_name: options.tag, draft: false, published_at: date, prerelease, assets });
+    const { copies } = channelObjects(manifest, output);
+    for (const [os, arch, id] of [
+      ['darwin', 'arm64', 'mac-arm64'], ['darwin', 'x64', 'mac-x64'],
+      ['win32', 'x64', 'win-x64'], ['win32', 'arm64', 'win-x64'], ['linux', 'x64', 'linux-x64'],
+    ] as const) {
+      const file = manifest.files.find(file => file.platform === id)!;
+      const url = manualInstaller(channel, os, arch);
+      assert.ok(copies.some(copy => new URL('/' + copy.key, file.url).href === url &&
+        copy.source === new URL(file.url).pathname.slice(1)), url);
+    }
+  }
+});
 
 test('skips screenshots, private symbols and desktop E2E reports alongside OpenTV and OpenDesign-TV candidates', async t => {
   const { source, output, win, arm, expected, build } = fixture(t);
