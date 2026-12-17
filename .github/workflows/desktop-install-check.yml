@@ -26,12 +26,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - os: macos-15-intel
+            artifact: '*-macos-15-intel-x64'
           - os: windows-2025
             artifact: OpenDesign-TV-windows-2025-x64
           - os: macos-15
             artifact: OpenDesign-TV-*-arm64
-          - os: macos-15-intel
-            artifact: OpenDesign-TV-macos-15-intel-x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -54,6 +54,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          INSTALL_OS: ${{ matrix.os }}
           PATTERN: ${{ matrix.artifact }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/releases/latest" > release.json
@@ -79,7 +80,7 @@ jobs:
             throw new Error('Expected signed Intel Mac candidate');
           }
           JS
-            if [[ "$PATTERN" == OpenDesign-TV-macos-15-intel-x64 ]] &&
+            if [[ "$INSTALL_OS" == macos-15-intel ]] &&
                ! jq -e 'any(.jobs[]; .name | endswith("package (macos-15-intel, x64)"))' jobs.json >/dev/null; then
               echo "Intel candidate omitted. Checking the public Intel installer only." >> "$GITHUB_STEP_SUMMARY"
               echo "CANDIDATE_RUN=" >> "$GITHUB_ENV"

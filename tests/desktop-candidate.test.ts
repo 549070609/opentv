@@ -275,9 +275,12 @@ test('upgrade requires successful signing checks for the selected architectures 
 
 test('Intel install checks select their own Mac candidate and produce unique reports', () => {
   const { jobs: { verify } } = parse(readFileSync(new URL('../.github/workflows/desktop-install-check.yml', import.meta.url), 'utf8'));
-  assert.deepEqual(verify.strategy.matrix.include.find((entry: { os: string }) => entry.os === 'macos-15-intel'), {
-    os: 'macos-15-intel', artifact: 'OpenDesign-TV-macos-15-intel-x64',
-  });
+  const intel = verify.strategy.matrix.include.find((entry: { os: string }) => entry.os === 'macos-15-intel');
+  assert.equal(intel.artifact, '*-' + intel.os + '-x64');
+  const select = verify.steps.find((step: { run?: string }) => step.run?.includes('candidateCommit'));
+  assert.equal(select.env.INSTALL_OS, '${{ matrix.os }}');
+  assert.match(select.run, /if \[\[ "\$INSTALL_OS" == macos-15-intel \]\] &&/);
+  assert.doesNotMatch(select.run, /"\$PATTERN" ==/);
   assert.match(verify.steps.at(-1).with.name, /matrix\.os/);
 });
 
