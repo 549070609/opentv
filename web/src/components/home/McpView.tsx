@@ -1,4 +1,4 @@
-import { BRAND } from '@shared/brand';
+import { BRAND, MAC_APP_NAME } from '@shared/brand';
 import { useScopedTimeout } from '../common/useScopedTimeout';
 import { formatUserError } from '../../utils/errorDisplay';
 import { external, getHost } from '../../host';
@@ -636,8 +636,8 @@ export function McpView() {
         setSyncNotice({
           ok: false,
           message: isZh
-            ? `请先将 ${BRAND.displayName}.app移至「应用程序」并重新打开，再重试同步。`
-            : `Move ${BRAND.displayName}.app to /Applications and relaunch before syncing.`,
+            ? `请先将 ${MAC_APP_NAME}移至「应用程序」并重新打开，再重试同步。`
+            : `Move ${MAC_APP_NAME} to /Applications and relaunch before syncing.`,
         });
       } else if (s.failedHosts?.length) {
         setSyncNotice({
@@ -792,8 +792,8 @@ export function McpView() {
           }
           description={
             isZh
-              ? `请先将 ${BRAND.displayName}.app拖入「应用程序 (/Applications)」并重新打开，再连接本地 Agent。`
-              : `Move ${BRAND.displayName}.app to /Applications and relaunch before connecting local Agents.`
+              ? `请先将 ${MAC_APP_NAME}拖入「应用程序 (/Applications)」并重新打开，再连接本地 Agent。`
+              : `Move ${MAC_APP_NAME} to /Applications and relaunch before connecting local Agents.`
           }
         />
       )}

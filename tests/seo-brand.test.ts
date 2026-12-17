@@ -48,12 +48,23 @@ test('MCP copy in both locales avoids fixed tool totals and numeric fallbacks', 
   }
 });
 
+async function checkCrawlerUrls(server: string, origin: string) {
+  const robots = await (await fetch(new URL('/robots.txt', server))).text();
+  assert.equal(robots.match(/^Sitemap: (.+)$/m)?.[1], origin + '/sitemap.xml');
+  const xml = await (await fetch(new URL('/sitemap.xml', server))).text();
+  assert.equal(xml.match(/<loc>([^<]+)<\/loc>/)?.[1], origin + '/');
+  assert.deepEqual(Array.from(xml.matchAll(/<xhtml:link [^>]*href="([^"]+)"/g), m => m[1]), [
+    origin + '/?lang=zh', origin + '/?lang=en', origin + '/',
+  ]);
+}
+
 test('Vite dev serves the committed brand manifest and boot metadata', async t => {
   const vite = await startTestViteProxy(t);
   const origin = vite.resolvedUrls!.local[0];
   const response = await fetch(new URL('/site.webmanifest', origin));
   assert.equal(response.status, 200);
   assert.equal((await response.json()).short_name, BRAND.shortName);
+  await checkCrawlerUrls(origin, BRAND.websiteUrl);
   const html = await (await fetch(origin)).text();
   assert.ok(html.includes(`<title>${BRAND.displayName}`));
   for (const prefix of LEGACY_STORAGE_PREFIXES) assert.ok(html.includes(prefix + 'theme'));
@@ -129,6 +140,7 @@ test('Studio SEO TDK, OG tags, Structured Data, and Icon Assets', async () => {
   try {
     const { url } = await handle.listen(0, '127.0.0.1');
 
+    await checkCrawlerUrls(url, 'https://tv.example.com');
     const rootRes = await fetch(url);
     assert.equal(rootRes.status, 200);
     const rootHtml = await rootRes.text();

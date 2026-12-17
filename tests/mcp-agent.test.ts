@@ -2480,6 +2480,18 @@ esac
     }
   });
 
+  it('App Translocation names the actual macOS bundle even when the display name differs', async t => {
+    t.mock.property(BRAND, 'displayName', 'Example Studio');
+    await assert.rejects(
+      setupMcpHost({ host: 'codex', platform: 'darwin', env: { OPENTV_APP_TRANSLOCATED: '1' } }),
+      (error: Error) => {
+        assert.ok(error.message.startsWith('Example Studio is running'), error.message);
+        assert.ok(error.message.includes(`Move ${BRAND.internal.macBundleBaseName}.app to /Applications`), error.message);
+        return true;
+      },
+    );
+  });
+
   it('supports desktop auto-sync, macOS Helper/Translocation guards, status matrix, clean uninstall, deeplinks, and 2026 plugin manifests', async () => {
     // 1. macOS Helper.app fallback avoids spawning a second Dock icon when system node is absent
     const helperExec =

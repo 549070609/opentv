@@ -1,4 +1,4 @@
-import { BRAND } from '../../shared/brand.ts';
+import { BRAND, MAC_APP_NAME } from '../../shared/brand.ts';
 import { SwitchError } from '../agent-models/error.ts';
 import { macHelperNames } from '../../shared/mac-helpers.ts';
 import { decode, hash, readBytes, withConfigLock } from '../agent-models/engine/io.ts';
@@ -755,7 +755,7 @@ async function setupMcpHostUnlocked(
   if (!dryRun && !force && isMacAppTranslocated({ platform, execPath, repoRoot, env })) {
     throw new McpSetupError(
       'MCP_APP_TRANSLOCATED',
-      `${BRAND.displayName} is running from a temporary macOS App Translocation folder. Move ${BRAND.displayName}.app to /Applications and relaunch before connecting local Agents.`,
+      `${BRAND.displayName} is running from a temporary macOS App Translocation folder. Move ${MAC_APP_NAME} to /Applications and relaunch before connecting local Agents.`,
       409,
     );
   }

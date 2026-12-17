@@ -21,6 +21,21 @@ test('repository links and star requests follow the Vite override without using 
   assert.deepEqual(calls, ['https://api.github.com/repos/example/studio']);
 });
 
+test('forks never fall back to the default star snapshot and honor an explicit snapshot including zero', async t => {
+  const load = async (slug: string, snapshot: string) => {
+    const vite = await createTestViteModuleLoader(t, {
+      define: { ...brandViteDefine({ GITHUB_REPOSITORY: slug }), 'import.meta.env.VITE_OPENTV_GITHUB_STARS': JSON.stringify(snapshot) },
+    });
+    return vite.ssrLoadModule('/src/utils/githubRepository.ts');
+  };
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
+  const fork = await load('example/studio', '');
+  assert.equal(fork.peekRepositoryStars(), undefined);
+  assert.equal(await fork.readRepositoryStars(), undefined);
+  assert.equal((await load('example/studio', '0')).peekRepositoryStars(), 0);
+  assert.equal((await load(BRAND.repositorySlug, '')).peekRepositoryStars(), 6);
+});
+
 test('github stars relay caches successful fetches and honors refresh window', async () => {
   let calls = 0;
   let currentTime = 1_700_000_000_000;

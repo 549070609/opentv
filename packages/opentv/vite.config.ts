@@ -1,4 +1,4 @@
-import { BRAND, BRAND_HOST, BRAND_KEYWORDS, DISPLAY_NAMES, LEGACY_STORAGE_PREFIXES, brandViteDefine } from '../../shared/brand.ts';
+import { BRAND, BRAND_HOST, BRAND_KEYWORDS, DISPLAY_NAMES, LEGACY_STORAGE_PREFIXES, MAC_APP_NAME, brandViteDefine } from '../../shared/brand.ts';
 import { resolve } from 'node:path';
 import { esmExternalRequirePlugin } from 'rolldown/plugins';
 import { defineConfig, normalizePath } from 'vite';
@@ -30,7 +30,7 @@ export default defineConfig({
         const { displayName, websiteUrl, slug, repositorySlug } = BRAND;
         const values = {
           BRAND: { displayName, websiteUrl, slug, repositorySlug, legacy: { archiveExtensions: BRAND.legacy.archiveExtensions } },
-          DISPLAY_NAMES, BRAND_HOST, BRAND_KEYWORDS, LEGACY_STORAGE_PREFIXES,
+          DISPLAY_NAMES, BRAND_HOST, BRAND_KEYWORDS, LEGACY_STORAGE_PREFIXES, MAC_APP_NAME,
         };
         return Object.entries(values).map(([key, value]) => `export const ${key} = ${JSON.stringify(value)};`).join('\n');
       },

@@ -708,6 +708,21 @@ releaseDate: '2026-12-16T09:15:10.697Z'
   return { root, prefix, objects, events, manifest, store };
 }
 
+test('CLI installer URLs resolve to the corresponding published stable channel objects', async t => {
+  const { getDesktopDownloadUrl } = await import('../cli/update-check.ts');
+  const { objects, store } = existingChannel();
+  await updatePointers(temp(t), { tag: 'v0.1.0', channel: 'stable', feedsOnly: true }, store);
+  for (const [platform, arch, suffix] of [
+    ['darwin', 'arm64', 'mac-arm64.dmg'],
+    ['darwin', 'x64', 'mac-x64.dmg'],
+    ['win32', 'x64', 'win-x64-setup.exe'],
+  ] as const) {
+    const url = new URL(getDesktopDownloadUrl(platform, arch));
+    assert.equal(url.origin, BRAND.internal.updateFeedOrigin);
+    assert.equal(objects.get(url.pathname.slice(1)), 'OpenDesign-TV-0.1.0-' + suffix, url.href);
+  }
+});
+
 test('full test-channel promotion requires a pinned installer before writing pointers', async t => {
   const { root, objects, events, store } = existingChannel('OpenDesign-TV', 'test');
   const options = { tag: 'v0.1.0', channel: 'test', feedsOnly: true, percentage: 100 };

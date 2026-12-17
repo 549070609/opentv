@@ -1,4 +1,4 @@
-import { BRAND } from '../shared/brand.ts';
+import { BRAND, resolveGitHubRepository } from '../shared/brand.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -1304,15 +1304,18 @@ describe('OpenDesign TV History Router & SPA Fallback Tests', () => {
     const page = await browser.newPage();
     page.setDefaultTimeout(8000);
     await page.setViewport({ width: 1280, height: 800 });
-    await page.evaluateOnNewDocument(() => {
+    const repo = resolveGitHubRepository();
+    const cacheKey = repo === BRAND.repositorySlug ? 'opentv.github-stars' : `opentv.github-stars.${repo}`;
+    await page.evaluateOnNewDocument(key => {
       localStorage.setItem('opentv.locale', 'zh-CN');
       localStorage.setItem('opentv.theme', 'light');
-      localStorage.setItem('opentv.github-stars', JSON.stringify({ count: 12345, at: Date.now() }));
-    });
+      localStorage.setItem(key, JSON.stringify({ count: 12345, at: Date.now() }));
+    }, cacheKey);
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     const stars = '[data-testid="github-stars-link"]';
     const tip = '.otv-icon-tooltip:popover-open';
     await page.waitForSelector(stars, { visible: true });
+    assert.equal(await page.$eval(stars, link => link.getAttribute('href')), `https://github.com/${repo}`);
     const colors = await page.$eval(stars, link => ({
       primary: getComputedStyle(document.body).color,
       count: getComputedStyle(link.querySelector('.otv-github-stars-count')!).color,

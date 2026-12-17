@@ -22,7 +22,7 @@ const envSnapshot = import.meta.env?.VITE_OPENTV_GITHUB_STARS;
  * so offices and NATs behind one address often get 403; the count must not disappear from the header then.
  */
 export const OPENTV_STARS_SNAPSHOT = {
-  count: typeof envSnapshot === 'string' && /^\d+$/.test(envSnapshot) ? Number(envSnapshot) : 6,
+  count: typeof envSnapshot === 'string' && /^\d+$/.test(envSnapshot) ? Number(envSnapshot) : useRelay ? 6 : undefined,
   verifiedAt: '2026-12-16T04:00:00Z',
 } as const;
 
@@ -81,16 +81,16 @@ function storedStars(): StarsCache | undefined {
 }
 
 /** The last count seen in this browser (or verified snapshot), read synchronously so the badge renders without flicker. */
-export function peekRepositoryStars(): number {
+export function peekRepositoryStars() {
   return storedStars()?.count ?? OPENTV_STARS_SNAPSHOT.count;
 }
 
-export function createRepositoryStarsReader(): () => Promise<number> {
+export function createRepositoryStarsReader() {
   let cached: StarsCache | undefined;
-  let pending: Promise<number> | undefined;
+  let pending: Promise<number | undefined> | undefined;
   let retryAt = 0;
 
-  return function readStars(): Promise<number> {
+  return function readStars(): Promise<number | undefined> {
     if (!cached) cached = storedStars();
     const fallback = () => cached?.count ?? OPENTV_STARS_SNAPSHOT.count;
     if (Date.now() < retryAt) return Promise.resolve(fallback());

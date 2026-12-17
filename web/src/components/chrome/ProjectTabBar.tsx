@@ -37,7 +37,7 @@ const compactStars = new Intl.NumberFormat('en', { notation: 'compact', maximumF
 function GitHubStarLink() {
   const mounted = use(PortalContainer) !== undefined;
   const locale = useAppStore((s) => s.locale);
-  const [stars, setStars] = useState<number>(peekRepositoryStars);
+  const [stars, setStars] = useState(peekRepositoryStars);
 
   useEffect(() => {
     if (mounted) return;
@@ -74,9 +74,11 @@ function GitHubStarLink() {
       onClick={() => trackUiClick('project_tab_bar', 'open_github')}
     >
       <GitHubIcon size={15} aria-hidden="true" />
-      <span className="otv-github-stars-count" aria-hidden="true">
-        {compactStars.format(stars)}
-      </span>
+      {stars !== undefined && (
+        <span className="otv-github-stars-count" aria-hidden="true">
+          {compactStars.format(stars)}
+        </span>
+      )}
     </a>
   );
 }

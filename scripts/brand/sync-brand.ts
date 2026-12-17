@@ -67,6 +67,17 @@ export function brandEdits(root: string) {
     }],
   ]);
 
+  // Keep crawler URLs in sync without touching XML namespaces, language queries or formatting.
+  for (const [file, pattern] of [
+    ['web/public/robots.txt', /(?<=^Sitemap: )https?:\/\/[^\s/]+(?=\/sitemap\.xml$)/gm],
+    ['web/public/sitemap.xml', /(?<=<loc>|<xhtml:link [^>]*href=")https?:\/\/[^\s/"<]+(?=\/)/g],
+  ] as const) {
+    const source = read(file);
+    if (!source.match(pattern)) throw new Error(`Missing crawler URLs in ${file}`);
+    const updated = source.replace(pattern, () => websiteUrl);
+    if (source !== updated) edits.set(file, updated);
+  }
+
   const plugin: Field[] = [[['displayName'], displayName], [['homepage'], websiteUrl], [['repository'], github]];
   manifest('.claude-plugin/plugin.json', [...plugin, [['author', 'url'], github]]);
   manifest('.cursor-plugin/plugin.json', plugin);
