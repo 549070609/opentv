@@ -6,7 +6,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { parse } from 'yaml';
-import { BRAND } from '../../shared/brand.ts';
+import { artifactPrefixes } from '../../scripts/release/manifest.ts';
 import { compareVersions } from '../../shared/desktop-version.ts';
 import { compatFeedAssetName } from '../../scripts/release/channel.ts';
 
@@ -26,7 +26,7 @@ export async function serveUpdate(directory, previous, {
   assert.ok(compareVersions(version, previous) > 0, 'Candidate must be newer than the installed release');
   const suffix = windows ? 'win-x64-setup.exe' : 'mac-' + arch + '.zip';
   const name = (prefix, v) => prefix + '-' + v + '-' + suffix;
-  const prefix = BRAND.legacy.artifactPrefixes.find(p => files.some(file =>
+  const prefix = artifactPrefixes().find(p => files.some(file =>
     file.url === name(p, version) || file.url === version + '/' + name(p, version)));
   assert.ok(prefix, 'Missing update file in ' + manifest);
   const local = name(prefix, version);
@@ -41,7 +41,7 @@ export async function serveUpdate(directory, previous, {
   const routes = new Map([['/' + url, payload], ['/' + url + '.blockmap', payload + '.blockmap']]);
   assert.ok((await stat(payload + '.blockmap')).size);
   if (oldDirectory) {
-    const oldMap = BRAND.legacy.artifactPrefixes.map(p => join(oldDirectory, name(p, previous) + '.blockmap')).find(existsSync);
+    const oldMap = artifactPrefixes().map(p => join(oldDirectory, name(p, previous) + '.blockmap')).find(existsSync);
     // electron-updater substitutes the version in both the directory and filename.
     if (oldMap) routes.set('/' + url.replaceAll(version, previous) + '.blockmap', oldMap);
   }

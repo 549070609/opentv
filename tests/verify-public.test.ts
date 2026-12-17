@@ -224,6 +224,7 @@ test('verification covers promotion and rollback before notes or delivery and ru
 
 test('renamed 0.1.4 verifies both aliases, both ZIP names, compat NSIS ranges and blockmaps even at 10%', async () => {
   const version = '0.1.4';
+  const aliases = new Set(['OpenTV', 'OpenDesign-TV', ...aliasPrefixes]);
   const root = 'https://releases.example.org/opentv/desktop/stable/';
   const downloads = ['mac-x64.dmg', 'mac-arm64.dmg', 'win-x64-setup.exe', 'linux-x86_64.AppImage'];
   const payloads = ['mac-x64.zip', 'mac-arm64.zip', downloads[2]];
@@ -246,7 +247,7 @@ test('renamed 0.1.4 verifies both aliases, both ZIP names, compat NSIS ranges an
     }
     if (full) {
       for (const suffix of downloads) {
-        for (const prefix of ['OpenTV', 'OpenDesign-TV']) {
+        for (const prefix of aliases) {
           responses.set(root + 'latest/' + prefix + '-' + suffix, () => new Response(null, {
             headers: { 'Content-Disposition': `attachment; filename="OpenTV-0.1.4-${suffix}"`, 'Content-Length': '107' },
           }));
@@ -268,7 +269,7 @@ test('renamed 0.1.4 verifies both aliases, both ZIP names, compat NSIS ranges an
       return responses.get(url)!();
     };
     const options = { pointersUpdated: true, full, request, readFeed, backoff: [] };
-    assert.equal(await verifyPublic(manifest, options), full ? 18 : 10);
+    assert.equal(await verifyPublic(manifest, options), full ? 10 + 4 * aliases.size : 10);
     assert.deepEqual(calls.sort(), [...responses.keys()].sort());
     responses.set(compat + payloads[2], () => new Response('ignored range'));
     responses.set(compat + payloads[0] + '.blockmap', () => new Response(null, { status: 404 }));

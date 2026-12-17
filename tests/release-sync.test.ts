@@ -23,11 +23,8 @@ const installers = [
   'OpenDesign-TV-0.1.0-mac-arm64.dmg', 'OpenDesign-TV-0.1.0-mac-x64.dmg',
   'OpenDesign-TV-0.1.0-win-x64-setup.exe', 'OpenDesign-TV-0.1.0-linux-x86_64.AppImage',
 ];
-const stableDownloads = [
-  'latest/OpenDesign-TV-mac-arm64.dmg', 'latest/OpenTV-mac-arm64.dmg',
-  'latest/OpenDesign-TV-mac-x64.dmg', 'latest/OpenTV-mac-x64.dmg',
-  'latest/OpenDesign-TV-win-x64-setup.exe', 'latest/OpenTV-win-x64-setup.exe',
-];
+const stableDownloads = platforms.filter(p => !p.optional).flatMap(({ id, suffix }) =>
+  latestAliasNames('stable', id, suffix).map(name => 'latest/' + name));
 
 function fixture(names = installers, checksumCount = names.length, contents: Record<string, string> = {}) {
   const asset = (name: string, bytes: string) => ({
@@ -542,7 +539,7 @@ sha512: def==
     },
     copy(source, key, headers) {
       events.push(key);
-      const name = key.split('/').at(-1)!.replace(/^(OpenDesign-TV|OpenTV)-/, 'OpenDesign-TV-0.1.0-');
+      const name = 'OpenDesign-TV-0.1.0' + platforms.find(p => key.endsWith(p.suffix))!.suffix;
       assert.equal(source, root + '0.1.0/' + name);
       assert.deepEqual(headers, {
         contentType: 'application/octet-stream', cacheControl: 'max-age=300',
@@ -1312,6 +1309,37 @@ test('manual downloads keep both brand names on stable and test when pointing at
         const alias = copies.find(copy => copy.key === root + 'latest/' + name + suffix);
         assert.equal(alias?.source, prefix + 'OpenDesign-TV-0.1.3' + suffix);
       }
+    }
+  }
+});
+
+test('a configured artifact prefix outside the history works across release, channel and legacy feeds', t => {
+  const previous = BRAND.artifactPrefix;
+  t.after(() => { Object.assign(BRAND, { artifactPrefix: previous }); });
+  for (const product of ['Example-Studio', 'OpenTV-Studio']) {
+    Object.assign(BRAND, { artifactPrefix: product });
+    const version = '0.1.4-test.1';
+    const { manifest, objects, root, prefix } = existingChannel(product, 'test', version, true);
+    const files = temp(t);
+    for (const name of ['latest-mac.yml', 'latest.yml']) writeFileSync(join(files, name), objects.get(prefix + name)!);
+    const { copies } = channelObjects(manifest, files);
+    assert.equal(copies.length, 8);
+    for (const { suffix } of platforms) {
+      for (const name of [product, 'OpenDesign-TV']) {
+        assert.equal(copies.find(copy => copy.key === root + 'latest/' + name + suffix)?.source,
+          prefix + product + '-' + version + suffix);
+      }
+    }
+    assert.equal(compatFeedAssetName(product + '-' + version + '-mac-arm64.zip', version),
+      'OpenDesign-TV-' + version + '-mac-arm64.zip');
+    assert.equal(compatPayloadPairs(manifest).length, 6);
+    checkInstalledClients(manifest, files);
+    const old = existingChannel('OpenTV', 'test', '0.1.4', true);
+    for (const name of ['latest-mac.yml', 'latest.yml']) writeFileSync(join(files, name), old.objects.get(old.prefix + name)!);
+    const rollback = channelObjects(old.manifest, files);
+    assert.equal(compatPayloadPairs(old.manifest).length, 6);
+    for (const alias of [product, 'OpenTV', 'OpenDesign-TV']) {
+      assert.ok(rollback.copies.some(copy => copy.key === old.root + 'latest/' + alias + '-linux-x86_64.AppImage'));
     }
   }
 });

@@ -79,3 +79,23 @@ for (const [previous, version, compat, oldPrefix, served] of [
     assert.equal(await (await fetch(url.replaceAll(version, previous) + '.blockmap')).text(), 'old');
   });
 }
+
+test('a new artifact prefix supports both the candidate and baseline blockmap', async t => {
+  const previous = BRAND.artifactPrefix;
+  t.after(() => { BRAND.artifactPrefix = previous; });
+  BRAND.artifactPrefix = 'Example-Studio';
+  const dir = await mkdtemp(join(tmpdir(), 'desktop-feed-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const name = 'Example-Studio-0.1.5-mac-arm64.zip';
+  const path = join(dir, name);
+  await writeFile(path, 'payload');
+  await writeFile(path + '.blockmap', 'new');
+  await writeFile(join(dir, 'Example-Studio-0.1.4-mac-arm64.zip.blockmap'), 'old');
+  const files = [{ url: name, size: 7, sha512: await digest(path, 'sha512', 'base64') }];
+  await writeFile(join(dir, 'latest-mac.yml'), JSON.stringify({ version: '0.1.5', files }));
+  const feed = await serveUpdate(dir, '0.1.4', { platform: 'darwin', arch: 'arm64', oldDirectory: dir, compat: true });
+  t.after(() => feed.close());
+  const info = await (await fetch(feed.url + 'latest-mac.yml')).json();
+  assert.equal(info.path, '0.1.5/OpenDesign-TV-0.1.5-mac-arm64.zip');
+  assert.equal(await (await fetch(feed.url + info.path.replaceAll('0.1.5', '0.1.4') + '.blockmap')).text(), 'old');
+});

@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderTestInstaller } from '../scripts/release/r2.ts';
+import { BRAND } from '../shared/brand.ts';
 import { test, type TestContext } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { parse } from 'yaml';
@@ -300,4 +301,19 @@ test('the SBOM command emits the renamed candidate filename and component for th
   const name = `desktop/release/OpenTV-0.1.4-${platform}-${process.arch}.cdx.json`;
   assert.equal(read(output), 'path=' + name + '\n');
   assert.equal(JSON.parse(read(join(dir, name))).metadata.component.name, 'OpenTV');
+});
+
+test('the test installer recognizes configured artifact prefixes outside the history', {
+  skip: process.platform === 'win32',
+}, t => {
+  const previous = BRAND.artifactPrefix;
+  t.after(() => { Object.assign(BRAND, { artifactPrefix: previous }); });
+  Object.assign(BRAND, { artifactPrefix: 'Example-Studio' });
+  const { install } = installerFixture(t);
+  for (const PREFIX of ['Example-Studio', 'OpenDesign-TV', 'OpenTV']) {
+    const result = install('io.opentv.desktop.candidate', 0, { PREFIX });
+    assert.equal(result.status, 0, result.stderr);
+  }
+  Object.assign(BRAND, { artifactPrefix: 'Example|Other' });
+  assert.throws(() => renderTestInstaller('ABCD123456'), /Invalid artifact prefix/);
 });

@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { launchPackaged } from './launch.mjs';
 import { _electron } from 'playwright';
-import { BRAND } from '../../shared/brand.ts';
+import { artifactPrefixes } from '../../scripts/release/manifest.ts';
 import { serveUpdate } from './feed.mjs';
 import { alive } from './fixture.mjs';
 import { checkMacUser, json, readRuntime, until } from './lifecycle.mjs';
@@ -16,7 +16,7 @@ import { installation, reports, seedProject, verifyProject, win } from './instal
 const [baseline, candidateDir, mode = 'restart'] = process.argv.slice(2);
 assert.ok(['restart', 'quit'].includes(mode));
 // This driver exercises GitHub Latest (stable) against a production stable candidate.
-const prefixes = BRAND.legacy.artifactPrefixes.join('|');
+const prefixes = artifactPrefixes().join('|');
 const installer = new RegExp(String.raw`^(?:${prefixes})-(\d+\.\d+\.\d+)-(?:mac-(?:arm64|x64)\.dmg|win-x64-setup\.exe)$`);
 const previous = installer.exec(basename(baseline))?.[1];
 assert.ok(previous, 'Expected a stable baseline installer');

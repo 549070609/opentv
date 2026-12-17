@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
-import { channelOf, needsCompatCopies, platforms, releaseArtifactPrefix, releaseTag, type Manifest } from './manifest.ts';
+import { artifactPrefixes, channelOf, needsCompatCopies, platforms, releaseArtifactPrefix, releaseTag, type Manifest } from './manifest.ts';
 import { BRAND } from '../../shared/brand.ts';
 import { compareVersions } from '../../shared/desktop-version.ts';
 export { compareVersions };
@@ -46,20 +46,20 @@ export function stagingPercentage(input = '') {
 const feedPrefix = BRAND.internal.updateFeedCompatArtifactPrefix;
 const updaterPayload = /-(?:win-x64-setup\.exe|mac-(?:arm64|x64)\.zip)$/;
 
-export function channelBrandPrefix(manifest: Manifest) {
+export function downloadPrefixes(manifest: Manifest) {
   const prefix = releaseArtifactPrefix(manifest.files);
   // A newer release may be synced by an older checkout. On rollback, retain
   // the current download aliases even when the archive already uses the old name.
-  return needsCompatCopies(prefix, manifest.version) ? prefix : BRAND.artifactPrefix;
+  return needsCompatCopies(prefix, manifest.version) ? [prefix, BRAND.artifactPrefix] : [BRAND.artifactPrefix];
 }
 
 export function compatFeedAssetName(fileName: string, version: string, brandPrefix?: string, compatPrefix = feedPrefix) {
-  const prefix = brandPrefix ?? BRAND.legacy.artifactPrefixes.find(p => fileName.startsWith(`${p}-${version}-`));
+  const prefix = brandPrefix ?? artifactPrefixes().find(p => fileName.startsWith(`${p}-${version}-`));
   if (!prefix || !needsCompatCopies(prefix, version, compatPrefix) || !fileName.startsWith(`${prefix}-${version}-`)) return fileName;
   return compatPrefix + fileName.slice(prefix.length);
 }
 
-export function compatPayloadPairs(manifest: Manifest, brandPrefix = channelBrandPrefix(manifest), compatPrefix = feedPrefix) {
+export function compatPayloadPairs(manifest: Manifest, brandPrefix = releaseArtifactPrefix(manifest.files), compatPrefix = feedPrefix) {
   const { version, files } = manifest;
   return files.flatMap(file => {
     const name = compatFeedAssetName(file.name, version, brandPrefix, compatPrefix);
@@ -75,19 +75,19 @@ export function compatPayloadPairs(manifest: Manifest, brandPrefix = channelBran
   });
 }
 
-export function latestAliasPrefixes(brandPrefix = BRAND.artifactPrefix, compatPrefix = feedPrefix) {
-  return [...new Set([compatPrefix, brandPrefix].filter(Boolean))];
+export function latestAliasPrefixes(brandPrefix: string | string[] = BRAND.artifactPrefix, compatPrefix = feedPrefix) {
+  return [...new Set([compatPrefix].concat(brandPrefix).filter(Boolean))];
 }
 
 export function latestAliasNames(channel: string, platformId: string, suffix: string,
-  brandPrefix = BRAND.artifactPrefix, compatPrefix = feedPrefix) {
+  brandPrefix: string | string[] = BRAND.artifactPrefix, compatPrefix = feedPrefix) {
   const names = new Set(latestAliasPrefixes(brandPrefix, compatPrefix).map(prefix => prefix + suffix));
   // Older READMEs linked directly to these three unversioned stable downloads.
   if (channel === 'stable' && ['mac-arm64', 'mac-x64', 'win-x64'].includes(platformId)) names.add('OpenTV' + suffix);
   return [...names];
 }
 
-export function channelFeed(source: string, manifest: Manifest, percentage?: number, brandPrefix = channelBrandPrefix(manifest)) {
+export function channelFeed(source: string, manifest: Manifest, percentage?: number, brandPrefix = releaseArtifactPrefix(manifest.files)) {
   const doc = parseDocument(source);
   const files = doc.get('files');
   if (doc.errors.length || !isSeq(files) || !files.items.length) throw new Error('Invalid updater YAML');
@@ -124,12 +124,13 @@ export function channelFeed(source: string, manifest: Manifest, percentage?: num
   return source;
 }
 
-export function channelObjects(manifest: Manifest, files: string, percentage?: Rollout, brandPrefix = channelBrandPrefix(manifest)) {
+export function channelObjects(manifest: Manifest, files: string, percentage?: Rollout, brandPrefix?: string) {
+  const prefixes = brandPrefix ?? downloadPrefixes(manifest);
   const root = `${BRAND.internal.updateFeedPrefix}/${manifest.channel}`;
   const copies = platforms.flatMap(platform => {
     const file = manifest.files.find(f => f.platform === platform.id);
     if (!file) return [];
-    const names = latestAliasNames(manifest.channel, platform.id, platform.suffix, brandPrefix);
+    const names = latestAliasNames(manifest.channel, platform.id, platform.suffix, prefixes);
     return names.map(name => ({
       source: new URL(file.url).pathname.slice(1),
       key: `${root}/latest/${name}`,

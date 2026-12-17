@@ -135,7 +135,7 @@ function run(argv) {
   const zipSuffix = '-mac-' + arch + '.zip';
   const dmgSuffix = '-mac-' + arch + '.dmg';
   const matches = suffix => f => typeof f.name === 'string' &&
-    /^(OpenDesign-TV|OpenTV)-/.test(f.name) && f.name.endsWith(suffix);
+    /^(__ARTIFACT_PREFIXES__)-/.test(f.name) && f.name.endsWith(suffix);
   const entry = files.find(matches(zipSuffix)) || files.find(matches(dmgSuffix));
   if (!entry) {
     throw new Error('No macOS ' + arch + ' package found in latest.json (version ' + manifest.version + ')');
@@ -147,7 +147,7 @@ JXA
 
 IFS=$'\t' read -r VERSION FILE_NAME PRIMARY_URL EXPECTED_SHA256 <<< "$RESOLVED"
 
-if [[ ! "$VERSION" =~ ^[0-9][a-zA-Z0-9._-]*$ || ! "$FILE_NAME" =~ ^(OpenDesign-TV|OpenTV)-[a-zA-Z0-9._-]+-mac-$ARCH\.(zip|dmg)$ ||
+if [[ ! "$VERSION" =~ ^[0-9][a-zA-Z0-9._-]*$ || ! "$FILE_NAME" =~ ^(__ARTIFACT_PREFIXES__)-[a-zA-Z0-9._-]+-mac-$ARCH\.(zip|dmg)$ ||
       "$PRIMARY_URL" != https://* || ! "$EXPECTED_SHA256" =~ ^[a-fA-F0-9]{64}$ ]]; then
   echo "Invalid release metadata parsed from latest.json" >&2
   exit 1

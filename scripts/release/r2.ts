@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { channelObjects, compareVersions, compatPayloadPairs, partial, setFloor, type Rollout } from './channel.ts';
-import { sha256, type Manifest } from './manifest.ts';
+import { artifactPrefixes, sha256, type Manifest } from './manifest.ts';
 import { retryPublic } from './verify-public.ts';
 
 const testInstallScriptPath = fileURLToPath(new URL('./install-test-mac.sh', import.meta.url));
@@ -13,7 +13,9 @@ const testInstallScriptPath = fileURLToPath(new URL('./install-test-mac.sh', imp
 export function renderTestInstaller(teamId: string | undefined) {
   if (!teamId || !/^[A-Z0-9]{10}$/.test(teamId)) throw new Error('Missing or invalid APPLE_TEAM_ID');
   return readFileSync(testInstallScriptPath, 'utf8')
-    .replace('__APPLE_TEAM_ID__', teamId).replaceAll('__DISPLAY_NAME__', BRAND.displayName);
+    .replace('__APPLE_TEAM_ID__', teamId)
+    .replaceAll('__ARTIFACT_PREFIXES__', artifactPrefixes().join('|'))
+    .replaceAll('__DISPLAY_NAME__', BRAND.displayName);
 }
 
 type Headers = { contentType: string; cacheControl?: string; contentDisposition?: string };

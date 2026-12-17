@@ -27,13 +27,25 @@ export function channelOf(release: Pick<Release, 'tag_name' | 'prerelease'>) {
   return release.prerelease || release.tag_name.includes('-') ? 'test' : 'stable';
 }
 
+export function artifactPrefixes() {
+  const prefixes = [...new Set([BRAND.artifactPrefix, ...BRAND.legacy.artifactPrefixes])];
+  // Also inserted as literal alternatives in the upgrade and macOS installer regexes.
+  if (!prefixes.every(prefix => /^[A-Za-z0-9-]+$/.test(prefix))) throw new Error('Invalid artifact prefix');
+  return prefixes;
+}
+
 export function releaseArtifactPrefix(assets: { name: string }[]) {
   // Rollback reconstructs the original manifest from the published checksums.
   // Keep one naming scheme per release, including the original 0.1.0 builds.
-  const prefixes = BRAND.legacy.artifactPrefixes.filter(prefix =>
-    assets.some(asset => asset.name.startsWith(prefix + '-')));
-  if (prefixes.length !== 1) throw new Error('Expected a single known artifact prefix per release');
-  return prefixes[0];
+  // A new name such as OpenTV-Studio can start with an older name.
+  const known = artifactPrefixes().sort((a, b) => b.length - a.length);
+  const names = new Set<string>();
+  for (const asset of assets) {
+    const prefix = known.find(name => asset.name.startsWith(name + '-'));
+    if (prefix) names.add(prefix);
+  }
+  if (names.size !== 1) throw new Error('Expected a single known artifact prefix per release');
+  return [...names][0];
 }
 
 export function needsCompatCopies(prefix: string, version: string, compatPrefix = BRAND.internal.updateFeedCompatArtifactPrefix) {

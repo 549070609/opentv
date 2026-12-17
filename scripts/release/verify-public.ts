@@ -2,7 +2,7 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parse } from 'yaml';
-import { channelBrandPrefix, compatFeedAssetName, compatPayloadPairs, latestAliasPrefixes } from './channel.ts';
+import { compatFeedAssetName, compatPayloadPairs, downloadPrefixes, latestAliasPrefixes } from './channel.ts';
 import { platforms, type Manifest } from './manifest.ts';
 
 type Options = {
@@ -44,10 +44,11 @@ export async function retryPublic(label: string, backoff: number[], run: () => P
 }
 
 export async function verifyPublic(manifest: Manifest, {
-  pointersUpdated, full, readFeed, brandPrefix = channelBrandPrefix(manifest),
+  pointersUpdated, full, readFeed, brandPrefix,
   request = fetch, backoff = [5_000, 15_000, 45_000, 90_000, 150_000],
 }: Options) {
   const { channel, version, files } = manifest;
+  const aliases = latestAliasPrefixes(brandPrefix ?? downloadPrefixes(manifest));
   const root = new URL('../', files[0].url);
   const checks: (() => Promise<void>)[] = [];
 
@@ -102,7 +103,7 @@ export async function verifyPublic(manifest: Manifest, {
     if (pointersUpdated && full) {
       // v0.1.0-test.2 shipped OpenTV-0.1.0-* installers without the tag suffix.
       const legacy = installersOnly && version.startsWith('0.1.0-') && file.name === 'OpenTV-0.1.0' + suffix;
-      for (const prefix of latestAliasPrefixes(brandPrefix)) {
+      for (const prefix of aliases) {
         check(new URL('latest/' + prefix + suffix, root).href, { method: 'HEAD' }, 200, ({ headers }) => {
           if (headers.get('content-disposition') !== `attachment; filename="${file.name}"` ||
               (!legacy && !file.name.includes(`-${version}-`)) || Number(headers.get('content-length')) !== file.size) {
