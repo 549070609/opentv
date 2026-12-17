@@ -5,6 +5,7 @@ import { deferDesktopNetwork, installDesktopNetwork } from './desktop-proxy.ts';
 import { sessionProfile } from './mcp/session.ts';
 import { validateLoopbackMcpEndpoint } from './mcp/endpoint.ts';
 import { apiSession, listenerOrigin, matchesToken, mcpSession, sessionToken } from './local-auth.ts';
+import { prepareDesktopEnvironment } from './desktop-tools.ts';
 import { cleanupLocalIntegrations } from './mcp/cleanup.ts';
 import { ChildProcessRegistry } from './child-processes.ts';
 import { ArchiveTooLarge, receiveArchive } from './projects/archive-upload.ts';
@@ -3900,13 +3901,14 @@ export async function startServer(
 
 const entryArg = process.argv[1];
 if (entryArg && path.resolve(entryArg) === path.resolve(__filename)) {
+  const desktop = prepareDesktopEnvironment(process.env);
   const initialProxy = installDesktopNetwork(process);
   monitorDesktopFaults();
   const env = process.env;
   const embedded = env.OPENTV_HOST === 'dsh' && env.OPENTV_DESKTOP_APP !== '1';
   // A DSH panel does not own the desktop's discovery file or installed hosts.
   const starting = startServer({ initialProxy, writeRuntimeState: !embedded });
-  const desktopShutdown = env.OPENTV_DESKTOP_APP === '1'
+  const desktopShutdown = desktop
     ? watchDesktopParent(async () => (await starting).close(), () => {
       void starting.then(handle => handle.watcher.refresh(), () => {});
     }) : undefined;
