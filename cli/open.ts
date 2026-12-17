@@ -237,6 +237,14 @@ async function spawnDetachedLocalServer(
   );
 }
 
+// Desktop HTTP links require Electron's header injector. Only published
+// project links have an equivalent external activation protocol.
+function desktopLink(profile: string | undefined, projectId?: string) {
+  if (!projectId || !/^[a-zA-Z0-9_-]{1,128}$/.test(projectId) || profile === 'development') return;
+  const scheme = profile?.startsWith('candidate-') ? 'opendesign-tv-candidate' : 'opendesign-tv';
+  return scheme + '://open?project=' + projectId;
+}
+
 export async function openStudioCanvas(
   client: CliClient,
   options: OpenStudioOptions = {},
@@ -261,11 +269,8 @@ export async function openStudioCanvas(
       view,
       openBrowser: allowBrowser,
     });
-    const studioUrl = preview.studioUrl || buildStudioUrl(client.origin, {
-      projectId: options.projectId,
-      canvasId: options.canvasId,
-      view,
-    });
+    const studioUrl = client.runtime?.apiToken ? desktopLink(client.runtime.mcpProfile, options.projectId)
+      : preview.studioUrl || buildStudioUrl(client.origin, { projectId: options.projectId, canvasId: options.canvasId, view });
     if (isDshHost) {
       return {
         ok: true,
@@ -318,20 +323,18 @@ export async function openStudioCanvas(
       const launched = spawnDesktopDetached(desktopAppPath, launchArgs);
       if (launched) {
         const deadline = Date.now() + (options.waitMs ?? 8_000);
-        let liveOrigin: string | null = null;
+        let live: Awaited<ReturnType<typeof detectLiveRuntime>> = null;
         while (Date.now() < deadline) {
-          const live = await detectLiveRuntime({ env });
-          if (live) {
-            liveOrigin = live.origin;
-            break;
-          }
+          live = await detectLiveRuntime({ env });
+          if (live) break;
           await delay(250);
         }
         return {
           ok: true,
           mode: 'desktop-launch',
-          ...(liveOrigin
-            ? { studioUrl: buildStudioUrl(liveOrigin, { projectId: options.projectId, canvasId: options.canvasId, view }) }
+          ...(live
+            ? { studioUrl: live.runtime?.apiToken ? desktopLink(live.runtime.mcpProfile, options.projectId)
+              : buildStudioUrl(live.origin, { projectId: options.projectId, canvasId: options.canvasId, view }) }
             : { hint: 'Studio is starting. Its URL is not yet available. Retry after the window opens.' }),
           ...(options.projectId ? { projectId: options.projectId } : {}),
           ...(options.canvasId ? { canvasId: options.canvasId } : {}),

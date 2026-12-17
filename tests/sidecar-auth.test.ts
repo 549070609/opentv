@@ -73,6 +73,23 @@ test('desktop binds separate REST and MCP credentials to each launch and support
     assert.equal(cli.mode, 'http');
     assert.equal((await cli.getAccountDetails()).signedIn, false);
     await cli.callTool('opentv_account_status');
+    const opened = await openStudioCanvas(cli, { env, projectId: 'test-project', openBrowser: false });
+    assert.equal(opened.mode, 'desktop-focus');
+    assert.equal(opened.studioUrl, 'opendesign-tv://open?project=test-project');
+    if (!i) {
+      const mock = t.mock.method(childProcess, 'spawn', () => ({ on() {}, unref() {} }));
+      syncBuiltinESMExports();
+      try {
+        const launched = await openStudioCanvas({ mode: 'local' } as CliClient, {
+          env: { ...env, OPENTV_DESKTOP_APP_PATH: process.execPath }, projectId: 'test-project',
+        });
+        assert.equal(launched.mode, 'desktop-launch');
+        assert.equal(launched.studioUrl, opened.studioUrl);
+      } finally {
+        mock.mock.restore();
+        syncBuiltinESMExports();
+      }
+    }
     await cli.close();
     if (!i) await promisify(execFile)(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', `
       import { CliClient } from './cli/client.ts';

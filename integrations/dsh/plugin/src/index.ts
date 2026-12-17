@@ -312,9 +312,9 @@ function collectPassthroughEnv(source: NodeJS.ProcessEnv): Record<string, string
 }
 
 async function probeHealth(
-  origin: string,
+  projectsDir: string, origin: string,
   timeoutMs = 1500,
-): Promise<{ ok: boolean; protected?: boolean; status?: number; data?: Record<string, unknown> }> {
+): Promise<{ ok: boolean; occupied?: boolean; status?: number; data?: Record<string, unknown> }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   timer.unref?.();
@@ -324,11 +324,13 @@ async function probeHealth(
       signal: controller.signal,
       headers: { Accept: 'application/json' },
     });
-    if (res.headers.get('X-OpenTV-Auth') === 'required') return { ok: false, protected: true };
+    if (res.headers.get('X-OpenTV-Auth') === 'required') return { ok: false, occupied: true };
     if (!res.ok) {
       return { ok: false, status: res.status };
     }
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (data?.ok !== true || typeof data.projectsDir !== 'string' || !path.isAbsolute(data.projectsDir) ||
+        path.relative(projectsDir, data.projectsDir)) return { ok: false, occupied: true };
     return { ok: true, status: res.status, data };
   } catch {
     return { ok: false };
@@ -600,10 +602,10 @@ export async function apply(ctx: DshContextLike, config: OpenTvPluginConfig): Pr
   const log = ctx.logger?.('opentv-dsh');
 
   // 1. Ensure the local OpenTV HTTP server is listening on loopback.
-  const initialHealth = await probeHealth(origin, 1500);
+  const initialHealth = await probeHealth(projectsDir, origin, 1500);
   if (!initialHealth.ok) {
-    // The iframe has no Electron header injector. Give it its own loopback server.
-    if (initialHealth.protected) {
+    // Never attach the iframe or tools to a protected or unrelated workspace.
+    if (initialHealth.occupied) {
       port = 0;
       origin = 'http://127.0.0.1:0';
     }
@@ -635,7 +637,7 @@ export async function apply(ctx: DshContextLike, config: OpenTvPluginConfig): Pr
         origin = await embeddedOrigin(childRef, startupTimeoutMs);
         port = Number(new URL(origin).port);
       }
-      await waitForHealth(probeHealth, origin, childRef, startupTimeoutMs, () => serverStderr);
+      await waitForHealth(probeHealth.bind(null, projectsDir), origin, childRef, startupTimeoutMs, () => serverStderr);
     } catch (error) {
       stopChildGracefully(childRef);
       throw error;
@@ -1281,7 +1283,7 @@ export async function apply(ctx: DshContextLike, config: OpenTvPluginConfig): Pr
     ctx.webServer,
     '/opentv-dsh/status',
     async (_req, res) => {
-      const health = await probeHealth(origin, 1500);
+      const health = await probeHealth(projectsDir, origin, 1500);
       const registeredTools = listRegisteredOpenTvTools(ctx.tools);
       sendJson(res, health.ok ? 200 : 503, {
         ok: health.ok,
