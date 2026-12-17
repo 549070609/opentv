@@ -214,3 +214,28 @@ test('a failed registry read keeps the Windows job and retries on the next looku
   assert.equal(warn.mock.callCount(), 1);
   assert.equal(load.mock.callCount(), 1);
 });
+
+test('registry PATH follows newly installed and changed tool roots without importing other variables', t => {
+  const env = { ...desktop, PATH: 'C:\\Base', LOCALAPPDATA: 'D:\\User', OLD_HOME: 'C:\\Stale' };
+  let root = '';
+  const names: string[] = [];
+  t.mock.method(process, 'dlopen', (binding: { exports: unknown }) => {
+    binding.exports = {
+      jobBound: true,
+      registryPath: () => '%Path%;%Tool_Home%\\bin;%OLD_HOME%\\cli;%LocalAppData%\\local',
+      registryVariable(name: string) {
+        names.push(name);
+        return name === 'Tool_Home' ? root : name === 'OLD_HOME' ? 'E:\\Updated' : '';
+      },
+    };
+  });
+  startDesktopTools(env, 'win32');
+  assert.equal(env.PATH, 'C:\\Base;E:\\Updated\\cli;D:\\User\\local');
+  assert.deepEqual(names, ['Tool_Home', 'OLD_HOME', 'LocalAppData']);
+  root = 'D:\\新 工具';
+  assert.ok(searchDirs(env, 'win32').includes(root + '\\bin'));
+  root = '%LOCALAPPDATA%\\Newer';
+  assert.ok(searchDirs(env, 'win32').includes('D:\\User\\Newer\\bin'));
+  assert.deepEqual(env, { ...desktop, PATH: 'C:\\Base;D:\\User\\Newer\\bin;E:\\Updated\\cli;D:\\User\\local',
+    LOCALAPPDATA: 'D:\\User', OLD_HOME: 'C:\\Stale' });
+});

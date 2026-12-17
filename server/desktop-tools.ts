@@ -16,11 +16,24 @@ export function prepareDesktopEnvironment(env: NodeJS.ProcessEnv) {
 }
 
 function loadWindowsTools() {
-  const binding: { exports: { jobBound?: boolean; registryPath?: () => string | undefined } } = { exports: {} };
+  const binding: { exports: {
+    jobBound?: boolean;
+    registryPath?: () => string | undefined;
+    registryVariable?: (name: string) => string | undefined;
+  } } = { exports: {} };
   const dir = import.meta.url.endsWith('.ts') ? path.join(REPO_ROOT, 'desktop', '.stage') : REPO_ROOT;
   process.dlopen(binding, path.join(dir, 'desktop-tools.dll'));
   if (binding.exports.jobBound !== true) console.warn('[opentv-sidecar] Windows job unavailable');
-  return binding.exports.registryPath;
+  const { registryPath, registryVariable } = binding.exports;
+  if (!registryPath || !registryVariable) return registryPath;
+  // Installers can add a tool root and reference it from PATH in one step.
+  // Resolve those names only, leaving inherited variables and %PATH% for JS.
+  return () => registryPath()?.replace(/%([^%;]+)%/g, (token, name: string) => {
+    if (name.toUpperCase() === 'PATH') return token;
+    const value = registryVariable(name);
+    if (value === undefined) throw new Error('Registry variable unavailable');
+    return value || token;
+  });
 }
 
 // Preserve explicitly inherited PATH precedence. Rebuild from the same base on
@@ -82,8 +95,11 @@ export function startDesktopTools(env: NodeJS.ProcessEnv, platform: NodeJS.Platf
       }
       // RegGetValueW's default expansion would feed the previous result
       // back into %PATH%, retaining directories after uninstall.
-      const expanded = registry.replace(/%([^%;]+)%/g, (token, name: string) =>
-        name.toUpperCase() === 'PATH' ? base : Object.hasOwn(env, name) ? env[name] ?? token : token);
+      const expanded = registry.replace(/%([^%;]+)%/g, (token, name: string) => {
+        if (name.toUpperCase() === 'PATH') return base;
+        const key = Object.hasOwn(env, name) ? name : Object.keys(env).find(k => k.toUpperCase() === name.toUpperCase());
+        return key ? env[key] ?? token : token;
+      });
       void applyPath(env, supplement(base, expanded, platform));
     };
     onToolLookup(env, refresh);

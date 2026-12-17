@@ -530,6 +530,12 @@ test('the native registry reader stays available when Windows refuses job assign
 // Simulate a transient failure in each hive, then two genuinely absent values.
 static int snapshot = 0;
 static LSTATUS readFixture(HKEY hive, LPCWSTR key, LPCWSTR value, DWORD flags, LPDWORD type, PVOID data, LPDWORD bytes) {
+    if (!wcscmp(value, L"TEST_TOOL_ROOT")) {
+        if (hive == HKEY_CURRENT_USER) return ERROR_FILE_NOT_FOUND;
+        wcscpy(data, L"fixture");
+        *bytes = sizeof(L"fixture");
+        return ERROR_SUCCESS;
+    }
     if (hive == HKEY_LOCAL_MACHINE) ++snapshot;
     if ((snapshot == 2 && hive == HKEY_CURRENT_USER) ||
         (snapshot == 3 && hive == HKEY_LOCAL_MACHINE)) return ERROR_ACCESS_DENIED;
@@ -546,6 +552,7 @@ static LSTATUS readFixture(HKEY hive, LPCWSTR key, LPCWSTR value, DWORD flags, L
     const assert = require('node:assert/strict');
     const { jobBound, registryPath } = binding.exports;
     assert.equal(jobBound, false);
+    assert.equal(binding.exports.registryVariable('TEST_TOOL_ROOT'), 'fixture');
     const first = registryPath();
     assert.ok(first.length);
     assert.equal(registryPath(), undefined);
