@@ -14,10 +14,14 @@ export const LEGACY_STORAGE_PREFIXES = BRAND.legacy.storagePrefixes;
 
 type Environment = Record<string, string | undefined>;
 
+export function isGitHubRepositorySlug(value: unknown): value is string {
+  return typeof value === 'string' && /^[\w.-]+\/[\w.-]+$/.test(value) &&
+    !value.split('/').some(part => part === '.' || part === '..');
+}
+
 export function resolveGitHubRepository(env: Environment = typeof process === 'undefined' ? {} : process.env) {
   const slug = env.GITHUB_REPOSITORY;
-  return slug && /^[\w.-]+\/[\w.-]+$/.test(slug) && !slug.split('/').some(part => part === '.' || part === '..')
-    ? slug : BRAND.repositorySlug;
+  return isGitHubRepositorySlug(slug) ? slug : BRAND.repositorySlug;
 }
 
 export function brandViteDefine(env: Environment) {

@@ -29,7 +29,7 @@ jobs:
           - os: windows-2025
             artifact: desktop-windows-2025-x64
           - os: macos-15
-            artifact: desktop-*-arm64
+            artifact: desktop-macos-*-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -90,7 +90,6 @@ jobs:
             node desktop/e2e/install.mjs "$BASELINE" --public
           else
             shopt -s nullglob
-            # The arm64 glob can also match desktop-symbols and desktop-e2e reports.
             dirs=()
             for marker in candidate/desktop-*/candidate-api-env.txt; do
               dirs+=("$(dirname "$marker")")

@@ -63,6 +63,18 @@ test('storage migrations retain every historical prefix and helper copies exclud
   }
 });
 
+test('brand sync rejects invalid default slugs before opening any managed file', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'opentv-brand-slug-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'shared'));
+  const config = JSON.parse(readFileSync(join(root, 'shared/brand.json'), 'utf8'));
+  for (const slug of [null, '', 'repo', './repo', '../repo', 'org/.', 'org/..', 'org/repo/path', 'org/repo?query', 'org/repo\nkey: value']) {
+    config.repository.defaultSlug = slug;
+    writeFileSync(join(dir, 'shared/brand.json'), JSON.stringify(config));
+    assert.throws(() => brandEdits(dir), /Invalid repository\.defaultSlug/);
+  }
+});
+
 test('repository resolution accepts a renamed repository and falls back on invalid paths', () => {
   assert.deepEqual(brandViteDefine({ GITHUB_REPOSITORY: 'org/renamed' }), { __OPENTV_REPO_SLUG__: '"org/renamed"' });
   for (const GITHUB_REPOSITORY of [undefined, '', 'repo', '../repo', 'org/.', 'org/repo/path', 'org/repo?query']) {

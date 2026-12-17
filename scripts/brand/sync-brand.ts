@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isScalar, parseDocument } from 'yaml';
 import type config from '../../shared/brand.json';
+import { isGitHubRepositorySlug } from '../../shared/brand.ts';
 
 type Field = [path: (string | number)[], value: string | ((current: string) => string)];
 
@@ -10,6 +11,7 @@ export function brandEdits(root: string) {
   const read = (file: string) => readFileSync(join(root, file), 'utf8');
   const { brand, internal, repository }: typeof config = JSON.parse(read('shared/brand.json'));
   const { displayName, websiteUrl, artifactPrefix } = brand;
+  if (!isGitHubRepositorySlug(repository.defaultSlug)) throw new Error('Invalid repository.defaultSlug');
   const github = 'https://github.com/' + repository.defaultSlug;
   const edits = new Map<string, string>();
   if (!/^[A-Za-z0-9-]+$/.test(artifactPrefix)) throw new Error('Invalid artifact prefix');
