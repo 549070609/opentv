@@ -22,8 +22,25 @@ permissions:
   actions: read
 
 jobs:
+  baseline:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      id: ${{ steps.latest.outputs.id }}
+    steps:
+      - name: Pin the public installer release for both platforms
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.id')
+          [[ "$id" =~ ^[1-9][0-9]*$ ]]
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
   verify:
-    name: Verify ${{ matrix.os }}
+    needs: baseline
+    name: Verify ${{ matrix.os }} from release ${{ needs.baseline.outputs.id }}
     if: github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
@@ -56,8 +73,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PATTERN: ${{ matrix.artifact }}
+          BASELINE_ID: ${{ needs.baseline.outputs.id }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > release.json
+          gh api "repos/$GITHUB_REPOSITORY/releases/$BASELINE_ID" > release.json
           if [[ -n "$CANDIDATE_RUN" ]]; then
             [[ "$CANDIDATE_RUN" =~ ^[1-9][0-9]*$ ]]
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" > run.json

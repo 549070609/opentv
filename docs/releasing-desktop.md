@@ -103,7 +103,7 @@ gh run list -R github.com/nexu-io/opendesign-tv --workflow desktop-candidate.yml
 gh workflow run desktop-install-check.yml --ref main -f candidate_run="$RUN_ID" -f mode=restart
 ```
 
-只测公网安装、同一提交的其他候选和重打包前的结果都无效。即使 `main` 已前移，仍可用原候选的 run ID 演练。工作流按该 ID 下载候选包，发版时按原候选 SHA 核对主干 CI。历史包仍可用 `dry_run=true` 预演组装，预演不会核对这些新增证据。
+两个平台从同一个 GitHub Latest 正式版升级。若发布前 Latest 已切换，需使用新正式版重新演练。只测公网安装、同一提交的其他候选和重打包前的结果都无效。即使 `main` 已前移，仍可用原候选的 run ID 演练。工作流按该 ID 下载候选包，发版时按原候选 SHA 核对主干 CI。历史包仍可用 `dry_run=true` 预演组装，预演不会核对这些新增证据。
 
 ## 3. 从候选包发布或创建草稿
 

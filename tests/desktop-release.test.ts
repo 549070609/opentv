@@ -112,8 +112,8 @@ test('publication checks main CI and the latest two-platform upgrade for the exa
   const win = job('win', 'Verify NSIS installer and every installed Windows executable and DLL',
     'Smoke test the installed Windows UI', ...attest);
   const step = 'Check installation or real upgrade';
-  const windows = job('Verify windows-2025', step);
-  const apple = job('Verify macos-15', step);
+  const windows = job('Verify windows-2025 from release 456', step);
+  const apple = job('Verify macos-15 from release 456', step);
   const checks = job('OpenTV checks');
   const sha = candidate.head_sha;
   writeFileSync(join(dir, 'gh'), `#!/bin/sh
@@ -126,6 +126,7 @@ case "$2" in
   */desktop-install-check.yml/runs*branch=main*"&page=2") echo "$INSTALL_PAGE_2" ;;
   */desktop-install-check.yml/runs*event=workflow_dispatch*branch=main*) echo "$INSTALL_RUNS" ;;
   */runs/125/jobs*) echo "$INSTALL_JOBS" ;;
+  */releases/latest) echo "$LATEST_RELEASE" ;;
   */contents/desktop/package.json*) echo '{"content":"e30="}' ;;
   *) exit 42 ;;
 esac
@@ -136,6 +137,7 @@ esac
         PATH: dir, CANDIDATE_RUN_ID: '123', GITHUB_REPOSITORY: repo, GITHUB_REF: 'refs/heads/main',
         RELEASE_TAG: 'v0.1.0', PRERELEASE: 'false', PUBLISH_AND_SYNC: 'false', DRY_RUN: 'false',
         CI_RUNS: JSON.stringify({ workflow_runs: [ci] }), CI_JOBS: JSON.stringify({ jobs: [checks] }),
+        LATEST_RELEASE: JSON.stringify({ id: 456 }),
         INSTALL_RUNS: JSON.stringify({ workflow_runs: [upgrade] }), INSTALL_JOBS: JSON.stringify({ jobs: [windows, apple] }),
         ...changes,
       },
@@ -163,7 +165,10 @@ esac
     [{ ...laterMain, conclusion: 'failure' }, upgrade]]) {
     assert.match(verify({ INSTALL_RUNS: JSON.stringify({ workflow_runs: runs }) }), /upgrade/);
   }
-  for (const jobs of [[windows], [apple, apple], [windows, { ...apple, conclusion: 'skipped' }],
+  assert.match(verify({ LATEST_RELEASE: JSON.stringify({ id: 457 }) }), /upgrade/);
+  assert.match(verify({ LATEST_RELEASE: '{}' }), /stable release/);
+  for (const jobs of [[windows], [apple, apple], [windows, { ...apple, name: 'Verify macos-15 from release 455' }],
+    [windows, { ...apple, conclusion: 'skipped' }],
     [windows, { ...apple, steps: [{ name: step, conclusion: 'skipped' }] }],
     [windows, { ...apple, started_at: '2026-12-16T08:00:00Z' }]]) {
     assert.match(verify({ INSTALL_JOBS: JSON.stringify({ jobs }) }), /upgrade/);
@@ -177,7 +182,15 @@ test('install evidence distinguishes the requested candidate from public install
   const workflow = parse(readFileSync(new URL('../.github/workflows/desktop-install-check.yml', import.meta.url), 'utf8'));
   assert.equal(workflow['run-name'], "Desktop install check · ${{ inputs.candidate_run || 'public' }}");
   const verify = workflow.jobs.verify;
-  assert.equal(verify.name, 'Verify ${{ matrix.os }}');
+  assert.equal(verify.needs, 'baseline');
+  assert.equal(verify.name, 'Verify ${{ matrix.os }} from release ${{ needs.baseline.outputs.id }}');
+  assert.equal(workflow.jobs.baseline.outputs.id, '${{ steps.latest.outputs.id }}');
+  const latest = workflow.jobs.baseline.steps.find(({ id }: { id: string }) => id === 'latest');
+  assert.match(latest.run, /releases\/latest.*--jq '\.id'/);
+  const select = verify.steps.find(({ run }: { run?: string }) => run?.includes('candidateCommit'));
+  assert.equal(select.env.BASELINE_ID, '${{ needs.baseline.outputs.id }}');
+  assert.match(select.run, /releases\/\$BASELINE_ID" > release\.json/);
+  assert.match(select.run, /gh run download "\$CANDIDATE_RUN"/);
   assert.equal(verify['runs-on'], '${{ matrix.os }}');
   assert.deepEqual(verify.strategy.matrix.include.map(({ os }: { os: string }) => os.split('-')[0]), ['windows', 'macos']);
   assert.equal(verify.env.CANDIDATE_RUN, '${{ inputs.candidate_run }}');
