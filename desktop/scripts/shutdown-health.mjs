@@ -4,6 +4,27 @@ import path from 'node:path';
 import { test } from 'node:test';
 
 export function testShutdownHealth(desktopFixture) {
+  test('diagnostics load the archive only after save confirmation and allow retry after a load failure', async t => {
+    let loads = 0;
+    const f = await desktopFixture(t, 'linux', false, 'silent', {}, 'system', {
+      loadModule(id) {
+        if (id === './desktopArchive.ts' && ++loads === 1) throw new Error('missing archive chunk');
+      },
+    });
+    f.electron.dialog.showSaveDialog = async () => ({ canceled: true });
+    await f.bridge.exportDiagnostics();
+    assert.equal(loads, 0);
+    const filePath = path.join(f.home, 'diagnostics.zip');
+    f.electron.dialog.showSaveDialog = async () => ({ filePath });
+    await f.bridge.exportDiagnostics();
+    assert.equal(loads, 1);
+    assert.deepEqual(f.errors, ['Unable to save diagnostics.']);
+    assert.equal(existsSync(filePath), false);
+    await f.bridge.exportDiagnostics();
+    assert.equal(loads, 2);
+    assert.equal(existsSync(filePath), true);
+  });
+
   async function diagnosticsFixture(t, sessionFetch, startup = {}) {
     const sentry = await import('../src/sentry.ts');
     let reporter;

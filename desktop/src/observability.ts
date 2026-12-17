@@ -4,7 +4,7 @@ import { mkdirSync, watchFile, unwatchFile } from 'node:fs';
 import path from 'node:path';
 import type { OpenTvTracker } from '../../server/tracking.ts';
 import { faultSummary, rendererFaults, sidecarFaults, validatedFault } from '../../shared/desktop-fault.ts';
-import { createDesktopArchive, dumps, gpuSnapshot, incidentId } from './diagnostics.ts';
+import { dumps, gpuSnapshot, incidentId } from './diagnostics.ts';
 import { nativeStrings, type NativeLocale } from './i18n.ts';
 import { DesktopLogger } from './logger.ts';
 import { createReporter, endpoints, type Role } from './sentry.ts';
@@ -135,6 +135,7 @@ export function startDiagnostics(options: {
         filters: [{ name: 'ZIP', extensions: ['zip'] }],
       }, parent);
       if (result.canceled || !result.filePath) return;
+      const { createDesktopArchive } = await import('./desktopArchive.ts');
       const sidecar = await options.archive(client).catch(() => undefined);
       const data = await createDesktopArchive({ logs, crashDumps, includeMemory, incidentId: incident, version, channel, gpu, marker: snapshot, sidecar });
       await writeFile(result.filePath, data, { mode: 0o600 });

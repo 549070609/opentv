@@ -976,7 +976,7 @@ describe('desktop update entry points', () => {
       try {
         const module = {};
         runInNewContext(code, {
-          module, require: id => mocks[id] ?? require(id), process: runtime, URL, setTimeout,
+          module, require: id => startup.loadModule?.(id) ?? mocks[id] ?? require(id), process: runtime, URL, setTimeout,
           setImmediate: entry === 'observability' ? callback => rethrows.push(callback) : setImmediate,
         });
         mocks['./' + entry + '.ts'] = module.exports;
