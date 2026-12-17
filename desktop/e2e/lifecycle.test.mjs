@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
-import { spawnSync } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkMacUser, detach, mediaEnv, readRuntime, tempDirectory, verifyInstalledWindow } from './lifecycle.mjs';
@@ -183,11 +184,11 @@ test('quit verifies the staged NSIS payload against the candidate, including pat
 
 test('Windows upgrade dialogs cannot select a renderer Later button or stale UIA controls', async () => {
   const script = await readFile(new URL('./upgrade-dialog.ps1', import.meta.url), 'utf8');
-  const owner = script.slice(script.indexOf('$owner ='), script.indexOf('$label ='));
+  const owner = script.slice(0, script.indexOf('$label ='));
   const action = script.slice(script.indexOf('$action ='), script.indexOf('while ('));
-  assert.match(owner, /AndCondition[\s\S]*ProcessIdProperty, \$AppPid[\s\S]*ClassNameProperty, '#32770'/);
+  assert.match(owner, /EnumWindows\([\s\S]*GetWindowThreadProcessId\([\s\S]*IsWindowVisible\([\s\S]*GetClassName\([\s\S]*"#32770"/);
   assert.match(action, /AndCondition[\s\S]*NameProperty, \$Button[\s\S]*ControlTypeProperty, .*::Button/);
-  assert.match(script, /FindAll\(\$scope::Children, \$owner\)[\s\S]*FindFirst\(\$scope::Descendants, \$action\)/);
+  assert.match(script, /Dialogs\(\$AppPid\)[\s\S]*FromHandle\(\$handle\)[\s\S]*\$window.FindFirst\(\$scope::Descendants, \$label\)[\s\S]*\$window.FindFirst\(\$scope::Descendants, \$action\)/);
   assert.match(script, /while \(!\$app\.HasExited\)[\s\S]*catch \[System.Windows.Automation.ElementNotAvailableException\]/);
   assert.match(script, /throw 'Upgrade process exited/);
 });
@@ -338,3 +339,23 @@ test('Mac notice must name the exact target in the title, even if the body menti
     await assert.rejects(stageMacUpdate(page, '0.1.3', feed, 'restart'), /0\.1\.4/);
   }
 });
+
+for (const [button, caption] of [['Later', 'Later'], ['OK', '确定']]) {
+  test('Windows invokes the owned native dialog button labeled ' + caption, {
+    skip: process.platform !== 'win32' && 'Win32 dialog required',
+  }, async t => {
+    const { chooseDialog } = await import('./upgrade-driver.mjs');
+    const fixture = fileURLToPath(new URL('./upgrade-dialog.test.ps1', import.meta.url));
+    const message = 'OpenDesign TV dialog test';
+    const child = spawn('pwsh', ['-NoProfile', '-STA', '-File', fixture, message, caption], {
+      timeout: 45_000, stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    t.after(() => { if (child.exitCode === null) child.kill(); });
+    const exit = once(child, 'exit');
+    const lines = createInterface({ input: child.stdout });
+    const { value: executable } = await lines[Symbol.asyncIterator]().next();
+    assert.ok(executable, 'No owned dialog was displayed');
+    await chooseDialog(child.pid, executable, message, button);
+    assert.deepEqual(await exit, [0, null]);
+  });
+}

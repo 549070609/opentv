@@ -3,14 +3,42 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $app = Get-Process -Id $AppPid
 if ($app.Path -ne $Executable) { throw 'Unexpected upgrade process' }
-$root = [System.Windows.Automation.AutomationElement]::RootElement
+# Owned TaskDialogs can appear below the BrowserWindow in UIA. Enumerate
+# top-level HWNDs so the renderer's own Later button is never searched.
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class UpgradeWindows {
+    private delegate bool Visit(IntPtr hwnd, IntPtr state);
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(Visit visit, IntPtr state);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int capacity);
+
+    public static List<IntPtr> Dialogs(uint appPid) {
+        var handles = new List<IntPtr>();
+        EnumWindows((hwnd, state) => {
+            GetWindowThreadProcessId(hwnd, out uint pid);
+            if (pid == appPid && IsWindowVisible(hwnd)) {
+                var name = new StringBuilder(256);
+                if (GetClassName(hwnd, name, name.Capacity) > 0 && name.ToString() == "#32770")
+                    handles.Add(hwnd);
+            }
+            return true;
+        }, IntPtr.Zero);
+        return handles;
+    }
+}
+'@
 $scope = [System.Windows.Automation.TreeScope]
 $element = [System.Windows.Automation.AutomationElement]
 $property = [System.Windows.Automation.PropertyCondition]
-# Electron uses a Win32 task dialog. The renderer also has a "Later" button.
-$owner = [System.Windows.Automation.AndCondition]::new(
-  $property::new($element::ProcessIdProperty, $AppPid),
-  $property::new($element::ClassNameProperty, '#32770'))
 $label = $property::new($element::NameProperty, $Message)
 $action = [System.Windows.Automation.AndCondition]::new(
   # Windows localizes standard OK (IDOK). Electron supplies the custom labels.
@@ -23,7 +51,9 @@ $action = [System.Windows.Automation.AndCondition]::new(
   $property::new($element::IsEnabledProperty, $true))
 while (!$app.HasExited) {
   try {
-    foreach ($window in $root.FindAll($scope::Children, $owner)) {
+    foreach ($handle in [UpgradeWindows]::Dialogs($AppPid)) {
+      $window = $element::FromHandle($handle)
+      if ($window.Current.ProcessId -ne $AppPid -or $window.Current.ClassName -ne '#32770') { continue }
       if (!$window.FindFirst($scope::Descendants, $label)) { continue }
       $target = $window.FindFirst($scope::Descendants, $action)
       if (!$target) { continue }
