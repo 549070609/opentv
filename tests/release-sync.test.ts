@@ -1000,7 +1000,11 @@ test('new releases and staged promotion recheck the baseline before changing any
   } }, store), /stale baseline/);
   assert.ok(!events.some(e => /^(put|copy) /.test(e)));
   await updatePointers(dir, options, store);
-  // An interrupted copy may need repair after the channel was already promoted.
+  // latest.json can be written before a failed alias copy or GitHub Latest update.
+  events.length = 0;
+  await assert.rejects(publish(manifest, dir, store, true, undefined, undefined, stale, () => true), /stale baseline/);
+  assert.ok(!events.some(e => /^(put|copy) /.test(e)));
+  // A completed promotion can still be repaired.
   await publish(manifest, dir, store, true, undefined, undefined, stale);
   await updatePointers(dir, { ...options, preflight(_, promoting) { assert.equal(promoting, false); } }, store);
 });

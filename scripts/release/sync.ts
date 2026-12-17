@@ -6,7 +6,7 @@ import { checkInstalledClients } from './compatibility.ts';
 import { buildCard, send } from './feishu-release-card.ts';
 import { completeRelease, moveLatest, promotionTarget, repo, rollbackTag, updateNotes, type Release } from './github.ts';
 import { inspectRelease, versionOf, type Manifest } from './manifest.ts';
-import { checkPromotion } from './prepare-draft.ts';
+import { checkPromotion, pendingPromotion } from './prepare-draft.ts';
 import { updatePointers } from './pointers.ts';
 import { latestKey, publish, r2Store } from './r2.ts';
 
@@ -75,7 +75,9 @@ switch (process.argv[2]) {
       preflight(candidate, promoting) {
         if (dryRun) return;
         target = promotionTarget(candidate.tag, candidate.channel, staged);
-        if (promoting) checkPromotion(candidate, target.id, repo);
+        if (feedsOnly && (promoting || pendingPromotion(candidate, target.id, repo))) {
+          checkPromotion(candidate, target.id, repo);
+        }
       },
     }, dryRun ? undefined : r2Store(env.BUCKET!, env.ENDPOINT!));
     summary(`### ${dryRun ? 'Preview' : 'Updated'} ${manifest.channel} ${feedsOnly ? 'feeds' : 'rollback'} · ${previous} → ${manifest.version}`);
@@ -131,7 +133,8 @@ switch (process.argv[2]) {
     const manifest: Manifest = JSON.parse(readFileSync(latest, 'utf8'));
     const release: Release = JSON.parse(readFileSync(snapshot, 'utf8'));
     const { status, pointersUpdated } = await publish(manifest, dir, r2Store(BUCKET, ENDPOINT), env.LATEST_RELEASE === 'true',
-      percentage, env.MIN_VERSION, promoting => checkPromotion(manifest, release.id, repo, undefined, promoting));
+      percentage, env.MIN_VERSION, promoting => checkPromotion(manifest, release.id, repo, undefined, promoting),
+      () => pendingPromotion(manifest, release.id, repo));
     summary(`R2 synchronized. ${status}.`);
     if (!pointersUpdated) appendFileSync(env.GITHUB_OUTPUT!, 'synced=true\npointers_updated=false\nfull=false\n');
     else promoted(release);

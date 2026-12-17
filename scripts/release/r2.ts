@@ -79,7 +79,7 @@ export function installScriptKey(manifest: Manifest) {
 }
 
 export async function publish(manifest: Manifest, dir: string, store: Store, latestRelease = true, percentage?: Rollout,
-  minVersion?: string, verifyEvidence?: (promoting: boolean) => void) {
+  minVersion?: string, verifyEvidence?: (promoting: boolean) => void, pendingPromotion?: () => boolean) {
   // Check the pin before writing even the first versioned object.
   const installer = latestRelease && manifest.channel === 'test' ? renderTestInstaller(process.env.APPLE_TEAM_ID) : undefined;
   const previous = join(dir, 'previous');
@@ -104,7 +104,7 @@ export async function publish(manifest: Manifest, dir: string, store: Store, lat
   setFloor(manifest, minVersion);
   // Versioned files cannot be overwritten. Reject invalid candidates before
   // their first write and recheck Latest after the potentially long upload.
-  const promoting = latestRelease && !newerVersion && currentVersion !== manifest.version;
+  const promoting = latestRelease && !newerVersion && (currentVersion !== manifest.version || !!pendingPromotion?.());
   if (promoting) verifyEvidence?.(true);
   let checkBackfill = !promoting && manifest.channel === 'stable' && !!verifyEvidence;
   for (const file of manifest.files) {

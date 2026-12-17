@@ -117,6 +117,8 @@ test('publication checks main CI and the latest two-platform upgrade for the exa
   const apple = job('Verify macos-15 from release 456', driver, step);
   const checks = job('OpenTV checks');
   const sha = candidate.head_sha;
+  const installers = ['mac-arm64.dmg', 'mac-x64.dmg', 'win-x64-setup.exe'].map(name =>
+    ({ name, created_at: '2026-12-15T09:00:00Z' }));
   writeFileSync(join(dir, 'gh'), `#!/bin/sh
 if [ "$1" = run ] && [ "$2" = download ]; then exit 0; fi
 case "$2" in
@@ -139,7 +141,7 @@ esac
         PATH: dir, RUNNER_TEMP: dir, PACKAGE_JSON: '{"content":"e30="}', CANDIDATE_RUN_ID: '123', GITHUB_REPOSITORY: repo, GITHUB_REF: 'refs/heads/main',
         RELEASE_TAG: 'v0.1.0', PRERELEASE: 'false', PUBLISH_AND_SYNC: 'false', DRY_RUN: 'false',
         CI_RUNS: JSON.stringify({ workflow_runs: [ci] }), CI_JOBS: JSON.stringify({ jobs: [checks] }),
-        LATEST_RELEASE: JSON.stringify({ id: 456 }),
+        LATEST_RELEASE: JSON.stringify({ id: 456, assets: installers }),
         INSTALL_RUNS: JSON.stringify({ workflow_runs: [upgrade] }), INSTALL_JOBS: JSON.stringify({ jobs: [windows, apple] }),
         ...changes,
       },
@@ -182,7 +184,9 @@ esac
     [{ ...laterMain, conclusion: 'failure' }, upgrade]]) {
     assert.match(verify({ INSTALL_RUNS: JSON.stringify({ workflow_runs: runs }) }), /upgrade/);
   }
-  assert.match(verify({ LATEST_RELEASE: JSON.stringify({ id: 457 }) }), /upgrade/);
+  assert.match(verify({ LATEST_RELEASE: JSON.stringify({ id: 457, assets: installers }) }), /upgrade/);
+  const replaced = [{ ...installers[0], created_at: '2026-12-17T09:00:00Z' }, ...installers.slice(1)];
+  assert.match(verify({ LATEST_RELEASE: JSON.stringify({ id: 456, assets: replaced }) }), /upgrade/);
   assert.match(verify({ LATEST_RELEASE: '{}' }), /stable release/);
   const intel = job('Verify macos-15-intel from release 456', driver, step);
   assert.match(verify({ INSTALL_JOBS: JSON.stringify({ jobs: [windows, apple, intel] }) }), /Desktop version/);
@@ -208,7 +212,7 @@ esac
     tag: 'v0.1.4', channel: 'stable', version: '0.1.4',
     files: [{ name: sums, sha256: await sha256(join(dir, 'assets', sums)) }],
   };
-  const { checkPromotion } = await import('../scripts/release/prepare-draft.ts');
+  const { checkPromotion, pendingPromotion } = await import('../scripts/release/prepare-draft.ts');
   const evidence = createHash('sha256').update(body.trim()).digest('hex');
   assert.ok(readFileSync(join(dir, 'output'), 'utf8').includes('evidence=' + evidence));
   const draft = { ...candidate, id: 999, path: '.github/workflows/desktop-release.yml', status: 'in_progress' };
@@ -226,7 +230,7 @@ esac
     if (path === 'git/ref/tags/v0.1.4') return JSON.stringify({ object: { sha } });
     if (path.startsWith('actions/workflows/desktop-install-check.yml/')) return JSON.stringify({ workflow_runs: [laterMain] });
     if (path === 'actions/runs/125/jobs?per_page=100') return JSON.stringify({ jobs });
-    if (path === 'releases/latest') return JSON.stringify({ id: latest });
+    if (path === 'releases/latest') return JSON.stringify({ id: latest, assets: installers });
     throw new Error(path);
   };
   const promote = (notes: string | null = body) => checkPromotion(manifest, release.id, repo,
@@ -252,6 +256,9 @@ esac
   draft.head_branch = 'other';
   assert.throws(() => promote(), /evidence/);
   draft.head_branch = 'main';
+  assert.equal(pendingPromotion(manifest, release.id, repo, api), true);
+  latest = release.id;
+  assert.equal(pendingPromotion(manifest, release.id, repo, api), false);
   latest = 457;
   // Backfilling a historical release checks its build without attempting a downgrade from Latest.
   checkPromotion(manifest, release.id, repo, path => path === 'releases/777' ? JSON.stringify(release) : api(path), false);
