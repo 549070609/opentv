@@ -1,3 +1,4 @@
+import { BRAND, CURRENT_MAC_HELPER, LEGACY_MAC_HELPERS } from '../../shared/brand.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -59,17 +60,20 @@ test('builder keeps the NSIS install identity and expands the renamed artifacts'
   const { nsis, portable } = packager.config;
   const win = new WinPackager(packager);
   const mac = new MacPackager(packager);
-  const prefix = 'OpenDesign-TV-' + mac.appInfo.version;
-  assert.equal(packager.metadata.productName, 'OpenDesign TV');
-  assert.equal(mac.appInfo.productFilename, 'OpenDesign TV');
-  assert.equal(win.appInfo.productName, 'OpenDesign TV');
+  const prefix = BRAND.artifactPrefix + '-' + mac.appInfo.version;
+  assert.equal(packager.metadata.productName, BRAND.internal.macBundleBaseName);
+  assert.equal(mac.appInfo.productFilename, BRAND.internal.macBundleBaseName);
+  assert.equal(win.appInfo.productName, BRAND.internal.macBundleBaseName);
+  assert.equal(packager.config.copyright, BRAND.copyright);
+  assert.equal(packager.config.linux.maintainer, BRAND.maintainer);
+  assert.ok(packager.config.fileAssociations.every(item => item.description === BRAND.displayName + ' Project'));
   assert.equal(packager.config.win.verifyUpdateCodeSignature, true);
   assert.deepEqual(packager.config.win.signtoolOptions.publisherName, [win.appInfo.companyName]);
   assert.equal(win.appInfo.id, 'io.opentv.desktop');
   assert.equal(win.appInfo.productFilename, 'OpenTV');
   assert.equal(getWindowsInstallationDirName(win.appInfo, true), 'OpenTV');
-  assert.equal(nsis.shortcutName, 'OpenDesign TV');
-  assert.equal(nsis.uninstallDisplayName, 'OpenDesign TV');
+  assert.equal(nsis.shortcutName, BRAND.displayName);
+  assert.equal(nsis.uninstallDisplayName, BRAND.displayName);
   assert.equal(win.expandArtifactNamePattern(nsis, 'exe', Arch.x64), prefix + '-win-x64-setup.exe');
   assert.equal(win.expandArtifactNamePattern(portable, 'exe', Arch.x64), prefix + '-win-x64-portable.exe');
   for (const arch of ['arm64', 'x64']) {
@@ -107,7 +111,7 @@ test('candidate keeps separate OS handlers and leaves stable project association
   const packager = new Packager({ projectDir: path.resolve(import.meta.dirname, '..') });
   await packager.validateConfig();
   assert.equal(new WinPackager(packager).appInfo.id, 'io.opentv.desktop.candidate');
-  assert.equal(packager.config.nsis.shortcutName, 'OpenDesign TV Candidate');
+  assert.equal(packager.config.nsis.shortcutName, BRAND.candidateDisplayName);
   assert.deepEqual(packager.config.fileAssociations, []);
   assert.deepEqual(packager.config.protocols[0].schemes, ['opendesign-tv-candidate']);
 });
@@ -160,12 +164,14 @@ test('Mac DMG and updater preserve both installed paths and the pre-launch MCP c
     await savePlistFile(path.join(folder, 'Info.plist'), { CFBundleExecutable: binary });
   }
   await createMacApp(mac, dir, null, false);
-  const app = path.join(dir, 'OpenDesign TV.app');
-  await require('./mac-helpers.cjs')(app);
+  const app = path.join(dir, BRAND.internal.macBundleBaseName + '.app');
+  await require('./mac-helpers.cjs')(app, mac.appInfo.productName);
   const contents = path.join(app, 'Contents');
   const info = await parsePlistFile(path.join(contents, 'Info.plist'));
-  assert.equal(info.CFBundleName, 'OpenDesign TV');
-  assert.equal(info.CFBundleDisplayName, 'OpenDesign TV');
+  assert.equal(info.CFBundleName, BRAND.internal.macBundleBaseName);
+  assert.equal(info.CFBundleDisplayName, BRAND.displayName);
+  assert.ok(info.NSMicrophoneUsageDescription.startsWith(BRAND.displayName));
+  assert.ok(info.NSScreenCaptureUsageDescription.startsWith(BRAND.displayName));
   assert.equal(info.CFBundleExecutable, 'OpenTV');
   assert.deepEqual(info.CFBundleLocalizations, ['en', 'zh_CN', 'ja', 'ko']);
   assert.deepEqual(info.CFBundleURLTypes.flatMap(type => type.CFBundleURLSchemes), ['opendesign-tv']);
@@ -175,22 +181,70 @@ test('Mac DMG and updater preserve both installed paths and the pre-launch MCP c
 
   // SQRLUpdater only permits renaming when the installed filename matches its
   // executable. SQRLInstaller then uses the incoming executable for the target.
-  for (const installed of ['OpenTV', 'OpenDesign TV', 'Renamed']) {
+  for (const installed of [...BRAND.legacy.macBundleNames.map(name => name.slice(0, -4)), 'Renamed']) {
     const previous = installed === 'OpenTV' ? 'OpenTV' : info.CFBundleExecutable;
     const target = installed === previous ? info.CFBundleExecutable : installed;
     assert.equal(target, installed);
   }
-  for (const name of ['OpenDesign TV Helper', 'OpenTV Helper']) {
+  for (const name of [CURRENT_MAC_HELPER, ...LEGACY_MAC_HELPERS]) {
     const helper = path.join(contents, 'Frameworks', name + '.app', 'Contents');
     const plist = await parsePlistFile(path.join(helper, 'Info.plist'));
     assert.equal(plist.CFBundleExecutable, name);
-    assert.equal(plist.CFBundleIdentifier, 'io.opentv.desktop.helper' + (name === 'OpenTV Helper' ? '.legacy' : ''));
+    assert.equal(plist.CFBundleIdentifier, 'io.opentv.desktop.helper' + (name !== CURRENT_MAC_HELPER ? '.legacy' : ''));
     assert.equal(await readFile(path.join(helper, 'MacOS', name), 'utf8'), 'Electron Helper');
+  }
+});
+
+test('switching the bundle back to OpenTV preserves the primary Helper and reverses MCP compatibility', async t => {
+  const { parsePlistFile, savePlistFile } = require('app-builder-lib/out/util/plist.js');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-helper-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const scripts = path.join(dir, 'desktop/scripts');
+  const shared = path.join(dir, 'shared');
+  await mkdir(scripts, { recursive: true });
+  await mkdir(shared);
+  await symlink(path.resolve(import.meta.dirname, '../node_modules'), path.join(dir, 'desktop/node_modules'), 'junction');
+  for (const file of ['brand.ts', 'mac-helpers.ts']) {
+    await copyFile(path.join(import.meta.dirname, '../../shared', file), path.join(shared, file));
+  }
+  for (const file of ['channel.cjs', 'mac-helpers.cjs']) {
+    await copyFile(path.join(import.meta.dirname, file), path.join(scripts, file));
+  }
+  const config = structuredClone(require('../../shared/brand.json'));
+  config.internal.macBundleBaseName = config.brand.displayName = 'OpenTV';
+  await writeFile(path.join(shared, 'brand.json'), JSON.stringify(config));
+  const { productName } = require(path.join(scripts, 'channel.cjs'))();
+  const { macHelperNames, isLegacyMacHelper } = require(path.join(shared, 'mac-helpers.ts'));
+  const current = 'OpenTV Helper';
+  const legacy = 'OpenDesign TV Helper'; // brand-compat
+  assert.equal(productName, 'OpenTV');
+  assert.deepEqual(macHelperNames('OpenTV'), [current, legacy, 'Electron Helper']);
+  const app = path.join(dir, productName + '.app');
+  const frameworks = path.join(app, 'Contents/Frameworks');
+  const contents = name => path.join(frameworks, name + '.app', 'Contents');
+  const binary = name => path.join(contents(name), 'MacOS', name);
+  const plist = name => path.join(contents(name), 'Info.plist');
+  const original = { CFBundleExecutable: current, CFBundleIdentifier: 'io.opentv.desktop.helper' };
+  await mkdir(path.dirname(binary(current)), { recursive: true });
+  await writeFile(binary(current), 'primary');
+  await savePlistFile(plist(current), original);
+  const addHelpers = require(path.join(scripts, 'mac-helpers.cjs'));
+  await assert.rejects(addHelpers(app, 'Mismatched'), /Unexpected macOS Helper/);
+  await addHelpers(app, productName);
+  assert.deepEqual((await readdir(frameworks)).sort(), [legacy + '.app', current + '.app']);
+  assert.deepEqual(await parsePlistFile(plist(current)), original);
+  assert.deepEqual(await parsePlistFile(plist(legacy)), {
+    CFBundleExecutable: legacy, CFBundleIdentifier: original.CFBundleIdentifier + '.legacy',
+  });
+  for (const name of [current, legacy]) {
+    assert.equal(await readFile(binary(name), 'utf8'), 'primary');
+    assert.equal(isLegacyMacHelper(binary(name).split(path.sep).join('/')), name === legacy);
   }
 });
 
 test('desktop notices cover both production locks and embedded license texts', () => {
   const text = generateLicenses(path.resolve(import.meta.dirname, '..'));
+  assert.ok(text.startsWith(BRAND.displayName + ' desktop — third-party npm licenses'));
   for (const name of ['react', '@modelcontextprotocol/sdk', 'electron-updater', 'lazy-val']) {
     assert.ok(text.includes(`\n${name}@`), name);
   }
@@ -279,11 +333,11 @@ test('signed app smoke prefers the Helper and calls runPiSmoke from a relocated 
   { skip: process.platform === 'win32' }, async t => {
     const root = await fixture(t, 'smoke-pi.cjs');
     await copyFile(path.join(import.meta.dirname, '../package.json'), path.join(root, 'package.json'));
-    const app = path.join(root, 'OpenDesign TV.app');
+    const app = path.join(root, BRAND.internal.macBundleBaseName + '.app');
     const contents = path.join(app, 'Contents');
-    const helper = path.join(contents, 'Frameworks', 'OpenDesign TV Helper.app', 'Contents', 'MacOS');
+    const helper = path.join(contents, 'Frameworks', CURRENT_MAC_HELPER + '.app', 'Contents', 'MacOS');
     await mkdir(helper, { recursive: true });
-    await symlink(process.execPath, path.join(helper, 'OpenDesign TV Helper'));
+    await symlink(process.execPath, path.join(helper, CURRENT_MAC_HELPER));
     const server = path.join(contents, 'Resources', 'app-server');
     await mkdir(path.join(server, 'server', 'agents'), { recursive: true });
     await mkdir(path.join(server, 'mcp'));
@@ -381,6 +435,8 @@ test('NSIS expands matching install and uninstall commands for each channel', t 
     if (result.error?.code === 'ENOENT') return t.skip('makensis unavailable');
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.ok(result.stdout.includes(`"URL:${BRAND.displayName}"`));
+    assert.ok(result.stdout.includes(`"URL:${BRAND.displayName} Update"`));
     const deletes = result.stdout.match(/^DeleteRegKey .+$/gm);
     const keys = ['opendesign-tv', 'opentv-update'].map(name => `Software\\Classes\\${name}${suffix}`);
     assert.deepEqual(deletes, ['HKCU', 'SHELL_CONTEXT'].flatMap(hive =>

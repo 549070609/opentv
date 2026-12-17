@@ -1,3 +1,4 @@
+import { BRAND } from '../shared/brand.ts';
 import { execFileSync, fork } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
@@ -10,6 +11,8 @@ import { DesktopAccount } from '../server/providers/desktop-account.ts';
 import { type SecretBox } from '../server/providers/desktop-secrets.ts';
 import { atomicWrite, restrictWindows } from '../server/agent-models/engine/io.ts';
 import { preparePrivateDirectory, writePrivateConfig } from '../server/providers/private-config.ts';
+
+const reconnect = new RegExp(`Open ${BRAND.displayName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*reconnect`);
 
 async function fixture(t: TestContext) {
   const dir = await mkdtemp(path.join(tmpdir(), 'opentv-private-'));
@@ -277,7 +280,7 @@ test('managed stdio uses desktop keys and login after migration, isolates profil
     const offline = async (client: InstanceType<typeof Client>) => {
       const reply = await client.callTool(status);
       assert.equal(reply.isError, true);
-      assert.match(JSON.stringify(reply.content), /Open OpenDesign TV.*reconnect/);
+      assert.match(JSON.stringify(reply.content), reconnect);
     };
     await offline(before);
     const client = await connect();
@@ -330,7 +333,7 @@ test('managed stdio uses desktop keys and login after migration, isolates profil
     const exited = once(sidecar, 'exit');
     sidecar.send('close');
     assert.equal((await exited)[0], 0);
-    await assert.rejects(client.callTool(status), /Open OpenDesign TV.*reconnect/);
+    await assert.rejects(client.callTool(status), reconnect);
     await offline(await connect());
     const independent = await connect({ OPENTV_CONFIG_PATH: path.join(dir, 'standalone.json'), AMR_HOME: path.join(dir, 'independent') });
     assert.deepEqual((await independent.callTool(status)).structuredContent, { signedIn: false, pending: false, mode: 'none' });

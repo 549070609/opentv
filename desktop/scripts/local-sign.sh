@@ -4,10 +4,12 @@
 # designated requirement (identifier + certificate) instead of a volatile ad-hoc CDHash.
 set -euo pipefail
 
-APP_PATH="${1:?Usage: local-sign.sh /path/to/OpenDesign TV.app /path/to/entitlements.plist}"
-ENTITLEMENTS="${2:?Usage: local-sign.sh /path/to/OpenDesign TV.app /path/to/entitlements.plist}"
+BRAND_JSON="$(cd "$(dirname "$0")/../../shared" && pwd)/brand.json"
+BUNDLE="$(node -p 'require(process.argv[1]).internal.macBundleBaseName' "$BRAND_JSON")"
+APP_PATH="${1:?Usage: local-sign.sh /path/to/$BUNDLE.app /path/to/entitlements.plist}"
+ENTITLEMENTS="${2:?Usage: local-sign.sh /path/to/$BUNDLE.app /path/to/entitlements.plist}"
 
-NAME="OpenDesign TV Local Signing"
+NAME="$(node -p 'require(process.argv[1]).brand.displayName' "$BRAND_JSON") Local Signing"
 KC="$HOME/Library/Keychains/opentv-local-signing.keychain-db"
 SUPPORT="$HOME/Library/Application Support/OpenTV"
 PASSFILE="$SUPPORT/local-signing.pass"
