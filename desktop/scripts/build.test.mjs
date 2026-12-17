@@ -486,6 +486,7 @@ test('packaged storage initializes the layout without loading the inventory scan
   const { createInventory } = await import(pathToFileURL(path.join(outdir, 'storage.mjs')).href);
   const inventory = createInventory({ home, temp: home, profile: home, projects: home, logs: home, cache: home, runtime: home });
   assert.ok(existsSync(path.join(home, 'layout.json')));
+  assert.equal(await inventory.folder('projects'), home);
   await assert.rejects(inventory.scan(), /Cannot load storage inspection/);
   await assert.rejects(inventory.folder('models'), /Cannot load storage inspection/);
   await assert.rejects(inventory.clean('models', () => assert.fail('must not confirm')), /Cannot load storage inspection/);

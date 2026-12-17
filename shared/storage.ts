@@ -10,14 +10,16 @@ export interface StorageRow {
 export type StorageCommand = 'scan' | 'reveal' | 'clean';
 export type StorageAction = (command: StorageCommand, group?: StorageGroup) => Promise<StorageRow[]>;
 
-export function formatStorage(bytes: number, locale: string) {
+export function formatStorage(bytes: number, locale: string, partial = false) {
+  if (partial && !bytes) return '—';
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
   let unit = 0;
   while (bytes >= 1024 && unit < units.length - 1) {
     bytes /= 1024;
     unit++;
   }
-  return bytes.toLocaleString(locale, { maximumFractionDigits: 1 }) + ' ' + units[unit];
+  const known = partial ? Math.floor(bytes * 10) / 10 : bytes;
+  return (partial ? '≥ ' : '') + known.toLocaleString(locale, { maximumFractionDigits: 1 }) + ' ' + units[unit];
 }
 
 export const storageText = {
