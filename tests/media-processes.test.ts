@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import childProcess, { ChildProcess, spawn } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
+import { globSync, readFileSync } from 'node:fs';
+import ts from 'typescript';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -123,4 +125,42 @@ test('managed Windows spawns hide consoles by default, including the options-onl
     ['tool', ['version'], { detached: false, windowsHide: true }],
     ['tool', [], { cwd: 'C:\\Program Files', detached: false, windowsHide: true }],
   ]);
+});
+
+// A variable or wrapper can resolve to a GUI .exe at runtime. Require a
+// visibility choice at every production launch, including aliased imports.
+test('managed launch sites explicitly choose whether to hide Windows GUI programs', () => {
+  const missing: string[] = [];
+  const root = path.join(import.meta.dirname, '..');
+  const files = globSync('{server,cli,mcp,desktop/src}/**/*.{ts,tsx,mts,js,mjs}', { cwd: root });
+  assert.ok(files.includes(path.join('server', 'providers', 'h3-freevideo.ts')));
+  for (const file of files) {
+    const source = readFileSync(path.join(root, file), 'utf8');
+    if (!source.includes('spawnManaged') && !source.includes('child-processes')) continue;
+    const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
+    const names = new Set(['spawnManaged']);
+    for (const statement of tree.statements) {
+      if (!ts.isImportDeclaration(statement)) continue;
+      const imports = statement.importClause?.namedBindings;
+      if (!imports || !ts.isNamedImports(imports)) continue;
+      for (const item of imports.elements) {
+        if (item.propertyName?.text === 'spawnManaged') names.add(item.name.text);
+      }
+    }
+    function visit(node: ts.Node) {
+      if (ts.isCallExpression(node) &&
+          ((ts.isIdentifier(node.expression) && names.has(node.expression.text)) ||
+           (ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'spawnManaged'))) {
+        const options = node.arguments[2] ?? node.arguments[1];
+        if (!options || !ts.isObjectLiteralExpression(options) ||
+            !options.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText(tree) === 'windowsHide' &&
+              (p.initializer.kind === ts.SyntaxKind.TrueKeyword || p.initializer.kind === ts.SyntaxKind.FalseKeyword))) {
+          missing.push(file + ':' + (tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1));
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(tree);
+  }
+  assert.deepEqual(missing, []);
 });
