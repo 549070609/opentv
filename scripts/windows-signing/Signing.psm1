@@ -1,4 +1,6 @@
 Set-StrictMode -Version Latest
+# Modules do not inherit the caller's preference. Stop on any cmdlet error.
+$ErrorActionPreference = 'Stop'
 
 # Shared by Setup-Tools.ps1, Verify-Installer.ps1 and desktop/scripts/sign-windows.mjs.
 function Get-SigningConfig {
@@ -32,15 +34,22 @@ function Test-Sha256([string]$Path, [string]$Sha256) {
 
 function Get-VerifiedFile([string]$Uri, [string]$Path, [string]$Sha256, [int]$RetryCount) {
     Remove-Item -LiteralPath $Path -Force -ErrorAction Ignore
+    $parsed = $null
+    if (![uri]::TryCreate("$Uri".Trim(), [UriKind]::Absolute, [ref]$parsed) -or $parsed.Scheme -notin 'http', 'https') {
+        Write-Warning 'Skipping a download source that is not an absolute http(s) URL.'
+        return $false
+    }
     try {
-        Invoke-WebRequest -Uri $Uri -OutFile $Path -MaximumRetryCount $RetryCount -RetryIntervalSec 5
+        # A stalled source should fail over in seconds, not after the 100 s default.
+        Invoke-WebRequest -Uri $parsed -OutFile $Path -MaximumRetryCount $RetryCount -RetryIntervalSec 5 -TimeoutSec 30
     } catch {
-        Write-Warning "Download failed from $([uri]::new($Uri).Host): $($_.Exception.GetType().Name)"
+        Remove-Item -LiteralPath $Path -Force -ErrorAction Ignore
+        Write-Warning "Download failed from $($parsed.Host): $($_.Exception.GetType().Name)"
         return $false
     }
     if (Test-Sha256 $Path $Sha256) { return $true }
-    Remove-Item -LiteralPath $Path -Force
-    Write-Warning "Rejected $([uri]::new($Uri).Host) download: SHA-256 mismatch."
+    Remove-Item -LiteralPath $Path -Force -ErrorAction Ignore
+    Write-Warning "Rejected $($parsed.Host) download: SHA-256 mismatch."
     return $false
 }
 
@@ -63,7 +72,7 @@ function Install-Ssign {
         $source = 'cache'
     } elseif (Get-VerifiedFile $Ssign.release.url $Archive $Ssign.release.sha256 $RetryCount) {
         $source = 'release'
-    } elseif ($Mirror -and (Get-VerifiedFile $Mirror $Archive $Ssign.release.sha256 $RetryCount)) {
+    } elseif (![string]::IsNullOrWhiteSpace($Mirror) -and (Get-VerifiedFile $Mirror $Archive $Ssign.release.sha256 $RetryCount)) {
         $source = 'mirror'
     }
     if ($source) {

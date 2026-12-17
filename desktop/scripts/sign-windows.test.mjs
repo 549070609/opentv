@@ -11,7 +11,7 @@ import { Arch, Packager, WinPackager } from 'electron-builder';
 import { getAppUpdatePublishConfiguration } from 'app-builder-lib/out/publish/PublishManager.js';
 import { serializeToYaml } from 'builder-util';
 import { verifyWindowsPublisher } from './verify-windows-publisher.mjs';
-import { timestampServers, windowsSigning } from './sign-windows.mjs';
+import { replaceWith, timestampServers, windowsSigning } from './sign-windows.mjs';
 
 const signingDir = resolve(import.meta.dirname, '../../scripts/windows-signing');
 const signingConfig = JSON.parse(readFileSync(join(signingDir, 'signing.json'), 'utf8'));
@@ -39,6 +39,13 @@ function signCopy(args) {
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, basename(input)), `signed ${basename(input)} via ${args[1]}`);
   return { status: 0, stderr: '' };
+}
+
+// ssign v0.1.12 returns run(...).context("signing failed") from main(). Rust prints
+// it with anyhow 1.0.105's Debug format: numbered causes when there are several.
+function ssignError(...causes) {
+  const lines = causes.length > 1 ? causes.map((cause, n) => `    ${n}: ${cause}`) : causes.map(cause => `    ${cause}`);
+  return `Error: signing failed\n\nCaused by:\n${lines.join('\n')}\n`;
 }
 
 function thrown(fn) {
@@ -133,7 +140,7 @@ test('timestamp failures retry with backoff on fallback servers and keep the ori
     urls.push(args[1]);
     if (urls.length === 1) {
       assert.equal(readFileSync(args.at(-1), 'utf8'), 'unsigned OpenTV.exe');
-      return { status: 1, stderr: 'Error: timestamping C:\\x\\OpenTV.exe\n\nCaused by:\n    timestamp HTTP 503' };
+      return { status: 1, stderr: ssignError('timestamping C:\\x\\OpenTV.exe', 'timestamp HTTP 503') };
     }
     return signCopy(args);
   }, ms => sleeps.push(ms));
@@ -144,6 +151,20 @@ test('timestamp failures retry with backoff on fallback servers and keep the ori
   assert.equal(readFileSync(path, 'utf8'), `signed OpenTV.exe via ${tsa[1]}`);
 });
 
+test('later files start on the timestamp server that last worked in this run', t => {
+  tempDir(t);
+  const env = settings();
+  const urls = [];
+  const { config } = windowsSigning(env, (tool, args) => {
+    if (tool === env.SIGNTOOL_PATH) return { status: 0 };
+    urls.push(args[1]);
+    return args[1] === tsa[0] ? { status: 1, stderr: ssignError('timestamping x', 'timestamp request') } : signCopy(args);
+  }, () => {});
+  for (const file of ['win-unpacked/OpenTV.exe', 'win-unpacked/resources/app-server/media/ffmpeg.exe'])
+    config.win.signtoolOptions.sign({ path: unsigned(file), hash: 'sha256' });
+  assert.deepEqual(urls, [tsa[0], tsa[1], tsa[1]]);
+});
+
 test('exhausted timestamp retries fail without exposing ssign output or touching the original', t => {
   tempDir(t);
   const env = settings();
@@ -152,7 +173,7 @@ test('exhausted timestamp retries fail without exposing ssign output or touching
   const { config } = windowsSigning(env, (tool, args) => {
     assert.equal(tool, env.SSIGN_PATH);
     urls.push(args[1]);
-    return { status: 1, stderr: 'Error: timestamping OpenTV.exe\n\nCaused by:\n    private response' };
+    return { status: 1, stderr: ssignError('timestamping D:\\a\\OpenTV.exe', 'timestamp request', 'private response') };
   }, ms => sleeps.push(ms));
   const path = unsigned('win-unpacked/OpenTV.exe');
   const error = thrown(() => config.win.signtoolOptions.sign({ path, hash: 'sha256' }));
@@ -165,20 +186,44 @@ test('exhausted timestamp retries fail without exposing ssign output or touching
     existsSync(join(env.RUNNER_TEMP, name, 'OpenTV.exe'))), []);
 });
 
-test('login and remote signing failures are not retried', t => {
+test('login and remote signing failures are not retried, even when a nested cause mentions timestamping', t => {
   tempDir(t);
-  const env = settings();
-  const calls = [];
-  const { config } = windowsSigning(env, (tool, args) => {
-    calls.push(args[1]);
-    return { status: 1, stderr: 'Error: logging in\n\nCaused by:\n    HTTP 401 private response' };
-  }, () => assert.fail('no retry expected'));
-  const path = unsigned('win-unpacked/OpenTV.exe');
-  const error = thrown(() => config.win.signtoolOptions.sign({ path, hash: 'sha256' }));
-  assert.match(error, /ssign exit 1/);
-  assert.doesNotMatch(error, /private response/);
-  assert.equal(calls.length, 1);
-  assert.equal(readFileSync(path, 'utf8'), 'unsigned OpenTV.exe');
+  for (const stderr of [
+    ssignError('login', 'HTTP 401 private response'),
+    ssignError('remote signing D:\\a\\OpenTV.exe', 'server said timestamping is unavailable (private response)'),
+    ssignError('preparing D:\\a\\OpenTV.exe', 'not a PE file'),
+    'Error: invalid TOTP seed / otpauth URI in --otp / CERTUM_OTP\n\nCaused by:\n    timestamping private response\n',
+    'Error: timestamping private response\n',
+  ]) {
+    const env = settings();
+    const calls = [];
+    const { config } = windowsSigning(env, (tool, args) => {
+      calls.push(args[1]);
+      return { status: 1, stderr };
+    }, () => assert.fail('no retry expected'));
+    const path = unsigned('win-unpacked/OpenTV.exe');
+    const error = thrown(() => config.win.signtoolOptions.sign({ path, hash: 'sha256' }));
+    assert.match(error, /ssign exit 1/);
+    assert.doesNotMatch(error, /private response/);
+    assert.equal(calls.length, 1);
+    assert.equal(readFileSync(path, 'utf8'), 'unsigned OpenTV.exe');
+  }
+});
+
+test('a single-cause timestamp failure and Windows line endings are recognized', t => {
+  tempDir(t);
+  for (const stderr of [ssignError('timestamping OpenTV.exe'),
+    ssignError('timestamping OpenTV.exe', 'timestamp HTTP 503').replaceAll('\n', '\r\n')]) {
+    const env = settings();
+    const urls = [];
+    const { config } = windowsSigning(env, (tool, args) => {
+      if (tool === env.SIGNTOOL_PATH) return { status: 0 };
+      urls.push(args[1]);
+      return urls.length === 1 ? { status: 1, stderr } : signCopy(args);
+    }, () => {});
+    config.win.signtoolOptions.sign({ path: unsigned('win-unpacked/OpenTV.exe'), hash: 'sha256' });
+    assert.deepEqual(urls, tsa.slice(0, 2));
+  }
 });
 
 test('a signed copy without a valid timestamped signature is retried and never replaces the original', t => {
@@ -195,6 +240,26 @@ test('a signed copy without a valid timestamped signature is retried and never r
   assert.equal(verified.length, 4);
   assert.ok(verified.every(args => args.includes('/tw')));
   assert.equal(readFileSync(path, 'utf8'), 'unsigned OpenTV.exe');
+});
+
+test('a file Windows holds open is overwritten in place and other replace errors keep the original', t => {
+  const dir = tempDir(t);
+  const signed = join(dir, 'signed.exe');
+  writeFileSync(signed, 'signed');
+  const busy = (code) => () => { throw Object.assign(new Error(code), { code }); };
+  for (const code of ['EPERM', 'EACCES', 'EBUSY']) {
+    const path = unsigned('win-unpacked/OpenTV.exe');
+    replaceWith(signed, path, busy(code));
+    assert.equal(readFileSync(path, 'utf8'), 'signed');
+    assert.ok(!existsSync(`${path}.opentv-signed`));
+  }
+  const path = unsigned('win-unpacked/OpenTV.exe');
+  assert.throws(() => replaceWith(signed, path, busy('EXDEV')), { code: 'EXDEV' });
+  assert.equal(readFileSync(path, 'utf8'), 'unsigned OpenTV.exe');
+  assert.ok(!existsSync(`${path}.opentv-signed`));
+  replaceWith(signed, path);
+  assert.equal(readFileSync(path, 'utf8'), 'signed');
+  assert.deepEqual(readdirSync(dirname(path)), ['OpenTV.exe']);
 });
 
 test('ssign success without a signed copy is an error', t => {
@@ -294,6 +359,7 @@ test('ssign is pinned by commit and SHA-256 with a cache, a mirror and a verifie
   assert.match(setup, /Install-Ssign -Ssign \$pin -Tools \$tools -Archive \$env:SSIGN_ARCHIVE -Mirror \$env:SSIGN_MIRROR_URL/);
   assert.match(setup, /"cache=\$\(\$install\.CacheUpdated/);
   assert.doesNotMatch(setup, /github\.com|[0-9a-f]{64}/, 'pins live only in signing.json');
+  assert.match(readFileSync(join(signingDir, 'Signing.psm1'), 'utf8'), /Invoke-WebRequest [^\n]*-TimeoutSec 30/);
   if (!await havePwsh()) return t.skip('PowerShell 7 is not installed');
 
   const root = mkdtempSync(join(tmpdir(), 'opentv-ssign-'));
@@ -361,6 +427,9 @@ test('ssign is pinned by commit and SHA-256 with a cache, a mirror and a verifie
     $out.mirror = Attempt (Config 'missing.zip') (Join-Path $Root 'cache2/ssign.zip') "$Base/ssign.zip"
     $out.badMirror = Attempt (Config 'missing.zip') (Join-Path $Root 'cache3/ssign.zip') "$Base/bad.zip"
     $out.downMirror = Attempt (Config 'missing.zip') (Join-Path $Root 'cache4/ssign.zip') 'http://127.0.0.1:1/ssign.zip'
+    $out.malformedMirror = Attempt (Config 'missing.zip') (Join-Path $Root 'cache8/ssign.zip') 'releases.example/ssign.zip'
+    $out.blankMirror = Attempt (Config 'missing.zip') (Join-Path $Root 'cache9/ssign.zip') '   '
+    $out.erroraction = & (Get-Module Signing) { $ErrorActionPreference }
     $out.crate = Attempt (Config 'bad.zip') (Join-Path $Root 'cache5/ssign.zip')
     $out.crateCache = Test-Path (Join-Path $Root 'cache5/ssign.zip')
     $out.cargoArgs = (Get-Content -Raw -LiteralPath (Get-ChildItem -Recurse -Filter cargo-args.txt -LiteralPath (Join-Path $Root "tools$n")).FullName).Trim()
@@ -378,6 +447,10 @@ test('ssign is pinned by commit and SHA-256 with a cache, a mirror and a verifie
   assert.equal(result.badMirror.source, 'crate');
   assert.equal(result.downMirror.source, 'crate');
   assert.equal(hits['/bad.zip'] >= 1, true);
+  // A misconfigured SSIGN_MIRROR_URL must not block the crates.io fallback.
+  assert.equal(result.malformedMirror.source, 'crate', JSON.stringify(result.malformedMirror));
+  assert.equal(result.blankMirror.source, 'crate', JSON.stringify(result.blankMirror));
+  assert.equal(result.erroraction, 'Stop', 'the module stops on non-terminating errors regardless of the caller');
   assert.deepEqual(result.crate, { source: 'crate', cache: false, content: 'source ssign', ...exe });
   assert.equal(result.crateCache, false, 'source builds are never cached as the release ZIP');
   assert.match(result.cargoArgs, /^build --release --locked --manifest-path \S*ssign-0\.1\.12.Cargo\.toml --target-dir \S+$/);

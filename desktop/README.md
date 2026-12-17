@@ -512,7 +512,9 @@ The same file lists the RFC 3161 timestamp servers, Certum first, then DigiCert
 and Sectigo. ssign signs a copy in a private directory. SignTool must verify
 the copy with a timestamp (`/pa /all /tw`) before it replaces the original.
 A timestamp failure or a failed check retries on the next server after
-5, 15 and 30 seconds. A Certum login or signing failure fails at once.
+5, 15 and 30 seconds. Later files start on the server that last worked.
+ssign reports a TSA failure as the first cause under `Error: signing failed`.
+A Certum login or remote signing failure fails at once.
 
 **Session storage exception.** ssign v0.1.12 derives codes locally but has
 no switch to disable its disk cache or keep the session in memory only.

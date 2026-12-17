@@ -6,6 +6,12 @@ import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 const signingConfig = new URL('../../scripts/windows-signing/signing.json', import.meta.url);
 // Pause before each retry. Attempts rotate through the configured timestamp servers.
 const RETRY_DELAYS = [5_000, 15_000, 30_000];
+// ssign v0.1.12 returns run(...).context("signing failed") from main(), and Rust
+// prints the error with anyhow's Debug format. A TSA failure is the first cause:
+//   Error: signing failed\n\nCaused by:\n    0: timestamping <file>\n    1: <reason>
+// Only that first cause counts, so a login or remote-signing failure whose inner
+// server text mentions timestamping is not retried.
+const TIMESTAMP_FAILURE = /^Error: signing failed\r?\n\r?\nCaused by:\r?\n {4}(?:0: )?timestamping /m;
 
 export function timestampServers(config = JSON.parse(readFileSync(signingConfig, 'utf8'))) {
   const urls = (config.timestamp ?? []).map(server => server?.url);
@@ -21,11 +27,11 @@ function sleepSync(ms) {
 
 // Replace the original only with a complete, verified file. Windows refuses to
 // rename over a file another process holds open, so then overwrite it like ssign does.
-function replaceWith(signed, path) {
+export function replaceWith(signed, path, rename = renameSync) {
   const staged = `${path}.opentv-signed`;
   copyFileSync(signed, staged);
   try {
-    renameSync(staged, path);
+    rename(staged, path);
   } catch (error) {
     if (!['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error;
     writeFileSync(path, readFileSync(staged));
@@ -52,6 +58,9 @@ export function windowsSigning(env, run = spawnSync, sleep = sleepSync) {
   }
 
   const servers = timestampServers();
+  // Start each file on the server that last worked, so one TSA outage costs
+  // a retry once per run rather than once per file.
+  let preferred = 0;
   const vendors = {};
   function sign({ path, hash }) {
     if (hash !== 'sha256') throw new Error('Only SHA-256 Windows signing is supported.');
@@ -72,21 +81,23 @@ export function windowsSigning(env, run = spawnSync, sleep = sleepSync) {
     for (let attempt = 0; attempt <= RETRY_DELAYS.length; attempt++) {
       if (attempt) sleep(RETRY_DELAYS[attempt - 1]);
       const out = join(env.RUNNER_TEMP, `opentv-signed-${randomUUID()}`);
+      const server = (preferred + attempt) % servers.length;
       try {
-        const result = run(SSIGN_PATH, ['--timestamp-url', servers[attempt % servers.length], '--name', 'OpenDesign TV',
+        const result = run(SSIGN_PATH, ['--timestamp-url', servers[server], '--name', 'OpenDesign TV',
           '--output-dir', out, path], {
           env: { ...env, CERTUM_EMAIL, CERTUM_OTP, XDG_RUNTIME_DIR: join(env.RUNNER_TEMP, SSIGN_SESSION) },
           stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', timeout: 180_000,
         });
         if (result.status !== 0) {
           // The Certum session is cached, so a retry repeats only signing and timestamping.
-          if (/^Error: timestamping /m.test(String(result.stderr ?? ''))) continue;
+          if (TIMESTAMP_FAILURE.test(String(result.stderr ?? ''))) continue;
           throw new Error(`Certum login, signing or timestamping failed for ${basename(path)} (ssign exit ${result.status}).`);
         }
         const signed = join(out, basename(path));
         if (!existsSync(signed)) throw new Error(`ssign wrote no signed copy of ${basename(path)}.`);
         if (run(SIGNTOOL_PATH, ['verify', '/pa', '/all', '/tw', signed], { stdio: 'ignore' }).status !== 0) continue;
         replaceWith(signed, path);
+        preferred = server;
         return;
       } finally {
         rmSync(out, { recursive: true, force: true });
