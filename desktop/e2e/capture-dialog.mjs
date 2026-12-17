@@ -8,6 +8,7 @@ import {readRuntime} from './lifecycle.mjs';
 export async function capture(target,label,locale,seedProject) {
 const home=join(target.work,label);
 const opts=launchOptions(target.executable,home);
+for (const dir of ['Desktop','Downloads','Documents','Pictures','Music','Videos','Favorites','Links','Saved Games','Searches','Contacts','AppData/LocalLow']) await mkdir(join(home,dir),{recursive:true});
 if (label==='before') opts.args.push('--qa-before');
 for (const dir of [dirname(opts.config),opts.env.APPDATA,opts.env.LOCALAPPDATA,opts.env.OPENTV_E2E_SCREENSHOTS]) await mkdir(dir,{recursive:true});
 await writeFile(opts.config,JSON.stringify({settings:{locale,telemetryEnabled:false}}));
