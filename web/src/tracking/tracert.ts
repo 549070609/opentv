@@ -572,7 +572,7 @@ async function ensureLensInitialized(): Promise<WebLensClient | null> {
                 locale: currentLocale,
                 ...(derivedWorkId ? { work_id: derivedWorkId } : {}),
               });
-              const sessionId = desktopSession ?? draft.identity?.sessionId;
+              const sessionId = desktopSession ?? parseTrackingUuid(draft.identity?.sessionId);
               return {
                 ...draft,
                 context: {

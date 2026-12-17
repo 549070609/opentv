@@ -1983,10 +1983,11 @@ exec sleep 30`);
           },
         };
 
+        const clearOnDisable = process.env.OPENTV_TEST_CLEAR_ON_DISABLE === '1';
         let ipcCalls = 0;
         const join = { install_id: crypto.randomUUID(), tracert_session_id: crypto.randomUUID() };
         globalThis.window = {
-          __OPENTV_DESKTOP__: { getTrackingContext: async () => { ipcCalls++; return join; } },
+          __OPENTV_DESKTOP__: clearOnDisable ? undefined : { getTrackingContext: async () => { ipcCalls++; return join; } },
           location: {
             search: '?utm_source=transient_ph&utm_campaign=retry_launch',
             hostname: '127.0.0.1',
@@ -2007,7 +2008,6 @@ exec sleep 30`);
 
         const mod = await import(pathToFileURL(path.join(repoRoot, 'web', 'src', 'tracking', 'tracert.ts')).href);
         mod.registerTrackingLoader(() => import(pathToFileURL(path.join(repoRoot, 'web', 'src', 'tracking', 'tracert-client.ts')).href));
-        const clearOnDisable = process.env.OPENTV_TEST_CLEAR_ON_DISABLE === '1';
 
         await mod.initWebTracking({
           telemetryEnabled: false,
@@ -2043,7 +2043,7 @@ exec sleep 30`);
         const pluginOpts = syncMod.lastSyncPluginOptions;
         const beforeSend = pluginOpts?.extraConfig?.beforeSend;
         const auto = beforeSend({
-          event: 'page_engagement', identity: { sessionId: crypto.randomUUID() },
+          event: 'page_engagement', identity: { sessionId: 'INVALID_SESSION' },
           context: { page: { canonicalPath: '/plugins' }, custom: { app: 'opentv' } },
           properties: { page: null, locale: '' },
         });
@@ -2051,8 +2051,8 @@ exec sleep 30`);
           page: auto.properties.page, locale: auto.properties.locale, calls: ipcCalls,
           custom: auto.context.custom, pageLocale: auto.context.page.locale,
         }, {
-          page: 'plugins', locale: 'en-US', calls: 1,
-          custom: { app: 'opentv', ...join }, pageLocale: 'en-US',
+          page: 'plugins', locale: 'en-US', calls: clearOnDisable ? 0 : 1,
+          custom: { app: 'opentv', ...(clearOnDisable ? {} : join) }, pageLocale: 'en-US',
         });
         const stampedDraft = typeof beforeSend === 'function'
           ? beforeSend({ context: {}, properties: { area: 'test', prompt: 'SECRET_MUST_STRIP' } })
