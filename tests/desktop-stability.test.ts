@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { monitorStability } from '../desktop/src/stability.ts';
+
+test('main and sidecar stalls and renderer hangs are independently throttled and stopped on quit', t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: 1 });
+  const events: unknown[] = [];
+  const errors: unknown[] = [];
+  const local: unknown[] = [];
+  let active = true;
+  const histogram = { max: 2e9, enable: () => true, disable: () => true, reset() { this.max = 0; } };
+  const monitor = monitorStability({
+    tracker: { isActive: () => active, capture: (...args) => events.push(args) },
+    report: (...args) => errors.push(args),
+    log: (...args) => local.push(args),
+  }, histogram);
+  t.mock.timers.tick(30_000);
+  for (const invalid of [2000, Infinity, NaN, -1]) monitor.stall('sidecar', invalid);
+  assert.deepEqual(events, []);
+  histogram.max = 2.501e9;
+  t.mock.timers.tick(30_000);
+  for (let i = 0; i < 2; i++) {
+    monitor.stall('renderer', 10000);
+    monitor.stall('sidecar', 98000);
+  }
+  assert.deepEqual(errors, [['main', 'event_loop_stall'], ['renderer', 'unresponsive'], ['sidecar', 'event_loop_stall']]);
+  assert.deepEqual(events, ['main', 'renderer', 'sidecar'].map((process_role, i) => [
+    'desktop_stall', { process_role, duration_ms: [2501, 10000, 60000][i] }, { surface: 'desktop' },
+  ]));
+  active = false;
+  t.mock.timers.tick(300_000);
+  monitor.stall('renderer', 10000);
+  assert.equal(events.length, 3);
+  assert.equal(errors.length, 4);
+  monitor.resume();
+  monitor.stall('sidecar', 4200);
+  assert.equal(errors.length, 4);
+  monitor.stop();
+  histogram.max = 3e9;
+  t.mock.timers.tick(300_000);
+  assert.equal(local.length, 6);
+});
+
+test('sidecar flapping counts separate outages only while analytics is permitted', () => {
+  const events: unknown[] = [];
+  let active = true;
+  const monitor = monitorStability({
+    tracker: { isActive: () => active, capture: (_, props) => events.push(props) },
+    report: assert.fail, log: assert.fail,
+  });
+  try {
+    for (let i = 0; i < 3; i++) {
+      monitor.health('down');
+      monitor.health('recovered');
+    }
+    assert.deepEqual(events.at(-1), { state: 'recovered', outages_5m: 3, flapping: true });
+    active = false;
+    monitor.health('down');
+    active = true;
+    monitor.health('down');
+    assert.equal(events.length, 7);
+    assert.deepEqual(events.at(-1), { state: 'down', outages_5m: 1, flapping: false });
+  } finally { monitor.stop(); }
+});

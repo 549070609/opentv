@@ -1,4 +1,4 @@
-import { app, crashReporter, dialog, shell, type BrowserWindow, type MessageBoxOptions, type SaveDialogOptions } from 'electron';
+import { app, crashReporter, dialog, powerMonitor, shell, type BrowserWindow, type MessageBoxOptions, type SaveDialogOptions } from 'electron';
 import { writeFile } from 'node:fs/promises';
 import { mkdirSync, watchFile, unwatchFile } from 'node:fs';
 import path from 'node:path';
@@ -23,7 +23,7 @@ function previousMarker(value: Marker | null): Marker | undefined {
 }
 
 export function startDiagnostics(options: {
-  tracker?: Pick<OpenTvTracker, 'isActive' | 'isDiagnosticsActive'>;
+  tracker?: Pick<OpenTvTracker, 'isActive' | 'isDiagnosticsActive' | 'capture'>;
   logs: string; crashDumps: string; config: string; dist: string; channel: string;
   locale: () => NativeLocale; window: () => BrowserWindow | null;
   archive: (client?: unknown) => Promise<Buffer | undefined>; stopping: () => boolean;
@@ -66,7 +66,10 @@ export function startDiagnostics(options: {
     dsn, version, channel, dir: path.join(logs, 'sentry'), ids,
     allowed: () => gate?.isDiagnosticsActive() === true, hasDump: time => dumps(crashDumps).some(d => d.time >= time),
   });
+  let stability: ReturnType<typeof import('./stability.ts').monitorStability> | undefined;
+  let ended = false;
   function refreshConsent() {
+    if (stability && !options.tracker?.isActive()) stability.forget();
     if (uploading && (!gate?.isDiagnosticsActive() || !gate.isActive() || readRecord(config)?.settings?.telemetryEnabled !== true)) {
       try { crashReporter.setUploadToServer(false); uploading = false; }
       catch { logger.log('main', 'error', 'crashpad_opt_out_failed'); }
@@ -188,6 +191,11 @@ export function startDiagnostics(options: {
     process.removeListener('uncaughtException', uncaught);
     process.removeListener('unhandledRejection', rejection);
     if (gate) unwatchFile(config, refreshConsent);
+    ended = true;
+    if (stability) {
+      powerMonitor?.off?.('resume', stability.resume);
+      stability.stop();
+    }
     reporter.end();
     logger.state('session-state.json', { active: false, incidentId: id });
     logger.log('main', 'info', 'quit');
@@ -197,6 +205,7 @@ export function startDiagnostics(options: {
   // A fault IPC, exit notification and failed restart attempts can all
   // describe one outage. Preserve the first cause until a healthy boot.
   let sidecarFault = false;
+  let wasReady = false;
   function sidecarFailure(reason: string, fault: unknown = null, code?: number | null) {
     if (options.stopping()) return;
     if (sidecarFault) {
@@ -204,20 +213,28 @@ export function startDiagnostics(options: {
       return;
     }
     sidecarFault = true;
+    if (wasReady) stability?.health('down');
     capture('sidecar', reason, fault, true, code);
   }
   return {
     logger, incidentId: id, exportArchive, openLogs,
     sidecar: {
       logger,
-      ready() { sidecarFault = false; },
+      ready() {
+        if (wasReady && sidecarFault) stability?.health('recovered');
+        wasReady = true;
+        sidecarFault = false;
+      },
       message(message: unknown) {
-        const entry = message as { type: string; reason: string; fault: unknown; scope: string; category: string; status?: number };
+        const entry = message as { type: string; reason: string; fault: unknown; scope: string; category: string; status?: number; stallMs?: number };
         if (message === 'opentv:consent-changed') refreshConsent();
         if (entry?.type === 'fault' && sidecarFaults.some(reason => reason === entry.reason)) {
           sidecarFailure(entry.reason, entry.fault);
         }
         if (entry?.type === 'diagnostic' && /^[a-z_]{1,24}$/.test(entry.scope) && /^[a-z_]{1,32}$/.test(entry.category)) {
+          if (stability && entry.scope === 'server_error' && entry.category === 'timeout' && typeof entry.stallMs === 'number') {
+            return stability.stall('sidecar', entry.stallMs);
+          }
           logger.log('sidecar', 'warn', entry.scope, {
             category: entry.category, status: Number.isInteger(entry.status) ? entry.status : undefined,
           });
@@ -228,7 +245,10 @@ export function startDiagnostics(options: {
       },
     },
     serviceUnhealthy() { sidecarFailure('health_check_failed'); },
-    rendererHung() { logger.log('renderer', 'warn', 'unresponsive'); },
+    rendererHung() {
+      if (stability) stability.stall('renderer', 10_000);
+      else logger.log('renderer', 'warn', 'unresponsive');
+    },
     rendererLoadFailed() {
       // A failed recovery navigation is a symptom, not another process crash.
       if (marker?.incidentId === id) logger.log('renderer', 'warn', 'load-failed');
@@ -243,6 +263,17 @@ export function startDiagnostics(options: {
       capture('renderer', reason, fault, false);
     },
     ready() {
+      void import('./stability.ts').then(({ monitorStability }) => {
+        if (ended || options.stopping()) return;
+        stability = monitorStability({
+          tracker: channel === 'stable' ? options.tracker : undefined,
+          log: (role, reason, durationMs) => logger.log(role, 'warn', reason, { durationMs }),
+          report(role, reason) {
+            if (gate?.isDiagnosticsActive()) reporter.capture(role, reason, faultSummary(null), id, false);
+          },
+        });
+        powerMonitor?.on('resume', stability.resume);
+      }).catch(() => logger.log('main', 'warn', 'stability_monitor_unavailable'));
       void app.getGPUInfo('basic').catch(() => undefined).then(info => {
         gpu = gpuSnapshot(app.getGPUFeatureStatus(), info);
         logger.state('gpu-info.json', gpu);

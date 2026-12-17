@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import JSZip from 'jszip';
-import { desktopFault, desktopRequest } from '../server/desktop-diagnostics.ts';
+import { desktopFailure, desktopFault, desktopRequest } from '../server/desktop-diagnostics.ts';
 import { createServer } from '../server/index.ts';
 
 function mockParent(t: TestContext, send: (message: unknown, done: () => void) => void) {
@@ -78,4 +78,16 @@ test('desktop IPC requests the full diagnostics archive over a JSON loopback POS
     assert.ok(zip.file(name + '.json'), name);
   }
   assert.equal(JSON.parse(await zip.file('client.json')!.async('string')).locale, 'zh-CN');
+});
+
+test('only watchdog diagnostics forward a bounded stall measurement to the shell', t => {
+  const messages: unknown[] = [];
+  mockParent(t, (message, done) => { messages.push(message); done(); });
+  const event = { ts: '', scope: 'server_error', errorCategory: 'timeout', durationMs: 2501, route: '/private' } as const;
+  desktopFailure({ ...event, code: 'event_loop_stall' });
+  desktopFailure({ ...event, code: 'private' });
+  assert.deepEqual(JSON.parse(JSON.stringify(messages)), [
+    { type: 'diagnostic', scope: 'server_error', category: 'timeout', stallMs: 2501 },
+    { type: 'diagnostic', scope: 'server_error', category: 'timeout' },
+  ]);
 });
