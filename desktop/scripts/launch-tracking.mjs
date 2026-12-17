@@ -62,6 +62,57 @@ export function testLaunchTracking(desktopFixture) {
     assert.equal(launch.home_interactive_ms, f.launches[0].home_interactive_ms);
   });
 
+  test('recovers a successful launch interrupted while waiting for a frame, exactly once', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const dir = await mkdtemp(join(tmpdir(), 'opentv-interrupted-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const events = [];
+    const tracker = {
+      isActive: () => true, flush: async () => null,
+      capture: (event, facts, ctx) => events.push({ event, ...facts, session: ctx.sessionId }),
+    };
+    let ms = 10;
+    const start = () => createSessionHealth(tracker, dir, '0.1.4', 'stable', () => ms, true);
+    const first = start();
+    first.electronReady();
+    first.sidecarReady();
+    first.windowRevealed();
+    ms = 20;
+    first.loaded(new Promise(() => {}));
+    assert.deepEqual(events, []);
+    start().end();
+    start().end();
+    assert.deepEqual(events.map(e => e.event), ['desktop_launch_finished', 'desktop_session_ended']);
+    assert.equal(events[0].session, events[1].session);
+    assert.equal(events[0].outcome, 'success');
+    assert.equal(events[0].startup_type, 'warm');
+    assert.equal(events[0].duration_ms, 20);
+    assert.equal(events[0].window_revealed_ms, 10);
+    assert.equal(events[0].home_interactive_ms, undefined);
+  });
+
+  test('a late frame cannot duplicate a timed-out launch across restart', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const dir = await mkdtemp(join(tmpdir(), 'opentv-timeout-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const events = [];
+    const tracker = {
+      isActive: () => true, flush: async () => null,
+      capture: event => events.push(event),
+    };
+    const start = () => createSessionHealth(tracker, dir, '0.1.4', 'stable');
+    const frame = Promise.withResolvers();
+    const first = start();
+    first.windowRevealed();
+    first.loaded(frame.promise);
+    t.mock.timers.tick(10_000);
+    assert.deepEqual(events, ['desktop_launch_finished']);
+    frame.resolve(20_000);
+    await frame.promise;
+    start().end();
+    assert.deepEqual(events, ['desktop_launch_finished', 'desktop_session_ended']);
+  });
+
   test('an unresponsive renderer cannot lose a launch or report it twice on quit', async t => {
     const frame = Promise.withResolvers();
     const f = await desktopFixture(t, 'linux', false, 'silent', {}, 'system', { frame });

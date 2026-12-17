@@ -9,6 +9,7 @@ type Channel = 'stable' | 'candidate';
 const stages = ['electron', 'sidecar', 'window'] as const;
 type Stage = typeof stages[number];
 type State = Stage | 'running' | 'exited' | 'crashed';
+type LaunchTiming = { electron_ready_ms?: number; sidecar_ready_ms?: number; window_revealed_ms?: number };
 type Session = {
   sessionId: string;
   startedAt: number;
@@ -17,6 +18,7 @@ type Session = {
   arch: string;
   state: State;
   startup_type?: 'cold' | 'warm';
+  pendingLaunch?: LaunchTiming & { duration_ms: number };
 };
 
 // Only inspect file metadata for an unclean exit. Never read or send a dump.
@@ -102,6 +104,17 @@ export function createSessionHealth(
           outcome: 'failure', failure_stage: stage, error_category: 'interrupted',
         });
       } else if (['running', 'exited', 'crashed'].includes(previous.state)) {
+        // A main-process exit can interrupt the short wait for the first frame.
+        // Read only bounded numeric offsets from the untrusted local marker.
+        const pending = previous.pendingLaunch;
+        if (previous.state === 'running' && pending && Number.isSafeInteger(pending.duration_ms) && pending.duration_ms >= 0) {
+          const offsets: LaunchTiming = {};
+          for (const key of ['electron_ready_ms', 'sidecar_ready_ms', 'window_revealed_ms'] as const) {
+            const ms = pending[key];
+            if (typeof ms === 'number' && Number.isSafeInteger(ms) && ms >= 0 && ms <= pending.duration_ms) offsets[key] = ms;
+          }
+          capture(previous, 'desktop_launch_finished', { outcome: 'success', duration_ms: pending.duration_ms, ...offsets });
+        }
         const crashpad = path.join(userData, 'Crashpad');
         const uploadDir = channel === 'stable' ? 'upload-stable' : 'upload-candidate-prod';
         const crashed = previous.state === 'crashed' ||
@@ -116,21 +129,21 @@ export function createSessionHealth(
 
   consumePrevious();
   persist('electron');
-  const timing: { electron_ready_ms?: number; sidecar_ready_ms?: number; window_revealed_ms?: number } = {};
+  const timing: LaunchTiming = {};
   let loaded = false;
   let finished = false;
   let waiting = false;
   let interactive: number | undefined;
-  let pendingDuration: number | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
 
   function reportSuccess() {
-    if (pendingDuration === undefined) return;
+    const pending = current.pendingLaunch;
+    if (!pending) return;
     clearTimeout(timeout);
-    const duration_ms = pendingDuration;
-    pendingDuration = undefined;
+    delete current.pendingLaunch;
+    persist('running');
     capture(current, 'desktop_launch_finished', {
-      outcome: 'success', duration_ms, ...timing,
+      outcome: 'success', ...pending,
       ...(interactive !== undefined && { home_interactive_ms: interactive }),
     });
   }
@@ -145,11 +158,10 @@ export function createSessionHealth(
     // ready-to-show may precede loadURL resolution (including an error page).
     if (finished || !loaded || timing.window_revealed_ms === undefined) return;
     finished = true;
+    current.pendingLaunch = { duration_ms: elapsed(), ...timing };
+    if (!waiting) return reportSuccess();
     persist('running');
-    // Commit success immediately. Only delivery waits for the optional frame.
-    pendingDuration = elapsed();
-    if (waiting) timeout = setTimeout(reportSuccess, 10_000);
-    else reportSuccess();
+    timeout = setTimeout(reportSuccess, 10_000);
   }
 
   // Closing the last window on macOS can leave a running app alive.
