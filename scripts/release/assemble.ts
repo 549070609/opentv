@@ -1,3 +1,4 @@
+import { BRAND } from '../../shared/brand.ts';
 import { createHash } from 'node:crypto';
 import { copyFileSync, createReadStream, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -33,12 +34,12 @@ async function checkUpdate(dir: string, name: string, version: string, payload: 
   return { primary, releaseDate: update.releaseDate };
 }
 
-type Options = { tag: string; prerelease: boolean; dryRun: boolean };
+type Options = { tag: string; prerelease: boolean; dryRun: boolean; brandPrefix?: string };
 
-export async function assemble(source: string, output: string, { tag, prerelease, dryRun }: Options) {
+export async function assemble(source: string, output: string, { tag, prerelease, dryRun, brandPrefix = BRAND.artifactPrefix }: Options) {
   const version = versionOf(tag);
   if (!prerelease && version.includes('-')) throw new Error('Prerelease versions require the test channel');
-  const prefix = `OpenDesign-TV-${version}-`;
+  const prefix = `${brandPrefix}-${version}-`;
   // Keep the two latest-mac.yml files in their respective artifact directories until verified.
   const mac = new Map<string, Awaited<ReturnType<typeof checkUpdate>>>();
   const assets = new Map<string, string>();
@@ -144,6 +145,6 @@ export async function assemble(source: string, output: string, { tag, prerelease
     const assets = [...verified, {
       name: sums, size: lstatSync(join(output, sums)).size, digest: 'sha256:' + await sha256(join(output, sums)),
     }];
-    checkInstalledClients(plan({ tag_name: tag, prerelease, draft: false, published_at: merged.releaseDate, assets }), output);
+    checkInstalledClients(plan({ tag_name: tag, prerelease, draft: false, published_at: merged.releaseDate, assets }), output, brandPrefix);
   }
 }

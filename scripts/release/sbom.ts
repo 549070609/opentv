@@ -1,3 +1,4 @@
+import { BRAND } from '../../shared/brand.ts';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -58,7 +59,7 @@ export function desktopSbom(root: string, sources: string, platform: string) {
     serialNumber: 'urn:uuid:' + randomUUID(),
     metadata: {
       lifecycles: [{ phase: 'build' }],
-      component: { type: 'application', name: 'OpenDesign TV', version,
+      component: { type: 'application', name: BRAND.displayName, version,
         properties: [{ name: 'opentv:platform', value: platform }] },
     },
     components,
@@ -70,7 +71,7 @@ if (import.meta.main) {
   const sources = readFileSync('desktop/.media/SOURCES.txt', 'utf8');
   const bom = desktopSbom('.', sources, platform);
   const suffix = platform.replace(/^darwin-/, 'mac-').replace(/^win32-/, 'win-');
-  const name = `OpenDesign-TV-${bom.metadata.component.version}-${suffix}.cdx.json`;
+  const name = `${BRAND.artifactPrefix}-${bom.metadata.component.version}-${suffix}.cdx.json`;
   writeFileSync(join('desktop/release', name), JSON.stringify(bom, null, 2) + '\n');
   if (process.env.GITHUB_OUTPUT) {
     writeFileSync(process.env.GITHUB_OUTPUT, 'path=desktop/release/' + name + '\n', { flag: 'a' });

@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { BRAND } from '../../shared/brand.ts';
 import { digest, serveUpdate } from './feed.mjs';
 
 for (const [platform, manifest, suffix] of [
@@ -12,7 +13,7 @@ for (const [platform, manifest, suffix] of [
   test(platform + ' fixture validates the candidate and only serves declared files on loopback', async t => {
     const dir = await mkdtemp(join(tmpdir(), 'desktop-feed-'));
     t.after(() => rm(dir, { recursive: true, force: true }));
-    const name = 'OpenDesign-TV-0.2.10-' + suffix;
+    const name = BRAND.artifactPrefix + '-0.2.10-' + suffix;
     const path = join(dir, name);
     await writeFile(path, '0123456789');
     await writeFile(path + '.blockmap', 'map');
@@ -44,5 +45,37 @@ for (const [platform, manifest, suffix] of [
     metadata.files[0].url = 'https://example.invalid/' + name;
     await writeFile(join(dir, manifest), JSON.stringify(metadata));
     await assert.rejects(serveUpdate(dir, '0.2.9', options), /Missing update file/);
+  });
+}
+
+for (const [previous, version, compat, oldPrefix, served] of [
+  ['0.1.1', '0.1.4', false, 'OpenDesign-TV', 'OpenDesign-TV'],
+  ['0.1.2', '0.1.4', false, 'OpenDesign-TV', 'OpenDesign-TV'],
+  ['0.1.3', '0.1.4', false, 'OpenDesign-TV', 'OpenDesign-TV'],
+  ['0.1.3-test.3', '0.1.4-test.1', false, 'OpenDesign-TV', 'OpenDesign-TV'],
+  ['0.1.4', '0.1.5', true, 'OpenTV', 'OpenDesign-TV'],
+  ['0.1.5', '0.2.0', false, 'OpenTV', 'OpenTV'],
+]) {
+  test(`upgrade from ${previous} to ${version} serves the requested payload and both blockmap generations`, async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'desktop-feed-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const name = `OpenTV-${version}-mac-arm64.zip`;
+    const path = join(dir, name);
+    await writeFile(path, 'payload');
+    await writeFile(path + '.blockmap', 'new');
+    await writeFile(join(dir, `${oldPrefix}-${previous}-mac-arm64.zip.blockmap`), 'old');
+    const files = [{ url: name, size: 7, sha512: await digest(path, 'sha512', 'base64') }];
+    await writeFile(join(dir, 'latest-mac.yml'), JSON.stringify({ version, files }));
+    const options = { platform: 'darwin', arch: 'arm64', oldDirectory: dir, compat };
+    if (version.includes('-')) await assert.rejects(serveUpdate(dir, previous, { ...options, stableOnly: true }));
+    const feed = await serveUpdate(dir, previous, options);
+    t.after(() => feed.close());
+    const info = await (await fetch(feed.url + 'latest-mac.yml')).json();
+    assert.equal(info.path, `${version}/${served}-${version}-mac-arm64.zip`);
+    assert.equal(info.files[0].url, info.path);
+    const url = feed.url + info.path;
+    assert.equal(await (await fetch(url)).text(), 'payload');
+    assert.equal(await (await fetch(url + '.blockmap')).text(), 'new');
+    assert.equal(await (await fetch(url.replaceAll(version, previous) + '.blockmap')).text(), 'old');
   });
 }

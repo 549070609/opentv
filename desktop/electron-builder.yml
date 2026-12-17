@@ -2,7 +2,6 @@
 extends: file:scripts/channel.cjs
 productName: OpenDesign TV
 copyright: Copyright © OpenTV Contributors
-artifactName: OpenDesign-TV-${version}-${os}-${arch}.${ext}
 
 publish:
   provider: generic
@@ -115,13 +114,9 @@ win:
       arch:
         - x64
 
-portable:
-  artifactName: OpenDesign-TV-${version}-${os}-${arch}-portable.${ext}
-
 nsis:
   differentialPackage: store-asar
   include: build/installer.nsh
-  artifactName: OpenDesign-TV-${version}-${os}-${arch}-setup.${ext}
   perMachine: false
   oneClick: false
   allowToChangeInstallationDirectory: true

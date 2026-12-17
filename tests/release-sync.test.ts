@@ -7,10 +7,14 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { parse } from 'yaml';
 import { BRAND } from '../shared/brand.ts';
-import { channelFeed, compareVersions, isLatestRelease, rollout, stagingPercentage } from '../scripts/release/channel.ts';
+import {
+  channelFeed, compareVersions, compatFeedAssetName, compatPayloadPairs,
+  isLatestRelease, latestAliasNames, rollout, stagingPercentage,
+} from '../scripts/release/channel.ts';
+import { checkInstalledClients } from '../scripts/release/compatibility.ts';
 import { buildCard, send } from '../scripts/release/feishu-release-card.ts';
 import { completeRelease, installerNotes, moveLatest, promotionTarget, rollbackTag, updateNotes, type Release } from '../scripts/release/github.ts';
-import { inspectRelease, plan, sums, verify } from '../scripts/release/manifest.ts';
+import { inspectRelease, plan, platforms, sums, verify } from '../scripts/release/manifest.ts';
 import { updatePointers } from '../scripts/release/pointers.ts';
 import { installScriptKey, latestKey, publish, type Store } from '../scripts/release/r2.ts';
 
@@ -352,7 +356,7 @@ test('Card 2.0 uses GitHub until synced and maps mirror channels independently',
     for (const synced of [true, false]) {
       const { card } = buildCard(manifest, synced, releaseBody, undefined, mirror, cardEnv);
       assert.equal(card.schema, '2.0');
-      assert.equal(card.header.title.content, `OpenDesign TV ${tag}${prerelease ? ' 测试版' : ''} 已发布`);
+      assert.equal(card.header.title.content, `${BRAND.displayName} ${tag}${prerelease ? ' 测试版' : ''} 已发布`);
       assert.equal(card.header.template, prerelease ? 'blue' : 'green');
       assert.equal(card.config.summary.content, card.header.title.content);
       const buttons = card.body.elements.filter(b => 'behaviors' in b);
@@ -452,8 +456,8 @@ test('R2 protects other versions from conflicts and checks public sizes before c
   const rendered = readFileSync(join(dir, 'install.sh'), 'utf8');
   assert.match(rendered, /PINNED_TEAM_ID="ABCD123456"/);
   assert.doesNotMatch(rendered, /__APPLE_TEAM_ID__|mirror\.example/);
-  assert.deepEqual(writes, [latest, installScript, ...installers.map(name =>
-    'opentv/desktop/test/latest/' + name.replace('-0.1.0', ''))]);
+  const downloads = platforms.flatMap(({ id, suffix }) => latestAliasNames('test', id, suffix));
+  assert.deepEqual(writes, [latest, installScript, ...downloads.map(name => 'opentv/desktop/test/latest/' + name)]);
   writes.length = 0;
   store.get = (key, path) => {
     if (key !== latest) return;
@@ -550,7 +554,8 @@ sha512: def==
   await publish(manifest, dir, store);
   assert.deepEqual(events, [
     ...manifest.files.flatMap(f => [root + '0.1.0/' + f.name, 'HEAD ' + f.url]),
-    root + 'latest.json', ...stableDownloads.map(key => root + key), root + 'latest/OpenDesign-TV-linux-x86_64.AppImage',
+    root + 'latest.json', ...stableDownloads.map(key => root + key),
+    ...latestAliasNames('stable', 'linux-x64', '-linux-x86_64.AppImage').map(name => root + 'latest/' + name),
     root + 'latest-mac.yml', root + 'latest.yml',
   ]);
   assert.equal(feeds.get(root + 'latest-mac.yml'), macYaml.replaceAll('OpenDesign-TV-', '0.1.0/OpenDesign-TV-'));
@@ -652,16 +657,16 @@ test('rollout percentage accepts whole percentages and distinguishes an omitted 
   for (const invalid of ['0', '-1', '101', '1.2', ' 4', '10%', '1e1']) assert.throws(() => stagingPercentage(invalid));
 });
 
-function existingChannel(product = 'OpenDesign-TV', channel = 'stable') {
+function existingChannel(product = 'OpenDesign-TV', channel = 'stable', version = '0.1.0', linux = false) {
   const root = 'opentv/desktop/' + channel + '/';
-  const prefix = root + '0.1.0/';
-  const arm = product + '-0.1.0-mac-arm64.zip';
-  const intel = product + '-0.1.0-mac-x64.zip';
-  const downloads = installers.slice(0, 3).map(name => name.replace('OpenDesign-TV', product));
+  const prefix = root + version + '/';
+  const arm = product + '-' + version + '-mac-arm64.zip';
+  const intel = product + '-' + version + '-mac-x64.zip';
+  const downloads = installers.slice(0, linux ? 4 : 3).map(name => name.replace('OpenDesign-TV-0.1.0', product + '-' + version));
   const win = downloads[2];
   const binaries = [...downloads, arm, intel, ...[arm, intel, win].map(name => name + '.blockmap')];
   const hash = (name: string) => createHash('sha512').update(name).digest('base64');
-  const feed = (...names: string[]) => `version: 0.1.0
+  const feed = (...names: string[]) => `version: ${version}
 files:
 ${names.map(name => `- url: ${name}\n  size: ${name.length}\n  sha512: ${hash(name)}`).join('\n')}
 path: ${names[0]}
@@ -674,7 +679,7 @@ releaseDate: '2026-12-16T09:15:10.697Z'
   };
   const names = Object.keys(contents);
   const { release, checksums } = fixture(names, names.length, contents);
-  const manifest = plan({ ...release, tag_name: 'v0.1.0', prerelease: channel === 'test' });
+  const manifest = plan({ ...release, tag_name: 'v' + version, prerelease: channel === 'test' });
   const objects = new Map(Object.entries({ ...contents, [sums]: checksums }).map(([name, body]) => [prefix + name, body]));
   objects.set(root + 'latest.json', JSON.stringify(manifest));
   const events: string[] = [];
@@ -687,16 +692,21 @@ releaseDate: '2026-12-16T09:15:10.697Z'
     },
     put(key, path, etag, headers) {
       assert.equal(etag, objects.has(key) ? key + '-etag' : undefined);
-      assert.equal(headers?.cacheControl, 'no-cache');
+      if (!key.startsWith(prefix)) assert.equal(headers?.cacheControl, 'no-cache');
       events.push('put ' + key);
       objects.set(key, readFileSync(path, 'utf8'));
     },
     async check(url, size) {
       const key = new URL(url).pathname.slice(1);
       events.push('check ' + key);
-      assert.equal(objects.get(key)?.length, size);
+      assert.equal(objects.get(key)?.length, size, 'Public size check failed for ' + key);
     },
-    copy(source, key) {
+    copy(source, key, headers) {
+      if (key.startsWith(prefix)) {
+        assert.deepEqual(headers, { contentType: 'application/octet-stream', contentDisposition: 'attachment' });
+      } else {
+        assert.equal(headers.contentDisposition, 'attachment; filename="' + source.slice(prefix.length) + '"');
+      }
       events.push('copy ' + key);
       assert.ok(source.startsWith(prefix));
       objects.set(key, objects.get(source)!);
@@ -1075,4 +1085,161 @@ test('rollback requires exact confirmation, revokes the bad tag and checks GitHu
   assert.equal(rollback.header.template, 'red');
   assert.match(rollback.header.title.content, /0\.2\.0 → 0\.1\.0/);
   assert.ok(JSON.stringify(rollback.body).includes(mirror + '/stable/0.1.0/'));
+});
+
+test('compatibility is opt-in by brand and never renames historical or unrelated assets', () => {
+  for (const channel of ['stable', 'test']) {
+    const { manifest } = existingChannel('OpenDesign-TV', channel, '0.1.3');
+    assert.deepEqual(compatPayloadPairs(manifest, 'OpenDesign-TV'), []);
+    assert.deepEqual(compatPayloadPairs(manifest, 'OpenTV'), []);
+    assert.deepEqual(latestAliasNames(channel, 'linux-x64', '-linux-x86_64.AppImage', 'OpenDesign-TV'),
+      ['OpenDesign-TV-linux-x86_64.AppImage']);
+    assert.deepEqual(latestAliasNames(channel, 'win-x64', '-win-x64-setup.exe', 'OpenDesign-TV'),
+      channel === 'stable' ? ['OpenDesign-TV-win-x64-setup.exe', 'OpenTV-win-x64-setup.exe'] : ['OpenDesign-TV-win-x64-setup.exe']);
+  }
+  const name = 'OpenTV-0.1.4-win-x64-setup.exe';
+  assert.equal(compatFeedAssetName(name, '0.1.4', 'OpenTV', ''), name);
+  assert.equal(compatFeedAssetName(name, '0.1.5', 'OpenTV'), name);
+  const { manifest } = existingChannel('OpenTV', 'stable', '0.1.4');
+  const source = `version: 0.1.4\nfiles: [{url: '${name}'}] # ${name}\npath: "${name}"\nreleaseNotes: ${name}\n`;
+  const target = '0.1.4/OpenDesign-TV-0.1.4-win-x64-setup.exe';
+  assert.equal(channelFeed(source, manifest, undefined, 'OpenTV'),
+    source.replace(`'${name}'`, `'${target}'`).replace(`"${name}"`, `"${target}"`));
+});
+
+test('a test release without Intel has only four compatibility objects and refuses incomplete updater metadata', () => {
+  const { manifest } = existingChannel('OpenTV', 'test', '0.1.4-test.1');
+  manifest.files = manifest.files.filter(f => !f.name.includes('mac-x64'));
+  const pairs = compatPayloadPairs(manifest, 'OpenTV');
+  assert.equal(pairs.length, 4);
+  assert.ok(pairs.every(pair => /mac-arm64\.zip|win-x64-setup\.exe/.test(pair.compatKey)));
+  const dmg = 'OpenTV-0.1.4-test.1-mac-arm64.dmg';
+  assert.throws(() => channelFeed(`version: 0.1.4-test.1\npath: ${dmg}\nfiles: [{url: ${dmg}}]`, manifest, undefined, 'OpenTV'),
+    /No compatibility copy/);
+  manifest.files = manifest.files.filter(f => !f.name.endsWith('.zip.blockmap'));
+  assert.throws(() => compatPayloadPairs(manifest, 'OpenTV'), /Missing updater blockmap/);
+});
+
+function renamedRelease(t: TestContext, channel = 'stable') {
+  const version = channel === 'test' ? '0.1.4-test.1' : '0.1.4';
+  const state = existingChannel('OpenTV', channel, version, true);
+  const { prefix, root, objects, manifest, store } = state;
+  const dir = temp(t);
+  const files = join(dir, 'files');
+  mkdirSync(files);
+  for (const { name } of manifest.files) {
+    writeFileSync(join(files, name), objects.get(prefix + name)!);
+    objects.delete(prefix + name);
+  }
+  objects.delete(root + 'latest.json');
+  const upload = (percentage?: number, latest = true) => publish(manifest, dir, store, latest, percentage, undefined, 'OpenTV');
+  const mirrors = ['mac-arm64.zip', 'mac-x64.zip', 'win-x64-setup.exe'].flatMap(suffix => {
+    const key = prefix + 'OpenDesign-TV-' + version + '-' + suffix;
+    return [key, key + '.blockmap'];
+  });
+  return { ...state, files, upload, mirrors, version };
+}
+
+for (const channel of ['stable', 'test']) {
+  test(channel + ' first full publish keeps canonical assets, checks six mirrors and serves both installer names', async t => {
+    const { upload, root, prefix, objects, manifest, files, events, mirrors, version } = renamedRelease(t, channel);
+    if (channel === 'test') {
+      const previous = process.env.APPLE_TEAM_ID;
+      t.after(() => {
+        if (previous === undefined) delete process.env.APPLE_TEAM_ID;
+        else process.env.APPLE_TEAM_ID = previous;
+      });
+      process.env.APPLE_TEAM_ID = 'ABCD123456';
+    }
+    checkInstalledClients(manifest, files, 'OpenTV');
+    assert.equal((await upload()).pointersUpdated, true);
+    const claim = events.indexOf('put ' + root + 'latest.json');
+    for (const key of mirrors) {
+      const copy = events.indexOf('copy ' + key);
+      const check = events.indexOf('check ' + key);
+      assert.ok(copy > events.indexOf('check ' + prefix + sums) && check > copy && check < claim);
+      assert.equal(objects.get(key), objects.get(key.replace('OpenDesign-TV-', 'OpenTV-')));
+    }
+    for (const feed of ['latest.yml', 'latest-mac.yml']) {
+      const canonical = objects.get(prefix + feed)!;
+      assert.equal(objects.get(root + feed), canonical.replaceAll('OpenTV-', version + '/OpenDesign-TV-'));
+      assert.equal(readFileSync(join(files, feed), 'utf8'), canonical);
+    }
+    assert.equal(events.filter(e => e.startsWith('copy ' + root + 'latest/')).length, 8);
+    for (const suffix of ['mac-arm64.dmg', 'mac-x64.dmg', 'win-x64-setup.exe', 'linux-x86_64.AppImage']) {
+      for (const product of ['OpenDesign-TV', 'OpenTV']) {
+        assert.equal(objects.get(root + 'latest/' + product + '-' + suffix), 'OpenTV-' + version + '-' + suffix);
+      }
+    }
+    events.length = 0;
+    await upload();
+    assert.ok(!events.some(e => e.startsWith('copy ' + prefix)));
+    objects.set(mirrors[0], 'x'.repeat(objects.get(mirrors[0])!.length));
+    events.length = 0;
+    await assert.rejects(upload(), /Refusing to overwrite/);
+    assert.ok(events.every(e => !/^(put|copy) /.test(e)));
+  });
+}
+
+test('10% rollout checks every mirror before staging and rechecks them before increasing coverage', async t => {
+  const { root, objects, mirrors, store, events, upload } = renamedRelease(t);
+  const current = JSON.stringify(existingChannel('OpenDesign-TV', 'stable', '0.1.3').manifest);
+  objects.set(root + 'latest.json', current);
+  await upload(10);
+  const staged = events.indexOf('put ' + root + 'rollout.json');
+  for (const key of mirrors) {
+    const copy = events.indexOf('copy ' + key);
+    const check = events.indexOf('check ' + key);
+    assert.ok(copy >= 0 && check > copy && check < staged);
+  }
+  assert.equal(objects.get(root + 'latest.json'), current);
+  assert.ok(!events.some(e => e.startsWith('copy ' + root + 'latest/')));
+  for (const feed of ['latest.yml', 'latest-mac.yml']) {
+    const info = parse(objects.get(root + feed)!);
+    assert.equal(info.stagingPercentage, 10);
+    assert.match(info.path, /^0\.1\.4\/OpenDesign-TV-0\.1\.4-/);
+  }
+  const options = { tag: 'v0.1.4', channel: 'stable', feedsOnly: true, brandPrefix: 'OpenTV' };
+  const missing = mirrors[5];
+  const original = objects.get(missing)!;
+  objects.delete(missing);
+  events.length = 0;
+  for (const percentage of [50, 100]) await assert.rejects(updatePointers(temp(t), { ...options, percentage }, store), /Public size check failed/);
+  assert.ok(events.every(e => !/^(put|copy) /.test(e)));
+  objects.set(missing, original);
+  await updatePointers(temp(t), options, store);
+  assert.equal(JSON.parse(objects.get(root + 'latest.json')!).version, '0.1.4');
+});
+
+test('both backfill paths prepare immutable mirrors without touching channel pointers', async t => {
+  for (const latest of [true, false]) {
+    const { root, objects, events, mirrors, upload } = renamedRelease(t);
+    objects.set(root + 'latest.json', JSON.stringify(existingChannel('OpenTV', 'stable', '0.1.5').manifest));
+    assert.equal((await upload(undefined, latest)).pointersUpdated, false);
+    assert.deepEqual(events.filter(e => e.startsWith('copy ')).sort(), mirrors.map(key => 'copy ' + key).sort());
+    assert.ok(mirrors.every(key => events.includes('check ' + key)));
+    assert.ok(!events.includes('put ' + root + 'latest.json'));
+  }
+});
+
+test('renamed releases can roll back across all three naming eras using canonical checksums', async t => {
+  for (const version of ['0.1.0', '0.1.2', '0.1.4']) {
+    const product = version === '0.1.2' ? 'OpenDesign-TV' : 'OpenTV';
+    const { manifest, root, objects, events, store } = existingChannel(product, 'stable', version);
+    objects.set(root + 'latest.json', JSON.stringify(existingChannel('OpenTV', 'stable', '0.1.5').manifest));
+    const options = { channel: 'stable', fromVersion: '0.1.5', rollbackTo: version, feedsOnly: false, brandPrefix: 'OpenTV' };
+    const pairs = compatPayloadPairs(manifest, 'OpenTV');
+    assert.equal(pairs.length, version === '0.1.4' ? 6 : 0);
+    if (pairs.length) {
+      await assert.rejects(updatePointers(temp(t), options, store), /Public size check failed/);
+      assert.ok(events.every(e => !/^(put|copy) /.test(e)));
+      for (const pair of pairs) objects.set(pair.compatKey, objects.get(pair.sourceKey)!);
+      events.length = 0;
+    }
+    await updatePointers(temp(t), options, store);
+    assert.equal(events.filter(e => e.startsWith('check ')).length, manifest.files.length + pairs.length);
+    const feedPrefix = version === '0.1.0' ? 'OpenTV' : 'OpenDesign-TV';
+    assert.equal(parse(objects.get(root + 'latest.yml')!).path, version + '/' + feedPrefix + '-' + version + '-win-x64-setup.exe');
+    assert.equal(objects.get(root + 'latest/OpenTV-win-x64-setup.exe'), product + '-' + version + '-win-x64-setup.exe');
+  }
 });

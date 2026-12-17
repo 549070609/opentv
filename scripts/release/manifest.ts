@@ -1,3 +1,4 @@
+import { BRAND } from '../../shared/brand.ts';
 import { versionOf } from '../../shared/desktop-version.ts';
 import { createHash } from 'node:crypto';
 import { createReadStream, readFileSync, statSync } from 'node:fs';
@@ -26,17 +27,19 @@ export function channelOf(release: Pick<Release, 'tag_name' | 'prerelease'>) {
   return release.prerelease || release.tag_name.includes('-') ? 'test' : 'stable';
 }
 
-export function inspectRelease(release: Release, origin = 'https://releases.open-design.ai') {
+export function inspectRelease(release: Release, origin = BRAND.internal.updateFeedOrigin) {
   const version = versionOf(release.tag_name);
   if (release.draft || !Number.isFinite(Date.parse(release.published_at))) throw new Error('Unpublished release');
   const base = new URL(origin);
   if (base.protocol !== 'https:' || base.origin !== origin.replace(/\/$/, '')) throw new Error('Invalid public origin');
   const channel = channelOf(release);
-  const prefix = `opentv/desktop/${channel}`;
+  const prefix = `${BRAND.internal.updateFeedPrefix}/${channel}`;
   // Rollback reconstructs the original manifest from the published checksums.
   // Keep one naming scheme per release, including the original 0.1.0 builds.
-  const legacy = /^0\.1\.0(?:-|$)/.test(version) && release.assets.some(asset => asset.name.startsWith('OpenTV-'));
-  const artifactPrefix = legacy ? 'OpenTV-' : 'OpenDesign-TV-';
+  const prefixes = BRAND.legacy.artifactPrefixes.filter(prefix =>
+    release.assets.some(asset => asset.name.startsWith(prefix + '-')));
+  if (prefixes.length !== 1) throw new Error('Expected a single known artifact prefix per release');
+  const artifactPrefix = prefixes[0] + '-';
   const files = release.assets.map(({ name, size, digest }) => {
     if (!/^[\w.-]+$/.test(name) || !Number.isSafeInteger(size) || size <= 0 || !/^sha256:[a-f0-9]{64}$/.test(digest)) {
       throw new Error('Invalid release asset or missing GitHub SHA-256 digest');
@@ -45,7 +48,7 @@ export function inspectRelease(release: Release, origin = 'https://releases.open
     // Signed Mac ZIPs are updater inputs, separate from the DMG download buttons.
     const updater = /^latest.*\.yml$/.test(name) ||
       (name.startsWith(artifactPrefix) && /(?:\.blockmap|-mac-(arm64|x64)\.zip)$/.test(name));
-    const sbom = platforms.some(p => name === `OpenDesign-TV-${version}-${p.id}.cdx.json`);
+    const sbom = platforms.some(p => name === `${artifactPrefix}${version}-${p.id}.cdx.json`);
     if (!platform && name !== sums && !updater && !sbom) {
       throw new Error(`Unexpected release asset: ${name}`);
     }

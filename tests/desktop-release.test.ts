@@ -166,14 +166,14 @@ test('test-profile artifacts cannot be promoted even alongside a complete stable
   await assert.rejects(build(), /test profile/i);
 });
 
-function fixture(t: TestContext, prerelease = false, version = prerelease ? '0.1.1-test.3' : '0.1.0') {
+function fixture(t: TestContext, prerelease = false, version = prerelease ? '0.1.1-test.3' : '0.1.0', brandPrefix = 'OpenDesign-TV') {
   const dir = mkdtempSync(join(tmpdir(), 'opentv-draft-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const source = join(dir, 'source');
   const output = join(dir, 'assets');
   const tag = 'v' + version;
-  const prefix = 'OpenDesign-TV-' + version + '-';
-  const options = { tag, prerelease, dryRun: false };
+  const prefix = brandPrefix + '-' + version + '-';
+  const options = { tag, prerelease, dryRun: false, brandPrefix };
   const expected: string[] = [sums, 'latest-mac.yml'];
 
   function artifact(runner: string, metadata: string, suffix: string) {
@@ -356,4 +356,29 @@ test('real merged Mac and NSIS YAML must remain usable by the installed stable u
   feed.files.pop();
   writeFileSync(path, stringify(feed));
   assert.throws(() => checkInstalledClients(manifest, output), /Installed desktop/);
+});
+
+test('0.1.4 keeps OpenTV in release YAML, checksums and SBOMs while satisfying the frozen installed-client contract', async t => {
+  const { output, build, expected, linux } = fixture(t, false, '0.1.4', 'OpenTV');
+  linux();
+  await build();
+  assert.deepEqual(readdirSync(output).sort(), expected.sort());
+  for (const name of ['latest.yml', 'latest-mac.yml', sums]) {
+    const body = readFileSync(join(output, name), 'utf8');
+    assert.match(body, /OpenTV-0\.1\.4-/);
+    assert.doesNotMatch(body, /OpenDesign-TV/);
+  }
+  const assets = await Promise.all(expected.map(async name => ({
+    name, size: readFileSync(join(output, name)).length, digest: 'sha256:' + await sha256(join(output, name)),
+  })));
+  const release = { tag_name: 'v0.1.4', draft: false, published_at: date, prerelease: false, assets };
+  const manifest = plan(release);
+  await verify(manifest, output);
+  checkInstalledClients(manifest, output, 'OpenTV');
+  assert.throws(() => checkInstalledClients(manifest, output, 'OpenDesign-TV'), /Installed desktop/);
+  for (const suffix of ['.dmg', '.zip', '.blockmap', '.cdx.json']) {
+    const mixed = assets.map(asset => asset.name.endsWith(suffix)
+      ? { ...asset, name: asset.name.replace('OpenTV-', 'OpenDesign-TV-') } : asset);
+    assert.throws(() => plan({ ...release, assets: mixed }), /single known artifact prefix/);
+  }
 });

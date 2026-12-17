@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderTestInstaller } from '../scripts/release/r2.ts';
@@ -176,14 +176,24 @@ test('rendered installer validates the bundle and signature before removing quar
   const mocks = `
     uname() { echo Darwin; }
     curl() { echo "$*"; }
-    osascript() { printf '0.1.3\\tOpenDesign-TV-0.1.3-mac-arm64.zip\\thttps://qa.example.invalid/test.zip\\t%064d\\n' 0; }
+    osascript() { printf '0.1.3\\t%s-0.1.3-mac-arm64.zip\\thttps://qa.example.invalid/test.zip\\t%064d\\n' "$PREFIX" 0; }
     shasum() { printf '%064d  archive\\n' 0; }
-    ditto() { mkdir -p "$3/OpenDesign TV.app"; }
-    plutil() { [[ "$2" == CFBundleIdentifier ]] && echo "$PLIST_ID"; }
+    ditto() {
+      mkdir -p "$3/$APP"
+      if [[ "$MULTIPLE" == 1 ]]; then mkdir "$3/Other.app"; fi
+    }
+    mv() {
+      if [[ "$FAIL_MOVE" == 1 && "$1" == */extract/* ]]; then return 9; fi
+      command mv "$@"
+    }
+    plutil() {
+      [[ "$2" == CFBundleIdentifier ]] || return 1
+      if [[ "$4" == *"OpenDesign TV Candidate.app/"* ]]; then echo "$OLD_ID"; else echo "$PLIST_ID"; fi
+    }
     codesign() { echo "$*"; return "$SIGNATURE_STATUS"; }
     xattr() { echo "$*"; }
   `;
-  function install(id: string, signatureStatus = 0) {
+  function install(id: string, signatureStatus = 0, extra: Record<string, string> = {}) {
     return spawnSync('bash', ['-s', '--', '--latest-url', 'https://qa.example.invalid/latest.json',
       '--mirror', '--arch', 'arm64', '--install-dir', dir, '--no-launch'], {
       input: mocks + script, encoding: 'utf8',
@@ -191,6 +201,8 @@ test('rendered installer validates the bundle and signature before removing quar
         PATH: process.env.PATH, TMPDIR: dir, APPLE_TEAM_ID: 'ZZZZ999999',
         OPENTV_TEST_MIRROR_URL: 'https://mirror.example.invalid/test/',
         PLIST_ID: id, SIGNATURE_STATUS: String(signatureStatus),
+        APP: 'OpenDesign TV.app', PREFIX: 'OpenDesign-TV', OLD_ID: 'io.opentv.desktop.candidate',
+        MULTIPLE: '0', FAIL_MOVE: '0', ...extra,
       },
     });
   }
@@ -217,4 +229,21 @@ test('rendered installer validates the bundle and signature before removing quar
     assert.ok(result.stdout.indexOf('com.apple.quarantine') > result.stdout.indexOf('--verify'));
     assert.ok(readdirSync(dir).includes(name));
   }
+
+  const legacy = join(dir, 'OpenDesign TV Candidate.app');
+  const current = join(dir, 'OpenTV Candidate.app');
+  const candidate = 'io.opentv.desktop.candidate';
+  const renamed = { APP: 'OpenTV.app', PREFIX: 'OpenTV' };
+  assert.equal(install(candidate, 0, { ...renamed, MULTIPLE: '1' }).status, 1);
+  assert.equal(install(candidate, 0, { ...renamed, PREFIX: 'Other' }).status, 1);
+  assert.equal(install(candidate, 0, { ...renamed, FAIL_MOVE: '1' }).status, 9);
+  assert.deepEqual(readdirSync(legacy), []);
+  assert.equal(install(candidate, 0, { ...renamed, OLD_ID: 'io.opentv.desktop' }).status, 0);
+  assert.deepEqual(readdirSync(legacy), []);
+  assert.equal(install(candidate, 0, renamed).status, 0);
+  assert.deepEqual(readdirSync(current), []);
+  assert.ok(!readdirSync(dir).includes('OpenDesign TV Candidate.app'));
+  symlinkSync(join(dir, 'OpenDesign TV.app'), legacy);
+  assert.equal(install(candidate, 0, renamed).status, 0);
+  assert.ok(readdirSync(dir).includes('OpenDesign TV Candidate.app'));
 });

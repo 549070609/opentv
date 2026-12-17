@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { detach, json, readRuntime, tempDirectory, until, verifyInstalledWindow } from './lifecycle.mjs';
 import { fileURLToPath } from 'node:url';
@@ -18,15 +18,16 @@ export async function installation(installer, legacy = false) {
   assert.equal(process.env.OPENTV_DISPOSABLE_USER, '1', 'Use an empty, disposable OS account');
   await mkdir(reports, { recursive: true });
   const work = await tempDirectory('otv-');
-  const root = join(work, '安装 测试', legacy ? 'OpenTV.app' : win ? 'OpenTV' : 'OpenDesign TV.app');
-  const executable = win ? join(root, 'OpenTV.exe') : join(root, 'Contents/MacOS/OpenTV');
+  const parent = join(work, '安装 测试');
+  let root = win ? join(parent, 'OpenTV') : undefined;
+  const executable = () => root && join(root, win ? 'OpenTV.exe' : 'Contents/MacOS/OpenTV');
   function windows(action, pid, packagePath = installer) {
     execFileSync('pwsh', ['-NoProfile', '-File', join(desktop, 'e2e/windows.ps1'), action,
       '-Root', root, '-Report', reports, '-Installer', packagePath, ...(pid ? ['-Sidecar', String(pid)] : [])],
     { stdio: action === 'VerifyUpdate' ? 'pipe' : 'inherit', timeout: 180_000 });
   }
   async function install(overwrite = false) {
-    await mkdir(dirname(root), { recursive: true });
+    await mkdir(parent, { recursive: true });
     if (win) {
       if (!overwrite) windows('Preflight');
       windows(overwrite ? 'Overwrite' : 'Install');
@@ -34,20 +35,23 @@ export async function installation(installer, legacy = false) {
       const mount = join(work, 'mount');
       execFileSync('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mount, installer]);
       try {
+        const apps = (await readdir(mount, { withFileTypes: true })).filter(entry => entry.name.endsWith('.app'));
+        assert.ok(apps.length === 1 && apps[0].isDirectory(), 'Expected one app bundle on the disk image');
+        root ??= join(parent, legacy ? 'OpenTV.app' : apps[0].name);
         if (overwrite) await rm(root, { recursive: true });
-        execFileSync('ditto', [join(mount, 'OpenDesign TV.app'), root]);
+        execFileSync('ditto', [join(mount, apps[0].name), root]);
       } finally {
         await detach(mount);
       }
     }
-    assert.ok(existsSync(executable));
+    assert.ok(existsSync(executable()));
   }
   async function remove() {
     if (win) windows('Uninstall');
     else await rm(root, { recursive: true });
     assert.ok(!existsSync(root));
   }
-  return { work, root, executable, windows, install, remove };
+  return { work, get root() { return root; }, get executable() { return executable(); }, windows, install, remove };
 }
 
 export async function seedProject(origin) {
@@ -78,8 +82,8 @@ export async function verifyProject({ project, canvas }, config, origin) {
 
 async function smoke(installer) {
   const target = await installation(installer);
-  const { work, executable, install, remove } = target;
-  const options = launchOptions(executable, join(work, 'profile'));
+  const { work, install, remove } = target;
+  const options = launchOptions(target.executable, join(work, 'profile'));
   const { env } = options;
   const config = candidate ? join(env.OPENTV_HOME, 'desktop-candidate/test/config.json') : env.OPENTV_CONFIG_PATH;
   for (const dir of [dirname(config), env.APPDATA, env.LOCALAPPDATA]) await mkdir(dir, { recursive: true });
@@ -112,6 +116,8 @@ async function smoke(installer) {
       console.log('Window helper ready in ' + (Date.now() - started) + ' ms');
     }
     await install();
+    const { executable } = target;
+    options.executablePath = executable;
     if (!process.argv.includes('--public')) {
       await security.verify(win ? executable : target.root);
       if (win) target.windows('Rollback');
@@ -126,9 +132,9 @@ async function smoke(installer) {
       cwd: desktop, stdio: 'inherit', env: { ...process.env, OPENTV_E2E_EXE: executable, OPENTV_E2E_REPORTS: reports },
     });
   } finally {
-    if (existsSync(executable)) await remove();
+    if (target.executable && existsSync(target.executable)) await remove();
     if (seed) await verifyProject(seed, config);
-    if (!existsSync(target.root)) await rm(work, { recursive: true, force: true });
+    if (!target.root || !existsSync(target.root)) await rm(work, { recursive: true, force: true });
   }
 }
 
