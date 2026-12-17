@@ -96,7 +96,13 @@ export function desktopRecovery(options: {
         }
       }
       if (options.prepareStorage && loadedUrl !== url) {
-        await options.prepareStorage(url, win.webContents.session).catch(() => console.warn('Cannot migrate local Studio preferences'));
+        try {
+          await options.prepareStorage(url, win.webContents.session);
+        } catch {
+          // Do not accept new drafts on an origin we could not persist for the next launch.
+          if (live() && attempt === navigation && service.url === url && !paused) show({ type: 'Renderer', reason: 'load-failed' });
+          return;
+        }
         if (!live() || attempt !== navigation || service.url !== url || paused) return;
       }
       // The preload can invoke main-process handlers before did-finish-load.

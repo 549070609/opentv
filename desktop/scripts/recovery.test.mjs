@@ -327,7 +327,7 @@ test('same-port recovery preserves the canvas, a moved origin uses the save guar
   await recovery.stop();
 });
 
-async function recoveryFixture(t) {
+async function recoveryFixture(t, prepareStorage) {
   const captured = [];
   const diagnostics = {
     incidentId: 'ABCD-EFGH',
@@ -374,7 +374,7 @@ async function recoveryFixture(t) {
   const started = { appUrl, managed: true };
   const manager = { async start() { return started; }, async stop() {}, isRunning: () => true };
   const recovery = desktopRecovery({
-    diagnostics, Window, dialogs, manager, locale: () => 'en-US',
+    diagnostics, Window, dialogs, manager, locale: () => 'en-US', prepareStorage,
     shuttingDown: () => false, publish() {}, ready() {},
   });
   t.after(async () => {
@@ -611,4 +611,16 @@ test('shutdown recognizes signal exits and allows a delayed exit after SIGKILL',
   await delayed;
   assert.deepEqual(kills, ['SIGTERM', 'SIGKILL']);
   assert.equal(manager.child, null);
+});
+
+test('a failed storage migration offers retry before the new origin can accept edits', async t => {
+  let attempts = 0;
+  const f = await recoveryFixture(t, async () => {
+    if (++attempts === 1) throw new Error('Temporary profile lock');
+  });
+  assert.equal(f.win.url, undefined);
+  f.recovery.reload();
+  await settle();
+  assert.equal(attempts, 2);
+  assert.equal(f.win.url, f.started.appUrl + '/');
 });

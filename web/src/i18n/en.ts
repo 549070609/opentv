@@ -309,6 +309,8 @@ export const en = {
     title: 'Plugins & Built-In Skills',
     subtitle: 'Built-in creative skills and local workspace extensions.',
     mcpEndpoint: 'HTTP Streamable MCP Endpoint',
+    httpSession: 'Copied HTTP settings expire when OpenDesign TV restarts. Copy them again or use Managed Stdio to reconnect automatically.',
+    httpAvailability: 'Keep OpenDesign TV open to use HTTP.',
     stdioCommand: 'Stdio MCP Command',
     builtInSkills: 'Built-In Skills',
     localAgents: 'Detected Local Agent CLIs',

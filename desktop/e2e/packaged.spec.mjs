@@ -103,3 +103,12 @@ test('home drafts follow the renderer across sidecar ports', async ({ desktop })
   await expect(next.ui('home-composer-input')).toHaveValue(draft);
   await next.stop();
 });
+
+test('manual HTTP setup explains session lifetime and the persistent transport', async ({ desktop }) => {
+  const { page, origin, ui, stop } = await desktop.start();
+  await page.goto(origin + '/mcp-hub');
+  await ui('mcp-advanced-toggle').click();
+  await page.getByRole('tab', { name: /^HTTP/ }).click();
+  await expect(ui('mcp-session-note')).toContainText(/restart.*Stdio/);
+  await stop();
+});

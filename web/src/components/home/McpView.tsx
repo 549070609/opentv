@@ -1272,9 +1272,9 @@ export function McpView() {
                             ? isZh
                               ? '受管 Stdio 使用桌面密钥或账号时，请保持 OpenDesign TV 运行。升级后请重新连接 MCP。'
                               : 'Keep OpenDesign TV open to use desktop keys or sign-in over stdio. Reconnect MCP after upgrading.'
-                            : isZh
-                              ? `HTTP (:${endpointPort})：需保持 OpenDesign TV 运行。`
-                              : `HTTP (:${endpointPort}): requires OpenDesign TV running.`}
+                            : activeConfigText.includes('Bearer ')
+                              ? <span data-testid="mcp-session-note">{t.plugins.httpSession}</span>
+                              : t.plugins.httpAvailability}
                         </div>
                       </div>
                       <Tabs
