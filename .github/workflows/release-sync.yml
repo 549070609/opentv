@@ -186,7 +186,6 @@ jobs:
         env:
           OPENTV_MIRROR_URL: ${{ secrets.OPENTV_MIRROR_URL }}
           SYNCED: ${{ steps.upload.outputs.synced }}
-          FULL: ${{ steps.upload.outputs.full }}
           POINTERS_UPDATED: ${{ steps.upload.outputs.pointers_updated }}
           NOTIFY_ENABLED: ${{ vars.FEISHU_DESKTOP_NOTIFY_ENABLED }}
           WEBHOOK: ${{ secrets.FEISHU_DESKTOP_NOTIFY_WEBHOOK }}

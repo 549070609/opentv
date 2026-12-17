@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { parse } from 'yaml';
-import { loadStartRollout, stableStartPercentage, startRollout } from '../scripts/release/default-rollout.ts';
+import { liveRollout, loadStartRollout, stableStartPercentage, startRollout } from '../scripts/release/default-rollout.ts';
 import { inspectRelease } from '../scripts/release/manifest.ts';
 
 function temp(t: TestContext) {
@@ -92,4 +92,57 @@ test('workflow inputs and the runbook describe the 10% stable default and the fu
   assert.match(runbook, /默认从 10% 开始/);
   assert.match(runbook, /staging_percentage=100.*min_version/);
   assert.doesNotMatch(runbook, /当前正式发布流程未传比例时会全量同步/);
+});
+
+const feed = (version: string, percentage?: number) =>
+  (percentage === undefined ? '' : `stagingPercentage: ${percentage}\n`) + `version: ${version}\nfiles:\n  - url: a.zip\npath: a.zip\n`;
+
+test('the live rollout is read from the public updater feeds', () => {
+  assert.equal(liveRollout('0.1.4', { mac: feed('0.1.3'), windows: feed('0.1.3') }), null);
+  assert.equal(liveRollout('0.1.4', { mac: undefined, windows: undefined }), null);
+  assert.equal(liveRollout('0.1.4', { mac: feed('0.1.4'), windows: feed('0.1.4') }), 100);
+  assert.equal(liveRollout('0.1.4', { mac: feed('0.1.4', 25), windows: feed('0.1.4', 25) }), 25);
+  assert.deepEqual(liveRollout('0.1.4', { mac: feed('0.1.4', 10), windows: feed('0.1.4', 0) }), { mac: 10, windows: 0 });
+  // One feed on the new version and the other not cannot be resumed safely.
+  assert.throws(() => liveRollout('0.1.4', { mac: feed('0.1.4', 10), windows: feed('0.1.3') }), /staging_percentage/);
+  assert.throws(() => liveRollout('0.1.4', { mac: 'version: [', windows: feed('0.1.4') }), /staging_percentage/);
+});
+
+test('re-running the newest stable release without a percentage keeps the rollout it already has', t => {
+  const run = (live: Parameters<typeof startRollout>[0]['live'], minVersion?: string) => {
+    const dir = temp(t);
+    return { value: startRollout({ requested: undefined, channel: 'stable', latestRelease: true, minVersion, dir, live }), stored: loadStartRollout(dir) };
+  };
+  // Already full and GitHub Latest: a card preview or retry stays full instead of hitting the Latest guard at 10%.
+  assert.deepEqual(run(100), { value: undefined, stored: undefined });
+  assert.deepEqual(run(100, '0.1.3'), { value: undefined, stored: undefined });
+  // An active rollout continues at its current percentage instead of falling back to 10%.
+  assert.deepEqual(run(50), { value: 50, stored: 50 });
+  assert.deepEqual(run({ mac: 25, windows: 0 }), { value: { mac: 25, windows: 0 }, stored: { mac: 25, windows: 0 } });
+  assert.deepEqual(run({ mac: 100, windows: 100 }), { value: undefined, stored: undefined });
+  assert.throws(() => run(50, '0.1.3').value, /min_version/);
+  // Only a version that no feed serves yet starts at 10%.
+  assert.deepEqual(run(null), { value: 10, stored: 10 });
+  // A stale decision in a reused directory is cleared when this run keeps the full rollout.
+  const reused = temp(t);
+  startRollout({ requested: undefined, channel: 'stable', latestRelease: true, dir: reused, live: null });
+  assert.equal(loadStartRollout(reused), 10);
+  startRollout({ requested: 100, channel: 'stable', latestRelease: true, dir: reused });
+  assert.equal(loadStartRollout(reused), undefined);
+});
+
+test('every documented emergency and recovery command uses inputs the workflow really has', () => {
+  const runbook = readFileSync(new URL('../docs/releasing-desktop.md', import.meta.url), 'utf8');
+  const section = runbook.slice(runbook.indexOf('### 紧急强升'), runbook.indexOf('### 灰度观察和回滚红线'));
+  const recovery = runbook.slice(runbook.indexOf('## 8. '), runbook.indexOf('### 紧急强升'));
+  const commands = [...(section + recovery).matchAll(/gh workflow run ([\w.-]+)[^`]*?(?=\n\s*```)/g)];
+  assert.ok(commands.length >= 2);
+  for (const [command, name] of commands) {
+    const workflow = parse(readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), 'utf8'));
+    const inputs = workflow.on.workflow_dispatch.inputs;
+    for (const [, input] of command.matchAll(/-f (\w+)=/g)) assert.ok(input in inputs, `${name} has no ${input} input`);
+  }
+  assert.match(section, /-f feeds_only=true[^`]*-f staging_percentage=100 -f min_version=/);
+  // The recovery from a mistakenly checked "Set as the latest release" is spelled out.
+  assert.match(recovery, /gh release edit v[\d.]+ [^\n]*--latest/);
 });

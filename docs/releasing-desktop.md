@@ -115,7 +115,7 @@ gh run list -R github.com/nexu-io/opendesign-tv --workflow desktop-candidate.yml
 
 仓库 Actions 变量 `FEISHU_DESKTOP_NOTIFY_ENABLED` 设为 `true` 且已配置 Secret `FEISHU_DESKTOP_NOTIFY_WEBHOOK` 时，发布通知才会发送。机器人启用签名校验时还需 Secret `FEISHU_DESKTOP_NOTIFY_SECRET`。发布和回滚时自动通知，卡片会写明当前推送比例。手动扩量、全量或其他手动同步需另选 `notify=true`。只补写文件、未改动渠道指针的同步不发卡。
 
-要预览卡片，请按第 4 节用已发布的 tag 预演 `release-sync.yml`。在运行摘要或 `desktop-release-preview` 产物的 `card.json` 中核对卡片。预演不会发送通知，下载按钮指向 GitHub，实际同步成功后指向 R2。下方 `desktop-release.yml` 的发布预演不会生成卡片。
+要预览卡片，请按第 4 节用已发布的 tag 预演 `release-sync.yml`。在运行摘要或 `desktop-release-preview` 产物的 `card.json` 中核对卡片。预演不会发送通知，下载按钮指向 GitHub，实际同步成功后指向 R2。下方 `desktop-release.yml` 的发布预演不会生成卡片。预览或重跑最新正式版时，不传比例会沿用公网更新源当前的推送比例：已全量的保持全量，灰度中的保持当前比例，只有尚未上线的新版本才按 10% 首发。
 
 ### 在 CI 内发布并同步
 
@@ -189,7 +189,7 @@ CycloneDX 1.6 清单记录构建输入，包含根目录和 desktop 锁文件中
 
 ### 预演、重跑与补写
 
-先用以下命令预演，在运行摘要核对从 R2 补取的文件和两份更新清单。预演不会写入 R2、修改 Release 或发送通知。确认后将 `dry_run` 改为 `false` 重跑。
+先用以下命令预演，在运行摘要核对从 R2 补取的文件和两份更新清单。重跑最新正式版且不传比例时，同步沿用公网更新源当前的比例（已全量的仍全量，灰度中的保持原比例），不会退回 10%。要改比例时显式传 `staging_percentage`，或按第 8 节用 `feeds_only`。预演不会写入 R2、修改 Release 或发送通知。确认后将 `dry_run` 改为 `false` 重跑。
 
 ```sh
 gh workflow run release-sync.yml -R github.com/nexu-io/opendesign-tv --ref main \
@@ -259,11 +259,34 @@ node scripts/release/verify-mirror.ts /path/to/latest.json
 
 ## 8. 分批推送、最低版本与回滚
 
-1. 正式版默认从 10% 开始推送：通过第 3 节的自动发布（`publish_and_sync=true`）、在 GitHub 手动发布草稿，或手动同步最新正式版时，只要没有传比例，就按 10% 灰度首发。手动指定的比例照旧生效，例如首发就指定 `mac_percentage=10`、`windows_percentage=0`，或传 `staging_percentage=100` 直接全量。测试渠道、候选包、补写旧版本和 `feeds_only`、回滚不受默认值影响。在 GitHub 手动发布草稿时，取消勾选 “Set as the latest release”，否则灰度首发会因 GitHub Latest 已指向新版本而失败，此时按提示用 `staging_percentage=100` 重跑同步。灰度期间只更新两个根清单和 `rollout.json`。GitHub Latest、`latest.json` 和固定下载地址保留上一正式版。每个系统只有一份更新清单，设为 0% 时该系统的旧客户端也暂时无法自动升到上一正式版，请缩短灰度窗口。
+1. 正式版默认从 10% 开始推送：通过第 3 节的自动发布（`publish_and_sync=true`）、在 GitHub 手动发布草稿，或手动同步最新正式版时，只要没有传比例，就按 10% 灰度首发。手动指定的比例照旧生效，例如首发就指定 `mac_percentage=10`、`windows_percentage=0`，或传 `staging_percentage=100` 直接全量。测试渠道、候选包、补写旧版本和 `feeds_only`、回滚不受默认值影响。在 GitHub 手动发布草稿时，取消勾选 “Set as the latest release”。如果误勾了，自动同步会在写入 R2 前失败（GitHub Latest 已指向新版本，不能灰度）。要恢复到 10% 灰度，先把 Latest 切回上一正式版，再不传比例重跑同步：
+
+   ```sh
+   gh release edit v0.1.2 -R github.com/nexu-io/opendesign-tv --latest
+   gh workflow run release-sync.yml -R github.com/nexu-io/opendesign-tv --ref main \
+     -f tag=v0.1.3 -f dry_run=false -f notify=true
+   ```
+
+   决定直接全量时，改为在重跑命令中加 `-f staging_percentage=100`。灰度期间只更新两个根清单和 `rollout.json`。GitHub Latest、`latest.json` 和固定下载地址保留上一正式版。每个系统只有一份更新清单，设为 0% 时该系统的旧客户端也暂时无法自动升到上一正式版，请缩短灰度窗口。
 2. 在 `release-sync.yml` 使用 `feeds_only=true`、`tag=v0.1.3`。先按默认 `dry_run=true` 预览，再经批准执行。可以分别传 `mac_percentage=50`、`windows_percentage=0`，或用统一的 `staging_percentage=50`。观察下载失败、安装确认和崩溃情况，按下文红线逐档扩量。扩量和全量都通过这一步完成：例如传 `staging_percentage=25`、`50`，最后传 `staging_percentage=100`（或两个平台都传 100），需要通知时加 `notify=true`。全量才切换下载入口，正式渠道会移动并回读 GitHub Latest。重复第 5 节公网核验。
-3. 仅全量时可以传 `min_version=0.1.3`，不得高于目标版本。灰度和最低版本互斥，正式版默认 10% 首发后，紧急强升有两条路：新版本首发就要强升时，在发布时同时传 `staging_percentage=100` 和 `min_version`；已在灰度中的版本用 `feeds_only=true`、`tag=当前版本`、`staging_percentage=100`、`min_version` 一次全量并设置最低版本。未传比例却传了 `min_version` 时，同步会在写入任何文件前失败并给出提示。以当前全量 tag 再跑一次即可单独调整，留空继承，`clear` 清除。低于门槛且支持此策略的客户端提供手动下载和重试。安排长时间生成任务并编辑画布，确认生成和 Agent 轮次运行时仍能查看或取消任务，空闲后提示保存并重启。模拟服务失联，确认可以退出，Esc 不会触发下载。在点击重启前断网或撤回更新，确认窗口仍可用、服务仍运行，恢复后可以重试。早期客户端无法追溯支持新策略。
+3. 仅全量时可以传 `min_version=0.1.3`，不得高于目标版本。灰度和最低版本互斥。紧急强升见下方[紧急强升](#紧急强升)，未传比例却传了 `min_version` 时，同步会在写入任何文件前失败并给出提示。以当前全量 tag 再跑一次即可单独调整，留空继承，`clear` 清除。低于门槛且支持此策略的客户端提供手动下载和重试。安排长时间生成任务并编辑画布，确认生成和 Agent 轮次运行时仍能查看或取消任务，空闲后提示保存并重启。模拟服务失联，确认可以退出，Esc 不会触发下载。在点击重启前断网或撤回更新，确认窗口仍可用、服务仍运行，恢复后可以重试。早期客户端无法追溯支持新策略。
 4. 回滚时不传 tag 或百分比。传 `from_version=0.1.3`（必须精确匹配当前 latest.json）和 `rollback_to=0.1.2`。撤回尚未全量的灰度时两者都填当前全量版本。回滚会验证历史文件、撤销问题版本、恢复根清单和下载入口，并在已配置通知时发送红色卡片。测试渠道加 `pointer_channel=test`，不会移动 GitHub Latest。已升级用户需要更高版本的修复包。
 5. R2 与 GitHub 无跨服务事务。若中途失败，核对当前 latest.json，按实际值重新填写 from_version 并重试，检查两份清单、GitHub Latest 和固定下载地址。每季度及发版前在测试渠道演练下载后撤回、过期通知点击和退出安装，再用新版本向前恢复。在发版记录中附工作流链接、版本和平台验证结果。
+
+### 紧急强升
+
+`desktop-release.yml` 和被它调用的同步都没有 `min_version` 输入，强升统一用 `release-sync.yml` 的 `feeds_only` 一步完成全量并设置最低版本。以 `v0.1.4` 强制旧于 `0.1.3` 的客户端升级为例：
+
+1. 新版本还没发布时，先按第 3 节正常发布。紧急情况下建议在发布命令中加 `-f staging_percentage=100` 直接全量。不加也可以，下一步会把默认的 10% 灰度一次推到全量。版本已经在灰度中或已全量时跳过这一步。
+2. 先预演，核对摘要中的两份更新清单带有 `minVersion` 且没有 `stagingPercentage`：
+
+   ```sh
+   gh workflow run release-sync.yml -R github.com/nexu-io/opendesign-tv --ref main \
+     -f feeds_only=true -f pointer_channel=stable -f tag=v0.1.4 \
+     -f staging_percentage=100 -f min_version=0.1.3 -f dry_run=true
+   ```
+
+3. 经批准后把 `dry_run=true` 改为 `dry_run=false`、加 `-f notify=true` 再执行一次，并重复第 5 节公网核验。
 
 ### 灰度观察和回滚红线
 
