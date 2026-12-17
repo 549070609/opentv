@@ -470,3 +470,34 @@ test('H3 packaging checks the native architecture and macOS 15 target on fresh b
   assert.ok(!calls.includes('/usr/bin/curl'));
   assert.ok(!calls.includes('./h3'));
 });
+
+test('Windows sidecar job reaps detached descendants even when the owner is hard-killed', {
+  skip: process.platform !== 'win32', timeout: 30_000,
+}, async t => {
+  const { once } = await import('node:events');
+  const { spawn } = await import('node:child_process');
+  const { buildWindowsTools } = await import('./windows-tools.mjs');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'sidecar tools '));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
+  buildWindowsTools(root);
+  const grandchild = 'console.log(process.pid); setTimeout(() => {}, 15000)';
+  const wrapper = `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}],
+    { detached: true, windowsHide: true, stdio: 'inherit' }); setTimeout(() => {}, 15000)`;
+  const child = spawn(process.execPath, ['-e', `
+    const binding = { exports: {} };
+    process.dlopen(binding, process.argv[1]);
+    if (!binding.exports().length) throw new Error('Missing registry PATH');
+    require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(wrapper)}],
+      { windowsHide: true, stdio: 'inherit' });
+    setTimeout(() => {}, 15000);
+  `, path.join(root, 'desktop-tools.dll')], { windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => { child.kill(); });
+  const closed = once(child, 'close');
+  const [data] = await Promise.race([once(child.stdout, 'data'), closed.then(() => assert.fail('job binding failed'))]);
+  const pid = Number(data);
+  assert.ok(pid > 1);
+  process.kill(pid, 0);
+  child.kill('SIGKILL');
+  await Promise.race([closed, new Promise((_, reject) => setTimeout(() => reject(Error('grandchild survived')), 5000).unref())]);
+  assert.throws(() => process.kill(pid, 0));
+});

@@ -1,3 +1,4 @@
+import { startDesktopTools } from './desktop-tools.ts';
 import { installDesktopExtraCa } from './desktop-extra-ca.ts';
 import { cleanupLocalIntegrations } from './mcp/cleanup.ts';
 import { ChildProcessRegistry } from './child-processes.ts';
@@ -3984,13 +3985,14 @@ const entryArg = process.argv[1];
 if (entryArg && path.resolve(entryArg) === path.resolve(__filename)) {
   installDesktopExtraCa();
   monitorDesktopFaults();
+  const env = process.env;
+  void startDesktopTools(env, process.platform);
   const starting = startServer();
-  const desktopShutdown = process.env.OPENTV_DESKTOP_APP === '1'
+  const desktopShutdown = env.OPENTV_DESKTOP_APP === '1'
     ? watchDesktopParent(async () => (await starting).close(), () => {
       void starting.then(handle => handle.watcher.refresh(), () => {});
     }) : undefined;
-  starting
-    .then((handle) => {
+  starting.then((handle) => {
       console.log(`OpenTV server listening on ${handle.url}`);
       let closing = false;
       const shutdown = desktopShutdown ?? (async () => {
@@ -3999,9 +4001,7 @@ if (entryArg && path.resolve(entryArg) === path.resolve(__filename)) {
         await handle.close();
         process.exit(0);
       });
-      if (desktopShutdown && process.connected) {
-        process.on('message', message => { void desktopRequest(handle.port, message); });
-      }
+      if (desktopShutdown && process.connected) process.on('message', message => { void desktopRequest(handle.port, message); });
       if (desktopShutdown) announceDesktopReady(handle.url, desktopShutdown);
       process.once('SIGINT', shutdown);
       process.once('SIGTERM', shutdown);

@@ -68,7 +68,14 @@ export async function asyncToolchainDirs(env: NodeJS.ProcessEnv, platform: NodeJ
   return collect(await Promise.all(roots.map(({ root }) => readdir(root).catch(() => []))));
 }
 
+const lookupHooks = new WeakMap<NodeJS.ProcessEnv, () => void>();
+
+export function onToolLookup(env: NodeJS.ProcessEnv, refresh: () => void) {
+  lookupHooks.set(env, refresh);
+}
+
 export function searchDirs(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform, home?: string) {
+  lookupHooks.get(env)?.();
   const p = platform === 'win32' ? path.win32 : path.posix;
   const dirs = (env.PATH ?? env.Path ?? '').split(p.delimiter)
     .map(dir => localPath(dir, platform))
