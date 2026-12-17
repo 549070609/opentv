@@ -4259,25 +4259,6 @@ svg.otv-subtle {
   text-align: center;
 }
 
-.otv-setup-oauth-fallback {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--od-space-8);
-  font-size: var(--od-text-xs);
-  color: var(--otv-text-3);
-}
-
-.otv-setup-oauth-link {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--od-space-2);
-  color: var(--otv-text-1);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  white-space: nowrap;
-}
-
 .otv-setup-divider {
   display: flex;
   align-items: center;

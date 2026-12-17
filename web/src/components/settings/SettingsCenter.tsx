@@ -58,6 +58,7 @@ import { OpenSkydiveSettingsSection } from './OpenSkydiveSettingsSection';
 import { LazyStyle } from '../common/LazyStyle';
 import settingsCss from '@/components/settings/settingsStyles';
 import { SettingsNavRail } from './SettingsNavRail';
+import { sendUpdateReadyAction, updateReadyText, useUpdateReady } from '../updates/updateReady';
 
 export function SettingsCenter() {
   const locale = useAppStore((s) => s.locale);
@@ -122,6 +123,20 @@ export function SettingsCenter() {
     if (canCheckUpdates) return host.subscribe(appUpdates, 'checking', value => setCheckingUpdates(value === true));
   }, [canCheckUpdates, host]);
 
+  const updateReady = useUpdateReady();
+  const readyText = updateReadyText(locale);
+  const [restartingUpdate, setRestartingUpdate] = useState(false);
+  const restartUpdate = async (version: string) => {
+    if (restartingUpdate) return;
+    setRestartingUpdate(true);
+    try {
+      await sendUpdateReadyAction('restart', version, 'settings');
+    } finally {
+      // The main process may refuse while jobs run. Allow a later retry.
+      schedule(() => setRestartingUpdate(false), 1500);
+    }
+  };
+
   const checkForUpdates = async () => {
     setCheckingUpdates(true);
     const result = await host.invoke(appUpdates, 'checkForUpdates').catch(() => ({ ok: false }));
@@ -185,8 +200,7 @@ export function SettingsCenter() {
   const handleAccountLogin = async () => {
     setAccountBusy(true);
     try {
-      if (!(await loginOpenDesign({ hookId: 'settings_account_signin' }))) return;
-      pushToast(isZh ? '已启动 OpenDesign 登录' : 'Started OpenDesign sign-in', 'info');
+      await loginOpenDesign({ hookId: 'settings_account_signin' });
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Login failed', 'error');
     } finally {
@@ -1607,6 +1621,22 @@ export function SettingsCenter() {
                   : 'Open-source local infinite-canvas AI film & drama studio — Open-source alternative to Higgsfield & LibTV'}
               </p>
               {version && <span className="otv-sc-pill">v{version}</span>}
+              {updateReady && (
+                <div className="otv-sc-row" data-testid="settings-update-ready" role="status">
+                  <span className="otv-sc-row-label">{readyText.status(updateReady.version)}</span>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    data-testid="settings-update-restart"
+                    disabled={restartingUpdate}
+                    aria-busy={restartingUpdate}
+                    onClick={() => void restartUpdate(updateReady.version)}
+                  >
+                    {readyText.restart}
+                  </Button>
+                </div>
+              )}
               {canCheckUpdates && (
                 <Button
                   type="button"
