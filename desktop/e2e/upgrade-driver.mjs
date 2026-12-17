@@ -77,7 +77,8 @@ export async function stageMacUpdate(page, previous, feed, mode, waitForShipIt) 
   }
   const notice = page.getByTestId('update-ready-notice');
   await notice.waitFor({ state: 'visible', timeout: 180_000 });
-  assert.ok((await notice.textContent()).includes(feed.version), 'Expected update notice for ' + feed.version);
+  const title = await notice.locator('strong').textContent();
+  assert.equal(title?.match(/^OpenDesign TV (\S+) /)?.[1], feed.version, 'Expected update notice for ' + feed.version);
   verifyTransfer(feed);
   if (mode === 'restart') return () => page.getByTestId('update-ready-restart').click({ timeout: 30_000 });
   await page.getByTestId('update-ready-later').click({ timeout: 30_000 });

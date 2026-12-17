@@ -229,7 +229,10 @@ test('Mac without Accessibility checks a real startup 503, then stages via the i
     getByTestId(id) {
       return {
         async waitFor({ state }) { events.push([id, state]); },
-        async textContent() { return 'OpenDesign TV 0.1.4 is ready'; },
+        locator(selector) {
+          assert.equal(selector, 'strong');
+          return { async textContent() { return 'OpenDesign TV 0.1.4 is ready'; } };
+        },
         async click() { events.push(id); },
       };
     },
@@ -316,4 +319,22 @@ test('Windows standard OK uses the language-independent Win32 IDOK instead of th
   assert.match(action, /if \(\$Button -eq 'OK'\) \{\s*\$property::new\(\$element::AutomationIdProperty, '1'\)\s*\} else \{\s*\$property::new\(\$element::NameProperty, \$Button\)/);
   assert.match(action, /ControlTypeProperty, .*::Button[\s\S]+IsEnabledProperty, \$true/);
   assert.equal(action.match(/NameProperty/g)?.length, 1);
+});
+
+test('Mac notice must name the exact target in the title, even if the body mentions it', async () => {
+  const { stageMacUpdate } = await import('./upgrade-driver.mjs');
+  const feed = { version: '0.1.4', stats: { manifests: 1, ranges: 0, full: 1 } };
+  for (const wrong of ['0.1.40', '10.1.4', '0.1.4-test.1']) {
+    const title = 'OpenDesign TV ' + wrong + ' is ready';
+    const notice = {
+      async waitFor() {},
+      async textContent() { return title + ' Update from 0.1.4'; },
+      locator(selector) {
+        assert.equal(selector, 'strong');
+        return { async textContent() { return title; } };
+      },
+    };
+    const page = { getByTestId: () => notice };
+    await assert.rejects(stageMacUpdate(page, '0.1.3', feed, 'restart'), /0\.1\.4/);
+  }
 });
