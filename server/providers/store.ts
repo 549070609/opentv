@@ -122,8 +122,7 @@ import {
   listOpenDesignModelsWithWarnings, listOpenDesignTextModels,
   logoutOpenDesign,
   startLogin as startOpenDesignLogin,
-  type GetAccountStatusOptions,
-  type StartLoginOptions,
+  type GetAccountStatusOptions, type StartLoginOptions,
 } from './opendesign.ts';
 import { DEFAULT_WAVESPEED_BASE_URL, generateWaveSpeedMedia, listWaveSpeedModels } from './wavespeed.ts';
 
@@ -3109,6 +3108,7 @@ export class ProviderService {
           currentGeneration()?.videoReceipt(event);
           return req.onReceipt?.(event);
         },
+        recoverableOrder: Boolean(req.onReceipt),
         model: model.id,
         mode: req.nodeMode ?? req.mode,
         prompt: req.prompt,

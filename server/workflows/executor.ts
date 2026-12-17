@@ -14,7 +14,7 @@ import { captureEnding, filmSequence, noteEnding, priorState, productionSequence
 import type { TakeReviewer } from '../remake/take-observer.ts';
 import { reviewKeyframes, type FrameReview, type FrameReviewer } from '../remake/keyframe-review.ts';
 import { ExecutionReceipt, ExecutionRevision, isGuarded, type ExecutionOptions } from './execution-guard.ts';
-import { MissingProviderCredentialsError, VideoPendingError } from '../providers/errors.ts';
+import { MissingProviderCredentialsError, pendingVideoStopsQueue, VideoPendingError } from '../providers/errors.ts';
 import { atlasUpscalerId } from '../../shared/atlas-upscaler.ts';
 import { getDefaultNodeDimensions, markDownstreamStale } from '../../shared/canvas-graph.ts';
 import { canonicalizeVideoMode } from '../../shared/model-capabilities.ts';
@@ -188,7 +188,7 @@ export interface ProviderGatewayLike extends AudioModelSource {
     costUsd?: number;
   }>;
 
-  recoverVideo?(order: VideoOrder, update: (status: 'succeeded' | 'failed', cost?: number) => Promise<void>): Promise<Buffer | undefined>;
+  recoverVideo?(order: VideoOrder, update: (status: 'succeeded' | 'failed' | 'pending', cost?: number) => Promise<void>): Promise<Buffer | undefined>;
   isOpenDesignVideo?(node: CanvasNode, signal?: AbortSignal): Promise<boolean>;
   generateVideo(input: {
     beforeDispatch?: BeforeVideoDispatch;
@@ -2171,7 +2171,7 @@ export class WorkflowExecutor {
         }, order.jobId ?? order.id, revision);
         return { status: order.status, canvas };
       }
-      return { status: order.status };
+      return { status: order.status, waitTimedOut: order.waitTimedOut };
     }
     signal?.throwIfAborted();
     const current = await this.store.getCanvas(projectId, canvasId);
@@ -2455,7 +2455,7 @@ export class WorkflowExecutor {
           if (result.status === 'failed') {
             throw new NodeValidationError(`Cloud task ${taskId} failed. No new order placed. / 云端任务（${taskId}）未成功，未重复下单。`);
           }
-          if (!result.canvas) throw new VideoPendingError(taskId, !!order.waitTimedOut);
+          if (!result.canvas) throw new VideoPendingError(taskId, order.waitTimedOut ?? false);
           if (guarded) await receipt.rememberRecovery(jobId);
           canvas = result.canvas;
           const node = canvas.nodes.find(n => n.id === nodeId)!;
@@ -4084,6 +4084,7 @@ export class WorkflowExecutor {
     const unavailable = new Set<string>();
     const recoveredVideos = new Set<string>();
     const failures: string[] = [];
+    let unconfirmedVideo: VideoPendingError | undefined; // Reported after the other shots settle.
     const incoming = new Map<string, string[]>();
     for (const edge of scheduled.edges) {
       const sources = incoming.get(edge.target) ?? [];
@@ -4371,7 +4372,7 @@ export class WorkflowExecutor {
                   const workspaceFatal =
                     (err instanceof OpenDesignMediaError || err instanceof LinkError) &&
                     (err.status === 401 || err.status === 402);
-                  if (stopOnError || workspaceFatal || err instanceof CanvasRevisionConflictError) {
+                  if (stopOnError || workspaceFatal || err instanceof CanvasRevisionConflictError || pendingVideoStopsQueue(err, isAdaptation)) {
                     if (!stopQueuedController.signal.aborted) stopQueuedController.abort(siblingStopReason);
                   }
                 },
@@ -4465,7 +4466,7 @@ export class WorkflowExecutor {
               stopOnError ||
               workspaceFatal ||
               adaptationPauseError ||
-              reason instanceof VideoPendingError ||
+              pendingVideoStopsQueue(reason, isAdaptation) ||
               reason instanceof CanvasRevisionConflictError
             ) {
               if (!stopQueuedController.signal.aborted) stopQueuedController.abort(siblingStopReason);
@@ -4475,8 +4476,8 @@ export class WorkflowExecutor {
               }
             } else {
               unavailable.add(node.id);
-              const message = reason instanceof Error ? reason.message : String(reason);
-              failures.push(`${node.data.label} · ${message}`);
+              if (reason instanceof VideoPendingError) unconfirmedVideo ??= reason;
+              else failures.push(`${node.data.label} · ${reason instanceof Error ? reason.message : String(reason)}`);
             }
           } finally {
             onQueueEntered?.();
@@ -4565,9 +4566,7 @@ export class WorkflowExecutor {
         // A sibling can finish after a rejection. Advance only from the last
         // committed write in this level, never from a fresh canvas read.
         if (rejected && revision.current) options.onRejected?.(revision.current, lastRejectedCanvas);
-        if (hasPendingThrow) {
-          throw pendingThrow;
-        }
+        if (hasPendingThrow) throw pendingThrow;
         signal.throwIfAborted();
       }
 
@@ -4620,6 +4619,7 @@ export class WorkflowExecutor {
         }
       }
       signal.throwIfAborted();
+      if (unconfirmedVideo && !failures.length) throw unconfirmedVideo;
       const error = failures.length
         ? `${failures.length} 个节点失败，跳过 ${unavailable.size - failures.length} 个依赖节点。请重试 ${failures[0]}`
         : undefined;
