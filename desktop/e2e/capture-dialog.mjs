@@ -5,7 +5,7 @@ import {launchOptions} from './fixture.mjs';
 import {launchPackaged} from './launch.mjs';
 import {readRuntime} from './lifecycle.mjs';
 
-export async function capture(target,label,locale) {
+export async function capture(target,label,locale,seedProject) {
 const home=join(target.work,label);
 const opts=launchOptions(target.executable,home);
 if (label==='before') opts.args.push('--qa-before');
@@ -18,7 +18,6 @@ await page.getByTestId('home-view').waitFor({timeout:30000});
 const origin=new URL(page.url()).origin;
 const runtime=await readRuntime(opts.env.OPENTV_RUNTIME_PATH,origin);
 const nodes=[{id:'cut',type:'video',position:{x:320,y:130},data:{nodeType:'video',status:'completed',label:'Cut',aspectRatio:'16:9',outputAssets:[{id:'clip',kind:'video',relativePath:'assets/cut.mp4',name:'cut.mp4'}]}}];
-const {seedProject}=await import('./install.mjs');
 const {project,canvas}=await seedProject(origin,runtime.apiToken,nodes);
 const src=join(project.rootDir,'assets','cut.mp4');
 execFileSync(join(target.root,'resources','app-server','media','ffmpeg.exe'),['-v','error','-f','lavfi','-i','color=c=teal:s=640x360:r=24:d=1','-c:v','libopenh264','-pix_fmt','yuv420p',src]);

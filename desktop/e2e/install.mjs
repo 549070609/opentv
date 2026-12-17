@@ -84,7 +84,7 @@ async function smoke(installer) {
     await target.install();
     const { capture } = await import('./capture-dialog.mjs');
     for (const [label, locale] of [['before', 'zh-CN'], ['after', 'zh-CN'], ['after-en', 'en-US']]) {
-      await capture(target, label, locale);
+      await capture(target, label, locale, seedProject);
     }
     return;
   }
