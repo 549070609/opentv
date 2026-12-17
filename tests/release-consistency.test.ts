@@ -90,7 +90,8 @@ test('desktop PRs run the packaged Linux startup spec inside the required core c
   assert.ok(detect);
   for (const path of ['desktop/electron-builder.yml', 'desktop/package-lock.json', 'desktop/src/main.ts',
     'package.json', 'package-lock.json', 'server/media/tools.ts', 'shared/types.ts', 'mcp/index.ts', 'web/src/main.tsx',
-    'scripts/local-h3/weights.mjs', 'skills/example/index.ts', 'examples/short-drama-neon-rain/final.mp4']) {
+    'scripts/local-h3/weights.mjs', 'skills/example/index.ts', 'skills/action-choreography-director/SKILL.md',
+    'examples/short-drama-neon-rain/final.mp4']) {
     const flags = execFileSync('bash', ['-eu', '-c',
       detect + '\ndetect_scope "$1"\necho "$run_core $run_desktop"', 'scope', path], { encoding: 'utf8' });
     assert.equal(flags.trim(), 'true true', path);

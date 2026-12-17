@@ -101,6 +101,12 @@ jobs:
                 README.md|README.zh-CN.md|README.ja.md|README.ko.md|install.md)
                   run_readme=true
                   ;;
+                # The desktop ships skill instructions and references as Markdown.
+                skills/*)
+                  run_core=true
+                  run_desktop=true
+                  run_templates=true
+                  ;;
                 *.md|docs/*) continue ;;
                 .github/CODEOWNERS|.github/gitleaks.toml|.github/workflows/desktop-candidate.yml|.github/workflows/cache-maintenance.yml|.github/workflows/agent-models-test.yml|.github/workflows/ui-lint.yml)
                   run_templates=true
@@ -130,7 +136,7 @@ jobs:
               esac
 
               case "$file" in
-                desktop/*|shared/*|server/*|mcp/*|web/*|scripts/local-h3/*|skills/*|examples/short-drama-neon-rain/*|examples/comic-drama-cyber-changan/*|package.json|package-lock.json|.github/workflows/ci.yml)
+                desktop/*|shared/*|server/*|mcp/*|web/*|scripts/local-h3/*|examples/short-drama-neon-rain/*|examples/comic-drama-cyber-changan/*|package.json|package-lock.json|.github/workflows/ci.yml)
                   run_desktop=true
                   ;;
               esac
