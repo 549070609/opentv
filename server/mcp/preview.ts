@@ -17,9 +17,11 @@ export async function studioPreview(
   env: NodeJS.ProcessEnv,
   opts: PreviewTarget,
   studioOrigin?: string,
+  dshPanel = false,
 ): Promise<string | undefined> {
   if (env.OPENTV_DESKTOP_APP === '1') return desktopLink(sessionProfile(undefined, env), opts);
-  const explicit = studioOrigin || env.OPENTV_SERVER_URL?.trim().replace(/\/+$/, '');
+  const configured = env.OPENTV_SERVER_URL?.trim().replace(/\/+$/, '');
+  const explicit = (dshPanel || env.OPENTV_HOST === 'dsh') && studioOrigin ? studioOrigin : configured || studioOrigin;
   const runtime = studioOrigin ? null : await readRuntimeState(resolveRuntimeStatePath(env));
   if (runtime?.apiToken && (!explicit || explicit === runtime.origin)) return desktopLink(runtime.mcpProfile, opts);
   const origin = (explicit || runtime?.origin)?.replace(/\/+$/, '') ||

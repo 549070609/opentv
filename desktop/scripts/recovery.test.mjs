@@ -327,7 +327,7 @@ test('same-port recovery preserves the canvas, a moved origin uses the save guar
   await recovery.stop();
 });
 
-async function recoveryFixture(t, prepareStorage) {
+async function recoveryFixture(t, prepareStorage, initialUrl) {
   const captured = [];
   const diagnostics = {
     incidentId: 'ABCD-EFGH',
@@ -381,7 +381,7 @@ async function recoveryFixture(t, prepareStorage) {
     await recovery.stop();
   });
   const save = guardCanvasLeave(win, () => false, async () => { trace.push('discard'); return false; }, { canFlush: recovery.canFlush });
-  await recovery.open(win, save);
+  await recovery.open(win, save, { initialUrl });
   async function fail(service = false) {
     if (service) {
       t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
@@ -623,4 +623,15 @@ test('a failed storage migration offers retry before the new origin can accept e
   await settle();
   assert.equal(attempts, 2);
   assert.equal(f.win.url, f.started.appUrl + '/');
+});
+
+test('a storage retry still consumes the initial project target exactly once', async t => {
+  let attempts = 0, consumed = 0;
+  const f = await recoveryFixture(t, async () => {
+    if (++attempts === 1) throw new Error('Temporary profile lock');
+  }, origin => consumed++ ? origin : origin + '/projects/test-project/canvas');
+  f.recovery.reload();
+  await settle();
+  assert.equal(f.win.url, f.started.appUrl + '/projects/test-project/canvas');
+  assert.equal(consumed, 1);
 });

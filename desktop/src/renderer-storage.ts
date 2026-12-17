@@ -27,7 +27,8 @@ export async function migrateRendererStorage(session: Session, url: string, warm
   if ((!old && !warmProfile) || previous === target.port) return save();
 
   const origin = 'http://127.0.0.1:' + previous;
-  const { webContents: page } = new WebContentsView({ webPreferences: { session, sandbox: true, nodeIntegration: false, backgroundThrottling: false } });
+  const view = new WebContentsView({ webPreferences: { session, sandbox: true, nodeIntegration: false, backgroundThrottling: false } });
+  const page = view.webContents;
   async function blank(base: string) {
     await page.loadURL('data:text/html,<html></html>', { baseURLForDataURL: base + '/' });
     if (await page.executeJavaScript('origin') !== base) throw new Error('Unexpected storage origin');
@@ -52,6 +53,7 @@ export async function migrateRendererStorage(session: Session, url: string, warm
     await save();
     if (entries.length) await page.session.clearStorageData({ origin, storages: ['localstorage'] });
   } finally {
-    page.close();
+    // Keep the owner alive while the offscreen page is loading.
+    view.webContents.close();
   }
 }

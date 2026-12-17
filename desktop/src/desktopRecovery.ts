@@ -85,16 +85,6 @@ export function desktopRecovery(options: {
     async function navigate(url: string, recovered: boolean) {
       const attempt = ++navigation;
       needsLoad = true;
-      // Keep the route, never the old origin (including a //-prefixed pathname).
-      const target = new URL(!loadedUrl && initialUrl ? initialUrl(url) : url);
-      if (loadedUrl) {
-        const source = new URL(win.webContents.getURL() || loadedUrl);
-        if (source.origin === new URL(loadedUrl).origin) {
-          target.pathname = source.pathname;
-          target.search = source.search;
-          target.hash = source.hash;
-        }
-      }
       if (options.prepareStorage && loadedUrl !== url) {
         try {
           await options.prepareStorage(url, win.webContents.session);
@@ -104,6 +94,16 @@ export function desktopRecovery(options: {
           return;
         }
         if (!live() || attempt !== navigation || service.url !== url || paused) return;
+      }
+      // Keep the route, never the old origin (including a //-prefixed pathname).
+      const target = new URL(!loadedUrl && initialUrl ? initialUrl(url) : url);
+      if (loadedUrl) {
+        const source = new URL(win.webContents.getURL() || loadedUrl);
+        if (source.origin === new URL(loadedUrl).origin) {
+          target.pathname = source.pathname;
+          target.search = source.search;
+          target.hash = source.hash;
+        }
       }
       // The preload can invoke main-process handlers before did-finish-load.
       options.publish(url);

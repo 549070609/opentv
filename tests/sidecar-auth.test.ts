@@ -288,3 +288,11 @@ test('CLI checks the published instance at discovery and before sending credenti
   await assert.rejects(cli.callTool('opentv_account_status'), /instance/i);
   assert.deepEqual(unexpected, []);
 });
+
+test('a web listener respects the configured preview URL while DSH stays on the serving origin', async () => {
+  const { studioPreview } = await import('../server/mcp/preview.ts');
+  const env = { OPENTV_SERVER_URL: 'https://studio.example.test/team/' };
+  const local = 'http://127.0.0.1:45876';
+  assert.equal(await studioPreview(env, {}, local), env.OPENTV_SERVER_URL);
+  assert.equal(await studioPreview(env, {}, local, true), local + '/');
+});

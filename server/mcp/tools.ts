@@ -91,7 +91,7 @@ import { DEFAULT_MCP_TOOL_TIMEOUT_SEC } from './hosts.ts';
 import { readRuntimeState, resolveOpenTvHome } from './runtime-state.ts';
 
 function buildStudioPreviewUrl(deps: McpDeps, opts: Parameters<typeof studioPreview>[1]) {
-  return studioPreview(process.env, opts, deps.studioOrigin);
+  return studioPreview(process.env, opts, deps.studioOrigin, deps.dshPanel);
 }
 
 async function studioRuntime(origin?: string) {
