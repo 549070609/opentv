@@ -3827,7 +3827,7 @@ export async function createServer(
         });
         if (shouldSyncCliShimOnStartup({ repoRoot: REPO_ROOT })) {
           await installManagedCliShim({
-            repoRoot: REPO_ROOT,
+            repoRoot: REPO_ROOT, startup: true,
             projectsDir: store.projectsRoot,
             desktopAppPath,
           }).catch((error) => {
