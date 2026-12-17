@@ -428,13 +428,13 @@ artifacts for Apple silicon and Windows x64 NSIS by default. Enable
 AppImage. Both options default to false. The workflow never tags or
 publishes releases.
 
-Apple silicon builds default to Blacksmith's `blacksmith-6vcpu-macos-15`.
-For manual stable releases, `mac_arm64_runner` can also select GitHub's
-`macos-15` or `macos-26`. Before checkout and signing, those GitHub labels
-require `runner.environment` to be `github-hosted`. The Blacksmith option
-requires a self-hosted macOS ARM64 runner whose name starts with
-`blacksmith-6vcpu-macos-15-`. The persistent `opentv-macos-arm64` Mac minis
-are excluded from public attestations. PR previews keep
+Apple silicon builds default to GitHub-hosted `macos-15`. Stable releases
+can also use `macos-26`. Before checkout and signing, the attested jobs
+require `runner.environment` to be `github-hosted`, so every public
+attestation passes `gh attestation verify --deny-self-hosted-runners`.
+Blacksmith's `blacksmith-6vcpu-macos-15` and the persistent
+`opentv-macos-arm64` Mac minis remain available for candidates but never
+mint public attestations. PR previews keep
 GitHub's `macos-15`. [Verify release attestations](../docs/releasing-desktop.md#验证安装包来源和-sbom)
 against the candidate workflow and the main branch.
 Intel builds use GitHub's `macos-15-intel` so media tools, the Vela CLI and
@@ -498,8 +498,23 @@ signing, configure these settings in order.
    the Windows job. Signing runs are serialized.
 
 Signing requires an ephemeral GitHub-hosted Windows runner. The workflow
-checks the pinned ssign ZIP and requires a valid Microsoft signature on
-the x64 SignTool from Windows SDK `10.0.26100.0`.
+requires a valid Microsoft signature on the x64 SignTool from Windows SDK
+`10.0.26100.0`.
+
+`scripts/windows-signing/signing.json` pins ssign by source commit and by the
+SHA-256 of its Windows release ZIP and its crates.io source. The job uses the
+ZIP from the Actions cache, the GitHub release or the optional repository
+variable `SSIGN_MIRROR_URL`, a copy of the same ZIP. If none matches, it builds
+the pinned crate with `cargo build --locked` after checking that it was
+published from the pinned commit. Every source is checked before it runs.
+
+The same file lists the RFC 3161 timestamp servers, Certum first, then DigiCert
+and Sectigo. ssign signs a copy in a private directory. SignTool must verify
+the copy with a timestamp (`/pa /all /tw`) before it replaces the original.
+A timestamp failure or a failed check retries on the next server after
+5, 15 and 30 seconds. Later files start on the server that last worked.
+ssign reports a TSA failure as the first cause under `Error: signing failed`.
+A Certum login or remote signing failure fails at once.
 
 **Session storage exception.** ssign v0.1.12 derives codes locally but has
 no switch to disable its disk cache or keep the session in memory only.
@@ -514,8 +529,11 @@ removes it and checks that it is gone, even after a packaging failure.
 Microsoft SignTool verifies the installer and every installed EXE and DLL.
 Trusted third-party files retain their signatures and must match their
 pre-install SHA-256 hashes. OpenDesign TV, its bundled tools and the NSIS installer
-and uninstaller must share one Certum certificate matching `WINDOWS_PUBLISHER`
-and a timestamp issued under `Certum Timestamping 2021 CA`.
+and uninstaller must share one Certum certificate matching `WINDOWS_PUBLISHER`.
+SignTool must find a valid timestamp on each (`/tw`). The timestamp
+certificate's issuer organization must be listed for a server in
+`signing.json`. Matching the organization, not one CA name, survives routine
+TSA intermediate rotation. Update the list before adding a timestamp server.
 The signed candidate job runs `scripts/windows-signing/Verify-Installer.ps1`
 after packaging. It installs the NSIS package and compares the signer CN
 with both `resources/app-update.yml` and the per-user uninstall Publisher.

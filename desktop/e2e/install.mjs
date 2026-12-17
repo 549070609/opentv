@@ -77,6 +77,7 @@ export async function verifyProject({ project, canvas }, config, origin) {
 }
 
 async function smoke(installer) {
+  const isPublic = process.argv.includes('--public');
   const target = await installation(installer);
   const { work, executable, install, remove } = target;
   const options = launchOptions(executable, join(work, 'profile'));
@@ -90,7 +91,7 @@ async function smoke(installer) {
     try {
       await verifyInstalledWindow(page, {
         version, projectsDir: env.OPENTV_PROJECTS_DIR,
-        windows: win ? target.windows : undefined, isPublic: process.argv.includes('--public'),
+        windows: win ? target.windows : undefined, isPublic,
       });
       const origin = new URL(page.url()).origin;
       seed ??= await seedProject(origin);
@@ -112,7 +113,7 @@ async function smoke(installer) {
       console.log('Window helper ready in ' + (Date.now() - started) + ' ms');
     }
     await install();
-    if (!process.argv.includes('--public')) {
+    if (!isPublic) {
       await security.verify(win ? executable : target.root);
       if (win) target.windows('Rollback');
     }
@@ -121,9 +122,13 @@ async function smoke(installer) {
     await launch(win);
     if (win) await launch();
     // The public baseline can predate current menu and dialog labels.
-    const filter = process.argv.includes('--public') ? ['packaged.spec.mjs'] : [];
+    const filter = isPublic ? ['packaged.spec.mjs'] : [];
     execFileSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '-c', 'e2e/playwright.config.ts', ...filter], {
-      cwd: desktop, stdio: 'inherit', env: { ...process.env, OPENTV_E2E_EXE: executable, OPENTV_E2E_REPORTS: reports },
+      cwd: desktop, stdio: 'inherit',
+      env: {
+        ...process.env, OPENTV_E2E_EXE: executable, OPENTV_E2E_REPORTS: reports,
+        OPENTV_E2E_PUBLIC_VERSION: isPublic ? version : '',
+      },
     });
   } finally {
     if (existsSync(executable)) await remove();
