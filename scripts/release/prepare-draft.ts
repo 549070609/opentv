@@ -3,6 +3,7 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { partial, rollout } from './channel.ts';
 import { assemble } from './assemble.ts';
+import { checkNotes, githubApi, releaseNotes } from './draft-notes.ts';
 import { sums, versionOf } from './manifest.ts';
 
 type Run = {
@@ -47,6 +48,8 @@ if (import.meta.main) {
   const env = process.env;
   const percentage = rollout(env.STAGING_PERCENTAGE, env.MAC_PERCENTAGE, env.WINDOWS_PERCENTAGE);
   if (partial(percentage) && env.PUBLISH_AND_SYNC !== 'true') throw new Error('Staging requires publish_and_sync');
+  // Fail before any API call when stable publication has no notes at all.
+  if (!env.NOTES_PATH) checkNotes(undefined, { publish: env.PUBLISH_AND_SYNC === 'true', prerelease: env.PRERELEASE === 'true' });
   const repo = env.GITHUB_REPOSITORY!;
   const id = env.CANDIDATE_RUN_ID!;
   const tag = env.RELEASE_TAG!;
@@ -67,11 +70,16 @@ if (import.meta.main) {
   const temp = env.RUNNER_TEMP!;
   const source = join(temp, 'candidates');
   const output = join(temp, 'assets');
-  if (env.NOTES_PATH) {
+  const notes = releaseNotes({
+    notesPath: env.NOTES_PATH || undefined, publish: env.PUBLISH_AND_SYNC === 'true',
+    prerelease: env.PRERELEASE === 'true', tag, sha,
+  }, {
     // Read only a blob from the checked-out revision, never a runner file or a symlink target.
-    const notes = execFileSync('git', ['cat-file', 'blob', `HEAD:${env.NOTES_PATH}`]);
-    writeFileSync(join(temp, 'notes.md'), notes);
-  }
+    readBlob: path => execFileSync('git', ['cat-file', 'blob', `HEAD:${path}`], { encoding: 'utf8' }),
+    api: githubApi(repo),
+    warn: message => console.log(`::warning::${message}`),
+  });
+  if (notes !== undefined) writeFileSync(join(temp, 'notes.md'), notes);
   execFileSync('gh', ['run', 'download', id, '--repo', repo, '--dir', source], { stdio: 'inherit' });
   await assemble(source, output, { tag, prerelease: env.PRERELEASE === 'true', dryRun: env.DRY_RUN === 'true' });
   const checksums = readFileSync(join(output, sums), 'utf8');
