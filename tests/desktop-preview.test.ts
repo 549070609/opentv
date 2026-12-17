@@ -367,3 +367,17 @@ test('Mac signing requires independent, current maintainer approval for the exac
   assert.equal(plan(all, env, lookup([approval, { ...approval, state: 'COMMENTED' }]))?.sha, sha);
   assert.equal(plan(label, target, path => path.includes('/maintainer/') ? { permission: 'admin' } : grant(path))?.sha, sha);
 });
+
+test('Plane can hand off unexpired pre-migration previews for the exact PR and SHA', () => {
+  const legacy = { ...artifacts[0], id: 12, name: `test-pr-32-${sha}-OpenDesign-TV-windows-2025-x64` };
+  const files = [legacy, artifacts[1]];
+  const get = (path: string) => path.includes('artifacts') ? { artifacts: files } : github(path);
+  assert.match(handoff(32, '99', undefined, get).html, /artifacts\/12/);
+  assert.throws(() => evidence('99', 33, sha, files), /No preview/);
+  assert.throws(() => evidence('99', 32, 'b'.repeat(40), files), /No preview/);
+  for (const change of [{ expired: true }, { digest: 'invalid' }]) {
+    assert.throws(() => evidence('99', 32, sha, [{ ...legacy, ...change }, artifacts[1]]), /Missing or expired/);
+  }
+  assert.throws(() => evidence('99', 32, sha, [legacy]), /Missing or expired/);
+  assert.match(evidence('99', 32, sha, [legacy, ...artifacts])[0].url, /artifacts\/10$/);
+});

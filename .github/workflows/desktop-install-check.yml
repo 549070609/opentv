@@ -72,7 +72,15 @@ jobs:
           if (!verified('x64', 'Verify NSIS installer and every installed Windows executable and DLL') ||
               !verified('arm64', 'Verify signed macOS app')) throw new Error('Expected signed Windows and arm64 Mac candidates');
           JS
-            gh run download "$CANDIDATE_RUN" --pattern "$PATTERN" --dir candidate
+            # Signed runs from before the switch to desktop-* still use the public filename prefix.
+            legacy=$(node -p "require('./shared/brand.json').legacy.artifactPrefixes.join(' ')")
+            read -r -a prefixes <<< "$legacy"
+            patterns=(--pattern "$PATTERN")
+            for prefix in "${prefixes[@]}"; do
+              [[ "$prefix" =~ ^[A-Za-z0-9-]+$ ]]
+              patterns+=(--pattern "$prefix-${PATTERN#*-}")
+            done
+            gh run download "$CANDIDATE_RUN" "${patterns[@]}" --dir candidate
           fi
       - name: Download and verify public installer
         id: release
@@ -91,10 +99,10 @@ jobs:
           else
             shopt -s nullglob
             dirs=()
-            for marker in candidate/desktop-*/candidate-api-env.txt; do
+            for marker in candidate/*/candidate-api-env.txt; do
               dirs+=("$(dirname "$marker")")
             done
-            if [[ -f candidate/candidate-api-env.txt ]]; then dirs=(candidate); fi
+            if [[ -f candidate/candidate-api-env.txt ]]; then dirs+=(candidate); fi
             [[ ${#dirs[@]} -eq 1 ]]
             args=()
             if [[ "$RUNNER_OS" == macOS && "$LEGACY" == true ]]; then args+=(--legacy); fi

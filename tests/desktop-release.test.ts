@@ -13,14 +13,56 @@ import { candidateCommit, checkPublication } from '../scripts/release/prepare-dr
 
 const repo = 'nexu-io/opentv';
 const date = '2026-12-16T09:15:10.697Z';
+const shellEnv = { PATH: process.env.PATH };
 
 test('install checks download arm64 Mac packages without symbols or E2E reports', () => {
   const workflow = parse(readFileSync(new URL('../.github/workflows/desktop-install-check.yml', import.meta.url), 'utf8'));
-  const entries = workflow.jobs.verify.strategy.matrix.include;
-  const { artifact } = entries.find((entry: { os: string }) => entry.os.startsWith('macos-'));
+  // Intel can precede Apple silicon in the install matrix.
+  const entries: { os: string; artifact: string }[] = [
+    { os: 'macos-15-intel', artifact: '*-macos-15-intel-x64' }, ...workflow.jobs.verify.strategy.matrix.include,
+  ];
+  const arm = entries.find(entry => entry.os === 'macos-15' && entry.artifact.endsWith('-arm64'));
+  assert.ok(arm);
+  const { artifact } = arm;
   for (const runner of ['macos-15', 'macos-26']) assert.ok(matchesGlob(`desktop-${runner}-arm64`, artifact));
   for (const name of ['desktop-symbols-macOS-arm64', 'desktop-e2e-macOS-arm64', 'desktop-macos-15-intel-x64']) {
     assert.ok(!matchesGlob(name, artifact), name);
+  }
+});
+
+test('install checks download both historical and neutral candidate packages for the selected platform only', t => {
+  const { jobs: { verify } } = parse(readFileSync(new URL('../.github/workflows/desktop-install-check.yml', import.meta.url), 'utf8'));
+  const script = (needle: string): string => verify.steps.find((step: { run?: string }) => step.run?.includes(needle)).run;
+  const download = script('candidateCommit').split('\nJS\n')[1].split('\nfi')[0];
+  const upgrade = script('upgrade.mjs');
+  const select = upgrade.slice(upgrade.indexOf('shopt -s nullglob'), upgrade.indexOf('args=('));
+  const dir = mkdtempSync(join(tmpdir(), 'opentv-check-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const candidates = [
+    'desktop-macos-15-arm64', 'OpenDesign-TV-macos-15-arm64',
+    'desktop-windows-2025-x64', 'OpenDesign-TV-windows-2025-x64',
+    'desktop-symbols-macOS-arm64', 'desktop-e2e-macOS-arm64', 'desktop-macos-15-intel-x64',
+    'test-pr-32-abc-desktop-windows-2025-x64', 'other-macos-15-arm64',
+  ];
+  for (const os of ['windows-2025', 'macos-15']) {
+    const { artifact } = verify.strategy.matrix.include.find((entry: { os: string }) => entry.os === os);
+    const result = spawnSync('bash', ['-ec', 'gh() { printf "%s\\n" "$@"; }\n' + download], {
+      encoding: 'utf8', env: { ...shellEnv, CANDIDATE_RUN: '123', PATTERN: artifact, INSTALL_OS: os },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const args = result.stdout.trim().split('\n');
+    const patterns = args.filter((_, i) => args[i - 1] === '--pattern');
+    const expected = os === 'macos-15' ? candidates.slice(0, 2) : candidates.slice(2, 4);
+    assert.deepEqual(candidates.filter(name => patterns.some(pattern => matchesGlob(name, pattern))), expected);
+    for (const name of expected) {
+      const cwd = join(dir, name);
+      const path = 'candidate/' + name;
+      mkdirSync(join(cwd, path), { recursive: true });
+      writeFileSync(join(cwd, path, 'candidate-api-env.txt'), 'prod');
+      const check = spawnSync('bash', ['-ec', select + 'printf "%s" "${dirs[0]}"'], { cwd, encoding: 'utf8' });
+      assert.equal(check.status, 0, check.stderr);
+      assert.equal(check.stdout, path);
+    }
   }
 });
 
@@ -110,7 +152,7 @@ test('new drafts reject both tag spellings before uploading any asset', () => {
     ['v0.1.1', '0.1.1'], ['0.1.1', 'v0.1.1'], ['0.1.1', '0.1.1'], ['v0.1.1', '', '0.1.1'],
   ]) {
     const result = spawnSync('bash', ['-eo', 'pipefail', '-c', stub + '\n' + create.run], {
-      encoding: 'utf8', env: { PATH: process.env.PATH, RELEASE_TAG: tag, EXISTING: existing, DRAFT: draft },
+      encoding: 'utf8', env: { ...shellEnv, RELEASE_TAG: tag, EXISTING: existing, DRAFT: draft },
     });
     assert.notEqual(result.status, 0);
     assert.match(result.stdout, /already exists/);

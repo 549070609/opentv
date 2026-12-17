@@ -81,3 +81,11 @@ test('repository resolution accepts a renamed repository and falls back on inval
     assert.equal(resolveGitHubRepository({ GITHUB_REPOSITORY }), BRAND.repositorySlug);
   }
 });
+
+test('brand code and configuration require the release maintainers as code owners', () => {
+  const lines = readFileSync(join(root, '.github/CODEOWNERS'), 'utf8').split(/\r?\n/);
+  const owners = (path: string) => lines.findLast(line => line.startsWith(path + ' '))?.split(/\s+/).slice(1);
+  const release = owners('/scripts/release/');
+  assert.ok(release?.length);
+  for (const path of ['/shared/brand.ts', '/shared/brand.json']) assert.deepEqual(owners(path), release, path);
+});

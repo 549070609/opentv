@@ -148,7 +148,9 @@ export function evidence(run: string, number: number, sha: string, artifacts: Ar
   const url = `${github}/actions/runs/${run}`;
   const result = [];
   for (const [platform, names] of Object.entries(platforms)) {
-    const pkg = artifacts.find(a => a.name === `test-pr-${number}-${sha}-desktop-${names.package}`);
+    const pkg = ['desktop', ...BRAND.legacy.artifactPrefixes]
+      .map(prefix => artifacts.find(a => a.name === `test-pr-${number}-${sha}-${prefix}-${names.package}`))
+      .find(Boolean);
     if (!pkg) continue;
     const shots = artifacts.find(a => a.name === 'ui-smoke-screenshots-stage-' + names.screenshots);
     if (!shots || pkg.expired || shots.expired || !/^sha256:[a-f0-9]{64}$/.test(pkg.digest)) {
