@@ -798,7 +798,7 @@ export function McpView() {
       )}
 
       {/* Master-Detail Setup Card */}
-      {activeClient && (
+      {activeClient && (mcpConfig || getHost().surface !== 'desktop') && (
         <section className="otv-card otv-mcp-split" data-testid="mcp-setup-wizard">
           {/* Left Host List */}
           <aside className="otv-mcp-rail" data-testid="mcp-host-matrix">

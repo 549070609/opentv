@@ -41,6 +41,9 @@ export async function migrateRendererStorage(session: Session, url: string, warm
     }
     await blank(origin);
     const entries = await page.executeJavaScript('Object.entries(localStorage)');
+    // A recorded source is authoritative, including deletions. An older
+    // target must not resurrect a draft that the user has since removed.
+    if (known) await session.clearStorageData({ origin: target.origin, storages: ['localstorage'] });
     if (entries.length) {
       await blank(target.origin);
       await page.executeJavaScript(`for (const [k, v] of ${JSON.stringify(entries)}) localStorage.setItem(k, v)`);

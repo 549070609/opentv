@@ -302,3 +302,18 @@ test('first upgrade keeps existing storage on an explicit custom port', async ({
   await expect(next.ui('home-composer-input')).toHaveValue('new custom');
   await next.stop();
 });
+
+test('returning to a previously used port does not restore a deleted draft', async ({ desktop }) => {
+  const first = await desktop.start();
+  await first.ui('home-composer-input').fill('obsolete draft');
+  const profile = await first.app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].webContents.session.storagePath);
+  await first.stop();
+  // The most recent session had empty storage. Reuse the older port.
+  await writeFile(join(profile, 'renderer-port'), '12345');
+  desktop.env.OPENTV_PORT = new URL(first.origin).port;
+  const next = await desktop.start();
+  expect(next.origin).toBe(first.origin);
+  await expect(next.ui('home-composer-input')).toHaveValue('');
+  await next.stop();
+});

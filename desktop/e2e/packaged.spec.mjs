@@ -105,10 +105,26 @@ test('home drafts follow the renderer across sidecar ports', async ({ desktop })
 });
 
 test('manual HTTP setup explains session lifetime and the persistent transport', async ({ desktop }) => {
-  const { page, origin, ui, stop } = await desktop.start();
+  const { page, origin, ui, stop, runtime } = await desktop.start();
   await page.goto(origin + '/mcp-hub');
   await ui('mcp-advanced-toggle').click();
   await page.getByRole('tab', { name: /^HTTP/ }).click();
+  await expect(ui('mcp-session-note')).toContainText(/restart.*Stdio/);
+  // Hold the new session's response to check that the old bearer can't be copied.
+  const gate = Promise.withResolvers();
+  let requested = false;
+  await page.route('**/api/mcp/config', async route => {
+    requested = true;
+    await gate.promise;
+    await route.continue();
+  });
+  try {
+    process.kill(runtime.pid, 'SIGKILL');
+    await expect.poll(() => requested).toBe(true);
+    await expect(ui('mcp-setup-wizard')).toHaveCount(0);
+  } finally {
+    gate.resolve();
+  }
   await expect(ui('mcp-session-note')).toContainText(/restart.*Stdio/);
   await stop();
 });
