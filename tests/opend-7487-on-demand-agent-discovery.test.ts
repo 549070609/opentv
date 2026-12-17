@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { launchBrowser } from './helpers/browser.ts';
+import { launchBrowser, resolveChromeBinary } from './helpers/browser.ts';
+import { manageOpenDesignFixture } from './opendesign-fixture.ts';
 import {
   clearAgentDiscoveryCache,
   discoverLocalAgents,
@@ -13,6 +15,12 @@ import {
   saveCustomAgent,
   waitForAgentDiscoveryIdle,
 } from '../server/agents/discovery.ts';
+import {
+  ensureMacOsIsolatedKeychain,
+  MACOS_KEYCHAIN_DB_REL,
+  MACOS_KEYCHAIN_MARKER_REL,
+  MACOS_KEYCHAIN_PREFERENCES_REL,
+} from '../server/agents/macos-isolated-keychain.ts';
 import { createServer } from '../server/index.ts';
 import { getLocalAgentProbeState } from '../shared/agent-utils.ts';
 
@@ -22,18 +30,6 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const WEB_DIST_DIR = path.join(REPO_ROOT, 'web', 'dist');
 const POSIX_ONLY = { skip: process.platform === 'win32' };
 
-function resolveChromeBinary(): string | null {
-  const candidates = [
-    process.env.CHROME_PATH,
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/Applications/Chromium.app/Contents/Chromium',
-    '/usr/bin/google-chrome',
-    '/usr/bin/chromium',
-    '/usr/bin/chromium-browser',
-  ].filter((v): v is string => Boolean(v));
-  return candidates.find((p) => existsSync(p)) ?? null;
-}
-
 async function readSpawnLog(logPath: string): Promise<string[]> {
   try {
     const raw = await readFile(logPath, 'utf8');
@@ -42,6 +38,7 @@ async function readSpawnLog(logPath: string): Promise<string[]> {
       .map((line) => line.trim())
       .filter(Boolean);
   } catch {
+    // fail-open: spawn log does not exist until a child process writes to it
     return [];
   }
 }
@@ -70,22 +67,14 @@ describe('OPEND-7487: On-demand local Agent inspection (zero unsolicited CLI spa
     POSIX_ONLY,
     async (t) => {
       const root = await mkdtemp(path.join(os.tmpdir(), 'opentv-7487-static-'));
+      const fixture = manageOpenDesignFixture(t, root);
       const binDir = path.join(root, 'bin');
       const homeDir = path.join(root, 'isolated-home');
-      const configPath = path.join(homeDir, '.opentv', 'config.json');
-      const cachePath = path.join(homeDir, '.opentv', 'agent-discovery-cache.json');
+      const cachePath = path.join(root, 'agent-discovery-cache.json');
       const spawnLog = path.join(root, 'spawns.ndjson');
-      const originalEnv = process.env;
-
-      t.after(async () => {
-        await waitForAgentDiscoveryIdle();
-        process.env = originalEnv;
-        clearAgentDiscoveryCache();
-        await rm(root, { recursive: true, force: true });
-      });
 
       await mkdir(binDir, { recursive: true });
-      await mkdir(path.dirname(configPath), { recursive: true });
+      await mkdir(homeDir, { recursive: true });
 
       const traeBin = await writeSpyCli(
         binDir,
@@ -112,16 +101,13 @@ process.exit(0);
         `if (args[0] === '--version') { console.log('1.2.3'); process.exit(0); } process.exit(0);`,
       );
 
-      process.env = {
-        ...originalEnv,
+      fixture.setEnvironment({
         HOME: homeDir,
-        OPENTV_HOME: path.join(homeDir, '.opentv'),
-        OPENTV_CONFIG_PATH: configPath,
+        OPENTV_HOME: root,
         PATH: binDir,
         OPENTV_AGENT_MODELS: '0',
         OPENTV_TELEMETRY: '0',
-      };
-      clearAgentDiscoveryCache();
+      });
 
       await saveCustomAgent({
         id: 'my-custom',
@@ -233,22 +219,14 @@ process.exit(0);
     POSIX_ONLY,
     async (t) => {
       const root = await mkdtemp(path.join(os.tmpdir(), 'opentv-7487-inspect-'));
+      const fixture = manageOpenDesignFixture(t, root);
       const binDir = path.join(root, 'bin');
       const homeDir = path.join(root, 'isolated-home');
-      const configPath = path.join(homeDir, '.opentv', 'config.json');
       const spawnLog = path.join(root, 'spawns.ndjson');
       const authStateFile = path.join(root, 'codex-auth-state.txt');
-      const originalEnv = process.env;
-
-      t.after(async () => {
-        await waitForAgentDiscoveryIdle();
-        process.env = originalEnv;
-        clearAgentDiscoveryCache();
-        await rm(root, { recursive: true, force: true });
-      });
 
       await mkdir(binDir, { recursive: true });
-      await mkdir(path.dirname(configPath), { recursive: true });
+      await mkdir(homeDir, { recursive: true });
       await writeFile(authStateFile, 'missing', 'utf8');
 
       // Trae CLI must never be spawned during Codex / Gemini inspection
@@ -292,16 +270,13 @@ setTimeout(() => {
         `setInterval(() => {}, 10_000);`,
       );
 
-      process.env = {
-        ...originalEnv,
+      fixture.setEnvironment({
         HOME: homeDir,
-        OPENTV_HOME: path.join(homeDir, '.opentv'),
-        OPENTV_CONFIG_PATH: configPath,
+        OPENTV_HOME: root,
         PATH: binDir,
         OPENTV_AGENT_MODELS: '0',
         OPENTV_TELEMETRY: '0',
-      };
-      clearAgentDiscoveryCache();
+      });
 
       await discoverLocalAgents();
       assert.deepEqual(await readSpawnLog(spawnLog), []);
@@ -387,14 +362,14 @@ setTimeout(() => {
       }
 
       const root = await mkdtemp(path.join(os.tmpdir(), 'opentv-7487-e2e-'));
+      const fixture = manageOpenDesignFixture(t, root);
       const binDir = path.join(root, 'bin');
       const homeDir = path.join(root, 'isolated-home');
-      const configPath = path.join(homeDir, '.opentv', 'config.json');
+      const configPath = path.join(root, 'config.json');
       const spawnLog = path.join(root, 'spawns.ndjson');
-      const originalEnv = process.env;
 
       await mkdir(binDir, { recursive: true });
-      await mkdir(path.dirname(configPath), { recursive: true });
+      await mkdir(homeDir, { recursive: true });
 
       await writeSpyCli(
         binDir,
@@ -421,16 +396,13 @@ process.exit(1);
 `,
       );
 
-      process.env = {
-        ...originalEnv,
+      fixture.setEnvironment({
         HOME: homeDir,
-        OPENTV_HOME: path.join(homeDir, '.opentv'),
-        OPENTV_CONFIG_PATH: configPath,
+        OPENTV_HOME: root,
         PATH: binDir,
         OPENTV_AGENT_MODELS: '0',
         OPENTV_TELEMETRY: '0',
-      };
-      clearAgentDiscoveryCache();
+      });
 
       const handle = await createServer({
         projectsDir: path.join(root, 'projects'),
@@ -441,6 +413,7 @@ process.exit(1);
         enableWatcher: false,
         tracking: { spmA: null },
       });
+      fixture.trackStudio(handle);
       const addr = await handle.listen(0, '127.0.0.1');
       const baseUrl = `http://127.0.0.1:${addr.port}`;
 
@@ -450,34 +423,23 @@ process.exit(1);
         args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu'],
       });
 
-      t.after(async () => {
-        await handle.close();
-        await waitForAgentDiscoveryIdle();
-        process.env = originalEnv;
-        clearAgentDiscoveryCache();
-        await rm(root, { recursive: true, force: true });
-      });
-
       const page = await browser.newPage();
       await page.setViewport({ width: 1280, height: 860 });
 
-      // 1. Cold start Home page (uses built-in model by default) + browse AgentModelPicker tabs
+      // 1. Cold start Home page (uses built-in model by default) + open AgentModelPicker on built-in tab
       await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded', timeout: 20_000 });
       await page.waitForSelector('[data-testid="home-agent-picker"]', { timeout: 15_000 });
       await page.click('[data-testid="home-agent-picker"]');
       await page.waitForSelector('[data-picker-agent="trae-cli"]', { timeout: 10_000 });
-      await page.click('[data-picker-agent="trae-cli"]');
-      await page.waitForSelector('[data-testid="picker-agent-probe-pill"][data-tone="unchecked"]', { timeout: 5_000 });
-      await page.click('[data-picker-agent="codex"]');
-      await page.waitForSelector('[data-testid="picker-agent-probe-pill"][data-tone="unchecked"]', { timeout: 5_000 });
+      await page.waitForSelector('[data-picker-agent="codex"]', { timeout: 10_000 });
       await new Promise((r) => setTimeout(r, 250));
       assert.deepEqual(
         await readSpawnLog(spawnLog),
         [],
-        'Cold start and browsing AgentModelPicker tabs must spawn 0 third-party CLIs',
+        'Cold start and opening AgentModelPicker on built-in tab must spawn 0 third-party CLIs',
       );
 
-      // 2. Open Settings -> Local Agents and rescan installation list
+      // 2. Open Settings -> Local Agents and rescan installation list (0 CLI spawns)
       await page.goto(`${baseUrl}/settings/local`, { waitUntil: 'domcontentloaded', timeout: 20_000 });
       await page.waitForSelector('[data-testid="local-agent-item-codex"]', { timeout: 15_000 });
       await page.waitForSelector('[data-testid="local-agent-item-claude"]', { timeout: 15_000 });
@@ -502,18 +464,9 @@ process.exit(1);
         'Cold start + Settings Local Agents + Rescan must spawn 0 third-party CLIs',
       );
 
-      // Select Claude just to view its details — must NOT spawn claude or traecli
-      await page.click('[data-testid="local-agent-item-claude"]');
-      const claudePillState = await page.$eval(
-        '[data-testid="local-agent-status-pill"]',
-        (el) => el.getAttribute('data-probe-state'),
-      );
-      assert.equal(claudePillState, 'unchecked');
-      assert.deepEqual(await readSpawnLog(spawnLog), [], 'Viewing agent details must spawn 0 CLIs');
-
-      // 3. Select Codex and click single-agent Check again — inspects ONLY codex, never claude or traecli
+      // 3. Explicitly clicking Codex automatically inspects ONLY codex and surfaces live models & version,
+      //    while claude and traecli remain untouched with 0 spawns
       await page.click('[data-testid="local-agent-item-codex"]');
-      await page.click('[data-testid="local-agent-recheck-btn"]');
       await page.waitForFunction(
         () =>
           document.querySelector('[data-testid="local-agent-status-pill"]')?.getAttribute('data-probe-state') ===
@@ -522,16 +475,16 @@ process.exit(1);
       );
 
       const spawns = (await readSpawnLog(spawnLog)).map((l) => JSON.parse(l) as { bin: string; args: string[] });
-      assert.ok(spawns.some((s) => s.bin === 'codex'), 'Expected codex to be inspected on demand');
+      assert.ok(spawns.some((s) => s.bin === 'codex'), 'Expected codex to be inspected on demand when clicked');
       assert.equal(
         spawns.filter((s) => s.bin === 'traecli').length,
         0,
-        'Single-agent recheck on codex must NEVER spawn traecli',
+        'Clicking codex must NEVER spawn traecli',
       );
       assert.equal(
         spawns.filter((s) => s.bin === 'claude').length,
         0,
-        'Single-agent recheck on codex must NEVER spawn claude',
+        'Clicking codex must NEVER spawn claude',
       );
       const claudeStateAfter = await page.$eval(
         '[data-testid="local-agent-item-claude"]',
@@ -540,4 +493,79 @@ process.exit(1);
       assert.equal(claudeStateAfter, 'unchecked');
     },
   );
+
+  it('provisions isolated macOS empty keychain without ever touching the real host HOME', async (t) => {
+    const isolatedHome = await mkdtemp(path.join(os.tmpdir(), 'opentv-7487-keychain-'));
+    t.after(() => rm(isolatedHome, { recursive: true, force: true }));
+
+    // Guard: never touches the real host HOME
+    const realHome = os.userInfo().homedir;
+    const hostCalls: string[][] = [];
+    assert.equal(
+      ensureMacOsIsolatedKeychain(realHome, {
+        platform: 'darwin',
+        hostHome: realHome,
+        execSecurity: (args) => {
+          hostCalls.push([...args]);
+        },
+      }),
+      false,
+    );
+    assert.deepEqual(hostCalls, [], 'Real host HOME must never invoke security');
+
+    // Cross-platform unit check with mocked security runner
+    const mockCalls: string[][] = [];
+    const mockHome = path.join(isolatedHome, 'mock');
+    await mkdir(mockHome, { recursive: true });
+    assert.equal(
+      ensureMacOsIsolatedKeychain(mockHome, {
+        platform: 'darwin',
+        hostHome: realHome,
+        execSecurity: (args) => {
+          mockCalls.push([...args]);
+          if (args[0] === 'create-keychain') {
+            void mkdir(path.dirname(args[3]), { recursive: true }).catch(() => {
+              // fail-open: mock directory creation in unit test
+            });
+          }
+        },
+      }),
+      true,
+    );
+    assert.deepEqual(
+      mockCalls.map((c) => c[0]),
+      ['create-keychain', 'set-keychain-settings', 'default-keychain', 'list-keychains'],
+    );
+    assert.ok(existsSync(path.join(mockHome, MACOS_KEYCHAIN_MARKER_REL)));
+
+    // Real macOS verification: isolated HOME accepts generic-password write with zero -25307 prompt
+    if (process.platform === 'darwin') {
+      const darwinHome = path.join(isolatedHome, 'real-darwin');
+      await mkdir(darwinHome, { recursive: true });
+      const hostDefaultBefore = execFileSync('/usr/bin/security', ['default-keychain', '-d', 'user'], {
+        encoding: 'utf8',
+      }).trim();
+      assert.equal(ensureMacOsIsolatedKeychain(darwinHome), true);
+      assert.ok(existsSync(path.join(darwinHome, MACOS_KEYCHAIN_DB_REL)));
+      assert.ok(existsSync(path.join(darwinHome, MACOS_KEYCHAIN_PREFERENCES_REL)));
+      const isolatedEnv = { HOME: darwinHome, PATH: '/usr/bin:/bin' };
+      const isolatedDefault = execFileSync('/usr/bin/security', ['default-keychain', '-d', 'user'], {
+        env: isolatedEnv,
+        encoding: 'utf8',
+      }).trim();
+      assert.ok(isolatedDefault.includes('od-session.keychain-db'), isolatedDefault);
+      execFileSync(
+        '/usr/bin/security',
+        ['add-generic-password', '-U', '-a', 'trae', '-s', 'test-key-opend-7487', '-w', 'ok'],
+        {
+          env: isolatedEnv,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
+      );
+      const hostDefaultAfter = execFileSync('/usr/bin/security', ['default-keychain', '-d', 'user'], {
+        encoding: 'utf8',
+      }).trim();
+      assert.equal(hostDefaultAfter, hostDefaultBefore, 'Host login keychain must remain completely untouched');
+    }
+  });
 });
