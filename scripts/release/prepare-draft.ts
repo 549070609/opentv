@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { resolveGitHubRepository } from '../../shared/brand.ts';
 import { partial, rollout } from './channel.ts';
 import { assemble } from './assemble.ts';
 import { sha256, sums, versionOf } from './manifest.ts';
@@ -175,7 +176,7 @@ if (import.meta.main) {
   if (partial(percentage) && env.PUBLISH_AND_SYNC !== 'true') throw new Error('Staging requires publish_and_sync');
   // Fail before any API call when stable publication has no notes at all.
   if (!env.NOTES_PATH) checkNotes(undefined, { publish: env.PUBLISH_AND_SYNC === 'true', prerelease: env.PRERELEASE === 'true' });
-  const repo = env.GITHUB_REPOSITORY!;
+  const repo = resolveGitHubRepository(env);
   const id = env.CANDIDATE_RUN_ID!;
   const tag = env.RELEASE_TAG!;
   const version = versionOf(tag);
