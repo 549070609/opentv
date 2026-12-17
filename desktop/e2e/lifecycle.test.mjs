@@ -8,7 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { resolveIsolatedDesktopHome } from '../../server/config-path.ts';
 import { readPersistedDesktopPreferences } from '../src/preferences.ts';
-import { checkMacUser, detach, mediaEnv, profilePaths, readRuntime, tempDirectory, verifyInstalledWindow } from './lifecycle.mjs';
+import { checkMacUser, detach, installMacBundle, mediaEnv, profilePaths, readRuntime, tempDirectory, verifyInstalledWindow } from './lifecycle.mjs';
 
 async function workspace(t) {
   const dir = await tempDirectory('desktop-lifecycle-');
@@ -443,4 +443,40 @@ test('the Windows fixture distinguishes localized IDOK from a misleading English
   assert.match(fixture, /"Button", "OK", 2/);
   assert.match(fixture, /GetWindowText\(target,[\s\S]*caption/);
   assert.match(fixture, /lParam == target/);
+});
+
+test('DMG installs copy the mounted app and retain the installed path across a rename', async t => {
+  const dir = await workspace(t);
+  const mount = join(dir, 'mount');
+  const parent = join(dir, 'Applications');
+  await mkdir(mount);
+  await mkdir(parent);
+  const old = 'OpenDesign TV.app';
+  const current = 'OpenTV.app';
+  const copies = [];
+  const copy = (command, args) => copies.push([command, ...args]);
+  for (const name of [old, current]) {
+    await mkdir(join(mount, name));
+    for (const legacy of [true, false]) {
+      const target = join(parent, legacy ? current : name);
+      assert.equal(await installMacBundle(mount, parent, { legacy }, copy), target);
+      assert.deepEqual(copies.pop(), ['ditto', join(mount, name), target]);
+    }
+    await rm(join(mount, name), { recursive: true });
+  }
+  await mkdir(join(mount, current));
+  const root = join(parent, old);
+  await mkdir(root);
+  assert.equal(await installMacBundle(mount, parent, { root, overwrite: true }, copy), root);
+  assert.deepEqual(copies.pop(), ['ditto', join(mount, current), root]);
+  await mkdir(join(mount, old));
+  await assert.rejects(installMacBundle(mount, parent, {}, copy), /Expected one app bundle/);
+  await rm(join(mount, old), { recursive: true });
+  await rm(join(mount, current), { recursive: true });
+  await mkdir(join(mount, 'Other.app'));
+  await assert.rejects(installMacBundle(mount, parent, {}, copy), /Unexpected app bundle/);
+  await rm(join(mount, 'Other.app'), { recursive: true });
+  await symlink(parent, join(mount, current), 'junction');
+  await assert.rejects(installMacBundle(mount, parent, {}, copy), /Expected one app bundle/);
+  assert.deepEqual(copies, []);
 });
