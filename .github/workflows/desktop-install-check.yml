@@ -1,4 +1,6 @@
 name: Desktop install check
+# prepare-draft.ts matches this title to the candidate, excluding public-only checks.
+run-name: Desktop install check · ${{ inputs.candidate_run || 'public' }}
 on:
   workflow_dispatch:
     inputs:
@@ -20,7 +22,37 @@ permissions:
   actions: read
 
 jobs:
+  baseline:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      id: ${{ steps.latest.outputs.id }}
+      key: ${{ steps.latest.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/release
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Pin the public installer release for both platforms
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > release.json
+          id=$(jq -r '.id' release.json)
+          key=$(node scripts/release/installer-key.ts)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          [[ "$id" =~ ^[1-9][0-9]*$ ]]
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
   verify:
+    needs: baseline
+    name: Verify ${{ matrix.os }} from release ${{ needs.baseline.outputs.id }} ${{ needs.baseline.outputs.key }}
     if: github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
@@ -50,14 +82,23 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npm --prefix desktop ci --ignore-scripts
+      - name: Verify upgrade driver for hardened Electron
+        if: inputs.candidate_run != ''
+        run: node scripts/release/check-upgrade-driver.ts
       - name: Select latest stable release and optional main candidate
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           INSTALL_OS: ${{ matrix.os }}
           PATTERN: ${{ matrix.artifact }}
+          BASELINE_ID: ${{ needs.baseline.outputs.id }}
+          BASELINE_KEY: ${{ needs.baseline.outputs.key }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > release.json
+          gh api "repos/$GITHUB_REPOSITORY/releases/$BASELINE_ID" > release.json
+          if [[ "$(node scripts/release/installer-key.ts)" != "$BASELINE_KEY" ]]; then
+            echo "::error::Baseline installers changed. Rerun Desktop install check."
+            exit 1
+          fi
           if [[ -n "$CANDIDATE_RUN" ]]; then
             [[ "$CANDIDATE_RUN" =~ ^[1-9][0-9]*$ ]]
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" > run.json
