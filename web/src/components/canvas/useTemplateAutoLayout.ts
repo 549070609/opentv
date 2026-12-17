@@ -42,8 +42,9 @@ export function useTemplateAutoLayout({
   dismissCanvasMenus,
   onAutoLayout,
   isModalOpen,
-}: UseTemplateAutoLayoutOptions): number {
+}: UseTemplateAutoLayoutOptions): { fitRevision: number; needsFullNodeRender: boolean } {
   const [fitRevision, setFitRevision] = useState(0);
+  const [fittedCanvasIdentity, setFittedCanvasIdentity] = useState<string | null>(null);
   const lastFittedCanvasRef = useRef<string | null>(null);
   const initialLayoutCheckedRef = useRef<Set<string>>(new Set());
 
@@ -54,6 +55,24 @@ export function useTemplateAutoLayout({
     : null;
   const pendingDeadline = canvasKey ? pendingTemplateLayoutDeadlines.get(canvasKey) : undefined;
   const pendingTemplateLayout = pendingDeadline !== undefined;
+
+  // Ensure the bounded settle window always expires cleanly and re-enables viewport virtualization.
+  useEffect(() => {
+    if (!canvasKey || pendingDeadline === undefined) return;
+    const remainingMs = pendingDeadline - Date.now();
+    if (remainingMs <= 0) {
+      pendingTemplateLayoutDeadlines.delete(canvasKey);
+      setFitRevision((revision) => revision + 1);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (pendingTemplateLayoutDeadlines.get(canvasKey) === pendingDeadline) {
+        pendingTemplateLayoutDeadlines.delete(canvasKey);
+        setFitRevision((revision) => revision + 1);
+      }
+    }, remainingMs);
+    return () => window.clearTimeout(timer);
+  }, [canvasKey, pendingDeadline]);
 
   // Safeguard newly instantiated templates once React Flow measures real card DOM sizes,
   // and keep watching async media-load resizes during a bounded settle window.
@@ -100,10 +119,12 @@ export function useTemplateAutoLayout({
       );
       if (relaidOut) {
         lastFittedCanvasRef.current = null;
+        setFittedCanvasIdentity(null);
         setNodes(laidOut, true, false);
         setFitRevision((revision) => revision + 1);
       } else if (isFirstCheck) {
         lastFittedCanvasRef.current = null;
+        setFittedCanvasIdentity(null);
         setFitRevision((revision) => revision + 1);
       }
 
@@ -139,7 +160,10 @@ export function useTemplateAutoLayout({
     const raf = window.requestAnimationFrame(() => {
       lastFittedCanvasRef.current = canvasIdentity;
       void reactFlow.fitView({ padding: 0.16, maxZoom: 1, duration: 240 })
-        .then(() => setFitRevision((revision) => revision + 1));
+        .then(() => {
+          setFittedCanvasIdentity(canvasIdentity);
+          setFitRevision((revision) => revision + 1);
+        });
     });
     return () => window.cancelAnimationFrame(raf);
   }, [canvasIdentity, canvasKey, nodeCount, nodesInitialized, fitRevision, reactFlow]);
@@ -177,5 +201,11 @@ export function useTemplateAutoLayout({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [dismissCanvasMenus, onAutoLayout, isModalOpen]);
 
-  return fitRevision;
+  // Disable viewport-only culling until initial fitView and template layout settle
+  // so off-screen nodes can mount and report real DOM measurements to React Flow.
+  const needsFullNodeRender =
+    nodeCount > 0 &&
+    (pendingTemplateLayout || (canvasIdentity !== null && fittedCanvasIdentity !== canvasIdentity));
+
+  return { fitRevision, needsFullNodeRender };
 }

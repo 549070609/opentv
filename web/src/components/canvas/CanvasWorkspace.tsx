@@ -1768,7 +1768,7 @@ const CanvasInner: React.FC = () => {
   );
 
   const isModalOpen = useCallback(() => Boolean(useAppStore.getState().modal), []);
-  const fitRevision = useTemplateAutoLayout({
+  const { fitRevision, needsFullNodeRender } = useTemplateAutoLayout({
     canvas,
     nodesInitialized,
     dimsTick,
@@ -2106,7 +2106,7 @@ const CanvasInner: React.FC = () => {
           </div>
         )}
         <ReactFlow
-          onlyRenderVisibleElements
+          onlyRenderVisibleElements={!needsFullNodeRender}
           nodes={rfNodes}
           edges={rfEdges}
           nodeTypes={NODE_TYPES}
