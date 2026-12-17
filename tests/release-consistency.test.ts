@@ -80,5 +80,5 @@ test('CI checks isolated release guide and candidate edits without running the f
   assert.equal(check.if, "needs.scope.outputs.run_core == 'false' && needs.scope.outputs.run_release == 'true'");
   const install = steps.find((step: { id?: string }) => step.id === 'install');
   assert.match(install.if, /needs.scope.outputs.run_release == 'true'/);
-  assert.match(install['continue-on-error'], /needs.scope.outputs.run_release == 'false'/);
+  assert.equal(install['continue-on-error'], undefined);
 });
