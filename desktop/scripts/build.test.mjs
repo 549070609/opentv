@@ -761,3 +761,24 @@ test('H3 packaging checks the native architecture and macOS 15 target on fresh b
   assert.ok(!calls.includes('/usr/bin/curl'));
   assert.ok(!calls.includes('./h3'));
 });
+
+test('packaged storage initializes the layout without loading the inventory scanner', async t => {
+  const { pathToFileURL } = await import('node:url');
+  const home = await mkdtemp(path.join(os.tmpdir(), 'opentv storage-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const outdir = path.join(home, 'dist');
+  await build({
+    entryPoints: [path.resolve(import.meta.dirname, '../src/storage.ts')],
+    platform: 'node', format: 'esm', bundle: true, splitting: true, outdir, outExtension: { '.js': '.mjs' },
+  });
+  const scanner = (await readdir(outdir)).find(name => name.startsWith('storage-inspect-'));
+  assert.ok(scanner, 'storage inspection must be a separate chunk');
+  await rm(path.join(outdir, scanner));
+  const { createInventory } = await import(pathToFileURL(path.join(outdir, 'storage.mjs')).href);
+  const inventory = createInventory({ home, temp: home, profile: home, projects: home, logs: home, cache: home, runtime: home });
+  assert.ok(existsSync(path.join(home, 'layout.json')));
+  assert.equal(await inventory.folder('projects'), home);
+  await assert.rejects(inventory.scan(), /Cannot load storage inspection/);
+  await assert.rejects(inventory.folder('models'), /Cannot load storage inspection/);
+  await assert.rejects(inventory.clean('models', () => assert.fail('must not confirm')), /Cannot load storage inspection/);
+});

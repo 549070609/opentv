@@ -10,6 +10,7 @@ import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import RiShieldCheckLine from 'open-design-ui/icons/shield-check-line';
 import RiStopLine from 'open-design-ui/icons/stop-line';
 import { Button } from 'open-design-ui/button';
+import { storageText } from '@shared/storage';
 import { getHost, nativePermissions, relaunchAndReturn, type NativePermissionSnapshot } from '../../host';
 import { useAppStore } from '../../store/useAppStore';
 import { LazyStyle } from '../common/LazyStyle';
@@ -32,7 +33,8 @@ interface LocalModelEntry {
   tier: 'core' | 'optional' | 'global';
   format: string;
   expectedMb: number;
-  installedMb: number;
+  installedMb: number | null;
+  storageIncomplete?: boolean;
   installed: boolean;
   partial: boolean;
   running: boolean;
@@ -48,7 +50,8 @@ interface LocalModelEntry {
   downloadError?: string;
 }
 
-function formatSize(mb: number): string {
+function formatSize(mb: number | null): string {
+  if (mb === null) return '—';
   if (mb >= 1024) return `${(mb / 1024).toFixed(1)} GB`;
   return `${Math.round(mb)} MB`;
 }
@@ -65,7 +68,7 @@ export function OpenSkydiveSettingsSection() {
   const [visionModels, setVisionModels] = useState<VisionModelOption[]>([]);
   const [defaultVisionSpec, setDefaultVisionSpec] = useState<string>('');
   const [localModels, setLocalModels] = useState<LocalModelEntry[]>([]);
-  const [totalMb, setTotalMb] = useState(0);
+  const [totalMb, setTotalMb] = useState<number | null>(0);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [vlmStarting, setVlmStarting] = useState(false);
@@ -107,10 +110,10 @@ export function OpenSkydiveSettingsSection() {
         }
       }
       if (localRes.ok) {
-        const ldata = (await localRes.json()) as { models: LocalModelEntry[]; totalInstalledMb: number };
+        const ldata = (await localRes.json()) as { models: LocalModelEntry[]; totalInstalledMb: number | null };
         if (signal.aborted) return;
         setLocalModels(ldata.models || []);
-        setTotalMb(ldata.totalInstalledMb || 0);
+        setTotalMb(ldata.totalInstalledMb ?? null);
       }
     } catch {
       // Ignore transient poll errors.
@@ -171,9 +174,7 @@ export function OpenSkydiveSettingsSection() {
   useEffect(() => {
     const active = localModels.some((m) => m.downloadState === 'downloading' || m.starting) || vlmStarting;
     if (!active) return;
-    const timer = window.setInterval(() => {
-      void fetchStatus();
-    }, 1500);
+    const timer = window.setInterval(() => void fetchStatus(), 1500);
     return () => window.clearInterval(timer);
   }, [localModels, vlmStarting, fetchStatus]);
 
@@ -204,10 +205,8 @@ export function OpenSkydiveSettingsSection() {
     [providers],
   );
 
-  const localVlmEntry = useMemo(
-    () => localModels.find((m) => m.id === 'qwen2.5-vl-7b'),
-    [localModels],
-  );
+  const localVlmEntry = localModels.find((m) => m.id === 'qwen2.5-vl-7b');
+  const mlxHardware = (id: string) => <span className="otv-sc-pill">Apple Silicon · ≥ 16 GiB{id === 'qwen2.5-vl-7b' && ' · macOS ≥ 15'}</span>;
 
   const handleSelectVisionModel = (spec: string) => {
     writeOpenSkydivePrefs({ visionModelSpec: spec });
@@ -548,6 +547,7 @@ export function OpenSkydiveSettingsSection() {
             <div className="otv-sc-row-info">
               <div className="otv-sk-set-inline">
                 <span className="otv-sc-row-label">{isZh ? '内置纯离线本地视觉（免 Ollama）' : 'Built-in Offline Local Vision'}</span>
+                {localVlmEntry?.canDownload === false && mlxHardware(localVlmEntry.id)}
                 {localVlmEntry?.running ? (
                   <span className="otv-sc-pill otv-sc-pill--success">{isZh ? '本机运行中 · 免费' : 'Running locally'}</span>
                 ) : localVlmEntry?.starting || vlmStarting ? (
@@ -604,7 +604,7 @@ export function OpenSkydiveSettingsSection() {
                       variant="primary"
                       size="sm"
                       icon={<RiPlayLine size={13} />}
-                      disabled={vlmStarting || Boolean(localVlmEntry.starting)}
+                      disabled={localVlmEntry.canStart === false || vlmStarting || Boolean(localVlmEntry.starting)}
                       onClick={() => void handleStartLocalVlm()}
                     >
                       {vlmStarting || localVlmEntry.starting ? (isZh ? '启动中...' : 'Starting...') : (isZh ? '启动本地视觉' : 'Start Local VLM')}
@@ -617,7 +617,7 @@ export function OpenSkydiveSettingsSection() {
                   variant="primary"
                   size="sm"
                   icon={<RiDownload2Line size={13} />}
-                  disabled={busyId === 'qwen2.5-vl-7b' || localVlmEntry?.downloadState === 'downloading'}
+                  disabled={!localVlmEntry?.canDownload || busyId === 'qwen2.5-vl-7b' || localVlmEntry.downloadState === 'downloading'}
                   onClick={() => void handleDownloadModel('qwen2.5-vl-7b')}
                 >
                   {localVlmEntry?.downloadState === 'downloading'
@@ -779,6 +779,7 @@ export function OpenSkydiveSettingsSection() {
                 {isZh
                   ? `自动测速切换国内镜像 / HuggingFace，全部支持断点续传 · 本机已占 ${formatSize(totalMb)}`
                   : `Auto-selects fastest mirror with resumable downloads · ${formatSize(totalMb)} used`}
+                {localModels.some(m => m.storageIncomplete) && ` · ${storageText[locale].partial}`}
               </p>
             </div>
             <Button type="button" variant="ghost" size="sm" icon={<RiRefreshLine size={13} />} onClick={() => void fetchStatus()}>
@@ -799,13 +800,14 @@ export function OpenSkydiveSettingsSection() {
                     <div className="otv-sk-set-inline">
                       <strong className="otv-sc-row-label">{m.name}</strong>
                       <span className="otv-sc-pill">{m.format}</span>
+                      {m.canDownload === false && mlxHardware(m.id)}
                       {m.running && <span className="otv-sc-pill otv-sc-pill--success">{isZh ? '运行中' : 'Running'}</span>}
                       {!m.running && m.starting && <span className="otv-sc-pill">{isZh ? '加载中' : 'Starting'}</span>}
                       {!m.running && !m.starting && m.installed && (
                         <span className="otv-sc-pill">{isZh ? '已下载' : 'Installed'}</span>
                       )}
                     </div>
-                    <div className="otv-sc-row-desc">{m.role}</div>
+                    <div className="otv-sc-row-desc">{m.role}{m.storageIncomplete && ` · ${storageText[locale].partial}`}</div>
                     {(isDownloading || isPaused) && (
                       <div className="otv-sk-set-progress">
                         <div className="otv-sk-progress-track">
@@ -821,9 +823,7 @@ export function OpenSkydiveSettingsSection() {
                         </div>
                       </div>
                     )}
-                    {m.downloadError && (
-                      <div className="otv-sc-row-desc otv-sk-set-error">{m.downloadError}</div>
-                    )}
+                    {m.downloadError && <div className="otv-sc-row-desc otv-sk-set-error">{m.downloadError}</div>}
                   </div>
 
                   <div className="otv-sk-set-actions">
@@ -864,7 +864,7 @@ export function OpenSkydiveSettingsSection() {
                         variant="primary"
                         size="sm"
                         icon={<RiDownload2Line size={13} />}
-                        disabled={isBusy}
+                        disabled={isBusy || m.canDownload === false}
                         onClick={() => void handleDownloadModel(m.id)}
                       >
                         {isPaused ? (isZh ? '继续下载' : 'Resume') : (isZh ? '下载' : 'Download')}
