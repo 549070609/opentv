@@ -126,6 +126,11 @@ for (const previous of ['0.1.2', '0.1.3']) {
     feed.offlineChecks = 0;
     await assert.rejects(stageUpdate(page, previous, feed, dialog), /offline/i);
     feed.offlineChecks = 1;
+    feed.requireRanges = true;
+    await assert.rejects(stageUpdate(page, previous, feed, dialog), /differential/);
+    feed.stats.ranges = 1;
+    await assert.rejects(stageUpdate(page, previous, feed, dialog), /differential/);
+    feed.stats.ranges = 0;
     feed.stats.full = 0;
     await assert.rejects(stageUpdate(page, previous, feed, dialog), /payload transfer/);
   });

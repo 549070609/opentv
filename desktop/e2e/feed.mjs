@@ -40,7 +40,7 @@ async function certificate() {
 }
 
 export async function serveUpdate(directory, previous, {
-  platform = process.platform, arch = process.arch, oldDirectory, packaged = false,
+  platform = process.platform, arch = process.arch, oldDirectory, work, packaged = false,
 } = {}) {
   const windows = platform === 'win32';
   const manifest = windows ? 'latest.yml' : 'latest-mac.yml';
@@ -61,8 +61,16 @@ export async function serveUpdate(directory, previous, {
   const routes = new Map([['/' + url, payload], ['/' + url + '.blockmap', payload + '.blockmap']]);
   assert.ok((await stat(payload + '.blockmap')).size);
   if (oldDirectory) {
-    const oldMap = join(oldDirectory, name(previous) + '.blockmap');
-    if (existsSync(oldMap)) routes.set('/' + previous + '/' + basename(oldMap), oldMap);
+    const old = join(oldDirectory, name(previous));
+    let oldMap = old + '.blockmap';
+    // The 0.1.2 public release shipped only the installer. NSIS caches
+    // its bytes on install, so derive its map in the disposable workspace.
+    if (windows && work && !existsSync(oldMap)) {
+      const { buildBlockMap } = await import('app-builder-lib/out/targets/blockmap/blockmap.js');
+      oldMap = join(work, 'baseline.blockmap');
+      await buildBlockMap(old, 'gzip', oldMap);
+    }
+    if (existsSync(oldMap)) routes.set('/' + previous + '/' + basename(old) + '.blockmap', oldMap);
   }
   const body = JSON.stringify({ version, files: [{ url, size, sha512 }], path: url, sha512 });
   const stats = { manifests: 0, ranges: 0, full: 0, maps: 0 };
@@ -110,6 +118,7 @@ export async function serveUpdate(directory, previous, {
   const address = '127.0.0.1:' + server.address().port;
   return {
     version, name: name(version), sha512, stats, url: (tls ? 'https://' : 'http://') + address + '/',
+    requireRanges: Boolean(windows && work && oldDirectory),
     get offlineChecks() { return offlineChecks; },
     ...(tls && { cert: tls.cert, args: [
       '--host-resolver-rules=MAP ' + host + ' ' + address + ', MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',

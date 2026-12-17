@@ -28,7 +28,7 @@ const config = join(state, 'config.json');
 const runtime = join(state, 'runtime.json');
 const projects = join(homedir(), 'OpenTVProjects');
 for (const path of [state, projects]) assert.ok(!existsSync(path), 'Restore the clean OS user snapshot first');
-const feed = await serveUpdate(candidateDir, previous, { oldDirectory: dirname(baseline), packaged: true });
+const feed = await serveUpdate(candidateDir, previous, { oldDirectory: dirname(baseline), work, packaged: true });
 const env = { ...process.env, OPENTV_TELEMETRY: '0', OPENTV_PRISM_ENV: 'off', OPENTV_SKILLS_SOURCE: 'repository' };
 for (const key of ['OPENTV_HOME', 'OPENTV_CONFIG_PATH', 'OPENTV_RUNTIME_PATH', 'OPENTV_PROJECTS_DIR']) delete env[key];
 const options = {

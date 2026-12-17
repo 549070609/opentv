@@ -36,6 +36,10 @@ export async function stageUpdate(page, previous, feed, dialog) {
   await check(confirm, 'Later');
   assert.ok(feed.stats.manifests && (feed.stats.ranges || feed.stats.full), 'Expected a real payload transfer');
 
+  if (feed.requireRanges) {
+    assert.ok(feed.stats.ranges > 0 && feed.stats.full === 0, 'Expected differential download without full fallback');
+  }
+
   // 0.1.2 predates the in-app notice. Rechecking opens its restart dialog.
   return previous === '0.1.2' || previous === '0.1.1'
     ? () => check(confirm, 'Restart now', true)

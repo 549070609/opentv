@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { gunzipSync } from 'node:zlib';
 import { createHash, X509Certificate } from 'node:crypto';
 import { get } from 'node:https';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -90,4 +91,25 @@ test('packaged baselines see the stable feed on pinned loopback HTTPS, initially
     assert.equal(status, 200);
     assert.deepEqual(await request(prefix + JSON.parse(body).files[0].url), [200, '0123456789']);
   }
+});
+
+test('NSIS can request the older blockmap even for a release that shipped only an installer', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'desktop-nsis-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const old = 'OpenDesign-TV-0.1.2-win-x64-setup.exe';
+  const name = old.replace('0.1.2', '0.1.4');
+  const path = join(dir, name);
+  await writeFile(join(dir, old), 'baseline');
+  await writeFile(path, 'candidate');
+  await writeFile(path + '.blockmap', 'map');
+  const file = { url: name, size: 9, sha512: await digest(path, 'sha512', 'base64') };
+  await writeFile(join(dir, 'latest.yml'), JSON.stringify({ version: '0.1.4', files: [file] }));
+  const feed = await serveUpdate(dir, '0.1.2', { platform: 'win32', oldDirectory: dir, work: dir });
+  t.after(() => feed.close());
+  const response = await fetch(feed.url + '0.1.2/' + old + '.blockmap');
+  assert.equal(response.status, 200);
+  const map = JSON.parse(gunzipSync(await response.arrayBuffer()));
+  assert.deepEqual(map.files[0].sizes, [8]);
+  assert.equal(await readFile(join(dir, old), 'utf8'), 'baseline');
+  assert.equal(feed.requireRanges, true);
 });
