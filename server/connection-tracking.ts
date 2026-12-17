@@ -16,7 +16,7 @@ export async function observeConnection<T>(
     if ('dnt' in ctx && ctx.dnt) return;
     tracker.capture('agent_connect_finished', {
       action, outcome: ok ? 'success' : 'failure', duration_ms: Math.round(performance.now() - start),
-      ...(!ok && { error_category: error ? classifyTrackingError(error) : 'other' }),
+      ...(!ok && { error_category: error ? classifyTrackingError(error) : 'unknown' }),
     }, ctx);
   };
   return run().then(result => {

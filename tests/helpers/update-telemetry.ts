@@ -50,6 +50,7 @@ it('observes connection results without changing host responses or forwarding id
   await observeConnection(tracker, undefined, 'auto_connect', run, () => undefined);
   assert.equal(events.length, 2);
   assert.ok(events.every(e => e.event === 'agent_connect_finished' && e.surface === 'desktop' && e.outcome === 'failure'));
+  assert.equal(events[0].error_category, 'unknown');
   assert.doesNotMatch(JSON.stringify(events), /private/);
 });
 

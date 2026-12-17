@@ -291,3 +291,9 @@ test('desktop updates retain the exhausted badge and expose only bounded downloa
     { version: '0.1.4', dismissed: true, exhausted: true }, { percent: 35 }, { failure: 'disk' }, null, null,
   ]);
 });
+
+test('unknown update status locales fall back to the English dictionary', async () => {
+  const { updateStatusFor } = await import('../web/src/i18n/updateStatus.ts');
+  assert.equal(updateStatusFor('fr-FR'), updateStatusFor('en-US'));
+  assert.notEqual(updateStatusFor('ja-JP'), updateStatusFor('en-US'));
+});

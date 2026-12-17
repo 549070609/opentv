@@ -271,7 +271,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 
 #### Agent 与 MCP 连接结果
 
-`agent_connect_finished` 每次操作记录一次 `action=inspect / mcp_check / mcp_setup / mcp_sync / auto_connect`、`outcome=success / failure` 和整数毫秒 `duration_ms`，失败另记有界 `error_category`。检测成功指已安装、无发现错误且未明确缺少认证。检查须所选传输均通过，配置如有验证则计入验证结果。跳过预演、无实际连接的自动扫描和未执行的同步。启动自动连接使用 server，用户请求沿用请求上下文和 DNT。不传 Agent 名称、宿主、端点、配置或输出。
+`agent_connect_finished` 每次操作记录一次 `action=inspect / mcp_check / mcp_setup / mcp_sync / auto_connect`、`outcome=success / failure` 和整数毫秒 `duration_ms`，失败另记有界 `error_category`，返回失败且未抛出异常时记为 `unknown`。检测成功指已安装、无发现错误且未明确缺少认证。检查须所选传输均通过，配置如有验证则计入验证结果。跳过预演、无实际连接的自动扫描和未执行的同步。启动自动连接使用 server，用户请求沿用请求上下文和 DNT。不传 Agent 名称、宿主、端点、配置或输出。
 
 ### 4.6 桌面更新
 

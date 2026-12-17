@@ -1,4 +1,4 @@
-export const updateStatusText = {
+const updateStatusText = {
   'zh-CN': {
     download: '正在下载更新', network: '无法连接更新服务。请检查网络或代理设置后重试。',
     disk: '无法写入更新。请检查磁盘空间和文件夹权限。', signature: '更新签名验证失败，请重新检查更新。',
@@ -20,3 +20,7 @@ export const updateStatusText = {
     checksum: '업데이트 파일이 손상되었습니다. 다시 다운로드하세요.', other: '업데이트에 실패했습니다. 다시 시도하거나 진단 정보를 내보내세요.',
   },
 };
+
+export function updateStatusFor(locale: string) {
+  return updateStatusText[locale as keyof typeof updateStatusText] ?? updateStatusText['en-US'];
+}
