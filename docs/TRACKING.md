@@ -228,7 +228,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
   - `caller`: `'ui' | 'agent' | 'external_mcp'`（必填）
   - `project_kind`: `string`（可选）；`template_id`: `string`（可选，官方原值 / 自建 `'custom'`）；`aspect_ratio`: `string`（可选）
 - **`generation_started` / `generation_finished`**（`WorkflowExecutor.runNode`、Sculta 3D 构建/渲染及 Remake/Retake）
-  - `generation_id` 为单次执行 UUID。开始和终态均带执行 ID、节点类型、调用方、运行范围及可用关联键。工作流每个实际执行的节点单独计一次。命中缓存、仅取回已下单视频、启动前入参校验拒绝不另计。启动后的规格或版本冲突计失败。供应商预检异常沿用已有失败计数。
+  - `generation_id` 为单次执行 UUID。开始和终态均带执行 ID、节点类型、调用方、运行范围及可用关联键。工作流每个实际执行的节点单独计一次。命中缓存、仅取回已下单视频、启动前入参校验拒绝不另计。舞台预设实际构建 Sculta 模型时计一次，单改灯光、机位或复用现有模型不计。启动后的规格或版本冲突计失败。供应商预检异常沿用已有失败计数。
   - `work_id`: 项目 ID；`chat_id` / `turn_id`: 仅 Agent 触发时附带
   - `node_type`: `'text' | 'script' | 'director' | 'image' | 'video' | 'audio' | 'editor' | 'stage3d'`
   - 以下字段仅终态上报。`task_id` 为最后一次接受的 OpenDesign 媒体任务 ID（1–120 位英数字、下划线、连字符），`task_id_source=platform`。无合法上游 ID 时用本次 `generation_id`，`task_id_source=local`。不上传自定义接口返回的预测 ID。

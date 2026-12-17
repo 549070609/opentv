@@ -49,6 +49,7 @@ import { enrichAssetRefsWithDimensions } from '../media/image-dimensions.ts';
 import { assertValidMediaInputs } from '../media/validate-media.ts';
 import {
   buildScultaAsset,
+  type BuildScultaOptions,
   getScultaStatus,
   renderScultaGlbView,
   SCULTA_PRESETS,
@@ -1030,6 +1031,24 @@ export async function importProjectAssetAndAttach(
     asset,
     ...(touchedCanvas ? { canvas: touchedCanvas, node: touchedNode } : {}),
   };
+}
+
+async function buildTrackedScultaAsset(deps: McpDeps, projectId: string, options: BuildScultaOptions) {
+  const trace = new GenerationTrace(deps.tracker, {
+    workId: projectId, nodeType: 'stage3d', chatId: deps.turn?.chatId, turnId: deps.turn?.turnId,
+    caller: deps.turn ? 'agent' : 'external_mcp', runScope: 'single_node', ctx: deps.trackingContext,
+  });
+  const model = { model: 'sculta-3d', modelProvider: 'sculta', estimatedCostUsd: 0 };
+  try {
+    const result = await buildScultaAsset(deps.projectStore, projectId, {
+      ...options, signal: deps.signal, onPersist: () => trace.move('save'),
+    });
+    trace.finish({ ...model, outcome: 'success' });
+    return result;
+  } catch (error) {
+    trace.finish({ ...model, outcome: deps.signal?.aborted ? 'cancelled' : 'failure', error });
+    throw error;
+  }
 }
 
 export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
@@ -3082,48 +3101,22 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       if (!code) {
         throw new Error('Either "code" or "presetId" is required.');
       }
-      const trace = new GenerationTrace(deps.tracker, {
-        workId: projectId,
-        nodeType: 'stage3d', chatId: deps.turn?.chatId, turnId: deps.turn?.turnId,
-        caller: deps.turn ? 'agent' : 'external_mcp',
-        runScope: 'single_node',
-        ctx: deps.trackingContext,
+      const result = await buildTrackedScultaAsset(deps, projectId, {
+        name: args.name || preset?.id || 'sculta-model',
+        code,
+        unit: args.unit ?? preset?.unit ?? 'm',
+        views: args.views ?? 'quad',
+        strict: args.strict ?? true,
+        drawBlueprint: args.drawBlueprint ?? false,
+        canvasId: args.canvasId ?? deps.state?.currentCanvasId,
       });
-      try {
-        const result = await buildScultaAsset(deps.projectStore, projectId, {
-          onPersist: () => trace.move('save'),
-          signal: deps.signal,
-          name: args.name || preset?.id || 'sculta-model',
-          code,
-          unit: args.unit ?? preset?.unit ?? 'm',
-          views: args.views ?? 'quad',
-          strict: args.strict ?? true,
-          drawBlueprint: args.drawBlueprint ?? false,
-          canvasId: args.canvasId ?? deps.state?.currentCanvasId,
-        });
-        trace.finish({
-          model: 'sculta-3d',
-          modelProvider: 'sculta',
-          outcome: 'success',
-          estimatedCostUsd: 0,
-        });
-        return {
-          glbAsset: result.glbAsset,
-          previewAsset: result.previewAsset,
-          blueprintAsset: result.blueprintAsset,
-          durationMs: result.durationMs,
-          lintSummary: result.lintSummary,
-        };
-      } catch (error) {
-        trace.finish({
-          model: 'sculta-3d',
-          modelProvider: 'sculta',
-          outcome: deps.signal?.aborted ? 'cancelled' : 'failure',
-          error,
-          estimatedCostUsd: 0,
-        });
-        throw error;
-      }
+      return {
+        glbAsset: result.glbAsset,
+        previewAsset: result.previewAsset,
+        blueprintAsset: result.blueprintAsset,
+        durationMs: result.durationMs,
+        lintSummary: result.lintSummary,
+      };
     },
   },
   {
@@ -3360,8 +3353,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       if (!glbRelativePath && args.presetId) {
         const preset = SCULTA_PRESETS.find((p) => p.id === args.presetId);
         if (preset) {
-          const built = await buildScultaAsset(deps.projectStore, projectId, {
-            signal: deps.signal,
+          const built = await buildTrackedScultaAsset(deps, projectId, {
             name: preset.id,
             code: preset.code,
             unit: preset.unit ?? 'm',

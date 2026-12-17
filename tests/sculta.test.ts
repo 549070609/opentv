@@ -107,6 +107,23 @@ describe('Sculta 3D Subprocess Integration', () => {
     assert.ok(saved.every(ms => ms >= 10), JSON.stringify(saved));
   });
 
+  it('stage updates count only actual Sculta preset builds', async t => {
+    if (!(await getScultaStatus()).available) return t.skip('Sculta unavailable');
+    const { store, projectId } = await makeTempStore();
+    const tracker = new OpenTvTracker({ spmA: null });
+    const capture = t.mock.method(tracker, 'capture');
+    const deps = createDefaultMcpDeps({ projectsRoot: store.projectsRoot, tracker, transport: 'stdio' });
+    const presetId = SCULTA_PRESETS[0].id;
+    const built = await callOpenTvMcpTool('opentv_stage_update', { projectId, presetId }, deps);
+    assert.ok(!built.isError);
+    const edited = await callOpenTvMcpTool('opentv_stage_update', { projectId, lightingPreset: 'studio' }, deps);
+    assert.ok(!edited.isError);
+    const attempts = capture.mock.calls.filter(c => c.arguments[0].startsWith('generation_'));
+    assert.deepEqual(attempts.map(c => c.arguments[0]), ['generation_started', 'generation_finished']);
+    assert.equal(attempts[1].arguments[1]?.outcome, 'success');
+    assert.equal(attempts[1].arguments[1]?.estimated_cost_usd, 0);
+  });
+
   it('fails cleanly on invalid Sculta-Pipe syntax and builds real GLB + PNG + SVG on valid preset', async (t) => {
     const status = await getScultaStatus();
     if (!status.available) {

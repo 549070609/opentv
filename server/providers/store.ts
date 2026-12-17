@@ -97,10 +97,7 @@ import type { TakeReviewer } from '../remake/take-observer.ts';
 import { estimateTextToMediaUsd } from './media-estimate.ts';
 import { matchMedia, mediaRequest, missingMediaModel, type MediaRequest } from './media-model.ts';
 import { DEFAULT_FAL_QUEUE_URL, falCatalogUrl, generateFalMedia, listFalModels } from './fal.ts';
-import {
-  LOCAL_CODING_AGENT_PROVIDER_ID,
-  parseLocalCodingAgentId,
-} from '../../shared/local-agent-models.ts';
+import { LOCAL_CODING_AGENT_PROVIDER_ID, parseLocalCodingAgentId } from '../../shared/local-agent-models.ts';
 import { generateLocalAgentText } from './local-agent-text.ts';
 import {
   DEFAULT_LOCAL_H3_URL,
@@ -2721,6 +2718,7 @@ export class ProviderService {
         ? parseLocalCodingAgentId(requested, req.providerId)
         : undefined;
     if (localAgentId) {
+      currentGeneration()?.resolved(LOCAL_CODING_AGENT_PROVIDER_ID, LOCAL_CODING_AGENT_PROVIDER_ID);
       await req.beforeDispatch?.();
       return generateLocalAgentText({
         agentId: localAgentId,

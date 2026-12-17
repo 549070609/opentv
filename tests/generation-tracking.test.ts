@@ -296,3 +296,17 @@ test('mixed batches keep six-decimal charges, estimates and a failed download ch
   trace.finish({ outcome: 'failure', estimatedCostUsd: 0.12001 });
   assert.equal(result().estimated_cost_usd, 0.320011);
 });
+
+test('a failed local coding agent keeps the provider inferred at dispatch', async t => {
+  const { setLocalAgentTextRunnerForTests } = await import('../server/providers/local-agent-text.ts');
+  const { trace, result } = fixture(t, 'text');
+  const dir = await mkdtemp(path.join(tmpdir(), 'tracking-local-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(() => setLocalAgentTextRunnerForTests(null));
+  setLocalAgentTextRunnerForTests(async () => { throw new Error('CLI unavailable'); });
+  const service = new ProviderService(path.join(dir, 'config.json'));
+  await assert.rejects(trace.run(() => service.generateText({ model: 'local-agent/codex', messages: [] })), /CLI unavailable/);
+  trace.finish({ model: 'local-agent/codex', outcome: 'failure' });
+  assert.equal(result().model_provider, 'local-agent');
+  assert.equal(result().billing_route, 'local');
+});
