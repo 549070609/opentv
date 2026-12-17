@@ -81,7 +81,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 | `element_viewed` | 界面曝光 | Web / Desktop 前端 | 12 处核心卡点、弹窗、付费墙、空态引导与 Agent 交互卡片真实曝光时（StrictMode 去重单报） | [`web/src/tracking/useElementViewed.ts`](../web/src/tracking/useElementViewed.ts) 及各卡点组件 | 曝光→点击转化分母、阻断率与关闭流失 |
 | `element_clicked` | 界面交互 | Web / Desktop 前端 | 首页启创、模板探索、画布编辑/运行、3D 舞台、故事板、Agent 协作、导出、生态连接、付费转化与弹窗关闭 `dismiss` | [`web/src/tracking/tracert.ts`](../web/src/tracking/tracert.ts) 及各交互入口 | 功能渗透率、主漏斗点击意图与主动放弃 |
 | `draft_edited` | 界面交互 | Web / Desktop 前端 | 首页导演输入框首次有效动笔输入（带中文输入法合成防抖，单草稿只报一次，不含文本） | [`web/src/components/home/HomeView.tsx`](../web/src/components/home/HomeView.tsx) | 拆分「到达未动笔」vs「动笔未提交」 |
-| `desktop_startup` | 性能 | Electron 主进程 | 首页或画布首次可见 | [启动阶段计时](../desktop/src/startup.ts) | 各阶段 P50 / P95 |
+| `desktop_startup` | 性能 | Electron 主进程 | 首页或画布首次可见 | [首帧采集](../desktop/src/firstFrame.ts) | 各阶段 P50 / P95 |
 | `desktop_memory_sample` | 性能 | Electron 主进程 | 首次采样后每 60 秒 | [内存采样](../desktop/src/memory-sampler.ts) | 分进程 RSS |
 | `desktop_launch_finished` | 业务事实 | Electron 主进程 | 首次窗口显示且加载成功、启动失败或发现上次启动中断 | [会话健康](../desktop/src/sessionHealth.ts) | 启动成功率、分阶段耗时 |
 | `desktop_session_ended` | 业务事实 | Electron 主进程 | 下次启动回报上次运行终态 | 同上 | 无崩溃会话和设备占比、异常退出率 |

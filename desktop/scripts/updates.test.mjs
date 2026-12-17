@@ -929,9 +929,10 @@ describe('desktop update entry points', () => {
       },
       './updatePolicy.ts': { updateReadiness: async () => readiness.shift() ?? 'idle' },
       './desktopTracking.ts': { createDesktopTracker: () => ({
-        isActive: () => true, flush: async timeout => { actions.push(`flush:${timeout}`); },
+        isActive: () => startup.active ?? true, flush: async timeout => { actions.push(`flush:${timeout}`); },
         capture: (event, facts) => (event === 'desktop_startup' ? launches : healthEvents).push({ event, ...facts }),
       }) },
+      get './firstFrame.ts'() { return startup.firstFrame?.(); },
       './updateTracking.ts': startup.tracking
         ? { then: resolve => startup.tracking.promise.then(resolve) }
         : { createUpdateTracking: () => ({ report() {}, flush() {} }) },
@@ -980,7 +981,7 @@ describe('desktop update entry points', () => {
       try {
         const module = {};
         runInNewContext(code, {
-          module, require: id => mocks[id] ?? require(id), process: runtime, URL, setTimeout,
+          module, require: id => mocks[id] ?? require(id), process: runtime, URL, setTimeout, performance: startup.clock ?? performance,
           setImmediate: entry === 'observability' ? callback => rethrows.push(callback) : setImmediate,
         });
         mocks['./' + entry + '.ts'] = module.exports;

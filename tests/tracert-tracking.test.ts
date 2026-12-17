@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { checkBrowserIdentity } from './helpers/tracking-identity.ts';
 import { launchBrowser } from './helpers/browser.ts';
+import { reportHome } from '../desktop/src/firstFrame.ts';
 import { startupTiming } from '../desktop/src/startup.ts';
 import { startMemorySampler } from '../desktop/src/memory-sampler.ts';
 import { createSessionHealth } from '../desktop/src/sessionHealth.ts';
@@ -216,8 +217,8 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     timing.mark('window_shown');
     timing.mark('sidecar_ready');
     timing.mark('window_shown');
-    timing.home(tracker, false);
-    timing.home(tracker, true);
+    reportHome(timing, tracker, false);
+    reportHome(timing, tracker, true);
     assert.equal(events.length, 1);
     assert.equal(events[0].event, 'desktop_startup');
     assert.deepEqual(events[0].properties, {

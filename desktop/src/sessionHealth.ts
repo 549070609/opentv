@@ -198,12 +198,13 @@ export function createSessionHealth(
       timing.window_revealed_ms ??= elapsed();
       ready();
     },
-    loaded(frame?: Promise<number | undefined>) {
+    loaded(observe?: () => Promise<number | undefined>) {
       if (finished || loaded) return;
       loaded = true;
-      if (frame) {
+      if (observe) {
         waiting = true;
-        void frame.then(frameSettled, () => frameSettled());
+        // A missing observer chunk must not prevent launch delivery.
+        void observe().then(frameSettled, () => frameSettled());
       }
       ready();
     },

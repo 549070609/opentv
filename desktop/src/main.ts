@@ -20,7 +20,7 @@ import { createDesktopUpdates, createShutdown } from './updates.ts';
 import { ownsUpdateProtocol, toastRequest, updateProtocolFor } from './windowsUpdateToast.ts';
 import { createDesktopTracker } from './desktopTracking.ts';
 import { createSessionHealth } from './sessionHealth.ts';
-import { observeHome, splashUrl, startupTiming } from './startup.ts';
+import { splashUrl, startupTiming } from './startup.ts';
 import { startMemorySampler } from './memory-sampler.ts';
 import { cacheDirectory, pruneOldCaches } from './compile-cache.ts';
 import type { createUpdateTracking } from './updateTracking.ts';
@@ -308,11 +308,6 @@ async function initializeUpdates() {
 
 // Protocol links can replace the initial document immediately after loadURL.
 const initialActivations = Promise.withResolvers<void>();
-async function reportFirstFrame(win: BrowserWindow) {
-  if (!await observeHome(win, initialActivations.promise)) return;
-  if (win.isDestroyed() || shutdown.active || startupFailed || !tracker?.isActive()) return;
-  return performanceTracker ? timing.home(performanceTracker, warmProfile) : Math.round(performance.now());
-}
 
 let switchCandidate: (() => void) | undefined;
 const recovery = desktopRecovery({
@@ -848,7 +843,12 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
     },
     launch: initial ? {
       sidecarReady: () => health?.sidecarReady(),
-      loaded: () => health?.loaded(tracker?.isActive() ? reportFirstFrame(win) : undefined),
+      loaded: () => health?.loaded(tracker?.isActive() ? async () => {
+        const started = performance.now();
+        const { reportFirstFrame } = await import('./firstFrame.ts');
+        return reportFirstFrame(win, started, initialActivations.promise, timing, performanceTracker, warmProfile,
+          () => !shutdown.active && !startupFailed && tracker.isActive());
+      } : undefined),
       failed: failStartup,
     } : undefined,
   });

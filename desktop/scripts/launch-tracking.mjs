@@ -5,9 +5,37 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { createSessionHealth } from '../src/sessionHealth.ts';
-import { observeHome } from '../src/startup.ts';
+import { observeHome } from '../src/firstFrame.ts';
 
 export function testLaunchTracking(desktopFixture) {
+  test('loads the observer only after navigation and preserves launch if the chunk fails', async t => {
+    const load = Promise.withResolvers();
+    let attempts = 0;
+    const firstFrame = () => { attempts++; throw new Error('chunk unavailable'); };
+    const f = await desktopFixture(t, 'linux', false, 'silent', {}, 'system', { firstFrame, load });
+    assert.equal(attempts, 0);
+    f.window.emit('ready-to-show');
+    load.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(attempts, 1);
+    assert.deepEqual(f.launches, []);
+    assert.deepEqual(f.healthEvents.map(e => [e.event, e.outcome, e.home_interactive_ms]),
+      [['desktop_launch_finished', 'success', undefined]]);
+    await desktopFixture(t, 'linux', false, 'silent', {}, 'system', { firstFrame, active: false });
+    assert.equal(attempts, 1);
+  });
+
+  test('includes initial chunk loading in the frame deadline', async t => {
+    const observed = [];
+    const clock = { now: () => performance.now() - 30_001 };
+    const f = await desktopFixture(t, 'linux', false, 'silent', {}, 'system', { clock, observed });
+    f.window.emit('ready-to-show');
+    assert.deepEqual(observed, []);
+    assert.deepEqual(f.launches, []);
+    assert.equal(f.healthEvents.length, 1);
+    assert.equal(f.healthEvents[0].home_interactive_ms, undefined);
+  });
+
   test('recognizes a direct canvas first frame without visiting home', async () => {
     const visible = await observeHome({ webContents: {
       executeJavaScript: code => runInNewContext(code, {
@@ -60,7 +88,7 @@ export function testLaunchTracking(desktopFixture) {
       const activation = Promise.withResolvers();
       const observation = observeHome({ webContents: {
         async executeJavaScript() { return true; },
-      } }, activation.promise, () => ms);
+      } }, activation.promise, ms, () => ms);
       ms = elapsed;
       activation.resolve();
       assert.equal(await observation, elapsed < 30_000);
@@ -128,7 +156,7 @@ export function testLaunchTracking(desktopFixture) {
     first.sidecarReady();
     first.windowRevealed();
     ms = 20;
-    first.loaded(new Promise(() => {}));
+    first.loaded(() => new Promise(() => {}));
     assert.deepEqual(events, []);
     start().end();
     start().end();
@@ -154,7 +182,7 @@ export function testLaunchTracking(desktopFixture) {
     const frame = Promise.withResolvers();
     const first = start();
     first.windowRevealed();
-    first.loaded(frame.promise);
+    first.loaded(() => frame.promise);
     t.mock.timers.tick(10_000);
     assert.deepEqual(events, ['desktop_launch_finished']);
     frame.resolve(20_000);
