@@ -7,6 +7,14 @@ export const zh = {
   exportTask: zhExportTask,
   editorSave: zhEditorSave,
   editorCaptions: { applyAll: '应用到全部字幕', burnHint: '合成 MP4 时将字幕烧录到画面并生成 .srt 字幕文件' },
+  telemetry: {
+    usage: '使用统计',
+    usageHint: '分享功能使用情况和抽样性能数据，帮助改进 OpenDesign TV。',
+    basic: '基础诊断',
+    basicHint: '发送脱敏的桌面崩溃和卡顿报告。关闭这两个开关即可停止全部遥测。',
+    locked: '当前环境已禁用遥测。',
+    dnt: '浏览器隐私设置已暂停使用统计。',
+  },
   agentFeedback: {
     destinationChanged: '画布或会话已变更，请返回原对话后继续。',
     modelsFailed: '模型列表加载失败。',

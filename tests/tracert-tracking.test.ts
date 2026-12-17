@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { startMockCollector, waitForCondition } from './helpers/tracert-collector.ts';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
+import { monitorStability } from '../desktop/src/stability.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -127,6 +128,39 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     await tick(60_000);
     assert.equal(requests, 2);
     assert.equal(events.length, 3);
+  });
+
+  it('delivers bounded desktop stall and outage facts through Tracert only during usage consent', async t => {
+    const collector = await startMockCollector();
+    const configFilePath = path.join(await makeTempDir('opentv-stall-'), 'config.json');
+    const tracker = new OpenTvTracker({
+      configFilePath, endpoint: collector.url, environment: 'test', env: {}, forceAllowInTests: true,
+    });
+    const monitor = monitorStability({ tracker, diagnosticsAllowed: () => false, report: assert.fail, log() {} });
+    t.after(async () => {
+      monitor.stop();
+      await tracker.shutdown();
+      await collector.close();
+    });
+    monitor.stall('renderer', 10000, Date.now() - 10000);
+    monitor.health('down');
+    monitor.health('recovered');
+    await tracker.flush(3000);
+    assert.deepEqual(collector.events.map(item => item.event), ['desktop_stall', 'desktop_sidecar_health', 'desktop_sidecar_health']);
+    assert.partialDeepStrictEqual(collector.events[0].properties, {
+      product: 'opentv', surface: 'desktop', process_role: 'renderer', duration_ms: 10000,
+      stall_reason: 'unresponsive', platform: process.platform, arch: process.arch,
+    });
+    for (const [index, state] of ['down', 'recovered'].entries()) {
+      assert.partialDeepStrictEqual(collector.events[index + 1].properties, {
+        state, outages_5m: 1, flapping: false, platform: process.platform, arch: process.arch,
+      });
+    }
+    await writeFile(configFilePath, '{"settings":{"telemetryEnabled":false,"diagnosticsEnabled":true}}');
+    monitor.health('down');
+    monitor.stall('sidecar', 3000, Date.now() - 30000);
+    await tracker.flush(3000);
+    assert.equal(collector.events.length, 3);
   });
 
   it('sends only bounded desktop update facts and consumes an install marker once across launches', async t => {
@@ -1954,6 +1988,7 @@ exec sleep 30`);
                   export let lastWebLensConfig = null;
                   export const consentCalls = [];
                   export const browserLocales = [], events = [];
+                  export const tracked = [];
                   export function createWebLens(config) {
                     lastWebLensConfig = config;
                     return {
@@ -1963,7 +1998,7 @@ exec sleep 30`);
                         if (options?.scope === 'browser' && context.locale) browserLocales.push(context.locale);
                       },
                       setConsent(next) { consentCalls.push(next); },
-                      track(event) { events.push(event); },
+                      track(event, properties) { events.push(event); tracked.push({event, properties}); },
                       captureError() {},
                       recordMetric() {},
                       startTimer() { return { end: () => 0, cancel() {} }; },
@@ -2045,7 +2080,17 @@ exec sleep 30`);
         assert.equal(ipcCalls, 0);
         // Simulate SPA navigation stripping query string before settings recover.
         globalThis.window.location.search = '';
+        let deliverFrame;
+        globalThis.PerformanceObserver = class {
+          static supportedEntryTypes = ['long-animation-frame'];
+          constructor(callback) { deliverFrame = callback; }
+          observe() {}
+          disconnect() {}
+        };
+        const random = Math.random;
+        Math.random = () => 0;
         await mod.initWebTracking({ telemetryEnabled: true, locale: 'ja-JP' });
+        Math.random = random;
 
         if (runtimeCfg.tracert.environment === 'prod') {
           assert.equal(mod.isBrowserDntEnabled(), true);
@@ -2078,6 +2123,17 @@ exec sleep 30`);
         const cfg = lensMod.lastWebLensConfig;
         const pluginOpts = syncMod.lastSyncPluginOptions;
         const beforeSend = pluginOpts?.extraConfig?.beforeSend;
+        const emitFrame = () => deliverFrame({ getEntries: () => [{
+          duration: 150, blockingDuration: 81, startTime: performance.now(),
+          scripts: [{ duration: 100, sourceURL: 'https://example.test/assets/vendor-react-12345678.js?token=private' }],
+        }] });
+        emitFrame();
+        assert.equal(lensMod.tracked[0].event, 'renderer_long_frame');
+        const sample = beforeSend({ type: 'capture', context: {}, ...lensMod.tracked[0] });
+        assert.partialDeepStrictEqual(sample.properties, {
+          product: 'opentv', kind: 'loaf', duration_ms: 150, blocking_ms: 81, bundle: 'vendor-react',
+        });
+        assert.doesNotMatch(JSON.stringify(sample), /private|12345678/);
         const draft = { type: 'capture', event: 'page_view', context: {} };
         const stampedDraft = beforeSend({ ...draft, properties: { area: 'test', prompt: 'SECRET_MUST_STRIP' } });
         assert.equal(beforeSend({ type: 'identify', context: {} }), null);
@@ -2096,6 +2152,8 @@ exec sleep 30`);
         });
         await mod.initWebTracking({ telemetryEnabled: false });
         const blockedDraft = beforeSend({ ...draft, properties: { area: 'test' } });
+        emitFrame();
+        assert.equal(lensMod.tracked.length, 1);
 
         console.log(JSON.stringify({
           ...afterRecovery,
@@ -2911,19 +2969,19 @@ exec sleep 30`);
       assert.equal(customExplicitClick?.properties?.work_id, expectedCustomWorkId);
       assert.equal(customRouteClick?.properties?.work_id, expectedCustomWorkId);
 
-      // 5. Turn OFF telemetry in Settings -> Privacy & data -> Help us improve
       await page.goto(`${url}/settings/privacy`, { waitUntil: 'domcontentloaded', timeout: 20_000 });
-      await page.waitForSelector('[data-testid="telemetry-toggle"]', { timeout: 10_000 });
-      const checkedBefore = await page.$eval(
-        '[data-testid="telemetry-toggle"]',
-        (el) => el.getAttribute('aria-checked'),
-      );
-      assert.equal(checkedBefore, 'true');
+      const usageSwitch = '[data-testid="telemetry-toggle"]';
+      await page.waitForSelector(usageSwitch, { timeout: 10_000 });
+      assert.equal(await page.$eval(usageSwitch, el => el.getAttribute("aria-checked")), "true");
 
-      await page.click('[data-testid="telemetry-toggle"]');
+      await page.click(usageSwitch);
       await waitForCondition(() => !handle.tracker.isActive(), 5_000);
       await new Promise((resolve) => setTimeout(resolve, 200));
 
+      assert.equal(handle.tracker.isDiagnosticsActive(), true);
+      await page.click('[data-testid="diagnostics-toggle"]');
+      await waitForCondition(() => !handle.tracker.isDiagnosticsActive(), 5_000);
+      assert.equal(handle.tracker.isActive(), false);
       // Opt-out immediately clears stored UTM keys and degrades outbound links to clean URLs
       const storageAfterOptOut = await page.evaluate(() => ({
         firstTouch: window.localStorage.getItem('opentv.tracking.first_touch'),

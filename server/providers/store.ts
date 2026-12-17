@@ -1,4 +1,5 @@
 import type { CatalogQuery } from './catalog-query.ts';
+import { telemetryConsent } from '../../shared/telemetry-consent.ts';
 import { API_ENV, desktopEnvironment } from '../../shared/api-environment.ts';
 import {
   extractConfigUiPreferences,
@@ -959,11 +960,6 @@ export class ProviderService {
   private buildUserSettingsFromConfig(cfg: OpenTvConfigFile, unreadable: boolean): UserSettingsConfig {
     const s = cfg.settings ?? {};
     const uiPrefs = unreadable ? {} : extractConfigUiPreferences(cfg);
-    const telemetryEnabled = unreadable
-      ? false
-      : typeof s.telemetryEnabled === 'boolean'
-        ? s.telemetryEnabled
-        : true;
     return {
       defaultAgent: normalizeDefaultAgent(s.defaultAgent),
       defaultModels: {
@@ -975,7 +971,7 @@ export class ProviderService {
       permissionMode: validPermissionMode(s.permissionMode) ?? 'auto',
       followUpBehavior: s.followUpBehavior ?? 'steer',
       autoGenerateMultimodal: s.autoGenerateMultimodal ?? true,
-      telemetryEnabled,
+      ...telemetryConsent(cfg.settings, unreadable),
       defaultAspectRatio: s.defaultAspectRatio ?? '16:9',
       defaultResolution: s.defaultResolution ?? '720p',
       customAgentModels: s.customAgentModels ?? {},
@@ -1010,7 +1006,7 @@ export class ProviderService {
   }
 
   async updateUserSettings(
-    patch: Partial<UserSettingsConfig>,
+    patch: Partial<UserSettingsConfig> & { usageOnly?: boolean },
     options: { uiPreferenceSource?: UiPreferenceSource } = {},
   ): Promise<UserSettingsConfig> {
     const uiPreferenceSource: UiPreferenceSource = options.uiPreferenceSource ?? 'explicit';
@@ -1022,6 +1018,7 @@ export class ProviderService {
       patch.followUpBehavior !== undefined ||
       patch.autoGenerateMultimodal !== undefined ||
       patch.telemetryEnabled !== undefined ||
+      patch.diagnosticsEnabled !== undefined ||
       patch.defaultAspectRatio !== undefined ||
       patch.defaultResolution !== undefined ||
       patch.customAgentModels !== undefined;
@@ -1057,11 +1054,7 @@ export class ProviderService {
         nextSources[key] = uiPreferenceSource;
       }
 
-      const fallbackTelemetryEnabled = unreadable
-        ? false
-        : typeof prev.telemetryEnabled === 'boolean'
-          ? prev.telemetryEnabled
-          : true;
+      const prior = telemetryConsent(cfg.settings, unreadable);
       const merged: UserSettingsConfig = {
         defaultAgent: normalizeDefaultAgent(patch.defaultAgent ?? prev.defaultAgent),
         defaultModels: {
@@ -1076,8 +1069,13 @@ export class ProviderService {
           patch.autoGenerateMultimodal !== undefined
             ? patch.autoGenerateMultimodal
             : (prev.autoGenerateMultimodal ?? true),
-        telemetryEnabled:
-          patch.telemetryEnabled !== undefined ? patch.telemetryEnabled : fallbackTelemetryEnabled,
+        ...telemetryConsent({
+          telemetryEnabled: patch.telemetryEnabled === undefined ? prior.telemetryEnabled : patch.telemetryEnabled,
+          // A legacy client can still revoke both channels in a single PATCH.
+          diagnosticsEnabled: patch.diagnosticsEnabled === undefined
+            ? prior.diagnosticsEnabled && (patch.telemetryEnabled !== false || patch.usageOnly === true)
+            : patch.diagnosticsEnabled,
+        }),
         defaultAspectRatio: patch.defaultAspectRatio ?? prev.defaultAspectRatio ?? '16:9',
         defaultResolution: patch.defaultResolution ?? prev.defaultResolution ?? '720p',
         customAgentModels:
@@ -1089,6 +1087,8 @@ export class ProviderService {
       nextSettings = merged;
       const cleanedSources = sanitizeUiPreferenceSources(nextSources, nextUiPrefs);
       const nextConfig: OpenTvConfigFile = { ...cfg, settings: merged };
+      if (cfg.settings?.telemetryEnabled !== true || cfg.settings.diagnosticsEnabled !== true ||
+          !merged.telemetryEnabled || !merged.diagnosticsEnabled) delete nextConfig.nativeCrashReportsEnabled;
       if (Object.keys(cleanedSources).length > 0) {
         nextConfig.uiPreferenceSources = cleanedSources;
       } else {

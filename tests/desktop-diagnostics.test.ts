@@ -20,8 +20,9 @@ function fixture(t: TestContext) {
 
 test('all streams retain the previous launch and bound noisy output without persisting user content', t => {
   const dir = fixture(t);
-  const first = new DesktopLogger(dir);
+  const first = new DesktopLogger(dir, 'info', 80);
   for (const stream of ['main', 'updater', 'renderer', 'sidecar'] as const) {
+    first.log(stream, 'info', 'before_rotation');
     first.log(stream, 'info', 'old');
   }
   const log = new DesktopLogger(dir, 'info', 170);
@@ -303,4 +304,32 @@ test('an immediate startup failure flushes the prior session before quitting', a
   await next.failed(new Error('early failure'));
   assert.equal(flushed.length, 1);
   assert.deepEqual(flushed[0].sort(), ['desktop_launch_finished', 'desktop_session_ended']);
+});
+
+test('structured output correlates streams and retains bounded phases and HTTP statuses only', t => {
+  const dir = fixture(t);
+  const log = new DesktopLogger(dir, 'debug', undefined, 'ABCD-EFGH');
+  log.log('main', 'info', 'launch');
+  log.updater.error('Cannot download differentially: HTTP 502 https://private/download?secret=private');
+  log.updater.error('Cannot download differentially: HTTP 503 Bearer private');
+  log.output('sidecar', 'warn', 'request failed status=504 ETIMEDOUT C:\\Users\\private 中文\\file');
+  log.output('sidecar', 'warn', 'status=9999 access_token=private');
+  const read = (stream: string) => readFileSync(join(dir, stream + '.log'), 'utf8');
+  assert.match(read('main'), /info main ABCD-EFGH launch/);
+  assert.match(read('updater'), /error updater ABCD-EFGH output .*"phase":"full_fallback".*"status":502/);
+  assert.match(read('updater'), /"status":503/);
+  assert.match(read('sidecar'), /warn sidecar ABCD-EFGH output .*"code":"ETIMEDOUT".*"status":504/);
+  assert.doesNotMatch(read('sidecar') + read('updater'), /private|999|Bearer|Users/);
+});
+
+test('rotation renames full logs without replacing the previous launch', t => {
+  const dir = fixture(t);
+  const first = new DesktopLogger(dir);
+  first.log('main', 'warn', 'prior_launch');
+  const log = new DesktopLogger(dir, 'info', 80);
+  log.log('main', 'info', 'before_rotation');
+  log.log('main', 'info', 'after_rotation');
+  assert.match(readFileSync(join(dir, 'main.1.log'), 'utf8'), /before_rotation/);
+  assert.match(readFileSync(join(dir, 'main.previous.log'), 'utf8'), /prior_launch/);
+  assert.match(readFileSync(join(dir, 'main.log'), 'utf8'), /after_rotation/);
 });

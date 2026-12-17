@@ -138,6 +138,8 @@ export function createReporter(options: {
       const timestamp = Date.now() / 1000;
       send('event', {
         event_id, timestamp, release, environment: channel, platform: 'javascript', level: fatal ? 'fatal' : 'error',
+        // Stackless stalls from different processes must not collapse into a single issue.
+        fingerprint: !fatal && (reason === 'event_loop_stall' || reason === 'unresponsive') ? [role, reason] : undefined,
         tags: { process_role: role, incident_id: incidentId, release_channel: channel,
           host_platform: process.platform, host_arch: process.arch, shell_version: options.version },
         contexts: {

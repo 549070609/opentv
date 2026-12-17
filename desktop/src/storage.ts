@@ -6,7 +6,7 @@ import { directorySafe, managedNames, managedTemplateCache, reserveH3 } from '..
 import { receiptPath, verifiedWeights } from '../../scripts/local-h3/weights.mjs';
 import { API_ENV } from '../../shared/api-environment.ts';
 import { storageGroups, type StorageGroup, type StorageRow } from '../../shared/storage.ts';
-import { archivedLogFiles, sidecarRotations } from './logger.ts';
+import { archivedLogFiles, rotations } from './logger.ts';
 
 interface Paths {
   home: string;
@@ -185,7 +185,7 @@ export function createInventory(paths: Paths) {
         // remove a directory or touch files created while waiting for consent.
         const verified = await inspect(paths, group, true);
         const current = new Map(verified.files.map(entry => [entry.file, entry]));
-        const rotates = (entry: Entry) => group === 'logs' && sidecarRotations.includes(path.basename(entry.file));
+        const rotates = (entry: Entry) => group === 'logs' && rotations.includes(path.basename(entry.file));
         const confirmed = files.filter(entry => {
           const next = current.get(entry.file);
           // A sidecar rollover can replace both archives during the prompt.

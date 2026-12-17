@@ -1,3 +1,4 @@
+import { telemetryConsent } from '../shared/telemetry-consent.ts';
 import { AUTH_STAGES, LOGIN_ERRORS, type AuthStage, type LoginError } from '../shared/account-login.ts';
 import { endpoints } from '../shared/api-environment.ts';
 import { randomUUID } from 'node:crypto';
@@ -372,7 +373,7 @@ export function saveInstallationAttribution(
 
   const configFilePath = options.configFilePath ?? path.join(configDir, 'config.json');
   const pref = readTelemetryPreferenceFileSync(configFilePath);
-  if (!pref.enabled) return null;
+  if (!pref.telemetryEnabled) return null;
 
   const safeUtm = sanitizeUtmTouch(utm);
   const existing = readTrackingIdentitySync(configDir);
@@ -559,25 +560,15 @@ function preferenceVersion(file: string): string {
   }
 }
 
-function readTelemetryPreferenceFileSync(configFilePath: string): {
-  version: string | null;
-  enabled: boolean;
-} {
+function readTelemetryPreferenceFileSync(configFilePath: string) {
   try {
     const version = preferenceVersion(configFilePath);
-    if (version === 'missing') return { version, enabled: true };
-    const parsed = JSON.parse(readFileSync(configFilePath, 'utf8')) as {
-      settings?: { telemetryEnabled?: unknown };
-    };
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { version, enabled: false };
-    }
-    const rawVal = parsed.settings?.telemetryEnabled;
-    const enabled = typeof rawVal === 'boolean' ? rawVal : true;
-    return { version, enabled };
+    if (version === 'missing') return { version, ...telemetryConsent(undefined) };
+    const parsed = JSON.parse(readFileSync(configFilePath, 'utf8'));
+    const unreadable = !parsed || typeof parsed !== 'object' || Array.isArray(parsed);
+    return { version, ...telemetryConsent(parsed?.settings, unreadable) };
   } catch {
-    // Corrupt or unreadable config file fails closed.
-    return { version: null, enabled: false };
+    return { version: null, ...telemetryConsent(undefined, true) };
   }
 }
 
@@ -597,6 +588,7 @@ export class OpenTvTrackingClient {
   private readonly startupUtm: UtmTouch | null;
   private identity: TrackingIdentity | null = null;
   private telemetryEnabled: boolean;
+  private diagnosticsEnabled: boolean;
   private lastConfigVersion: string | null = null;
   private client: TracertNode | null = null;
   private initFailed = false;
@@ -621,15 +613,12 @@ export class OpenTvTrackingClient {
     this.flushIntervalMs = options.flushIntervalMs;
     this.batchSize = options.batchSize;
     this.getUserId = options.getUserId;
-    if (options.initialTelemetryEnabled !== undefined) {
-      this.telemetryEnabled = Boolean(options.initialTelemetryEnabled);
-    } else if (this.configFilePath) {
-      const pref = readTelemetryPreferenceFileSync(this.configFilePath);
-      this.lastConfigVersion = pref.version;
-      this.telemetryEnabled = pref.enabled;
-    } else {
-      this.telemetryEnabled = true;
-    }
+    const pref = options.initialTelemetryEnabled === undefined && this.configFilePath
+      ? readTelemetryPreferenceFileSync(this.configFilePath)
+      : { version: null, ...telemetryConsent({ telemetryEnabled: options.initialTelemetryEnabled }) };
+    this.lastConfigVersion = pref.version;
+    this.telemetryEnabled = pref.telemetryEnabled;
+    this.diagnosticsEnabled = pref.diagnosticsEnabled;
   }
 
   private syncPreferenceFromDiskIfNeeded(): void {
@@ -638,9 +627,11 @@ export class OpenTvTrackingClient {
       if (this.lastConfigVersion === preferenceVersion(this.configFilePath)) return;
       const pref = readTelemetryPreferenceFileSync(this.configFilePath);
       this.lastConfigVersion = pref.version;
-      if (pref.enabled !== this.telemetryEnabled) this.applyTelemetryEnabled(pref.enabled);
+      this.diagnosticsEnabled = pref.diagnosticsEnabled;
+      if (pref.telemetryEnabled !== this.telemetryEnabled) this.applyTelemetryEnabled(pref.telemetryEnabled);
     } catch {
       this.lastConfigVersion = null;
+      this.diagnosticsEnabled = false;
       this.applyTelemetryEnabled(false);
     }
   }
@@ -679,12 +670,18 @@ export class OpenTvTrackingClient {
     return this.runtime.locked;
   }
 
+  isDiagnosticsActive(): boolean {
+    this.syncPreferenceFromDiskIfNeeded();
+    return !this.closed && this.runtime.configured && !this.runtime.locked && this.diagnosticsEnabled;
+  }
+
   isActive(scope: 'tracert' | 'diagnostics' = 'tracert'): boolean {
+    if (scope === 'diagnostics') return this.isDiagnosticsActive();
     this.syncPreferenceFromDiskIfNeeded();
     return (
       !this.closed &&
       !this.initFailed &&
-      (scope === 'diagnostics' ? this.runtime.configured : this.isConfigured()) &&
+      this.isConfigured() &&
       !this.runtime.locked &&
       this.telemetryEnabled
     );

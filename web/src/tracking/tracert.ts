@@ -478,7 +478,7 @@ async function ensureLensInitialized(): Promise<WebLensClient | null> {
   const targetTracert = cfg.tracert;
   initPromise = (async () => {
     try {
-      const { createWebLens, syncTracertPlugin } = await runOptionalImport(load);
+      const { createWebLens, syncTracertPlugin, observeFrames } = await runOptionalImport(load);
       if (!shouldCollectNow()) {
         bootQueue = [];
         return null;
@@ -599,6 +599,7 @@ async function ensureLensInitialized(): Promise<WebLensClient | null> {
       client.setContext({ locale: currentLocale }, { scope: 'browser' });
       applyIdentity(client, latestAccount);
       flushBootQueue(client);
+      observeFrames(shouldCollectNow, subscribeTrackingStatus, trackEvent);
       return client;
     } catch {
       bootQueue = [];
