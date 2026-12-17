@@ -283,8 +283,10 @@ export class DesktopSidecarManager {
       throw new Error(`OpenDesign TV server entry not found at ${serverEntry}`);
     }
 
+    // A live renderer must be able to flush unsaved edits to its original origin after a crash.
+    const preferred = this.lastPort ?? this.preferredPort;
     const [{ port }, desktopPath, networkEnv] = await Promise.all([
-      this.preferredPort ? resolvePreferredPort('127.0.0.1', this.lastPort ?? this.preferredPort) : { port: 0 },
+      preferred ? resolvePreferredPort('127.0.0.1', preferred) : { port: 0 },
       process.env.PATH === '' ? '' : augmentDesktopPath(),
       sidecarNetworkEnv({ ...process.env, OPENTV_EXTRA_CA_CERTS: this.extraCa }, this.resolveProxy),
       this.packaged && prewarmAppImage(this.appRoot),
@@ -395,7 +397,7 @@ export class DesktopSidecarManager {
       if (this.child !== child || !this.isRunning()) throw new Error('Sidecar startup cancelled');
       this._origin = this._appUrl = result.url;
       this.sessionToken = result.apiToken;
-      this.lastPort = port;
+      this.lastPort = Number(new URL(result.url).port);
       ready = true;
       this.diagnostics?.ready();
     } catch (error) {

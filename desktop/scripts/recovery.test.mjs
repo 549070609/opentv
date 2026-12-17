@@ -12,13 +12,13 @@ import { guardRenderer, RendererCrashLoopBreaker } from '../src/rendererGuard.ts
 import { superviseSidecar } from '../src/sidecarSupervisor.ts';
 import { DesktopSidecarManager } from '../src/sidecar.ts';
 
-test('a managed exit notifies once, reuses its fallback port and ignores a requested stop', async t => {
+for (const mode of ['fallback', 'ephemeral']) test(`a managed exit notifies once, reuses its ${mode} port and ignores a requested stop`, async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'opentv-supervisor-'));
   const busy = createServer((_, res) => res.writeHead(503).end());
   busy.listen(0, '127.0.0.1');
   await once(busy, 'listening');
   const manager = new DesktopSidecarManager({
-    appRoot: root, projectsDir: root, packaged: true, preferredPort: busy.address().port,
+    appRoot: root, projectsDir: root, packaged: true, preferredPort: mode === 'fallback' ? busy.address().port : 0,
   });
   t.after(async () => {
     await manager.stop();
@@ -29,9 +29,9 @@ test('a managed exit notifies once, reuses its fallback port and ignores a reque
   await writeFile(path.join(root, 'server/index.mjs'), `
     import { createServer } from 'node:http';
     process.on('message', () => process.exit(0));
-    createServer((req, res) => res.end(JSON.stringify({ok: req.url === '/api/health?media=0', pid: process.pid})))
+    const server = createServer((req, res) => res.end(JSON.stringify({ok: req.url === '/api/health?media=0', pid: process.pid})))
       .listen(+process.env.PORT, '127.0.0.1', () => {
-        process.send({type: 'opentv:ready', url: 'http://127.0.0.1:' + process.env.PORT});
+        process.send({type: 'opentv:ready', url: 'http://127.0.0.1:' + server.address().port});
       });
   `);
   const exits = [];

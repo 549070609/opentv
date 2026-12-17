@@ -1163,11 +1163,18 @@ export function voiceCompanionRoutes(providers?: ProviderService): Hono {
       if (!endpoint) return false;
       try {
         const speech = endpoint === voice.whisper || endpoint === voice.sensevoice;
+        const options = { redirect: 'error', signal: AbortSignal.timeout(800) } as const;
         const res = await fetch(speech ? endpoint : new URL('/', endpoint), {
-          method: speech ? 'HEAD' : 'GET', redirect: 'error', signal: AbortSignal.timeout(800),
+          ...options, method: speech ? 'HEAD' : 'GET',
         });
-        // A POST-only route may have no HEAD handler.
-        return res.ok || (speech && [404, 405, 501].includes(res.status));
+        // Some local POST-only servers return 404 for every other method.
+        // Confirm that route without any audio before requesting microphone access.
+        if (speech && res.status === 404 && new URL(endpoint).protocol === 'http:') {
+          const probe = await fetch(endpoint, { ...options, method: 'POST' });
+          await probe.body?.cancel();
+          return probe.ok || [400, 415, 422].includes(probe.status);
+        }
+        return res.ok || (speech && [405, 501].includes(res.status));
       } catch {
         // fail-open: Optional external services are reported as unavailable.
         return false;
