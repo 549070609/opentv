@@ -41,6 +41,11 @@ function signCopy(args) {
   return { status: 0, stderr: '' };
 }
 
+function thrown(fn) {
+  try { fn(); } catch (error) { return String(error); }
+  return assert.fail('expected an error');
+}
+
 function settings() {
   return {
     CERTUM_EMAIL: 'mock-account', CERTUM_OTP: 'mock-credential',
@@ -150,8 +155,9 @@ test('exhausted timestamp retries fail without exposing ssign output or touching
     return { status: 1, stderr: 'Error: timestamping OpenTV.exe\n\nCaused by:\n    private response' };
   }, ms => sleeps.push(ms));
   const path = unsigned('win-unpacked/OpenTV.exe');
-  assert.throws(() => config.win.signtoolOptions.sign({ path, hash: 'sha256' }),
-    e => /Timestamping or signature verification failed for OpenTV\.exe after 4 attempts/.test(e.message) && !e.message.includes('private response'));
+  const error = thrown(() => config.win.signtoolOptions.sign({ path, hash: 'sha256' }));
+  assert.match(error, /Timestamping or signature verification failed for OpenTV\.exe after 4 attempts/);
+  assert.doesNotMatch(error, /private response/);
   assert.deepEqual(urls, [...tsa, tsa[0]]);
   assert.deepEqual(sleeps, [5_000, 15_000, 30_000]);
   assert.equal(readFileSync(path, 'utf8'), 'unsigned OpenTV.exe');
@@ -168,8 +174,9 @@ test('login and remote signing failures are not retried', t => {
     return { status: 1, stderr: 'Error: logging in\n\nCaused by:\n    HTTP 401 private response' };
   }, () => assert.fail('no retry expected'));
   const path = unsigned('win-unpacked/OpenTV.exe');
-  assert.throws(() => config.win.signtoolOptions.sign({ path, hash: 'sha256' }),
-    e => e.message.includes('ssign exit 1') && !e.message.includes('private response'));
+  const error = thrown(() => config.win.signtoolOptions.sign({ path, hash: 'sha256' }));
+  assert.match(error, /ssign exit 1/);
+  assert.doesNotMatch(error, /private response/);
   assert.equal(calls.length, 1);
   assert.equal(readFileSync(path, 'utf8'), 'unsigned OpenTV.exe');
 });
