@@ -2367,6 +2367,7 @@ export class WorkflowExecutor {
     const controller = this.abortControllers.get(jobId) ?? new AbortController();
     this.abortControllers.set(jobId, controller);
     this.activeNodeJobs.set(nodeExecKey, jobId);
+    let costUsd: number | undefined;
     let recovering = Boolean(accepted);
     let videoOrder: VideoOrder | undefined;
     let videoMetadataSource: NodeTake['outputMetadataSource'];
@@ -2506,7 +2507,6 @@ export class WorkflowExecutor {
 
       const currentNode = canvas.nodes.find((n) => n.id === nodeId)!;
 
-      let costUsd = 0;
       const updatePatch: Partial<CanvasNode['data']> = {};
       const modeLower = (effectiveNode.data.mode || '').toLowerCase();
       const executionIdempotencyKey =
@@ -2689,6 +2689,7 @@ export class WorkflowExecutor {
         const extraTakes: NodeTake[] = [];
 
         for (let batchIdx = 0; batchIdx < batchCount; batchIdx++) {
+          trace.move('generate');
           dispatched = !(batchIdx === 0 && tail) && !this.providers.checksDispatch;
           const batchSeed =
             effectiveNode.data.seed !== undefined
@@ -2732,6 +2733,9 @@ export class WorkflowExecutor {
             hasProviderCost = true;
           }
 
+          costUsd = hasProviderCost ? totalImageCost : usedModel
+            ? computeEstimatedCostUsd(usedModel, { count: Math.max(1, savedRefs.length + res.outputs.length) }) : 0;
+          trace.move('save');
           const batchRefs: AssetRef[] = [];
           for (let i = 0; i < res.outputs.length; i++) {
             const out = res.outputs[i];
@@ -2779,11 +2783,6 @@ export class WorkflowExecutor {
         if (extraTakes.length > 0) {
           (updatePatch as Record<string, unknown>).__extraTakes = extraTakes;
         }
-        costUsd = hasProviderCost
-          ? totalImageCost
-          : usedModel
-            ? computeEstimatedCostUsd(usedModel, { count: Math.max(1, savedRefs.length) })
-            : 0;
       } else if (effectiveNode.type === 'video') {
         const isLipsync = videoMode === 'lipsync';
         const isUpscale = videoMode === 'upscale';
@@ -2816,6 +2815,7 @@ export class WorkflowExecutor {
         const sharedQueueTicket =
           options.queueTicket ?? (batchCount > 1 ? getOpenDesignVideoQueue().allocateTicket() : undefined);
         for (let batchIdx = 0; batchIdx < batchCount; batchIdx++) {
+          trace.move('generate');
           dispatched = !this.providers.checksDispatch;
           const batchSeed = effectiveNode.data.seed !== undefined ? effectiveNode.data.seed + batchIdx : undefined;
           const orderId = batchIdx === batchCount - 1 ? jobId : `${jobId}-b${batchIdx}`;
@@ -2969,6 +2969,9 @@ export class WorkflowExecutor {
             hasVideoProviderCost = true;
           }
 
+          costUsd = hasVideoProviderCost ? totalVideoCost : usedModel
+            ? computeEstimatedCostUsd(usedModel, { durationSec }) * (batchIdx + 1) : 0;
+          trace.move('save');
           // Retain the gateway duration for asset indexing if probing fails, but never label it as measured.
           const savedVideo = await this.saveVideoOutputs(
             project.id,
@@ -3027,11 +3030,6 @@ export class WorkflowExecutor {
           const observed = await noteEnding(canvas, nodeId, ref, file, reader, controller.signal);
           if (observed) updatePatch.adaptContinuity = { ...observed, sourceAssetId: state?.source.id };
         }
-        costUsd = hasVideoProviderCost
-          ? totalVideoCost
-          : usedModel
-            ? computeEstimatedCostUsd(usedModel, { durationSec }) * batchCount
-            : 0;
       } else if (effectiveNode.type === 'audio') {
         const audioMode = normalizeAudioMode(
           effectiveNode.data.mode,
@@ -3077,6 +3075,8 @@ export class WorkflowExecutor {
         usedModel = res.model || requestedModel;
         usedProviderId = res.providerId || usedProviderId;
 
+        costUsd = res.costUsd ?? (usedModel ? computeEstimatedCostUsd(usedModel) : 0);
+        trace.move('save');
         if (audioMode === 'text-to-speech' && res.voiceId) {
           updatePatch.voiceId = updatePatch.speakerVoice = res.voiceId;
           updatePatch.voiceSource = effectiveVoiceId ? effectiveNode.data.voiceSource ?? 'selected' : 'default';
@@ -3132,7 +3132,6 @@ export class WorkflowExecutor {
           });
         }
         updatePatch.outputAssets = savedRefs;
-        costUsd = res.costUsd ?? (usedModel ? computeEstimatedCostUsd(usedModel) : 0);
       } else if (effectiveNode.type === 'editor') {
         const clips =
           upstream.visualClips.length > 0
@@ -3230,6 +3229,7 @@ export class WorkflowExecutor {
 
       controller.signal.throwIfAborted();
       trace.move('save');
+      costUsd ??= 0;
       const durationMs = Date.now() - startMs;
       job = this.upsertJob({ ...job, cancellable: false });
       const latestNode = canvas.nodes.find((n) => n.id === nodeId) ?? currentNode;
@@ -3440,6 +3440,7 @@ export class WorkflowExecutor {
         emitGenerationFinished({
           model: usedModel ?? effectiveNode.data.model,
           modelProvider: usedProviderId ?? effectiveNode.data.providerId,
+          estimatedCostUsd: costUsd,
           outcome: isCancelled ? 'cancelled' : 'failure',
           error,
         });

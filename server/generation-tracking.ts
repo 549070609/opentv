@@ -42,7 +42,8 @@ export class GenerationTrace {
     if (this.input) return;
     this.input = input;
     if (input.nodeType === 'stage3d') this.stage = 'generate';
-    this.last = performance.now();
+    // The executor defers emission until it can rule out cache hits and recovery.
+    // Keep the time already spent preparing inputs and validating providers.
     this.tracker?.capture('generation_started', {
       generation_id: this.id, work_id: toTrackingWorkId(input.workId),
       chat_id: input.chatId, turn_id: input.turnId, node_type: input.nodeType,

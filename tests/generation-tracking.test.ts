@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { currentGeneration, GenerationTrace } from '../server/generation-tracking.ts';
 import { createWorkflowProviderAdapter, ProviderService } from '../server/providers/store.ts';
+import { ProjectStore } from '../server/projects/store.ts';
+import { WorkflowExecutor } from '../server/workflows/executor.ts';
 import { OpenTvTracker } from '../server/tracking.ts';
 
 function fixture(t: TestContext, nodeType: string) {
@@ -50,3 +55,37 @@ test('compatible text failures report only the response status', async t => {
   assert.equal(result().http_status, 503);
   assert.doesNotMatch(JSON.stringify(result()), /PRIVATE_ERROR/);
 });
+
+for (const stage of ['preflight', 'persistence']) {
+  test('workflow failure retains timing and known costs during ' + stage, async t => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'tracking-failure-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const tracker = new OpenTvTracker({ spmA: null });
+    const capture = t.mock.method(tracker, 'capture');
+    const store = new ProjectStore(dir);
+    const { project, canvas } = await store.createProject({ name: 'tracking' });
+    await store.updateCanvas(project.id, canvas.id, {
+      nodes: [{ id: 'img', type: 'image', position: { x: 0, y: 0 },
+        data: { nodeType: 'image', label: 'frame', prompt: 'test', model: 'test-image', status: 'idle' } }],
+      edges: [],
+    });
+    t.mock.method(store, 'saveAssetBuffer', async () => { await delay(20); throw new Error('persistence'); });
+    const unexpected = async (): Promise<never> => { throw new Error('unexpected provider'); };
+    const executor = new WorkflowExecutor(store, {
+      validateMediaBindings: async () => {
+        await delay(20);
+        if (stage === 'preflight') throw new Error('preflight');
+      },
+      generateText: unexpected, generateVideo: unexpected, generateAudio: unexpected,
+      generateImage: async () => ({ model: 'test-image', costUsd: 0.3, outputs: [{ buffer: Buffer.from('img'), mimeType: 'image/png' }] }),
+    }, {}, tracker);
+    await assert.rejects(executor.runNode(project.id, canvas.id, 'img'), new RegExp(stage));
+    const events = capture.mock.calls.filter(c => c.arguments[0].startsWith('generation_'));
+    assert.deepEqual(events.map(e => e.arguments[0]), ['generation_started', 'generation_finished']);
+    const result = events[1].arguments[1]!;
+    assert.equal(result.outcome, 'failure');
+    assert.equal(result.estimated_cost_usd, stage === 'preflight' ? 'unknown' : 0.3);
+    assert.ok(Number(result.t1_ms) >= 10);
+    if (stage === 'persistence') assert.ok(Number(result.t5_ms) >= 10);
+  });
+}

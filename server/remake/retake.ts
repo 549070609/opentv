@@ -111,7 +111,9 @@ export async function repairOnce(opts: RetakeOptions): Promise<CanvasNode[] | un
       runScope: 'workflow',
       ctx: opts.tracking?.ctx,
     });
-    let result;
+    const clip = clips[shotNumber - 1];
+    let result, candidate, probe;
+    let cost: number | undefined;
     try {
       result = await trace.run(() => providers.generateVideo({
         beforeDispatch: check, requiredProviderId: 'opendesign-account', providerId: 'opendesign-account',
@@ -120,30 +122,29 @@ export async function repairOnce(opts: RetakeOptions): Promise<CanvasNode[] | un
         mode: firstFramePath ? 'image-to-video' : 'text-to-video', nodeMode: data.mode, firstFramePath,
         referenceImagePaths: firstFramePath ? [firstFramePath] : [], signal, idempotencyKey: opts.key + ':retake:' + video.id,
       }));
+      cost = result.costUsd ?? computeEstimatedCostUsd(model, { durationSec: data.durationSec });
+      trace.move('save');
+      if (cost > 0) await opts.bill(cost);
+      await check();
+      candidate = result.outputs[0];
+      if (!candidate || result.model !== model || result.providerId && result.providerId !== 'opendesign-account') {
+        trace.finish({ model, modelProvider: 'opendesign-account', estimatedCostUsd: cost, outcome: 'failure' });
+        return keep('failed');
+      }
+      clip.path = path.join(dir, 'candidate.mp4');
+      await writeFile(clip.path, candidate.buffer);
+      probe = await ffmpegMedia.probeMedia(clip.path);
+      trace.finish({
+        model, modelProvider: 'opendesign-account', estimatedCostUsd: cost,
+        outcome: probe.hasVideo && probe.durationSec ? 'success' : 'failure',
+      });
     } catch (error) {
       trace.finish({
-        model,
-        modelProvider: 'opendesign-account',
-        outcome: signal.aborted ? 'cancelled' : 'failure',
-        error,
+        model, modelProvider: 'opendesign-account', estimatedCostUsd: cost,
+        outcome: signal.aborted ? 'cancelled' : 'failure', error,
       });
       throw error;
     }
-    const cost = result.costUsd ?? computeEstimatedCostUsd(model, { durationSec: data.durationSec });
-    trace.finish({
-      model: result.model || model,
-      modelProvider: result.providerId || 'opendesign-account',
-      estimatedCostUsd: cost,
-      outcome: 'success',
-    });
-    if (cost > 0) await opts.bill(cost);
-    await check();
-    const candidate = result.outputs[0];
-    if (!candidate || result.model !== model || result.providerId && result.providerId !== 'opendesign-account') return keep('failed');
-    const clip = clips[shotNumber - 1];
-    clip.path = path.join(dir, 'candidate.mp4');
-    await writeFile(clip.path, candidate.buffer);
-    const probe = await ffmpegMedia.probeMedia(clip.path);
     if (!probe.hasVideo || !probe.hasAudio || !probe.durationSec ||
         Math.abs(probe.durationSec - clip.durationSec) > 0.25) return keep('kept');
     report('正在审片，核对补拍前后衔接…');
