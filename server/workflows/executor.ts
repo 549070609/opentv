@@ -2518,8 +2518,8 @@ export class WorkflowExecutor {
       let resolvedTakeDurationSec: number | undefined;
 
       const mediaRoute = { requiredProviderId, providerId: effectiveNode.data.providerId };
-      trace.move('generate');
       await checkCurrent();
+      trace.move('generate');
       if (effectiveNode.type === 'text') {
         if (effectiveNode.data.model || modeLower === 'llm') {
           const model = effectiveNode.data.model?.trim() || undefined;

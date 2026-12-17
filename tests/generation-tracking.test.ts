@@ -148,3 +148,17 @@ test('a custom local video provider ID still resolves to local billing and free 
   assert.equal(result().billing_route, 'local');
   assert.equal(result().estimated_cost_usd, 0);
 });
+
+test('catalog resolution before dispatch is preparation even when the lookup fails', async t => {
+  const { trace, result } = fixture(t, 'image');
+  const service = new ProviderService();
+  t.mock.method(service, 'resolveModel', async () => {
+    await delay(30);
+    throw new Error('catalog lookup');
+  });
+  trace.move('generate');
+  await assert.rejects(trace.run(() => service.generateImage({ model: 'test', prompt: 'test' })), /catalog lookup/);
+  trace.finish({ outcome: 'failure' });
+  assert.ok(Number(result().t1_ms) >= 20);
+  assert.ok(Number(result().t4_ms) < Number(result().t1_ms));
+});

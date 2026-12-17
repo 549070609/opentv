@@ -3727,7 +3727,10 @@ async function invokeMcpTool(name: string, rawArgs: unknown, deps: McpDeps): Pro
     const { turn } = deps;
     // Outside Studio, the last active tab is not a turn binding. A single canvas is unambiguous.
     const projectId = parsed.projectId || deps.state?.currentProjectId;
-    if (tool.inputShape.projectId && !parsed.rootDir && typeof projectId === 'string') workId ??= projectId;
+    // Only these tools use the selected project when no ID is supplied.
+    const usesCurrent = name === 'opentv_build_3d_sculta' || name === 'opentv_render_3d_views' || name === 'opentv_stage_update';
+    const target = usesCurrent ? projectId : parsed.projectId;
+    if (tool.inputShape.projectId && !parsed.rootDir && typeof target === 'string') workId ??= target;
     if (!turn && canvasWrites.has(name.slice('opentv_'.length)) && !parsed.canvasId && projectId) {
       const project = await deps.projectStore.getProject(String(projectId));
       if (project.canvases.length !== 1) throw new Error('Specify canvasId before changing a project with multiple canvases.');

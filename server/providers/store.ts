@@ -111,19 +111,15 @@ import {
   testLocalVideoConnection,
 } from './local-video.ts';
 import {
-  clearOpenDesignCaches,
-  withWorkflowAccount,
-  hasWorkflowAccount,
+  clearOpenDesignCaches, withWorkflowAccount, hasWorkflowAccount,
   generateOpenDesignAudio, generateOpenDesignImage, generateOpenDesignText, generateOpenDesignVideo,
   validateOpenDesignSpeechVoice, recoverOpenDesignVideo,
   type BeforeVideoDispatch, type VideoQueueStateEvent, type VideoReceipt,
   getAccountBalanceUsd as getOpenDesignAccountBalanceUsd,
   getAccountStatus as getOpenDesignAccountStatus,
   getAgentLinkProfile as getOpenDesignAgentLinkProfile,
-  getAgentSessionIdentity,
-  getOpenDesignCacheEpoch,
-  listOpenDesignModelsWithWarnings,
-  listOpenDesignTextModels,
+  getAgentSessionIdentity, getOpenDesignCacheEpoch,
+  listOpenDesignModelsWithWarnings, listOpenDesignTextModels,
   logoutOpenDesign,
   startLogin as startOpenDesignLogin,
   type GetAccountStatusOptions,
@@ -2735,6 +2731,7 @@ export class ProviderService {
         signal: req.signal,
       });
     }
+    currentGeneration()?.move('prepare');
     let resolved: { model: ModelDescriptor; provider: ProviderConfig };
     try {
       resolved = await this.resolveModel(requested, 'text', req.providerId, req.signal, {
@@ -2832,6 +2829,7 @@ export class ProviderService {
   }
 
   async generateImage(req: ImageGenerationRequest): Promise<MediaGenerationResult> {
+    currentGeneration()?.move('prepare');
     const { model, provider } = await this.resolveModel(req.model, 'image', req.requiredProviderId ?? req.providerId, req.signal, {
       requireProvider: req.requiredProviderId !== undefined,
       mode: req.mode,
@@ -3010,6 +3008,7 @@ export class ProviderService {
   }
 
   async generateVideo(req: VideoGenerationRequest): Promise<MediaGenerationResult> {
+    currentGeneration()?.move('prepare');
     const { model, provider } = await this.resolveModel(req.model, 'video', req.requiredProviderId ?? req.providerId, req.signal, {
       requireProvider: req.requiredProviderId !== undefined,
       mode: req.mode,
@@ -3228,6 +3227,7 @@ export class ProviderService {
   }
 
   async generateAudio(req: AudioGenerationRequest): Promise<MediaGenerationResult> {
+    currentGeneration()?.move('prepare');
     const { model, provider } = await this.resolveModel(req.model, 'audio', req.requiredProviderId ?? req.providerId, req.signal, {
       requireProvider: req.requiredProviderId !== undefined,
       mode: req.mode,

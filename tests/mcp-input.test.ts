@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { OpenTvTracker } from '../server/tracking.ts';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { callOpenTvMcpTool, createOpenTvMcpServer, createDefaultMcpDeps, OPENTV_MCP_TOOL_MAP } from '../server/mcp/tools.ts';
@@ -54,4 +55,30 @@ test('stdio preserves lazy session state across attributed tool calls', async t 
   assert.ok(!opened.isError);
   await client.callTool({ name: 'opentv_list_projects', arguments: {} });
   assert.deepEqual(deps.state, { currentProjectId: project.id, currentCanvasId: canvas.id });
+});
+
+test('template creation overrides the previous MCP project and global tools do not inherit it', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-template-scope-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const tracker = new OpenTvTracker({ spmA: null });
+  const capture = t.mock.method(tracker, 'capture');
+  const deps = createDefaultMcpDeps({ projectsRoot: dir, configPath: path.join(dir, 'cfg.json'),
+    templatesPath: path.join(dir, 'templates.json'), tracker, transport: 'stdio' });
+  const { project } = await deps.projectStore.createProject({ name: 'existing' });
+  deps.state = { currentProjectId: project.id };
+  const template = await deps.templateStore!.saveTemplate({
+    name: 'story', description: 'test', category: 'custom', aspectRatio: '9:16', tags: [],
+    nodes: [{ id: 'n1', type: 'text', position: { x: 0, y: 0 },
+      data: { label: 'text', nodeType: 'text', status: 'idle', prompt: 'test' } }],
+    edges: [],
+  });
+  const created = await callOpenTvMcpTool('opentv_instantiate_template', { templateId: template.id }, deps);
+  assert.ok(!created.isError);
+  const id = (created.structuredContent!.project as { id: string }).id;
+  assert.notEqual(id, project.id);
+  await callOpenTvMcpTool('opentv_list_jobs', {}, deps);
+  await callOpenTvMcpTool('opentv_build_3d_sculta', {}, deps);
+  const calls = capture.mock.calls.filter(c => c.arguments[0] === 'tool_call_finished');
+  assert.deepEqual(calls.map(c => c.arguments[1]?.work_id), [id, 'none', id]);
+  assert.equal(capture.mock.calls.find(c => c.arguments[0] === 'work_created')?.arguments[1]?.work_id, id);
 });
