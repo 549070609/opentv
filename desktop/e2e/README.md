@@ -42,7 +42,7 @@ Reports go to `.e2e-artifacts/desktop` or `OPENTV_E2E_REPORTS`. Inspect `junit.x
 
 ## Previous release to candidate
 
-[Desktop install check](../../.github/workflows/desktop-install-check.yml) is a separate read-only manual workflow on main for Windows x64 and macOS arm64 and x64. An omitted Intel candidate runs the public installer check only on Intel. With no candidate ID it verifies the public stable installer against the GitHub release SHA-256 and OS signature, installs it and runs the compatible packaged spec. For a pre-release rehearsal, supply the completed main Desktop candidates run ID, choose restart or quit and optionally select the legacy Mac bundle name. Use signed prod API packages with a strictly higher stable version. No signing, publication or channel writes occur.
+[Desktop install check](../../.github/workflows/desktop-install-check.yml) is a separate read-only manual workflow on main for Windows x64 and macOS arm64 and x64. An omitted Intel candidate runs the public installer check only on Intel. The public 0.1.2 check keeps one event stream open during the health request and omits the storage manifest added in 0.1.3. All candidates and newer releases require eight streams and layout.json. With no candidate ID it verifies the public stable installer against the GitHub release SHA-256 and OS signature, installs it and runs the compatible packaged spec. For a pre-release rehearsal, supply the completed main Desktop candidates run ID, choose restart or quit and optionally select the legacy Mac bundle name. Use signed prod API packages with a strictly higher stable version. No signing, publication or channel writes occur.
 
 ```sh
 gh workflow run desktop-install-check.yml --ref main

@@ -275,3 +275,18 @@ test('legacy background quit requires ShipIt to target this installation and can
   assert.throws(() => verifyShipIt(request, target, '0.1.5', version));
   assert.throws(() => verifyShipIt({ ...request, launchAfterInstallation: true }, target, '0.1.4', version));
 });
+
+test('only the public 0.1.2 installer uses the pre-layout, default connection pool checks', async () => {
+  const { packagedChecks } = await import('./startup.mjs');
+  const current = { streams: 8, layout: true };
+  assert.deepEqual(packagedChecks('0.1.2', '0.1.2'), { streams: 1, layout: false });
+  assert.deepEqual(packagedChecks('0.1.2', ''), current);
+  assert.deepEqual(packagedChecks('0.1.3', '0.1.3'), current);
+  assert.deepEqual(packagedChecks('0.1.3', '0.1.2'), current);
+  assert.deepEqual(packagedChecks('0.1.3-test.3'), current);
+  const install = await readFile(new URL('./install.mjs', import.meta.url), 'utf8');
+  assert.match(install, /OPENTV_E2E_PUBLIC_VERSION: isPublic \? version : ''/);
+  const spec = await readFile(new URL('./packaged.spec.mjs', import.meta.url), 'utf8');
+  assert.match(spec, /packagedChecks\(version, desktop.env.OPENTV_E2E_PUBLIC_VERSION\)/);
+  assert.match(spec, /checkLoopbackConnections\(page, streams\)[\s\S]*if \(layout\) [\s\S]*layout\.json/);
+});
