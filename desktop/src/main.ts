@@ -594,11 +594,11 @@ function registerIpc(): void {
   // Permission guide IPC is validated and served by the lazily loaded guide module.
   // The open guide window may use everything except the status read.
   const guideAllowed = (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent, name: string) =>
-    fromMain(event) || name !== 'get-native-permissions' && guideModule?.isPermissionGuideSender(event.sender);
+    fromMain(event) || name !== 'get-native-permissions' && guideModule?.isPermissionGuideSender(event);
   const guideHost: PermissionIpcHost = {
     mainWindow: () => mainWindow,
     fromMain,
-    preloadPath: path.join(srcDir, 'preload.cjs'),
+    preloadPath: path.join(srcDir, 'permission-guide-preload.cjs'),
     iconPath: resolveDesktopIconPath,
     focusMain: focusMainWindow,
   };
@@ -626,7 +626,7 @@ function registerIpc(): void {
         try {
           mainWindow.setBackgroundColor(bg);
         } catch {
-          // Ignore on unsupported Electron platforms.
+          // fail-open: the window background is cosmetic on unsupported Electron platforms.
         }
         if (platform === 'win32') {
           try {
