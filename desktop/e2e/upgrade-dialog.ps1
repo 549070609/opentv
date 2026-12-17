@@ -21,15 +21,17 @@ public static class UpgradeWindows {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int capacity);
 
+    public static bool IsDialog(IntPtr hwnd, uint appPid) {
+        GetWindowThreadProcessId(hwnd, out uint pid);
+        if (pid != appPid || !IsWindowVisible(hwnd)) return false;
+        var name = new StringBuilder(256);
+        return GetClassName(hwnd, name, name.Capacity) > 0 && name.ToString() == "#32770";
+    }
+
     public static List<IntPtr> Dialogs(uint appPid) {
         var handles = new List<IntPtr>();
         EnumWindows((hwnd, state) => {
-            GetWindowThreadProcessId(hwnd, out uint pid);
-            if (pid == appPid && IsWindowVisible(hwnd)) {
-                var name = new StringBuilder(256);
-                if (GetClassName(hwnd, name, name.Capacity) > 0 && name.ToString() == "#32770")
-                    handles.Add(hwnd);
-            }
+            if (IsDialog(hwnd, appPid)) handles.Add(hwnd);
             return true;
         }, IntPtr.Zero);
         return handles;
@@ -49,19 +51,38 @@ $action = [System.Windows.Automation.AndCondition]::new(
   }),
   $property::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
   $property::new($element::IsEnabledProperty, $true))
+$reported = @{}
+function Report-Once([string]$Reason) {
+  if (!$reported.ContainsKey($Reason)) {
+    [Console]::Error.WriteLine($Reason)
+    $reported[$Reason] = $true
+  }
+}
 while (!$app.HasExited) {
   try {
-    foreach ($handle in [UpgradeWindows]::Dialogs($AppPid)) {
+    $dialogs = [UpgradeWindows]::Dialogs($AppPid)
+    if (!$dialogs.Count) { Report-Once 'Waiting for a visible native dialog' }
+    foreach ($handle in $dialogs) {
       $window = $element::FromHandle($handle)
-      if ($window.Current.ProcessId -ne $AppPid -or $window.Current.ClassName -ne '#32770') { continue }
-      if (!$window.FindFirst($scope::Descendants, $label)) { continue }
+      # UIA providers can substitute their own class name. Check the HWND
+      # again immediately before invoking to handle dialog replacement.
+      $text = $window.FindFirst($scope::Descendants, $label)
       $target = $window.FindFirst($scope::Descendants, $action)
-      if (!$target) { continue }
+      if (!$text -or !$target) {
+        $items = $window.FindAll($scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+        Report-Once "Native dialog controls=$($items.Count) message=$([bool]$text) button=$([bool]$target)"
+        foreach ($item in $items) {
+          $info = $item.Current
+          Report-Once "type=$($info.ControlType.ProgrammaticName) enabled=$($info.IsEnabled) idOK=$($info.AutomationId -eq '1') message=$($info.Name -eq $Message) button=$($info.Name -eq $Button)"
+        }
+        continue
+      }
+      if (![UpgradeWindows]::IsDialog($handle, $AppPid)) { continue }
       $target.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
       return
     }
   } catch [System.Windows.Automation.ElementNotAvailableException], [System.Windows.Automation.ElementNotEnabledException] {
-    # A dialog can be replaced between discovery and Invoke. Query fresh controls.
+    Report-Once 'Native dialog control became unavailable'
   }
   Start-Sleep -Milliseconds 250
 }
