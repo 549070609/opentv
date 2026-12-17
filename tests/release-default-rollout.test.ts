@@ -146,3 +146,31 @@ test('every documented emergency and recovery command uses inputs the workflow r
   // The recovery from a mistakenly checked "Set as the latest release" is spelled out.
   assert.match(recovery, /gh release edit v[\d.]+ [^\n]*--latest/);
 });
+
+test('paused and mixed live rollouts round-trip through the stored start', t => {
+  const roundTrip = (mac: number, windows: number) => {
+    const dir = temp(t);
+    const live = liveRollout('0.1.4', { mac: feed('0.1.4', mac), windows: feed('0.1.4', windows) });
+    const value = startRollout({ requested: undefined, channel: 'stable', latestRelease: true, dir, live });
+    return { live, value, stored: loadStartRollout(dir) };
+  };
+  // 0% on both systems pauses the rollout. It must stay per-OS, never a scalar 0.
+  assert.deepEqual(roundTrip(0, 0), { live: { mac: 0, windows: 0 }, value: { mac: 0, windows: 0 }, stored: { mac: 0, windows: 0 } });
+  assert.deepEqual(roundTrip(0, 30), { live: { mac: 0, windows: 30 }, value: { mac: 0, windows: 30 }, stored: { mac: 0, windows: 30 } });
+  assert.deepEqual(roundTrip(20, 50), { live: { mac: 20, windows: 50 }, value: { mac: 20, windows: 50 }, stored: { mac: 20, windows: 50 } });
+  assert.deepEqual(roundTrip(40, 40), { live: 40, value: 40, stored: 40 });
+  assert.deepEqual(roundTrip(100, 100), { live: 100, value: undefined, stored: undefined });
+});
+
+test('only numeric stagingPercentage values from 0 to 100 are accepted from the public feeds', () => {
+  const raw = (value: string) => `stagingPercentage: ${value}\nversion: 0.1.4\nfiles:\n  - url: a.zip\npath: a.zip\n`;
+  for (const value of ['', 'null', '~', 'false', 'true', '""', "'10'", '10.5', '-1', '101', '[10]']) {
+    assert.throws(() => liveRollout('0.1.4', { mac: raw(value), windows: feed('0.1.4') }),
+      (error: Error & { cause?: Error }) => /latest-mac\.yml/.test(error.message + error.cause?.message) &&
+        /stagingPercentage/.test(error.message + error.cause?.message) && /staging_percentage/.test(error.message),
+      value);
+    assert.throws(() => liveRollout('0.1.4', { mac: feed('0.1.4'), windows: raw(value) }),
+      (error: Error & { cause?: Error }) => /latest\.yml/.test(error.message + error.cause?.message), value);
+  }
+  assert.equal(liveRollout('0.1.4', { mac: raw('0'), windows: raw('100') }) !== null, true);
+});

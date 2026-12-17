@@ -16,26 +16,34 @@ const file = 'start-rollout.json';
  * serves the version yet.
  */
 export function liveRollout(version: string, feeds: { mac?: string; windows?: string }): Rollout | null {
-  const read = (source?: string) => {
+  const read = (name: string, source?: string) => {
     if (source === undefined) return undefined;
     const doc = parse(source, { maxAliasCount: 0 }) as { version?: unknown; stagingPercentage?: unknown } | null;
-    if (typeof doc?.version !== 'string') throw new Error('Unreadable public updater feed. Pass staging_percentage explicitly.');
+    if (typeof doc?.version !== 'string') throw new Error(`${name} has no version`);
     if (doc.version !== version) return undefined;
-    return doc.stagingPercentage === undefined ? 100 : Number(doc.stagingPercentage);
+    if (!doc || !('stagingPercentage' in doc)) return 100;
+    // Only a real number counts. null, empty strings and booleans must never become 0% or 1%.
+    const value = doc.stagingPercentage;
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 100) {
+      throw new Error(`${name} has an invalid stagingPercentage: ${JSON.stringify(value) ?? String(value)}`);
+    }
+    return value;
   };
   let mac: number | undefined;
   let windows: number | undefined;
   try {
-    mac = read(feeds.mac);
-    windows = read(feeds.windows);
+    mac = read('latest-mac.yml', feeds.mac);
+    windows = read('latest.yml', feeds.windows);
   } catch (error) {
-    throw new Error('Cannot read the live rollout from the public updater feeds. Pass staging_percentage explicitly.', { cause: error });
+    throw new Error(`Cannot read the live rollout from the public updater feeds (${error instanceof Error ? error.message : String(error)}). ` +
+      'Pass staging_percentage explicitly.', { cause: error });
   }
   if (mac === undefined && windows === undefined) return null;
-  if (mac === undefined || windows === undefined || ![mac, windows].every(p => Number.isInteger(p) && p >= 0 && p <= 100)) {
+  if (mac === undefined || windows === undefined) {
     throw new Error(`The public updater feeds disagree about ${version}. Pass staging_percentage explicitly.`);
   }
-  return mac === windows ? mac : { mac, windows };
+  // Scalars are 1-100 only. A paused 0% rollout stays per-OS, as rollout() parses it.
+  return mac === windows && mac > 0 ? mac : { mac, windows };
 }
 
 function isFull(value: Rollout) {
