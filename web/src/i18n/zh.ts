@@ -16,6 +16,12 @@ export const zh = {
     dnt: '浏览器隐私设置已暂停使用统计。',
   },
   transcriptionUnavailable: '语音识别不可用。请设置 OPENTV_VOICE_WHISPER_URL 后重启，或使用文字输入。',
+  connection: {
+    offline: '网络已断开，云端功能暂不可用。',
+    slow: '网络较慢，上传和生成可能需要更长时间。',
+    service: '本地服务已离线，按 {shortcut} 重试。',
+  },
+  desktopControls: { projects: '已打开的项目', model: '模型名称', script: '建模脚本' },
   agentFeedback: {
     destinationChanged: '画布或会话已变更，请返回原对话后继续。',
     modelsFailed: '模型列表加载失败。',

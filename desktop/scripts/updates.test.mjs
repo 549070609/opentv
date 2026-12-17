@@ -2,6 +2,7 @@ import { registerIpcContracts } from './ipc-contract.test.mjs';
 import { BRAND, CURRENT_MAC_HELPER, LEGACY_MAC_HELPERS } from '../../shared/brand.ts';
 import { testLaunchTracking } from './launch-tracking.mjs';
 import { testStartupLocale } from './startup-locale.test.mjs';
+import { nativeWindowTests } from './native-window.test.mjs';
 import './recovery.test.mjs';
 import { resolveIsolatedDesktopHome } from '../../server/config-path.ts';
 import { installTests } from './update-install.test.mjs';
@@ -788,6 +789,7 @@ describe('desktop update entry points', () => {
       session: defaultSession,
       mainFrame: { url: 'http://localhost/projects/one' },
       getURL() { return this.mainFrame.url; },
+      isDestroyed: () => false,
       async executeJavaScript(code) {
         if (code.includes('checkVisibility') && !code.includes('home-view')) return false;
         if (code.includes('home-view')) {
@@ -797,7 +799,8 @@ describe('desktop update entry points', () => {
         actions.push('save');
         return true;
       },
-      setWindowOpenHandler() {}, setVisualZoomLevelLimits() {},
+      setWindowOpenHandler() {}, setVisualZoomLevelLimits(...limits) { this.zoomLimits = limits; },
+      replaceMisspelling(word) { this.replacement = word; },
       send(channel, value) { ipcRenderer.emit(channel, {}, value); },
     });
     const event = { sender, senderFrame: sender.mainFrame };
@@ -878,6 +881,7 @@ describe('desktop update entry points', () => {
         webContents = sender;
         constructor(options) {
           super();
+          this.options = options;
           this.visible = options.show !== false;
           if (options.modal) {
             this.webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {} });
@@ -900,6 +904,11 @@ describe('desktop update entry points', () => {
         isDestroyed() { return this.destroyed === true; }
         isMinimized() { return false; }
         focus() { this.emit('focus'); if (platform === 'win32') actions.push('focus'); }
+        setProgressBar(value) { this.progress = value; }
+        getNormalBounds() { return this.bounds; }
+        isFullScreen() { return false; }
+        maximize() { this.maximized = true; }
+        isMaximized() { return Boolean(this.maximized); }
         close() {
           let cancelled = false;
           this.emit('close', { preventDefault() { cancelled = true; } });
@@ -939,7 +948,11 @@ describe('desktop update entry points', () => {
         }
       },
       nativeTheme: {}, powerMonitor: new EventEmitter(),
-      Menu: { buildFromTemplate: items => items, setApplicationMenu(items) { menu = items; menuCount++; } },
+      screen: {
+        getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1600, height: 1000 } }),
+        getDisplayMatching: () => ({ workArea: startup.display ?? { x: 0, y: 0, width: 1600, height: 1000 } }),
+      },
+      Menu: { buildFromTemplate: items => Object.assign(items, { popup() { sender.popup = items; } }), setApplicationMenu(items) { menu = items; menuCount++; } },
       shell: { async openExternal(url) { actions.push(url); } },
       dialog: {
         showErrorBox(_title, message) { actions.push('error'); errors.push(message); },
@@ -989,6 +1002,7 @@ describe('desktop update entry points', () => {
         : { createUpdateTracking: () => ({ report() {}, flush() {} }) },
       './sidecar.ts': { DesktopSidecarManager: class {
         constructor(options) {
+          startup.onSpawn?.(options.onSpawn);
           sidecarDir = options.projectsDir;
           sidecarDiagnostics = options.diagnostics;
           this.resolveProxy = url => options.proxyOptions.ready.then(() => options.resolveProxy(url));
@@ -1025,7 +1039,7 @@ describe('desktop update entry points', () => {
     });
     const rethrows = [];
     if (startup.dom) mocks['node:os'] = { ...os, homedir: () => home, tmpdir: () => home };
-    for (const entry of ['preload', 'observability', 'permissionGuide', 'main']) {
+    for (const entry of ['preload', 'observability', 'permissionGuide', 'nativeWindow', 'main']) {
       const url = new URL('../src/' + entry + '.ts', import.meta.url);
       const require = createRequire(url);
       const { code } = transformSync(await readFile(url, 'utf8'), {
@@ -1036,7 +1050,8 @@ describe('desktop update entry points', () => {
         const module = {};
         runInNewContext(code, {
           window: startup.dom, Event, setInterval, clearInterval, clearTimeout,
-          module, require: id => startup.loadModule?.(id) ?? startup.mocks?.[id] ?? startup.modules?.[id] ?? mocks[id] ?? require(id), process: runtime, URL, setTimeout, performance: startup.clock ?? performance,
+          module, require: id => startup.loadModule?.(id, electron) ?? startup.mocks?.[id] ?? startup.modules?.[id] ?? mocks[id] ?? require(id), process: runtime, URL, setTimeout, performance: startup.clock ?? performance,
+          console: startup.console ?? console,
           setImmediate: entry === 'observability' ? callback => rethrows.push(callback) : setImmediate,
           ...entry === 'permissionGuide' && { setInterval, clearInterval, clearTimeout },
         });
@@ -1062,6 +1077,7 @@ describe('desktop update entry points', () => {
     electronReady.resolve();
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(proxyCalls, ['https://example.invalid/']);
+    if (startup.missingWindowModule) return { actions, dialogs, healthEvents, window, splashes };
     assert.equal(splashes.length, 1);
     if (platform === 'win32') assert.equal(await readFile(path.join(profile, 'Preferences'), 'utf8'), 'existing');
     assert.deepEqual(names, platform === 'win32' ? [BRAND.displayName] : [profileName, BRAND.displayName]);
@@ -1099,6 +1115,8 @@ describe('desktop update entry points', () => {
     assert.equal(f.dialogs.length, 1);
     assert.match(f.dialogs[0].detail, /Incident ID/);
   });
+
+  nativeWindowTests(desktopFixture);
 
   testLaunchTracking(desktopFixture);
 

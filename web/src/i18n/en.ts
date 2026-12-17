@@ -16,6 +16,12 @@ export const en = {
     dnt: 'Your browser’s privacy settings have paused usage statistics.',
   },
   transcriptionUnavailable: 'Speech recognition unavailable. Set OPENTV_VOICE_WHISPER_URL and restart, or use text input.',
+  connection: {
+    offline: 'Offline. Cloud features are unavailable.',
+    slow: 'Slow connection. Uploads and generation may take longer.',
+    service: 'Local service offline. Press {shortcut} to retry.',
+  },
+  desktopControls: { projects: 'Open projects', model: 'Model name', script: 'Model script' },
   agentFeedback: {
     destinationChanged: 'The canvas or session changed. Return to the original conversation to continue.',
     modelsFailed: 'Failed to load models.',

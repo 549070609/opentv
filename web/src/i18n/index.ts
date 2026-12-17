@@ -22,8 +22,14 @@ const koNavigation = {
 } satisfies Partial<Record<keyof typeof en.app, string>>;
 
 export const navigationOverrides = { 'ja-JP': jaNavigation, 'ko-KR': koNavigation };
-const ja = { ...en, app: { ...en.app, ...jaNavigation } };
-const ko = { ...en, app: { ...en.app, ...koNavigation } };
+const ja = { ...en,
+  connection: { offline: 'オフラインです。クラウド機能は利用できません。', slow: '通信速度が低下しています。アップロードや生成に時間がかかる場合があります。', service: 'ローカルサービスがオフラインです。{shortcut} で再試行してください。' },
+  desktopControls: { projects: '開いているプロジェクト', model: 'モデル名', script: 'モデリングスクリプト' },
+ app: { ...en.app, ...jaNavigation } };
+const ko = { ...en,
+  connection: { offline: '오프라인입니다. 클라우드 기능을 사용할 수 없습니다.', slow: '연결이 느립니다. 업로드와 생성에 시간이 더 걸릴 수 있습니다.', service: '로컬 서비스가 오프라인입니다. {shortcut} 키로 다시 시도하세요.' },
+  desktopControls: { projects: '열린 프로젝트', model: '모델 이름', script: '모델링 스크립트' },
+ app: { ...en.app, ...koNavigation } };
 const dictionaries = { 'zh-CN': zh, 'en-US': en, 'ja-JP': ja, 'ko-KR': ko };
 export function getTranslations(locale: Locale): TranslationDict {
   return dictionaries[locale] as unknown as TranslationDict;
