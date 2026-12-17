@@ -15,12 +15,14 @@ import { subscribeEvents } from '../api/sse';
 import { BillingProvider } from '../components/billing/Billing';
 import { ProjectActionsProvider } from '../components/chrome/ProjectActions';
 import { ProjectTabBar } from '../components/chrome/ProjectTabBar';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
+import { VoiceBoundary } from '../components/voice/VoiceBoundary';
 import { LazyBoundary } from '../components/common/RouteBoundary';
 import { LoginNotice } from '../components/chrome/LoginNotice';
 import { LazyModalHost } from '../components/modals/LazyModalHost';
 import { useUpdateReady } from '../components/updates/updateReady';
 const LazyUpdateReadyNotice = lazy(() => import('../components/updates/UpdateReadyNotice'));
-const VoiceLauncher = lazy(() => import('../components/voice/VoiceLauncher'));
+const VoiceLauncher = lazyWithRetry(() => import('../components/voice/VoiceLauncher'), { allowReload: false });
 import { registerAppNavigate } from '../router/navigation';
 import { buildWorkspacePath, homeTabToPath, pathToHomeTab } from '../router/paths';
 import { useDocumentMeta } from '../seo/useDocumentMeta';
@@ -515,9 +517,11 @@ export function RootLayout() {
         </Suspense>
       )}
       {!hosted && (
-        <Suspense fallback={null}>
-          <VoiceLauncher />
-        </Suspense>
+        <VoiceBoundary onFailure={() => { VoiceLauncher.reset(); pushToast(t.app.voiceLoadFailed, 'error'); }}>
+          <Suspense fallback={null}>
+            <VoiceLauncher />
+          </Suspense>
+        </VoiceBoundary>
       )}
 
       {toasts.length > 0 && (
