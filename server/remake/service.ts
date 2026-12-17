@@ -1263,7 +1263,7 @@ export class RemakeService {
           }));
           const cost = result.estimatedCostUsd;
           estimatedCostUsd = (estimatedCostUsd ?? 0) + cost;
-          trace.batchCompleted();
+          trace.batchCompleted(estimatedCostUsd);
           if (plan.next === null) break;
           previous = result.outputs[0]?.buffer;
           if (!previous?.length) throw invalidMedia();

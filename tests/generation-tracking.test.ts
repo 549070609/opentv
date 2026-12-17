@@ -269,3 +269,30 @@ test('local coding agent text keeps its explicit zero cost without exposing agen
   assert.equal(result().model, 'local-agent');
   assert.doesNotMatch(JSON.stringify(result()), /private-name/);
 });
+
+for (const status of [200, 503]) {
+  test('AtlasCloud text records HTTP ' + status, async t => {
+    const { generateAtlasText } = await import('../server/providers/atlascloud.ts');
+    const { trace, result } = fixture(t, 'text');
+    t.mock.method(globalThis, 'fetch', async () => Response.json({ choices: [] }, { status }));
+    const call = trace.run(() => generateAtlasText({
+      apiKey: 'fixture', model: 'test', messages: [], baseUrl: 'https://example.invalid',
+    }));
+    if (status === 200) await call;
+    else await assert.rejects(call, /503/);
+    trace.finish({ outcome: status === 200 ? 'success' : 'failure' });
+    assert.equal(result().http_status, status);
+  });
+}
+
+test('mixed batches keep six-decimal charges, estimates and a failed download charge', t => {
+  const { trace, result } = fixture(t, 'image');
+  trace.recordCharge(0.000004);
+  trace.batchCompleted(0);
+  trace.batchCompleted(0.12);
+  trace.recordCharge(0.000007);
+  trace.batchCompleted(0.12001);
+  trace.recordCharge(0.2);
+  trace.finish({ outcome: 'failure', estimatedCostUsd: 0.12001 });
+  assert.equal(result().estimated_cost_usd, 0.320011);
+});

@@ -232,11 +232,11 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
   - `work_id`: 项目 ID；`chat_id` / `turn_id`: 仅 Agent 触发时附带
   - `node_type`: `'text' | 'script' | 'director' | 'image' | 'video' | 'audio' | 'editor' | 'stage3d'`
   - 以下字段仅终态上报。`task_id` 为最后一次接受的 OpenDesign 媒体任务 ID（1–120 位英数字、下划线、连字符），`task_id_source=platform`。无合法上游 ID 时用本次 `generation_id`，`task_id_source=local`。不上传自定义接口返回的预测 ID。
-  - `http_status` 为结构化 HTTP 错误码或最后观测的 OpenDesign 媒体提交/轮询或主文本生成接口状态码，未观测取 0。辅助审片不覆盖生成状态，图片提交重试前取消仍保留已观测的 503。HTTP 成功不等于生成成功，业务成功率用 `outcome`。`requeue_429_count` 只累计平台视频并发 429 确认重新入队的次数，排队通知、轮询重试及直接失败不计。
+  - `http_status` 为结构化 HTTP 错误码或最后观测的 OpenDesign 媒体提交/轮询或主文本生成接口（含 AtlasCloud）状态码，未观测取 0。辅助审片不覆盖生成状态，图片提交重试前取消仍保留已观测的 503。HTTP 成功不等于生成成功，业务成功率用 `outcome`。`requeue_429_count` 只累计平台视频并发 429 确认重新入队的次数，排队通知、轮询重试及直接失败不计。
   - `t1_ms` 准备与上传、`t2_ms` 等待视频并发位、`t3_ms` 媒体提交、`t4_ms` 生成与轮询、`t5_ms` 结果下载与保存。使用单调时钟，各阶段多次进入累加，未进入记 0。无法拆分的直接调用计入 T4。五项取整之和为 `duration_ms`，终点为本次业务终态。
   - `model`: 归一化模型 ID（自定义供应商归一 `'custom_model'`，Sculta 固定 `'sculta-3d'`）；`model_provider`: 白名单供应商 ID（自定义归一 `'custom_byok'`，Sculta 为 `'sculta'`）
   - `billing_route` 取 `platform | local | byok | unknown`。优先采用实际解析的供应商和模型，自定义 ID 的本地视频供应商按类型归入 `local`。画布本地编码 Agent 按 `local` 计费，保留明确的零费用，模型与供应商统一记 `local-agent`，不上传 Agent 名称。直接提取上一段尾帧时取 `local`，不沿用未调用的云供应商。缺失的 `model` / `model_provider` 取 `unknown`，对应 `model_unknown_reason` / `model_provider_unknown_reason` 取 `no_model_required | not_reported | failure | cancelled`，模型过滤另有 `redacted`。
-  - `estimated_cost_usd` 有有效估值时为数字，免费或明确零费用保留 0。Remake 同一关键帧多轮换角累计各轮费用，校验或保存失败仍保留已知费用。未定价或未取得费用时取字符串 `unknown`，附 `estimated_cost_usd_unknown_reason=not_priced | failure | cancelled`。聚合费用使用 `TRY_CAST` 并单列未知占比，不用零补缺。
+  - `estimated_cost_usd` 有有效估值时为数字，免费或明确零费用保留 0。批量执行优先累计已结算金额（精确到小数点后六位），仅未报告金额的批次使用估值。Remake 同一关键帧多轮换角累计各轮费用，校验或保存失败仍保留已知费用。未定价或未取得费用时取字符串 `unknown`，附 `estimated_cost_usd_unknown_reason=not_priced | failure | cancelled`。聚合费用使用 `TRY_CAST` 并单列未知占比，不用零补缺。
   - `attempt_no`: `number`（该节点第几次生成尝试，从 1 递增，便于区分首次生成与失败/不满意重试）
   - `caller`: `'ui' | 'agent' | 'external_mcp'`（必填）
   - `run_scope`: `'single_node' | 'workflow'`（必填，与 `caller` 正交，彻底补齐整图批量执行中子节点生成数据）

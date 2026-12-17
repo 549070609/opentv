@@ -27,7 +27,9 @@ export class GenerationTrace {
   private providerKind?: string;
   private model?: string;
   private actualCost?: number;
-  private includedCharges?: number;
+  private chargedBatch = false;
+  private previousEstimate = 0;
+  private unchargedEstimates = 0;
 
   constructor(tracker?: OpenTvTracker, input?: Start) {
     this.tracker = tracker;
@@ -82,12 +84,18 @@ export class GenerationTrace {
   }
 
   recordCharge(cost?: number) {
-    if (cost !== undefined && Number.isFinite(cost) && cost >= 0) this.actualCost = (this.actualCost ?? 0) + cost;
+    if (cost === undefined || !Number.isFinite(cost) || cost < 0) return;
+    this.actualCost = (this.actualCost ?? 0) + cost;
+    this.chargedBatch = true;
   }
 
-  // A completed batch estimate already includes all charges returned so far.
-  // A later download can fail after billing but before its estimate is returned.
-  batchCompleted() { this.includedCharges = this.actualCost ?? 0; }
+  // Estimates round settled charges. Add only the unpriced batch's share of the
+  // running estimate, retaining full precision even when a later download fails.
+  batchCompleted(cumulativeEstimate: number) {
+    if (!this.chargedBatch) this.unchargedEstimates += Math.max(0, cumulativeEstimate - this.previousEstimate);
+    this.previousEstimate = cumulativeEstimate;
+    this.chargedBatch = false;
+  }
 
   finish(result: Result) {
     if (!this.input || !this.tracker) return;
@@ -100,9 +108,7 @@ export class GenerationTrace {
       (model?.startsWith('opendesign:') ? 'opendesign-account' : undefined);
     const details = result.error as { status?: number; statusCode?: number } | undefined;
     const status = details?.status ?? details?.statusCode;
-    const cost = this.includedCharges !== undefined && result.estimatedCostUsd !== undefined
-      ? result.estimatedCostUsd + ((this.actualCost ?? 0) - this.includedCharges)
-      : this.actualCost ?? result.estimatedCostUsd;
+    const cost = this.actualCost === undefined ? result.estimatedCostUsd : this.actualCost + this.unchargedEstimates;
     const billingRoute = localFrame ? 'local' : modelProvider ? resolveTrackingBillingRoute(modelProvider, this.providerKind) : undefined;
     // A catalog miss also returns 0. Only count zero for known free/local work or an explicit charge.
     const unpriced = cost === 0 && model && this.actualCost === undefined &&
