@@ -1,4 +1,4 @@
-import { WebContentsView } from 'electron';
+import { WebContentsView, type Session } from 'electron';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DEFAULT_OPENTV_PORT } from '../../shared/ports.ts';
@@ -6,7 +6,9 @@ import { DEFAULT_OPENTV_PORT } from '../../shared/ports.ts';
 // Chromium keys localStorage by port. The profile remembers only the last
 // port, never the draft text. A sandboxed, preload-free data document can
 // access that origin's storage without contacting whoever now owns its port.
-export async function migrateRendererStorage(profile: string, url: string) {
+export async function migrateRendererStorage(session: Session, url: string) {
+  const profile = session.storagePath;
+  if (!profile) return;
   const target = new URL(url);
   if (target.protocol !== 'http:' || target.hostname !== '127.0.0.1' || !target.port) return;
   const marker = path.join(profile, 'renderer-port');
@@ -23,7 +25,7 @@ export async function migrateRendererStorage(profile: string, url: string) {
   if (previous === target.port) return save();
 
   const origin = 'http://127.0.0.1:' + previous;
-  const { webContents: page } = new WebContentsView({ webPreferences: { sandbox: true, nodeIntegration: false } });
+  const { webContents: page } = new WebContentsView({ webPreferences: { session, sandbox: true, nodeIntegration: false } });
   async function blank(base: string) {
     await page.loadURL('data:text/html,<html></html>', { baseURLForDataURL: base + '/' });
     if (await page.executeJavaScript('origin') !== base) throw new Error('Unexpected storage origin');

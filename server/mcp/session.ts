@@ -1,8 +1,19 @@
+import { desktopEnvironment } from '../../shared/api-environment.ts';
 import type { OpenTvRuntimeState } from './runtime-state.ts';
 
 export interface McpSession {
+  profile?: 'stable' | 'candidate-prod' | 'candidate-test' | 'development';
   endpoint: string;
   token: string;
+}
+
+// Candidate and stable share the host installer but never the live HTTP bearer.
+export function sessionProfile(session: McpSession | undefined, env: NodeJS.ProcessEnv): NonNullable<McpSession['profile']> {
+  if (session?.profile) return session.profile;
+  if (desktopEnvironment?.candidate || desktopEnvironment?.testChannel) {
+    return desktopEnvironment.environment === 'test' ? 'candidate-test' : 'candidate-prod';
+  }
+  return env.OPENTV_DEV_MODE === '1' ? 'development' : 'stable';
 }
 
 export function runtimeSession(runtime: OpenTvRuntimeState | null): McpSession | undefined {

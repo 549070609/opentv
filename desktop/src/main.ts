@@ -319,7 +319,7 @@ let relaunchAfterStop: PendingRelaunch | undefined;
 const recovery = desktopRecovery({
   diagnostics, Window: BrowserWindow, dialogs: dialog, manager: sidecar, locale: currentLocale, shuttingDown: () => startupFailed || shutdown.active,
   rendererGone: reason => { health?.rendererGone(reason); },
-  prepareStorage: app.isPackaged ? async url => (await import('./renderer-storage.ts')).migrateRendererStorage(profile, url) : undefined,
+  prepareStorage: app.isPackaged ? async (url, ses) => (await import('./renderer-storage.ts')).migrateRendererStorage(ses, url) : undefined,
   publish: url => { sidecarAppUrl = url; },
   ready() {
     diagnostics.logger.log('main', 'info', 'window_loaded');

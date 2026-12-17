@@ -16,7 +16,7 @@ export function desktopRecovery(options: {
   manager: DesktopSidecarManager;
   locale: () => NativeLocale;
   shuttingDown: () => boolean;
-  prepareStorage?: (url: string) => Promise<void>;
+  prepareStorage?: (url: string, session: Electron.Session) => Promise<void>;
   publish: (url: string | null) => void;
   ready: () => void;
   rendererGone?: (reason: string) => void;
@@ -96,7 +96,7 @@ export function desktopRecovery(options: {
         }
       }
       if (options.prepareStorage && loadedUrl !== url) {
-        await options.prepareStorage(url).catch(() => console.warn('Cannot migrate local Studio preferences'));
+        await options.prepareStorage(url, win.webContents.session).catch(() => console.warn('Cannot migrate local Studio preferences'));
         if (!live() || attempt !== navigation || service.url !== url || paused) return;
       }
       // The preload can invoke main-process handlers before did-finish-load.

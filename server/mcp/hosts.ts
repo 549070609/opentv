@@ -1,4 +1,4 @@
-import { authorization, isStudioEndpoint, type McpSession } from './session.ts';
+import { authorization, isStudioEndpoint, sessionProfile, type McpSession } from './session.ts';
 import { SwitchError } from '../agent-models/error.ts';
 import { macHelperNames } from '../../shared/mac-helpers.ts';
 import { decode, hash, readBytes, withConfigLock } from '../agent-models/engine/io.ts';
@@ -210,7 +210,7 @@ export interface HostInstallRecord {
   createdConfig?: boolean;
   written?: string;
   entryHash?: string;
-  desktopEndpoint?: boolean;
+  desktopEndpoint?: McpSession['profile'] | 'custom';
   restoreEntry?: boolean;
   transport: 'stdio' | 'http';
   configFile?: string;
@@ -794,7 +794,8 @@ async function setupMcpHostUnlocked(
   const changes: Change[] = [];
   const now = new Date().toISOString();
   const record: HostInstallRecord = { transport: transportMode, skillsDirectory, launcherPath, endpoint, updatedAt: now };
-  if (transportMode === 'http') record.desktopEndpoint = !options.endpoint || endpoint === options.session?.endpoint;
+  if (transportMode === 'http') record.desktopEndpoint = !options.endpoint || endpoint === options.session?.endpoint
+    ? sessionProfile(options.session, env) : 'custom';
   let configFile: string | undefined;
   if (!options.launcherOnly && isSupportedMcpHost(host)) {
     configFile = path.resolve(options.configFile ?? saved?.configFile ?? defaultHostConfigPath(host, env, platform));
@@ -1611,7 +1612,8 @@ async function syncInstalledMcpHostsUnlocked(options: SyncOptions): Promise<Sync
     if (record.transport === 'http') {
       const session = options.session;
       // Older installs had no ownership flag. Only the default URL is unambiguous.
-      if (!session || !existing.present || !(record.desktopEndpoint ?? (record.endpoint ?? defaultEndpoint) === defaultEndpoint)) continue;
+      const owner = record.desktopEndpoint ?? ((record.endpoint ?? defaultEndpoint) === defaultEndpoint ? 'stable' : 'custom');
+      if (!session || !existing.present || owner !== sessionProfile(session, env)) continue;
       if (existing.transport !== 'http' || !isStudioEndpoint(existing.url)) { failedHosts.push(host); continue; }
       const next = hostEntry(host, { type: 'http', url: session.endpoint }, session);
       if (fingerprint(existing.raw) === fingerprint(next)) continue;

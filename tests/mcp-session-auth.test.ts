@@ -88,3 +88,25 @@ test('startup preserves a user-selected local HTTP endpoint, including legacy in
   assert.deepEqual(sync.updatedHosts, []);
   assert.equal(await readFile(configFile, 'utf8'), before);
 });
+
+test('startup rotates only HTTP registrations owned by the active desktop profile', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'studio-profiles-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const options = { home, projectsDir: home, env: { HOME: home, USERPROFILE: home } };
+  const session = (profile: 'stable' | 'candidate-test' | 'candidate-prod', port: number) =>
+    ({ endpoint: 'http://127.0.0.1:' + port + '/mcp', token: 'fixture-' + port, profile });
+  const legacy = path.join(home, 'legacy.json');
+  const candidate = path.join(home, 'candidate.json');
+  await setupMcpHost({ ...options, transport: 'http', host: 'cursor', configFile: legacy });
+  await setupMcpHost({ ...options, transport: 'http', host: 'claude', configFile: candidate, session: session('candidate-test', 43501) });
+  const before = await readFile(legacy, 'utf8');
+  const rotate = async (current: ReturnType<typeof session>) =>
+    (await syncInstalledMcpHosts({ ...options, session: current })).updatedHosts;
+  assert.deepEqual(await rotate(session('candidate-prod', 43502)), []);
+  assert.deepEqual(await rotate(session('candidate-test', 43503)), ['claude']);
+  assert.equal(await readFile(legacy, 'utf8'), before);
+  const updated = await readFile(candidate, 'utf8');
+  assert.ok(updated.includes('fixture-43503'));
+  assert.deepEqual(await rotate(session('stable', 43504)), ['cursor']);
+  assert.equal(await readFile(candidate, 'utf8'), updated);
+});
