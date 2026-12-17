@@ -1,6 +1,6 @@
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { createDesktopTracker, desktopVersion, releaseVersion } from './desktopTracking.ts';
+import { createDesktopTracker, releaseVersion } from './desktopTracking.ts';
 import { getUiClickSpec, getUiViewSpec } from '../../shared/tracking-registry.ts';
 
 export type UpdateTrigger = 'startup' | 'scheduled' | 'manual';
@@ -34,7 +34,7 @@ export function createUpdateTracking(
   function capture(event: UpdateEvent) {
     const target = releaseVersion('target' in event ? event.target : undefined);
     const common = {
-      current_version: desktopVersion(version) ?? 'unknown', target_version: target ?? 'unknown',
+      current_version: current ?? 'unknown', target_version: target ?? 'unknown',
       platform: process.platform, arch: process.arch, update_source: 'stable', release_channel: 'stable',
     };
     const ctx = { surface: 'desktop' } as const;

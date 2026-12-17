@@ -1,5 +1,4 @@
-import { createStartSampler } from './tracking-starts.ts';
-import type { TurnFinished, ToolCallFinished, GenerationFinished, ExportFinished } from './tracking-inputs.ts';
+import type { TurnFinished, ToolCallFinished, GenerationFinished, ExportFinished, WorkCreated, WorkflowRunFinished } from './tracking-inputs.ts';
 import { AUTH_STAGES, LOGIN_ERRORS, type AuthStage, type LoginError } from '../shared/account-login.ts';
 import { endpoints } from '../shared/api-environment.ts';
 import { randomUUID } from 'node:crypto';
@@ -53,7 +52,6 @@ import {
   type BrowserTrackingRuntimeConfig,
   type OpenTvHookId,
   type TracertEnvironment,
-  type TrackingCaller,
   type TrackingConfigFile,
   type TrackingLockReason,
   type TrackingSurface,
@@ -859,6 +857,26 @@ export class OpenTvTrackingClient {
   }
 }
 
+// Bound bursts without sampling the pre-existing terminal cost and outcome events.
+// Keep counters per tracker and event, never per user, project or execution ID.
+function createStartSampler() {
+  let resetAt = 0;
+  let attempts = 0;
+  let sent = 0;
+  return (now: number) => {
+    if (now >= resetAt) {
+      resetAt = now + 60_000;
+      attempts = 0;
+      sent = 0;
+    }
+    if (sent >= 120) return false;
+    attempts++;
+    if (attempts > 60 && attempts % 10 !== 0) return false;
+    sent++;
+    return true;
+  };
+}
+
 // Keep the event builders and their validation tables out of the desktop startup bundle.
 export class OpenTvTracker extends OpenTvTrackingClient {
   private readonly starts = { generation_started: createStartSampler(), export_started: createStartSampler() };
@@ -907,17 +925,7 @@ export class OpenTvTracker extends OpenTvTrackingClient {
     );
   }
 
-  trackWorkCreated(input: {
-    draftId?: string;
-    workId?: string;
-    source: 'blank' | 'home_prompt' | 'template' | 'link_folder' | 'import_zip' | 'remake' | 'adapt';
-    kind?: string;
-    templateId?: string;
-    isOfficialTemplate?: boolean;
-    aspectRatio?: string;
-    caller?: TrackingCaller;
-    ctx?: RequestTrackingContext;
-  }): void {
+  trackWorkCreated(input: WorkCreated): void {
     const workId = toTrackingWorkId(input.workId);
     const draftId = input.source === 'home_prompt' ? parseTrackingUuid(input.draftId) : undefined;
     const templateId = normalizeTrackingTemplateId(
@@ -983,21 +991,7 @@ export class OpenTvTracker extends OpenTvTrackingClient {
     );
   }
 
-  trackWorkflowRunFinished(input: {
-    workId?: string;
-    chatId?: string;
-    turnId?: string;
-    caller?: TrackingCaller;
-    totalNodes: number;
-    executedNodes?: number;
-    succeededNodes?: number;
-    failedNodes?: number;
-    cancelledNodes?: number;
-    durationMs: number;
-    outcome: 'success' | 'failure' | 'cancelled';
-    error?: unknown;
-    ctx?: RequestTrackingContext;
-  }): void {
+  trackWorkflowRunFinished(input: WorkflowRunFinished): void {
     const workId = toTrackingWorkId(input.workId);
     this.capture(
       'workflow_run_finished',

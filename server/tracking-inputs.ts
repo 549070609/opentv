@@ -72,3 +72,31 @@ export interface ExportFinished {
   error?: unknown;
   ctx?: RequestTrackingContext;
 }
+
+export interface WorkCreated {
+  draftId?: string;
+  workId?: string;
+  source: 'blank' | 'home_prompt' | 'template' | 'link_folder' | 'import_zip' | 'remake' | 'adapt';
+  kind?: string;
+  templateId?: string;
+  isOfficialTemplate?: boolean;
+  aspectRatio?: string;
+  caller?: TrackingCaller;
+  ctx?: RequestTrackingContext;
+}
+
+export interface WorkflowRunFinished {
+  workId?: string;
+  chatId?: string;
+  turnId?: string;
+  caller?: TrackingCaller;
+  totalNodes: number;
+  executedNodes?: number;
+  succeededNodes?: number;
+  failedNodes?: number;
+  cancelledNodes?: number;
+  durationMs: number;
+  outcome: 'success' | 'failure' | 'cancelled';
+  error?: unknown;
+  ctx?: RequestTrackingContext;
+}

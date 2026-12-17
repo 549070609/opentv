@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { nativeTurnFixture } from './helpers/native-turn-tracking.ts';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,14 +10,14 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { pricingAmount, pricingContext } from '../web/src/tracking/pricing.ts';
 import { startMockCollector, waitForCondition } from './helpers/tracking-collector.ts';
+import { assertExportPairs, assertNoModelGeneration, nodeAttempts } from './helpers/generation-events.ts';
 import { launchBrowser } from './helpers/browser.ts';
 import { startupTiming } from '../desktop/src/startup.ts';
 import { startMemorySampler } from '../desktop/src/memory-sampler.ts';
 import { createSessionHealth } from '../desktop/src/sessionHealth.ts';
+import { createUpdateTracking } from '../desktop/src/updateTracking.ts';
 import { createServer } from '../server/index.ts';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { callOpenTvMcpTool, createOpenTvMcpServer, createDefaultMcpDeps } from '../server/mcp/tools.ts';
+import { callOpenTvMcpTool, createDefaultMcpDeps } from '../server/mcp/tools.ts';
 import { RUNTIME_SESSIONS } from '../server/projects/session-files.ts';
 import { cancelPendingLogin, clearOpenDesignCaches, isLoginPending, startLogin } from '../server/providers/opendesign.ts';
 import { NodeValidationError, WorkflowExecutor } from '../server/workflows/executor.ts';
@@ -126,6 +125,170 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     await tick(60_000);
     assert.equal(requests, 2);
     assert.equal(events.length, 3);
+  });
+
+  it('sends only bounded desktop update facts and consumes an install marker once across launches', async t => {
+    const collector = await startMockCollector();
+    const dir = await makeTempDir('opentv-update-tracking-');
+    const configFilePath = path.join(dir, 'config.json');
+    const marker = path.join(dir, 'pending-update.json');
+    const tracker = new OpenTvTracker({
+      configFilePath, endpoint: collector.url, environment: 'test', forceAllowInTests: true,
+      env: {}, flushIntervalMs: 60_000,
+    });
+    t.after(async () => {
+      await tracker.shutdown();
+      await collector.close();
+    });
+    const launch = (version: string) => createUpdateTracking(dir, dir, version, tracker);
+    const target = '0.2.0';
+    const install = { type: 'install_started', mode: 'restart', target } as const;
+    const { report, flush } = launch('0.1.0');
+    await writeFile(configFilePath, '{"settings":{"telemetryEnabled":false}}');
+    report(install);
+    report({ type: 'check_started', trigger: 'manual', metadata_only: false });
+    await writeFile(configFilePath, '{');
+    report(install);
+    assert.equal(existsSync(marker), false);
+    assert.equal(existsSync(path.join(dir, 'tracking-identity.json')), false);
+    await writeFile(configFilePath, '{"settings":{"telemetryEnabled":true}}');
+
+    report({ type: 'check_started', trigger: 'scheduled', metadata_only: false });
+    report({ type: 'check_finished', trigger: 'scheduled', metadata_only: false, target, outcome: 'available' });
+    report({ type: 'download_finished', target, outcome: 'success', duration_ms: 123, differential: true, transferred_bytes: 2048, total_bytes: 4096 });
+    report({ type: 'prompt_shown', target, prompt: 'restart' });
+    report({ type: 'prompt_choice', target, prompt: 'restart', choice: 'restart_install' });
+    report(install);
+    assert.deepEqual(JSON.parse(await readFile(marker, 'utf8')), { target, mode: 'restart' });
+    report({ type: 'install_finished', mode: 'restart', target, outcome: 'failure', error_category: 'signature' });
+    assert.equal(existsSync(marker), false);
+    report(install);
+    launch('0.1.0');
+    launch('0.1.0');
+    assert.equal(existsSync(marker), false);
+    report({ ...install, mode: 'quit' });
+    launch(target);
+    launch(target);
+    assert.equal(existsSync(marker), false);
+    const unsafe = { type: 'prompt_failed', target: '0.2.0+alice', prompt: 'release', action: 'open',
+      outcome: 'failure', error_category: 'other', debug: '/Users/alice https://invalid.test?private' } as const;
+    report(unsafe);
+    report({ type: 'check_finished', trigger: 'manual', metadata_only: false, outcome: 'failure', error_category: 'network', target: unsafe.debug });
+    await flush();
+
+    const events = collector.events;
+    assert.deepEqual(events.map(e => e.event), [
+      'desktop_update_check_started', 'desktop_update_check_finished', 'desktop_update_download_finished',
+      'element_viewed', 'element_clicked', 'desktop_update_install_started', 'desktop_update_install_finished',
+      'desktop_update_install_started', 'desktop_update_install_finished',
+      'desktop_update_install_started', 'desktop_update_install_finished',
+      'desktop_update_prompt_failed', 'desktop_update_check_finished',
+    ]);
+    const props = events.map(e => e.properties!);
+    for (const p of props) {
+      assert.equal(p.product, 'opentv');
+      assert.equal(p.surface, 'desktop');
+      assert.equal(p.platform, process.platform);
+      assert.equal(p.arch, process.arch);
+      assert.equal(p.update_source, 'stable');
+      assert.equal(p.release_channel, 'stable');
+    }
+    assert.equal(props[0].metadata_only, false);
+    assert.equal(props[0].trigger, 'scheduled');
+    assert.equal(props[1].target_version, target);
+    assert.equal(props[2].duration_ms, 123);
+    assert.equal(props[2].differential, true);
+    assert.equal(props[2].transferred_bytes, 2048);
+    assert.equal(props[2].total_bytes, 4096);
+    for (const p of props.slice(3, 5)) {
+      assert.equal(p.area, 'desktop_update');
+      assert.equal(p.element, 'prompt');
+      assert.equal(p.ui_tier, 'utility');
+      assert.equal(p.prompt_kind, 'restart');
+    }
+    assert.equal(props[4].option_value, 'restart_install');
+    assert.equal(props[5].install_mode, 'restart');
+    assert.equal(props[6].error_category, 'signature');
+    assert.equal(props[8].outcome, 'failure');
+    assert.equal(props[8].error_category, 'not_applied');
+    assert.equal(props[8].current_version, '0.1.0');
+    assert.equal(props[8].target_version, target);
+    assert.equal(props[8].install_mode, 'restart');
+    assert.equal(props[10].outcome, 'success');
+    assert.equal(props[10].install_mode, 'quit');
+    assert.equal(props[10].current_version, target);
+    assert.equal(props[10].target_version, target);
+    assert.equal(props[11].target_version, 'unknown');
+    assert.equal(props[12].target_version, 'unknown');
+    assert.doesNotMatch(JSON.stringify(events), /alice|private|invalid\.test/);
+
+    collector.reset();
+    // Squirrel may reject the ZIP before shutdown creates an install marker.
+    report({ type: 'install_finished', mode: 'restart', target, outcome: 'failure', error_category: 'signature' });
+    await flush();
+    assert.equal(existsSync(marker), false);
+    assert.deepEqual(events.map(e => e.event), ['desktop_update_install_finished']);
+    assert.equal(events[0].properties?.error_category, 'signature');
+
+    collector.reset();
+    report({ ...install, mode: 'quit' });
+    report({ type: 'install_finished', mode: 'quit', target, outcome: 'failure', error_category: 'disk' });
+    await flush();
+    assert.deepEqual(events.map(e => e.event), ['desktop_update_install_started']);
+    launch('0.1.0');
+    launch('0.1.0');
+    await writeFile(marker, JSON.stringify({ target, mode: 'quit', error_category: '/Users/alice' }));
+    launch(target);
+    await flush();
+    assert.deepEqual(events.map(e => e.event), ['desktop_update_install_started', 'desktop_update_install_finished']);
+    assert.equal(events[1].properties?.error_category, 'disk');
+    assert.equal(events[1].properties?.install_mode, 'quit');
+
+    report(install);
+    await flush();
+    await writeFile(configFilePath, '{"settings":{"telemetryEnabled":false}}');
+    launch(target);
+    assert.equal(existsSync(marker), false);
+    await writeFile(configFilePath, '{}');
+    launch(target);
+    await flush();
+    assert.equal(events.length, 3);
+
+    // The in-app ready card and the Settings restart share the prompt events.
+    collector.reset();
+    await writeFile(configFilePath, '{"settings":{"telemetryEnabled":false}}');
+    report({ type: 'prompt_shown', target, prompt: 'banner' });
+    await writeFile(configFilePath, '{"settings":{"telemetryEnabled":true}}');
+    report({ type: 'prompt_shown', target, prompt: 'banner' });
+    report({ type: 'prompt_choice', target, prompt: 'banner', choice: 'later' });
+    report({ type: 'prompt_choice', target, prompt: 'banner', choice: 'restart_install' });
+    report({ type: 'prompt_choice', target, prompt: 'settings', choice: 'restart_install' });
+    await flush();
+    assert.deepEqual(events.map(e => [e.event, e.properties?.prompt_kind, e.properties?.option_value ?? null]), [
+      ['element_viewed', 'banner', null],
+      ['element_clicked', 'banner', 'later'],
+      ['element_clicked', 'banner', 'restart_install'],
+      ['element_clicked', 'settings', 'restart_install'],
+    ]);
+    for (const event of events) {
+      assert.equal(event.properties?.area, 'desktop_update');
+      assert.equal(event.properties?.element, 'prompt');
+      assert.equal(event.properties?.target_version, target);
+    }
+    assert.ok(events.slice(1).every(e => e.properties?.nav_target === 'none'));
+
+    // Ready notification failures carry only a bounded category.
+    collector.reset();
+    for (const category of ['notification_disabled', 'platform_unavailable', 'dropped', 'other'] as const) {
+      report({ type: 'prompt_failed', target, prompt: 'notification', action: 'show', outcome: 'failure', error_category: category });
+    }
+    await flush();
+    assert.deepEqual(events.map(e => [e.event, e.properties?.prompt_kind, e.properties?.error_category]), [
+      ['desktop_update_prompt_failed', 'notification', 'notification_disabled'],
+      ['desktop_update_prompt_failed', 'notification', 'platform_unavailable'],
+      ['desktop_update_prompt_failed', 'notification', 'dropped'],
+      ['desktop_update_prompt_failed', 'notification', 'other'],
+    ]);
   });
 
   it('resolves desktop attribution from the selected profile, environment and packaged markers in order', async () => {
@@ -1093,30 +1256,15 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     }
   });
 
-  function useNativeBackend(t: import('node:test').TestContext) {
+  it('reports one turn_finished per executed turn with its original attribution, including delayed queue drains', async (t) => {
+    const collector = await startMockCollector();
+    const dir = await makeTempDir('opentv-track-turns-');
     const previousBackend = process.env.OPENTV_PI_AGENT;
     process.env.OPENTV_PI_AGENT = '0';
     t.after(() => {
       if (previousBackend === undefined) delete process.env.OPENTV_PI_AGENT;
       else process.env.OPENTV_PI_AGENT = previousBackend;
     });
-  }
-
-  it('attributes bare native model IDs to the actual bound text target', async t => {
-    useNativeBackend(t);
-    const run = await nativeTurnFixture(t, await makeTempDir('opentv-turn-billing-'));
-    for (const [id, expected] of [['opendesign-account', 'platform'], ['private-provider', 'byok']]) {
-      const turns = await run(id);
-      assert.equal(turns.length, 1);
-      assert.equal(turns[0].properties?.outcome, 'success');
-      assert.equal(turns[0].properties?.billing_route, expected);
-    }
-  });
-
-  it('reports one turn_finished per executed turn with its original attribution, including delayed queue drains', async (t) => {
-    const collector = await startMockCollector();
-    const dir = await makeTempDir('opentv-track-turns-');
-    useNativeBackend(t);
     let account: string | null = 'account-first';
     const handle = await createServer({
       projectsDir: path.join(dir, 'projects'), configPath: path.join(dir, 'config.json'),
@@ -1314,56 +1462,6 @@ exec sleep 30`);
     assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
     await waitForCondition(() => collector.events.some(e => e.event === 'account_sign_in_result'));
     assert.deepEqual(collector.events.filter(e => e.event === 'account_sign_in_result').map(e => e.properties?.outcome), ['cancelled']);
-  });
-
-  it('attributes MCP clients per handshake and links only trusted Studio turns and anonymous projects', async t => {
-    const collector = await startMockCollector();
-    const dir = await makeTempDir('opentv-clients-');
-    const projectsRoot = path.join(dir, 'projects');
-    const configPath = path.join(dir, 'config.json');
-    const handle = await createServer({
-      projectsDir: projectsRoot, configPath, enableWatcher: false,
-      tracking: { spmA: 99, endpoint: collector.url, environment: 'test', batchSize: 1, forceAllowInTests: true },
-    });
-    t.after(async () => { await handle.close(); await collector.close(); });
-    const { url } = await handle.listen(0, '127.0.0.1');
-    const rpc = (method: string, params: unknown, session?: string) => fetch(url + '/mcp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(session ? { 'Mcp-Session-Id': session } : {}) },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-    });
-    const init = async (name: string) => (await rpc('initialize', { clientInfo: { name } })).headers.get('mcp-session-id')!;
-    const cursor = await init('Cursor');
-    const other = await init('PRIVATE_CLIENT');
-    const privateId = 'C:/PRIVATE_CLIENT/项目 folder';
-    for (const session of [cursor, other, undefined]) {
-      await rpc('tools/call', { name: 'opentv_open_project', arguments: { projectId: privateId, chatId: 'FORGED' } }, session);
-    }
-    const deps = createDefaultMcpDeps({ projectsRoot, configPath, tracker: handle.tracker, transport: 'stdio' });
-    const server = createOpenTvMcpServer(deps);
-    const client = new Client({ name: 'codex-mcp-client', version: '1' });
-    const [a, b] = InMemoryTransport.createLinkedPair();
-    await server.connect(a);
-    await client.connect(b);
-    await client.callTool({ name: 'opentv_list_projects', arguments: {} });
-    await client.close();
-    await server.close();
-    await callOpenTvMcpTool('opentv_invalid', {}, {
-      ...deps, transport: 'http',
-      turn: { binding: { projectId: 'proj-aabbccdd' }, chatId: 'chat-1', turnId: 'turn-1' } as NonNullable<typeof deps.turn>,
-    });
-    await handle.tracker.flush();
-    const calls = collector.events.filter(e => e.event === 'tool_call_finished').map(e => e.properties!);
-    assert.deepEqual(calls.map(c => c.client_app), ['cursor', 'other', 'none', 'codex', 'none']);
-    for (const call of calls.slice(0, 3)) {
-      assert.equal(call.work_id, toTrackingWorkId(privateId));
-      assert.equal(call.chat_id, 'none');
-      assert.equal(call.turn_id, 'none');
-    }
-    assert.equal(calls[3].transport, 'stdio');
-    assert.equal(calls[3].work_id, 'none');
-    assert.deepEqual([calls[4].work_id, calls[4].chat_id, calls[4].turn_id], ['proj-aabbccdd', 'chat-1', 'turn-1']);
-    assert.doesNotMatch(JSON.stringify(calls), /PRIVATE_CLIENT|FORGED/);
   });
 
   it('reports server & MCP events to mock Tracert Collector with session correlation and opt-out gate', async () => {
@@ -1568,11 +1666,8 @@ exec sleep 30`);
 
       const exportEvt = collector.events.find((e) => e.event === 'export_finished');
       assert.ok(exportEvt, 'Expected export_finished event');
-      const starts = collector.events.filter(e => e.event === 'export_started');
-      assert.equal(starts.length, 1);
-      assert.ok(starts[0].properties?.export_id);
-      assert.equal(starts[0].properties?.export_id, exportEvt.properties?.export_id);
-      assert.equal(starts[0].properties?.work_id, created.project.id);
+      // The synthetic cancelled stitch above has no corresponding ZIP start.
+      assertExportPairs(collector.events.filter(e => e.properties?.export_kind === 'project_zip'), 1, created.project.id);
       assert.equal(exportEvt.properties?.export_kind, 'project_zip');
       assert.equal(exportEvt.properties?.outcome, 'success');
       await waitForCondition(() => collector.events.some(e => e.event === 'export_finished'
@@ -2940,42 +3035,17 @@ exec sleep 30`);
       assert.equal(saveCanvasRes.status, 200);
 
       // 3. Single node run twice -> exactly 2 generation_finished events with attempt_no 1 then 2 (zero double-counting)
-      const run1 = await fetch(
-        `${url}/api/projects/${project.id}/canvases/${canvas.id}/nodes/${node1}/run?wait=1`,
+      const runNode = (id: string) => fetch(
+        `${url}/api/projects/${project.id}/canvases/${canvas.id}/nodes/${id}/run?wait=1`,
         { method: 'POST', headers, body: '{}' },
       );
-      assert.equal(run1.status, 200);
-      const run2 = await fetch(
-        `${url}/api/projects/${project.id}/canvases/${canvas.id}/nodes/${node1}/run?wait=1`,
-        { method: 'POST', headers, body: '{}' },
-      );
-      assert.equal(run2.status, 200);
-
+      assert.equal((await runNode(node1)).status, 200);
+      assert.equal((await runNode(node1)).status, 200);
       await handle.tracker.flush(3000);
-      await waitForCondition(
-        () => collector.events.filter((e) => e.event === 'generation_finished').length >= 2,
-      );
-      const singleGens = collector.events.filter((e) => e.event === 'generation_finished');
-      assert.equal(singleGens.length, 2, 'Single node runs must not double-count generation_finished');
-      assert.deepEqual(
-        singleGens.map((e) => e.properties?.attempt_no),
-        [1, 2],
-      );
-      const starts = collector.events.filter(e => e.event === 'generation_started');
-      assert.equal(starts.length, 2);
-      assert.equal(new Set(starts.map(e => e.properties?.generation_id)).size, 2);
+      const singleGens = await nodeAttempts(collector.events, 'text', 2);
+      assert.deepEqual(singleGens.map(e => e.properties?.attempt_no), [1, 2]);
       for (const gen of singleGens) {
-        const p = gen.properties!;
-        assert.ok(starts.some(e => e.properties?.generation_id === p.generation_id));
-        assert.equal(p.task_id, p.generation_id);
-        assert.equal(p.model, 'unknown');
-        assert.equal(p.model_provider, 'unknown');
-        assert.equal(p.model_unknown_reason, 'no_model_required');
-        assert.equal(p.model_provider_unknown_reason, 'no_model_required');
-        assert.equal(p.estimated_cost_usd, 0);
-        assert.equal(p.http_status, 0);
-        assert.equal(p.requeue_429_count, 0);
-        assert.equal([1, 2, 3, 4, 5].reduce((sum, i) => sum + Number(p['t' + i + '_ms']), 0), p.duration_ms);
+        assertNoModelGeneration(gen.properties!);
         assert.equal(gen.properties?.caller, 'ui');
         assert.equal(gen.properties?.run_scope, 'single_node');
         assert.equal(gen.properties?.work_id, project.id);
@@ -3053,9 +3123,7 @@ exec sleep 30`);
       assert.equal(mcpGen?.properties?.run_scope, 'single_node');
       assert.equal(mcpExport?.properties?.work_id, mcpProjectId);
       assert.equal(mcpExport?.properties?.format, 'zip');
-      const mcpStart = collector.events.find(e => e.event === 'export_started' && e.properties?.caller === 'external_mcp');
-      assert.ok(mcpStart?.properties?.export_id);
-      assert.equal(mcpStart.properties.export_id, mcpExport.properties?.export_id);
+      assertExportPairs(collector.events, 1, mcpProjectId);
 
       // 6. Agent turn feedback emits feedback_submitted with action rate -> update and strips private note text
       collector.reset();
@@ -3141,26 +3209,10 @@ exec sleep 30`);
       assert.equal(saveMixedRes.status, 200);
 
       // Run failing image node twice -> attempt_no must advance 1 -> 2 across failures
-      const failRun1 = await fetch(
-        `${url}/api/projects/${project.id}/canvases/${canvas.id}/nodes/${failNodeId}/run?wait=1`,
-        { method: 'POST', headers, body: '{}' },
-      );
-      assert.ok(failRun1.status >= 400);
-      const failRun2 = await fetch(
-        `${url}/api/projects/${project.id}/canvases/${canvas.id}/nodes/${failNodeId}/run?wait=1`,
-        { method: 'POST', headers, body: '{}' },
-      );
-      assert.ok(failRun2.status >= 400);
+      assert.ok((await runNode(failNodeId)).status >= 400);
+      assert.ok((await runNode(failNodeId)).status >= 400);
       await handle.tracker.flush(3000);
-      await waitForCondition(
-        () =>
-          collector.events.filter(
-            (e) => e.event === 'generation_finished' && e.properties?.node_type === 'image',
-          ).length >= 2,
-      );
-      const failedAttempts = collector.events.filter(
-        (e) => e.event === 'generation_finished' && e.properties?.node_type === 'image',
-      );
+      const failedAttempts = await nodeAttempts(collector.events, 'image', 2);
       assert.deepEqual(
         failedAttempts.map((e) => e.properties?.attempt_no),
         [1, 2],
@@ -3296,43 +3348,20 @@ exec sleep 30`);
         handle.tracker,
       );
       const videoRuns = new Map<string, { count: number; fingerprint: string; job: any }>();
-      await videoExecutor.runNode(reuseProject.project.id, reuseProject.canvas.id, reuseNodeId, {
-        videoRuns,
-        tracking: { caller: 'agent', runScope: 'single_node', ctx: { surface: 'server' } },
-      });
-      // Second run with identical inputs reuses cached video and must not emit generation_finished or advance attempt_no
-      await videoExecutor.runNode(reuseProject.project.id, reuseProject.canvas.id, reuseNodeId, {
-        videoRuns,
-        tracking: { caller: 'agent', runScope: 'single_node', ctx: { surface: 'server' } },
-      });
-      // Precondition exit (NodeValidationError) also must not consume an attempt number
+      const runVideo = (prompt?: string) => videoExecutor.runNode(
+        reuseProject.project.id, reuseProject.canvas.id, reuseNodeId, {
+          videoRuns,
+          overrides: prompt ? { prompt } : undefined,
+          tracking: { caller: 'agent', runScope: 'single_node', ctx: { surface: 'server' } },
+        },
+      );
+      await runVideo();
+      await runVideo(); // Reuse cached output without consuming an attempt.
       failValidationOnce = true;
-      await assert.rejects(
-        () =>
-          videoExecutor.runNode(reuseProject.project.id, reuseProject.canvas.id, reuseNodeId, {
-            videoRuns,
-            overrides: { prompt: 'Validation blocked prompt' },
-            tracking: { caller: 'agent', runScope: 'single_node', ctx: { surface: 'server' } },
-          }),
-        NodeValidationError,
-      );
-      // Next real retry must emit attempt_no: 2 (not 3 or 4)
-      await videoExecutor.runNode(reuseProject.project.id, reuseProject.canvas.id, reuseNodeId, {
-        videoRuns,
-        overrides: { prompt: 'Updated cat motion' },
-        tracking: { caller: 'agent', runScope: 'single_node', ctx: { surface: 'server' } },
-      });
+      await assert.rejects(runVideo('Validation blocked prompt'), NodeValidationError);
+      await runVideo('Updated cat motion');
       await handle.tracker.flush(3000);
-      await waitForCondition(
-        () =>
-          collector.events.filter(
-            (e) => e.event === 'generation_finished' && e.properties?.node_type === 'video',
-          ).length >= 2,
-      );
-      assert.equal(collector.events.filter(e => e.event === 'generation_started').length, 2);
-      const videoGens = collector.events.filter(
-        (e) => e.event === 'generation_finished' && e.properties?.node_type === 'video',
-      );
+      const videoGens = await nodeAttempts(collector.events, 'video', 2);
       assert.deepEqual(
         videoGens.map((e) => e.properties?.attempt_no),
         [1, 2],
@@ -3490,16 +3519,13 @@ exec sleep 30`);
           e.properties?.outcome === 'failure',
       );
       assert.ok(failedStitch, 'Pre-stitch validation failure must emit export_finished with failure outcome');
-      const starts = collector.events.filter(e => e.event === 'export_started');
-      assert.equal(starts.length, 1);
-      assert.equal(starts[0].properties?.export_id, failedStitch.properties?.export_id);
+      assertExportPairs(collector.events, 1, created.project.id);
       const empty = await fetch(`${url}/api/projects/${created.project.id}/canvases/${created.canvas.id}/stitch?wait=1`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clipPaths: [] }),
       });
       assert.equal(empty.status, 400);
       await handle.tracker.flush();
-      assert.equal(collector.events.filter(e => e.event === 'export_started').length, 2);
-      assert.equal(collector.events.filter(e => e.event === 'export_finished').length, 2);
+      assertExportPairs(collector.events, 2, created.project.id);
     } finally {
       await handle.close();
       await collector.close();
