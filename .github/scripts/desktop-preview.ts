@@ -3,7 +3,8 @@ import { appendFileSync, readFileSync } from 'node:fs';
 
 function resolveRepository(env: NodeJS.ProcessEnv = process.env) {
   const slug = env.GITHUB_REPOSITORY;
-  return slug && /^[\w.-]+\/[\w.-]+$/.test(slug) ? slug : 'nexu-io/opentv';
+  return slug && /^[\w.-]+\/[\w.-]+$/.test(slug) && !slug.split('/').some(part => part === '.' || part === '..')
+    ? slug : 'nexu-io/opentv';
 }
 
 function expectedRepository(env: NodeJS.ProcessEnv) {
@@ -197,7 +198,8 @@ if (import.meta.main) {
     const request = plan(JSON.parse(readFileSync(env.GITHUB_EVENT_PATH!, 'utf8')), env);
     if (request) appendFileSync(env.GITHUB_OUTPUT!,
       `id=${request.id}\nsha=${request.sha}\nplatforms=${JSON.stringify(request.platforms)}\n`);
-  } else if (process.argv[2] === 'comment' && expectedRepository(env)) {
-    comment(Number(env.PREVIEW_ID!.slice(3)), env.PREVIEW_SHA!, env.GITHUB_RUN_ID!, JSON.parse(env.PLATFORMS!));
+  } else if (process.argv[2] === 'comment') {
+    if (!expectedRepository(env)) skip('Unexpected repository ID.');
+    else comment(Number(env.PREVIEW_ID!.slice(3)), env.PREVIEW_SHA!, env.GITHUB_RUN_ID!, JSON.parse(env.PLATFORMS!));
   }
 }

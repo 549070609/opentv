@@ -70,9 +70,10 @@ test('label relay requires the expected successful same-repository run, current 
 test('preview requires the canonical repository ID and follows a rename for PR and run heads', () => {
   for (const GITHUB_REPOSITORY_ID of [undefined, '123']) {
     assert.equal(plan(request, { ...env, GITHUB_REPOSITORY_ID }, () => assert.fail('unexpected API call')), undefined);
-    execFileSync(process.execPath, ['.github/scripts/desktop-preview.ts', 'comment'], {
-      env: { GITHUB_REPOSITORY: repo, GITHUB_REPOSITORY_ID },
+    const output = execFileSync(process.execPath, ['.github/scripts/desktop-preview.ts', 'comment'], {
+      encoding: 'utf8', env: { GITHUB_REPOSITORY: repo, GITHUB_REPOSITORY_ID },
     });
+    assert.match(output, /Skipping preview: Unexpected repository ID/);
   }
   const renamed = { full_name: 'nexu-io/renamed' };
   const lookup = (path: string) => path === 'pulls/32' ? { ...pr, head: { ...pr.head, repo: renamed } } : grant(path);
@@ -80,6 +81,14 @@ test('preview requires the canonical repository ID and follows a rename for PR a
   const run = { workflow_run: { ...signal, head_repository: renamed } };
   assert.equal(plan(run, { ...target, GITHUB_REPOSITORY: renamed.full_name }, lookup)?.sha, sha);
   assert.equal(plan(label, { ...target, GITHUB_REPOSITORY: renamed.full_name }, lookup), undefined);
+});
+
+test('preview rejects dot segments when resolving the repository', () => {
+  for (const GITHUB_REPOSITORY of ['./repo', '../repo', 'org/.', 'org/..']) {
+    const lookup = (path: string) => path === 'pulls/32'
+      ? { ...pr, head: { ...pr.head, repo: { full_name: 'nexu-io/opentv' } } } : grant(path);
+    assert.equal(plan(request, { ...env, GITHUB_REPOSITORY }, lookup)?.sha, sha);
+  }
 });
 
 test('reject forks, stale approvals, issue comments outside PRs and unauthorized actors including reruns', () => {
