@@ -98,6 +98,9 @@ jobs:
           # Build it on an ephemeral hosted runner, never the persistent Mac mini.
           - runner: macos-15
             arch: arm64
+          # Signed release builds can select macos-26 and never write R2 themselves.
+          - runner: macos-26
+            arch: arm64
           - runner: macos-15-intel
             arch: x64
     runs-on: ${{ matrix.runner }}
