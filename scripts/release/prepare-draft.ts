@@ -7,7 +7,7 @@ import { sums, versionOf } from './manifest.ts';
 
 type Run = {
   id: number; path: string; event: string; status: string; conclusion: string;
-  head_branch?: string; head_sha: string; head_repository: { full_name: string };
+  head_branch?: string; display_title?: string; updated_at?: string; head_sha: string; head_repository: { full_name: string };
 };
 
 export function candidateCommit(run: Run, repo: string, id: string) {
@@ -48,6 +48,42 @@ export function checkPublication(run: Run, jobs: Job[], workflowRef: string, dry
   }
 }
 
+function checkReleaseEvidence(candidate: Run, prerelease: boolean, api: (path: string) => string) {
+  const sha = candidate.head_sha;
+  const requireJobs = (workflow: string, event: string, label: string, title?: string) => {
+    const query = `event=${event}&branch=main&head_sha=${sha}&per_page=100`;
+    const { workflow_runs }: { workflow_runs: Run[] } = JSON.parse(api(`actions/workflows/${workflow}/runs?${query}`));
+    // Select before checking success so an older green run cannot mask a failed rerun.
+    const latest = workflow_runs.find(run => !title || run.display_title === title);
+    if (latest?.status !== 'completed' || latest.conclusion !== 'success' || latest.head_sha !== sha ||
+        latest.head_branch !== 'main' || latest.head_repository?.full_name !== candidate.head_repository.full_name ||
+        latest.path !== `.github/workflows/${workflow}` || latest.event !== event) {
+      throw new Error(`${label} must pass on main at ${sha}`);
+    }
+    const jobs: (Job & { name: string; started_at: string })[] =
+      JSON.parse(api(`actions/runs/${latest.id}/jobs?per_page=100`)).jobs;
+    console.log(`Checking ${label} on ${sha} in run ${latest.id}`);
+    return jobs;
+  };
+  const ci = requireJobs('ci.yml', 'push', 'OpenTV checks');
+  if (!ci.some(job => job.name === 'OpenTV checks' && job.conclusion === 'success')) {
+    throw new Error(`OpenTV checks must pass on ${sha}`);
+  }
+  if (prerelease) return;
+
+  const label = `Desktop upgrade for candidate ${candidate.id}`;
+  const upgrades = requireJobs('desktop-install-check.yml', 'workflow_dispatch', label,
+    `Desktop install check · ${candidate.id}`);
+  // A rebuilt candidate keeps its run ID. Both platforms must have tested the new build.
+  for (const platform of ['Windows', 'macOS']) {
+    if (!upgrades.some(job => job.name === `Verify ${platform}` && job.conclusion === 'success' &&
+        Date.parse(job.started_at) >= Date.parse(candidate.updated_at ?? '') &&
+        job.steps.some(step => step.name === 'Check installation or real upgrade' && step.conclusion === 'success'))) {
+      throw new Error(`${label} must pass on ${platform} after the latest build at ${sha}`);
+    }
+  }
+}
+
 if (import.meta.main) {
   const env = process.env;
   const percentage = rollout(env.STAGING_PERCENTAGE, env.MAC_PERCENTAGE, env.WINDOWS_PERCENTAGE);
@@ -57,12 +93,15 @@ if (import.meta.main) {
   const tag = env.RELEASE_TAG!;
   const version = versionOf(tag);
   if (!/^[1-9]\d*$/.test(id)) throw new Error('Invalid candidate run ID');
-  const api = (path: string) => execFileSync('gh', ['api', `repos/${repo}/${path}`], { encoding: 'utf8' });
+  const api = (path: string) => execFileSync('gh', ['api', `repos/${repo}/${path}`], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
   const run: Run = JSON.parse(api(`actions/runs/${id}`));
   const sha = candidateCommit(run, repo, id);
   if (env.PRERELEASE !== 'true' || env.PUBLISH_AND_SYNC === 'true') {
     const { jobs } = JSON.parse(api(`actions/runs/${id}/jobs?per_page=100`));
-    checkPublication(run, jobs, env.GITHUB_REF!, env.DRY_RUN === 'true', env.PRERELEASE === 'true');
+    const dryRun = env.DRY_RUN === 'true';
+    const prerelease = env.PRERELEASE === 'true';
+    checkPublication(run, jobs, env.GITHUB_REF!, dryRun, prerelease);
+    if (!dryRun) checkReleaseEvidence(run, prerelease, api);
   }
   const pkg = JSON.parse(api(`contents/desktop/package.json?ref=${sha}`));
   if (JSON.parse(Buffer.from(pkg.content, 'base64').toString()).version !== version) {

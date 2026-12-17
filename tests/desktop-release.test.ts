@@ -93,6 +93,87 @@ esac
   }
 });
 
+test('publication checks main CI and the latest two-platform upgrade for the exact candidate before downloading', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'opentv-evidence-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const candidate = {
+    id: 123, path: '.github/workflows/desktop-candidate.yml', event: 'workflow_dispatch', head_branch: 'main',
+    head_sha: 'a'.repeat(40), status: 'completed', conclusion: 'success', head_repository: { full_name: repo },
+    updated_at: '2026-12-16T09:00:00Z',
+  };
+  const ci = { ...candidate, id: 124, path: '.github/workflows/ci.yml', event: 'push' };
+  const upgrade = { ...candidate, id: 125, path: '.github/workflows/desktop-install-check.yml',
+    display_title: 'Desktop install check · 123' };
+  const job = (name: string, ...names: string[]) => ({
+    name, conclusion: 'success', started_at: date, steps: names.map(name => ({ name, conclusion: 'success' })),
+  });
+  const attest = ['Attest desktop build provenance', 'Attest desktop SBOM', 'Upload candidates and update metadata'];
+  const mac = job('mac', 'Sign and notarize macOS app and DMG', 'Smoke test the packaged macOS UI', ...attest);
+  const win = job('win', 'Verify NSIS installer and every installed Windows executable and DLL',
+    'Smoke test the installed Windows UI', ...attest);
+  const step = 'Check installation or real upgrade';
+  const windows = job('Verify Windows', step);
+  const apple = job('Verify macOS', step);
+  const checks = job('OpenTV checks');
+  const sha = candidate.head_sha;
+  writeFileSync(join(dir, 'gh'), `#!/bin/sh
+case "$2" in
+  */runs/123) echo '${JSON.stringify(candidate)}' ;;
+  */runs/123/jobs*) echo '${JSON.stringify({ jobs: [mac, mac, win] })}' ;;
+  */ci.yml/runs*event=push*head_sha=${sha}*) echo "$CI_RUNS" ;;
+  */runs/124/jobs*) echo "$CI_JOBS" ;;
+  */desktop-install-check.yml/runs*event=workflow_dispatch*head_sha=${sha}*) echo "$INSTALL_RUNS" ;;
+  */runs/125/jobs*) echo "$INSTALL_JOBS" ;;
+  */contents/desktop/package.json*) echo '{"content":"e30="}' ;;
+  *) exit 42 ;;
+esac
+`, { mode: 0o755 });
+  const verify = (changes: Record<string, string> = {}) => {
+    const result = spawnSync(process.execPath, ['scripts/release/prepare-draft.ts'], {
+      encoding: 'utf8', env: {
+        PATH: dir, CANDIDATE_RUN_ID: '123', GITHUB_REPOSITORY: repo, GITHUB_REF: 'refs/heads/main',
+        RELEASE_TAG: 'v0.1.0', PRERELEASE: 'false', PUBLISH_AND_SYNC: 'false', DRY_RUN: 'false',
+        CI_RUNS: JSON.stringify({ workflow_runs: [ci] }), CI_JOBS: JSON.stringify({ jobs: [checks] }),
+        INSTALL_RUNS: JSON.stringify({ workflow_runs: [upgrade] }), INSTALL_JOBS: JSON.stringify({ jobs: [windows, apple] }),
+        ...changes,
+      },
+    });
+    assert.notEqual(result.status, 0);
+    return result.stderr;
+  };
+  // The intentionally wrong package version marks the first call after all gates.
+  assert.match(verify({ CI_JOBS: '{"jobs":[]}' }), /OpenTV checks/);
+  assert.match(verify({ CI_JOBS: JSON.stringify({ jobs: [{ ...checks, conclusion: 'skipped' }] }) }), /OpenTV checks/);
+  for (const change of [{ head_sha: 'b'.repeat(40) }, { head_branch: 'other' }, { event: 'pull_request' },
+    { conclusion: 'failure' }, { status: 'in_progress' }, { head_repository: { full_name: 'other/fork' } }]) {
+    assert.match(verify({ CI_RUNS: JSON.stringify({ workflow_runs: [{ ...ci, ...change }, ci] }) }), /OpenTV checks/);
+  }
+  const publicOnly = { ...upgrade, display_title: 'Desktop install check · public' };
+  for (const runs of [[], [publicOnly], [{ ...upgrade, display_title: 'Desktop install check · 1234' }],
+    [{ ...upgrade, head_sha: 'b'.repeat(40) }], [{ ...upgrade, conclusion: 'failure' }, upgrade]]) {
+    assert.match(verify({ INSTALL_RUNS: JSON.stringify({ workflow_runs: runs }) }), /upgrade/);
+  }
+  for (const jobs of [[windows], [apple, apple], [windows, { ...apple, conclusion: 'skipped' }],
+    [windows, { ...apple, steps: [{ name: step, conclusion: 'skipped' }] }],
+    [windows, { ...apple, started_at: '2026-12-16T08:00:00Z' }]]) {
+    assert.match(verify({ INSTALL_JOBS: JSON.stringify({ jobs }) }), /upgrade/);
+  }
+  assert.match(verify({ INSTALL_RUNS: JSON.stringify({ workflow_runs: [publicOnly, upgrade] }) }), /Desktop version/);
+  assert.match(verify({ PRERELEASE: 'true', PUBLISH_AND_SYNC: 'true', INSTALL_RUNS: '' }), /Desktop version/);
+  assert.match(verify({ DRY_RUN: 'true', CI_RUNS: '', INSTALL_RUNS: '' }), /Desktop version/);
+});
+
+test('install evidence distinguishes the requested candidate from public installer checks', () => {
+  const workflow = parse(readFileSync(new URL('../.github/workflows/desktop-install-check.yml', import.meta.url), 'utf8'));
+  assert.equal(workflow['run-name'], "Desktop install check · ${{ inputs.candidate_run || 'public' }}");
+  const verify = workflow.jobs.verify;
+  assert.equal(verify.name, 'Verify ${{ matrix.platform }}');
+  assert.deepEqual(verify.strategy.matrix.include.map(({ platform }: { platform: string }) => platform), ['Windows', 'macOS']);
+  assert.equal(verify.env.CANDIDATE_RUN, '${{ inputs.candidate_run }}');
+  const step = verify.steps.find(({ name }: { name: string }) => name === 'Check installation or real upgrade');
+  assert.match(step.run, /if \[\[ -z "\$CANDIDATE_RUN" \]\][\s\S]*else[\s\S]*node desktop\/e2e\/upgrade\.mjs/);
+});
+
 test('new drafts reject both tag spellings before uploading any asset', () => {
   const workflow = parse(readFileSync(new URL('../.github/workflows/desktop-release.yml', import.meta.url), 'utf8'));
   const create = workflow.jobs.release.steps.find((step: { run?: string }) => step.run?.includes('gh release create'));
