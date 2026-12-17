@@ -69,7 +69,7 @@ function releaseCard(mirrorBase?: string) {
   const manifest: Manifest = JSON.parse(readFileSync(latest, 'utf8'));
   const release: Release = JSON.parse(readFileSync(snapshot, 'utf8'));
   const rollbackFrom = env.ROLLBACK_TO ? readFileSync(join(dir, 'rollback-from'), 'utf8') : undefined;
-  return buildCard(manifest, env.SYNCED === 'true', release.body, rollbackFrom, mirrorBase);
+  return buildCard(manifest, env.SYNCED === 'true', release.body, rollbackFrom, mirrorBase, env);
 }
 
 switch (process.argv[2]) {
