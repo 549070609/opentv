@@ -1,3 +1,4 @@
+import { stageMacLocalizations } from './mac-localizations.mjs';
 import { BRAND, CURRENT_MAC_HELPER, LEGACY_MAC_HELPERS } from '../../shared/brand.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -173,6 +174,38 @@ test('desktop keeps the supported locales and excludes site metadata from the we
   assert.deepEqual(linux.electronLanguages, win.electronLanguages);
   const web = extraResources.find(entry => entry.to === 'app-server/web/dist');
   assert.ok(web.filter.includes('!og-image*.png'));
+});
+
+test('macOS ships both privacy descriptions in every declared localization', async t => {
+  await stageMacLocalizations();
+  const { copyFiles } = require('app-builder-lib/out/fileMatcher.js');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-localizations-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const builder = new Packager({ projectDir: path.resolve(import.meta.dirname, '..') });
+  await builder.validateConfig();
+  const mac = new MacPackager(builder);
+  const resources = mac.getResourcesDir(dir);
+  const options = mac.createGetFileMatchersOptions(dir, Arch.arm64, builder.config.mac);
+  const matchers = mac.getExtraFileMatchers(true, dir, options);
+  assert.ok(matchers.some(m => m.to === path.join(resources, 'app-server', 'web', 'dist')));
+  await copyFiles(matchers.filter(m => m.to === resources));
+  const { extendInfo } = builder.config.mac;
+  const keys = ['NSMicrophoneUsageDescription', 'NSScreenCaptureUsageDescription'];
+  const scripts = { en: /[a-z]/, zh_CN: /\p{Script=Han}/u, ja: /\p{Script=Hiragana}/u, ko: /\p{Script=Hangul}/u };
+  for (const locale of extendInfo.CFBundleLocalizations) {
+    const file = path.join(resources, locale + '.lproj', 'InfoPlist.strings');
+    const entries = (await readFile(file, 'utf8')).trim().split(/\r?\n/).map(line => {
+      const match = /^"(\w+)" = "([^"\\]+)";$/.exec(line);
+      assert.ok(match, file);
+      return match.slice(1);
+    });
+    assert.deepEqual(entries.map(([key]) => key).sort(), keys, file);
+    for (const [key, value] of entries) {
+      assert.match(value, scripts[locale], file);
+      assert.ok(value.startsWith(BRAND.displayName), file);
+      if (locale === 'en') assert.equal(value, extendInfo[key]);
+    }
+  }
 });
 
 test('Electron keeps en.lproj and drops en_GB.lproj from both macOS resource directories', async t => {

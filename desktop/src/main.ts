@@ -4,7 +4,6 @@ import type { StorageCommand, StorageGroup } from '../../shared/storage-contract
 import { initializeStorage, updateCacheRoot } from './storageLayout.ts';
 import { findActivation, parseLink, type Activation } from './activation.ts';
 import { nativeStrings, resolveNativeLocale } from './i18n.ts';
-import { uploadBundle } from './import-bundle.ts';
 import { API_ENV, desktopEnvironment } from '../../shared/api-environment.ts';
 import { mainFrameGuard, secureWindow } from './window-security.ts';
 import { app, session, safeStorage, autoUpdater, BrowserWindow, Notification, dialog, ipcMain, Menu, nativeTheme, powerMonitor, shell, type BrowserWindowConstructorOptions, type MessageBoxOptions } from 'electron';
@@ -31,7 +30,7 @@ import { draftHandler } from './canvasDraftFrame.ts';
 import type { guardCanvasLeave } from './canvasLeave.ts';
 import { startDiagnostics } from './observability.ts';
 import { resolveIsolatedDesktopHome } from '../../server/config-path.ts';
-import { resolveDesktopConfigPath, readPersistedDesktopPreferences, resolveDesktopStartupTheme } from './preferences.ts';
+import { desktopLocaleFallback, pinFirstLocale, resolveDesktopConfigPath, readPersistedDesktopPreferences, resolveDesktopStartupTheme } from './preferences.ts';
 import { desktopRecovery } from './desktopRecovery.ts';
 import { DesktopSidecarManager } from './sidecar.ts';
 import type { PermissionIpcHost } from './permissionGuide.ts';
@@ -176,9 +175,10 @@ const tracker = app.isPackaged ? createDesktopTracker(appRoot, app.getVersion(),
 let startupFailed = false;
 let shutdown: ReturnType<typeof createShutdown>;
 const isolatedHome = resolveIsolatedDesktopHome(desktopEnvironment);
+const configPath = resolveDesktopConfigPath({ candidateHome: isolatedHome, apiEnv: API_ENV, appRoot, env: process.env });
 const diagnostics = startDiagnostics({
   tracker, logs, crashDumps, dist: srcDir, channel: isCandidate ? 'candidate-' + API_ENV : 'stable',
-  config: resolveDesktopConfigPath({ candidateHome: isolatedHome, apiEnv: API_ENV, appRoot, env: process.env }),
+  config: configPath,
   locale: currentLocale, window: () => mainWindow, stopping: () => startupFailed || !!shutdown?.active,
   archive: client => sidecar.archive(client),
 });
@@ -223,14 +223,9 @@ const sidecar: DesktopSidecarManager = new DesktopSidecarManager({
   },
 });
 
-function readDesktopPreferences() {
-  return readPersistedDesktopPreferences({ candidateHome: isolatedHome, apiEnv: API_ENV, appRoot, env: process.env });
-}
-
-// Match the renderer's first-run default before its preference sync is available.
-const startupPreferences = readDesktopPreferences();
-let nativeLocale: UiLocale = startupPreferences.locale ?? 'zh-CN';
-
+const startupPreferences = readPersistedDesktopPreferences({ configPath });
+const startup = startupPreferences.locale ? { locale: startupPreferences.locale, resume: false } : desktopLocaleFallback(profile, configPath, API_ENV, warmProfile);
+let nativeLocale: UiLocale = startup.locale;
 function currentLocale() {
   return resolveNativeLocale(nativeLocale, () => app.getLocale());
 }
@@ -273,16 +268,11 @@ async function drainActivations(): Promise<void> {
           await navigateTo(mainWindow, activation.route);
           continue;
         }
-        const payload = await uploadBundle(sidecarAppUrl, activation.file) as {
-          project?: { id?: string; activeCanvasId?: string };
-          canvas?: { id?: string };
-        };
-        const projectId = payload.project?.id;
-        if (projectId && mainWindow && !mainWindow.isDestroyed()) {
-          const canvasId = payload.canvas?.id || payload.project?.activeCanvasId;
-          const route = `/projects/${encodeURIComponent(projectId)}/canvas`;
-          await navigateTo(mainWindow, canvasId ? `${route}/${encodeURIComponent(canvasId)}` : route);
-        }
+        // Capture the active sidecar URL before yielding to load the upload code.
+        const origin = sidecarAppUrl;
+        const { uploadBundle, importedCanvasRoute } = await import('./import-bundle.ts');
+        const route = importedCanvasRoute(await uploadBundle(origin, activation.file));
+        if (route && mainWindow && !mainWindow.isDestroyed()) await navigateTo(mainWindow, route);
       } catch (err) {
         const t = strings();
         const message = err instanceof Error ? err.message : String(err);
@@ -388,6 +378,7 @@ function buildWindowOptions(preloadPath: string): BrowserWindowConstructorOption
     webPreferences: {
       backgroundThrottling: true,
       preload: preloadPath,
+      additionalArguments: ['--opentv-startup-locale=' + currentLocale(), ...(startup.resume ? ['--opentv-resume-locale'] : [])],
       ...(candidate ? { partition: 'persist:opentv-candidate-' + API_ENV } : {}),
       contextIsolation: true,
       nodeIntegration: false,
@@ -740,7 +731,7 @@ function installMenu(): void {
   menuStrings = t;
 }
 
-function openMainWindow(preferences = readDesktopPreferences(), initial = false): Promise<void> {
+function openMainWindow(preferences = readPersistedDesktopPreferences({ configPath }), initial = false): Promise<void> {
   if (startupFailed || shutdown.active) return Promise.resolve();
   if (mainWindow || opening) return opening ?? Promise.resolve();
   // A Mac window can close before its service is ready. Its pending launch
@@ -1122,6 +1113,9 @@ void app.whenReady().then(async () => {
   if (platform !== 'win32') powerMonitor.on('shutdown', () => health?.end());
   app.setName(BRAND.displayName);
 
+  if (!startupPreferences.locale && nativeLocale === 'system') {
+    nativeLocale = pinFirstLocale(profile, API_ENV, () => app.getLocale());
+  }
   updates = createUpdates();
   diagnostics.ready();
   registerIpc();
