@@ -204,7 +204,7 @@ export function OpenSkydiveSettingsSection() {
   );
 
   const localVlmEntry = localModels.find((m) => m.id === 'qwen2.5-vl-7b');
-  const mlxHardware = <span className="otv-sc-pill">Apple Silicon · ≥ 16 GiB</span>;
+  const mlxHardware = (id: string) => <span className="otv-sc-pill">Apple Silicon · ≥ 16 GiB{id === 'qwen2.5-vl-7b' && ' · macOS ≥ 15'}</span>;
 
   const handleSelectVisionModel = (spec: string) => {
     writeOpenSkydivePrefs({ visionModelSpec: spec });
@@ -545,7 +545,7 @@ export function OpenSkydiveSettingsSection() {
             <div className="otv-sc-row-info">
               <div className="otv-sk-set-inline">
                 <span className="otv-sc-row-label">{isZh ? '内置纯离线本地视觉（免 Ollama）' : 'Built-in Offline Local Vision'}</span>
-                {localVlmEntry?.canDownload === false && mlxHardware}
+                {localVlmEntry?.canDownload === false && mlxHardware(localVlmEntry.id)}
                 {localVlmEntry?.running ? (
                   <span className="otv-sc-pill otv-sc-pill--success">{isZh ? '本机运行中 · 免费' : 'Running locally'}</span>
                 ) : localVlmEntry?.starting || vlmStarting ? (
@@ -797,7 +797,7 @@ export function OpenSkydiveSettingsSection() {
                     <div className="otv-sk-set-inline">
                       <strong className="otv-sc-row-label">{m.name}</strong>
                       <span className="otv-sc-pill">{m.format}</span>
-                      {m.canDownload === false && mlxHardware}
+                      {m.canDownload === false && mlxHardware(m.id)}
                       {m.running && <span className="otv-sc-pill otv-sc-pill--success">{isZh ? '运行中' : 'Running'}</span>}
                       {!m.running && m.starting && <span className="otv-sc-pill">{isZh ? '加载中' : 'Starting'}</span>}
                       {!m.running && !m.starting && m.installed && (
