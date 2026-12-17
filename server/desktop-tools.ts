@@ -15,7 +15,9 @@ export function prepareDesktopEnvironment(env: NodeJS.ProcessEnv) {
   return desktop;
 }
 
-function loadWindowsTools() {
+type RegistryReader = (() => string | undefined) & { variable?: (name: string) => string | undefined };
+
+function loadWindowsTools(): RegistryReader | undefined {
   const binding: { exports: {
     jobBound?: boolean;
     registryPath?: () => string | undefined;
@@ -25,15 +27,36 @@ function loadWindowsTools() {
   process.dlopen(binding, path.join(dir, 'desktop-tools.dll'));
   if (binding.exports.jobBound !== true) console.warn('[opentv-sidecar] Windows job unavailable');
   const { registryPath, registryVariable } = binding.exports;
-  if (!registryPath || !registryVariable) return registryPath;
-  // Installers can add a tool root and reference it from PATH in one step.
-  // Resolve those names only, leaving inherited variables and %PATH% for JS.
-  return () => registryPath()?.replace(/%([^%;]+)%/g, (token, name: string) => {
-    if (name.toUpperCase() === 'PATH') return token;
-    const value = registryVariable(name);
-    if (value === undefined) throw new Error('Registry variable unavailable');
-    return value || token;
-  });
+  return registryPath && Object.assign(registryPath, { variable: registryVariable });
+}
+
+// Installers may add several related variables at once. Read only references
+// from PATH, once per name per refresh. Never merge their values into env.
+function expandWindowsPath(read: RegistryReader, env: NodeJS.ProcessEnv, base: string) {
+  const registry = read();
+  if (registry === undefined) throw new Error('Registry read failed');
+  const values = new Map<string, string>([['PATH', base]]);
+  // Bound nested expansion even for repeated references to a long value.
+  let budget = 8 * 65536;
+  function expand(input: string, depth: number): string {
+    return input.replace(/%([^%;]+)%/g, (token, name: string) => {
+      const key = name.toUpperCase();
+      if (depth >= 8) return token;
+      if (!values.has(key)) {
+        const raw = read.variable ? read.variable(name) : '';
+        if (raw === undefined) throw new Error('Registry variable unavailable');
+        // A cycle leaves an unresolved token, skipped by supplement().
+        values.set(key, token);
+        const inherited = Object.hasOwn(env, name) ? name : Object.keys(env).find(k => k.toUpperCase() === key);
+        values.set(key, raw ? expand(raw, depth + 1) : inherited ? env[inherited] ?? token : token);
+      }
+      const value = values.get(key)!;
+      budget -= value.length;
+      if (budget < 0) throw new Error('Registry expansion too large');
+      return value;
+    });
+  }
+  return expand(registry, 0);
 }
 
 // Preserve explicitly inherited PATH precedence. Rebuild from the same base on
@@ -83,23 +106,15 @@ export function startDesktopTools(env: NodeJS.ProcessEnv, platform: NodeJS.Platf
     if (!base || !read) return;
     let warned = false;
     const refresh = () => {
-      let registry;
+      let expanded;
       try {
-        registry = read();
-        if (typeof registry !== 'string') throw new Error('Registry read failed');
+        expanded = expandWindowsPath(read, env, base);
       } catch {
         // Preserve the last good PATH and retry without flooding the heartbeat log.
         if (!warned) console.warn('[opentv-sidecar] Windows registry PATH temporarily unavailable');
         warned = true;
         return;
       }
-      // RegGetValueW's default expansion would feed the previous result
-      // back into %PATH%, retaining directories after uninstall.
-      const expanded = registry.replace(/%([^%;]+)%/g, (token, name: string) => {
-        if (name.toUpperCase() === 'PATH') return base;
-        const key = Object.hasOwn(env, name) ? name : Object.keys(env).find(k => k.toUpperCase() === name.toUpperCase());
-        return key ? env[key] ?? token : token;
-      });
       void applyPath(env, supplement(base, expanded, platform));
     };
     onToolLookup(env, refresh);

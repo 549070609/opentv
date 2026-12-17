@@ -239,3 +239,25 @@ test('registry PATH follows newly installed and changed tool roots without impor
   assert.deepEqual(env, { ...desktop, PATH: 'C:\\Base;D:\\User\\Newer\\bin;E:\\Updated\\cli;D:\\User\\local',
     LOCALAPPDATA: 'D:\\User', OLD_HOME: 'C:\\Stale' });
 });
+
+test('nested registry roots use fresh values and cycles do not block unrelated tools', t => {
+  const env = { ...desktop, PATH: 'C:\\Base', SDK_ROOT: 'C:\\Stale' };
+  const roots: Record<string, string> = {
+    TOOL_HOME: '%SDK_ROOT%\\Tools', SDK_ROOT: 'D:\\New SDK', A: '%B%', B: '%a%',
+  };
+  t.mock.method(process, 'dlopen', (binding: { exports: unknown }) => {
+    binding.exports = {
+      jobBound: true, registryPath: () => '%A%\\bad;%TOOL_HOME%\\bin;%Path%;C:\\Extra',
+      registryVariable: (name: string) => roots[name.toUpperCase()] ?? '',
+    };
+  });
+  startDesktopTools(env, 'win32');
+  assert.equal(env.PATH, 'C:\\Base;D:\\New SDK\\Tools\\bin;C:\\Extra');
+  roots.SDK_ROOT = 'E:\\Updated';
+  assert.ok(searchDirs(env, 'win32').includes('E:\\Updated\\Tools\\bin'));
+  roots.SDK_ROOT = '%L0%';
+  for (let i = 0; i < 20; i++) roots['L' + i] = '%L' + (i + 1) + '%';
+  roots.L20 = 'F:\\Too deep';
+  searchDirs(env, 'win32');
+  assert.equal(env.PATH, 'C:\\Base;C:\\Extra');
+});
