@@ -124,7 +124,11 @@ export function secureWindow(
   contents.on('will-attach-webview', event => event.preventDefault());
   contents.setWindowOpenHandler(({ url }) => {
     const uiUrl = currentUrl();
-    if (uiUrl && allowPopupTarget(url, uiUrl)) void openExternal(url).catch(() => undefined);
+    if (uiUrl && allowPopupTarget(url, uiUrl)) {
+      const token = isUiUrl(url, uiUrl) && mediaOptions?.apiToken?.();
+      if (token) contents.downloadURL(url, { headers: { 'X-OpenTV-Token': token } });
+      else void openExternal(url).catch(() => undefined);
+    }
     return { action: 'deny' };
   });
 }

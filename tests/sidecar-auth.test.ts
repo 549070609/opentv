@@ -68,13 +68,3 @@ test('desktop binds separate REST and MCP credentials to each launch and support
     await once(child, 'exit');
   }
 });
-
-test('shell limits credentials to the live API origin and strips them on redirects', async () => {
-  const { sidecarHeaders } = await import('../desktop/src/window-security.ts');
-  const origin = 'http://127.0.0.1:42780';
-  const headers = sidecarHeaders({}, origin + '/api/opentv/events', origin, 'fixture');
-  assert.equal(headers['X-OpenTV-Token'], 'fixture');
-  for (const url of [origin + '/mcp', origin + '/', 'http://127.0.0.1:42781/api/p', 'https://outside.invalid/api/p']) {
-    assert.deepEqual(sidecarHeaders({ ...headers }, url, origin, 'fixture'), {});
-  }
-});

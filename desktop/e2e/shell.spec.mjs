@@ -250,3 +250,16 @@ test('failed save vetoes window close and retry persists the edit', async ({ des
   await expect(page.locator('.react-flow__node')).toHaveCount(1);
   await stop();
 });
+
+test('API popups download authenticated content in the Studio window', async ({ desktop }) => {
+  const { app, page, origin, stop } = await desktop.start();
+  const file = join(desktop.home, 'projects.json');
+  await app.evaluate(({ BrowserWindow, shell }, file) => {
+    shell.openExternal = async () => { throw new Error('Unexpected API popup in browser'); };
+    const contents = BrowserWindow.getAllWindows()[0].webContents;
+    contents.session.once('will-download', (_event, item) => item.setSavePath(file));
+  }, file);
+  await page.evaluate(url => { window.open(url, '_blank'); }, origin + '/api/projects');
+  await expect.poll(() => readFile(file, 'utf8').catch(error => error.code)).toContain('"projects"');
+  await stop();
+});

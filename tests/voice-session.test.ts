@@ -44,3 +44,10 @@ runpy.run_path(sys.argv[0], run_name='__main__')
   assert.equal((await fetch(origin + '/v1/chat/completions', { method: 'POST', headers: { Authorization: 'Bearer invalid' } })).status, 401);
   assert.equal((await fetch(origin + '/v1/models', { headers })).status, 200);
 });
+
+test('streaming speech is offered only for WebSocket origins allowed by Studio CSP', async () => {
+  const { voiceServices } = await import('../server/voice-services.ts');
+  const service = (url: string) => voiceServices({ OPENTV_VOICE_STREAMING_ASR_URL: url }).streaming;
+  for (const url of ['http://localhost:9080/asr', 'http://127.0.0.1:8082']) assert.equal(service(url), url);
+  for (const url of ['https://example.org/asr', 'http://[::1]:8082', 'http://example.org']) assert.equal(service(url), undefined);
+});
