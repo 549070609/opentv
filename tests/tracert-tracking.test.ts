@@ -1299,7 +1299,12 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     t.mock.method(handle.providers, 'listModels', async () => []);
     t.mock.method(handle.providers, 'generateText', async (req: unknown) => {
       requests.push(req);
-      if (requests.length === 1) await first.promise;
+      if (requests.length === 1) {
+        await first.promise;
+        const stream = req as { onDelta(text: string): Promise<void> };
+        await stream.onDelta('first');
+        await stream.onDelta(' second');
+      }
       if (requests.length === 2) throw new Error('timeout PRIVATE_PROVIDER_ERROR');
       if (requests.length === 5) {
         (req as { signal: AbortSignal }).signal.addEventListener('abort', () => manual.resolve(), { once: true });
@@ -1333,6 +1338,10 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     assert.equal((await post('/turn', 'stale', { expectedRevision: 'old' })).status, 409);
     await handle.tracker.flush();
     const all = turns();
+    const streamed = all.find(e => e.identity?.session_id === 'trace-first')?.properties;
+    assert.ok(Number.isInteger(streamed?.ttft_ms) && Number(streamed?.ttft_ms) >= 0 &&
+      Number(streamed?.ttft_ms) <= Number(streamed?.duration_ms));
+    assert.ok(all.filter(e => e.properties !== streamed).every(e => !('ttft_ms' in (e.properties ?? {}))));
     assert.equal(all.length, 3);
     for (const [id, outcome, mode] of [['first', 'success', 'plan'], ['second', 'failure', 'auto'], ['blocking', 'success', 'auto']]) {
       const event = all.find(e => e.identity?.session_id === 'trace-' + id);
