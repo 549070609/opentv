@@ -1,4 +1,5 @@
 import { contentPolicyCategory } from '../../../shared/content-policy.ts';
+import { outputPolicyNotice } from '../i18n/content-policy.ts';
 import type { Locale } from '../i18n/locale.ts';
 
 export type UserErrorLocale = Locale;
@@ -335,7 +336,9 @@ export function formatUserError(
   }
 
   // 14. Content Safety / Moderation
-  if (isContentSafetyError(raw)) {
+  const policy = contentPolicyCategory(raw);
+  if (policy === 'output_policy_rejected') return outputPolicyNotice[locale];
+  if (policy) {
     return isZh
       ? '提示词或参考图触发了安全审核，请调整描述后重试'
       : 'Your prompt or reference image triggered content safety checks. Adjust it and try again.';

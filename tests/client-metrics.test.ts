@@ -138,3 +138,13 @@ it('rejects non-HTTP gateway redirects before a second fetch', async t => {
     send.mock.restore();
   }
 });
+
+it('identifies a rejected result without blaming the input in the safety notice', async () => {
+  const { formatUserError } = await import('../web/src/utils/errorDisplay.ts');
+  for (const code of ['output_policy', 'OutputVideoSensitiveContentDetected.Other']) {
+    assert.match(formatUserError(code, 'en-US'), /generated content.*safety/i);
+    assert.match(formatUserError(code, 'zh-CN'), /生成结果.*审核/);
+    assert.match(formatUserError(code, 'ja-JP'), /生成されたコンテンツ/);
+    assert.match(formatUserError(code, 'ko-KR'), /생성된 콘텐츠/);
+  }
+});
