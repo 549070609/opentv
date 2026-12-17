@@ -29,10 +29,16 @@ export function watchTasks(
     if (win && !win.isDestroyed()) win.setProgressBar(total / (100 * active.size) || 2);
   }
 
-  function notify(outcome: 'completed' | 'error') {
+  function notify(outcome: 'completed' | 'error', failedNodes: unknown) {
     if (window()?.isFocused() || !Notice.isSupported()) return;
     try {
-      const notice = new Notice({ title: 'OpenDesign TV', body: notices[locale()][outcome], silent: true });
+      const copy = notices[locale()];
+      let body = copy[outcome];
+      if (outcome === 'error' && typeof failedNodes === 'number' && Number.isSafeInteger(failedNodes) && failedNodes > 0) {
+        const template = failedNodes === 1 && 'partialOne' in copy ? copy.partialOne : copy.partial;
+        body = template.replace('{count}', String(failedNodes));
+      }
+      const notice = new Notice({ title: 'OpenDesign TV', body, silent: true });
       // Some notification centers never send close. Retain click handling for
       // a bounded period even when a native notification outlives its toast.
       const expiry = setTimeout(release, 5 * 60 * 1000);
@@ -59,7 +65,7 @@ export function watchTasks(
 
   function receive(message: unknown) {
     if (!message || typeof message !== 'object' || !('type' in message) || message.type !== 'opentv:activity') return;
-    const { id, status, progress } = message as Record<string, unknown>;
+    const { id, status, progress, failedNodes } = message as Record<string, unknown>;
     if (typeof id !== 'string' || typeof progress !== 'number' || !Number.isFinite(progress)) return;
     const previous = active.get(id);
     clearTimeout(previous?.expiry);
@@ -73,7 +79,7 @@ export function watchTasks(
       update();
     } else if (active.delete(id)) {
       update();
-      if (status === 'completed' || status === 'error') notify(status);
+      if (status === 'completed' || status === 'error') notify(status, failedNodes);
     }
   }
   function stop() {

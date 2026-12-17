@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { eventBus } from '../../server/events.ts';
+import { ProjectStore } from '../../server/projects/store.ts';
+import { WorkflowExecutor } from '../../server/workflows/executor.ts';
+import { HttpJobs } from '../../server/workflows/http-jobs.ts';
 import * as startup from '../../server/desktop-startup.ts';
 
 test('sidecar activity strips job content, filters children and understands remake progress', () => {
@@ -21,8 +28,8 @@ test('attachment preparation and context compaction do not announce a finished u
   }
 });
 
-async function fixture(t, show) {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+async function fixture(t, show, locale = 'en-US', realTime = false) {
+  if (!realTime) t.mock.timers.enable({ apis: ['setTimeout'] });
   const { watchTasks } = await import('../src/taskActivity.ts');
   const child = new EventEmitter();
   const actions = [];
@@ -40,7 +47,7 @@ async function fixture(t, show) {
     stop: id => actions.push('stop-' + id),
   };
   const send = (id, status, progress = 0) => child.emit('message', { type: 'opentv:activity', id, status, progress });
-  const refresh = watchTasks(child, power, notice, () => win, () => actions.push('focus'), () => 'en-US');
+  const refresh = watchTasks(child, power, notice, () => win, () => actions.push('focus'), () => locale);
   return { actions, win, child, send, refresh };
 }
 
@@ -105,4 +112,103 @@ test('reopening after a windowless task finishes resets the Dock', async t => {
   win.isDestroyed = () => false;
   refresh();
   assert.deepEqual(actions, ['prevent-app-suspension', 0.7, 'stop-0', -1]);
+});
+
+for (const [name, good, bad, expected, stopOnError = false] of [
+  ['partial', 1, 2, 'Workflow partially failed (2 nodes failed)'],
+  ['early stop', 1, 2, 'Workflow partially failed (1 node failed)', true],
+  ['success', 2, 0, 'Task completed'],
+  ['failure', 0, 2, 'Task failed'],
+]) {
+  test('background workflow notification preserves ' + name + ' across HTTP completion', { timeout: 30000 }, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'workflow notices '));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const store = new ProjectStore(root);
+    const executor = new WorkflowExecutor(store, {
+      async generateImage({ prompt, model }) {
+        if (prompt.startsWith('bad')) throw new Error('private provider detail');
+        return { model, outputs: [{ buffer: Buffer.from('image'), mimeType: 'image/png' }] };
+      },
+    });
+    const jobs = new HttpJobs(executor);
+    t.after(() => jobs.close());
+    const image = id => ({
+      id, type: 'image', position: { x: 0, y: 0 },
+      data: { nodeType: 'image', status: 'idle', label: id, prompt: id, model: 'test-image', mode: 'text-to-image' },
+    });
+    const { project, canvas } = await store.createProject({
+      name: 'workflow', initialNodes: [
+        ...Array.from({ length: good }, (_, i) => image('good' + i)),
+        ...Array.from({ length: bad }, (_, i) => image('bad' + i)),
+        ...(bad ? [image('skipped')] : []),
+      ],
+      initialEdges: bad ? [{ id: 'edge', source: 'bad0', target: 'skipped' }] : [],
+    });
+    const bodies = [];
+    const { child } = await fixture(t, notice => { bodies.push(notice.body); notice.emit('close'); }, 'en-US', true);
+    const previous = eventBus.onJobProgress;
+    t.after(() => { eventBus.onJobProgress = previous; child.emit('disconnect'); });
+    const finished = Promise.withResolvers();
+    const publicOutcomes = [];
+    t.after(eventBus.subscribe((event, outcome) => {
+      if (event.type === 'job:progress' && event.payload?.job?.kind === 'workflow' && event.payload.job.finishedAt) {
+        publicOutcomes.push([outcome, event.payload.job.failedNodes, event.payload.job.succeededNodes]);
+      }
+    }));
+    eventBus.onJobProgress = (event, outcome) => {
+      const activity = startup.desktopActivity(event, outcome);
+      if (!activity) return;
+      child.emit('message', activity);
+      if (event.payload.job.finishedAt) finished.resolve(activity);
+    };
+    const queued = await jobs.run({ req: { query: () => undefined }, json: body => body },
+      { kind: 'workflow', projectId: project.id, canvasId: canvas.id },
+      ({ jobId, signal }) => executor.runWorkflow(project.id, canvas.id, { jobId, signal, all: true, stopOnError, concurrency: 1 }));
+    const terminal = await finished.promise;
+    const job = executor.getJob(queued.jobId);
+    if (stopOnError) {
+      assert.equal(job.status, 'error');
+    } else {
+      assert.equal(job.status, 'completed', 'partial results must remain readable through polling');
+      const result = jobs.result(job, '/api');
+      assert.equal(result.canvas.nodes.filter(node => node.data.status === 'completed').length, good);
+      if (bad) assert.equal(result.canvas.nodes.find(node => node.id === 'skipped').data.status, 'error');
+    }
+    assert.deepEqual(bodies, [expected]);
+    assert.deepEqual(publicOutcomes, [[undefined, undefined, undefined]]);
+    assert.deepEqual(terminal, {
+      type: 'opentv:activity', id: queued.jobId, status: bad ? 'error' : 'completed', progress: job.progress,
+      ...(good && bad ? { failedNodes: stopOnError ? 1 : bad } : {}),
+    });
+  });
+}
+
+test('cancelled and waiting workflows do not notify about earlier node failures', async t => {
+  const { child, send, actions } = await fixture(t);
+  for (const status of ['cancelled', 'waiting']) {
+    send('one', 'running');
+    const job = { id: 'one', kind: 'workflow', status, progress: 50 };
+    const event = startup.desktopActivity({ type: 'job:progress', payload: { job } }, { failedNodes: 2, succeededNodes: 1 });
+    child.emit('message', event);
+  }
+  assert.deepEqual(actions, Array(2).fill(['prevent-app-suspension', 2, 'stop-0', -1]).flat());
+});
+
+test('localized partial failures show the exact count and stay silent in the foreground', async t => {
+  for (const [locale, expected] of [
+    ['en-US', 'Workflow partially failed (1 node failed)'],
+    ['zh-CN', '工作流部分失败（1 个节点失败）'],
+    ['ja-JP', 'ワークフローの一部が失敗しました（失敗したノード数 1）'],
+    ['ko-KR', '워크플로 일부 실패 (노드 1개 실패)'],
+  ]) {
+    const bodies = [];
+    const { child, win, send } = await fixture(t, notice => { bodies.push(notice.body); notice.emit('close'); }, locale, true);
+    for (const focused of [false, true]) {
+      win.isFocused = () => focused;
+      send('one', 'running');
+      child.emit('message', { type: 'opentv:activity', id: 'one', status: 'error', progress: 100, failedNodes: 1 });
+    }
+    child.emit('disconnect');
+    assert.deepEqual(bodies, [expected]);
+  }
 });

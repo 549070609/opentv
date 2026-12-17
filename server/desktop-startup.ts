@@ -1,6 +1,6 @@
 import type { AppEvent, WorkflowJob } from '../shared/types.ts';
 import type { RemakeJob } from '../shared/remake-types.ts';
-import { eventBus } from './events.ts';
+import { eventBus, type WorkflowOutcome } from './events.ts';
 import { flushCompileCache } from 'node:module';
 import type { ProjectStore } from './projects/store.ts';
 import type { ProjectWatcher } from './projects/watcher.ts';
@@ -33,7 +33,7 @@ export function startupMaintenance(store: ProjectStore, watcher: ProjectWatcher 
 
 // Only activity metadata crosses the child IPC channel. Never forward the
 // event payload, which can contain project content or provider errors.
-export function desktopActivity(event: AppEvent) {
+export function desktopActivity(event: AppEvent, outcome?: WorkflowOutcome) {
   if (event.type !== 'job:progress') return;
   const job = event.payload?.job as WorkflowJob | undefined;
   const remake = event.payload?.remakeJob as RemakeJob | undefined;
@@ -46,14 +46,22 @@ export function desktopActivity(event: AppEvent) {
   const task = job ?? remake;
   if (!task) return;
   const progress = remake ? 100 * remake.completedUnits / Math.max(1, remake.totalUnits) : job?.progress ?? 0;
+  // HTTP completion means a result is readable, even when some nodes failed.
+  // Keep the counts private and never turn cancellation or a paused job into a failure.
+  if (job?.kind === 'workflow' && (job.status === 'completed' || job.status === 'error') && outcome?.failedNodes) {
+    return {
+      type: 'opentv:activity', id: job.id, status: 'error', progress,
+      ...(outcome.succeededNodes > 0 && { failedNodes: outcome.failedNodes }),
+    };
+  }
   return { type: 'opentv:activity', id: task.id, status: task.status, progress };
 }
 
 export function announceDesktopReady(url: string, shutdown: () => void) {
   if (!process.send) return;
   if (!process.connected) return shutdown();
-  eventBus.onJobProgress = event => {
-    const activity = desktopActivity(event);
+  eventBus.onJobProgress = (event, outcome) => {
+    const activity = desktopActivity(event, outcome);
     if (!activity || !process.connected) return;
     try {
       process.send?.(activity, error => { if (error) eventBus.onJobProgress = undefined; });
