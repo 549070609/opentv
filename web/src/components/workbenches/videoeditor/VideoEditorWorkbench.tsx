@@ -1,3 +1,4 @@
+import { visibleInterval } from '@/utils/visibleInterval';
 import { createStore } from 'zustand';
 import { MediaThumbnail } from '@/components/common/MediaThumbnail';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -436,15 +437,14 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
 
   useEffect(() => {
     if (!rendering) return;
-    const id = window.setInterval(() => {
+    return visibleInterval(() => {
       setRenderProgress((prev) => {
         if (activeStitchJob && activeStitchJob.progress > prev) {
           return Math.min(96, activeStitchJob.progress);
         }
         return prev >= 92 ? 92 : Math.min(92, prev + Math.max(2, (92 - prev) * 0.14));
       });
-    }, 240);
-    return () => window.clearInterval(id);
+    }, 240, null);
   }, [rendering, activeStitchJob]);
 
   // Keyboard shortcuts
