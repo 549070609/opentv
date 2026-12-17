@@ -3,12 +3,13 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { desktopEnvironment } from '../../shared/api-environment.ts';
-import { atomicWrite as writeTextAtomic, withConfigLock } from '../agent-models/engine/io.ts';
+import { atomicWrite as writeTextAtomic, readBytes, withConfigLock } from '../agent-models/engine/io.ts';
 import { cliArgs, REPO_ROOT } from '../paths.ts';
 import {
   isEphemeralLinuxAppImage,
   isMacAppTranslocated,
   OPENTV_INSTALLER_APP_VERSION,
+  OPENTV_INSTALLER_OWNER,
   resolveExternalNodeRuntime,
 } from './hosts.ts';
 import { resolveOpenTvHome } from './runtime-state.ts';
@@ -87,6 +88,8 @@ export function isEphemeralWindowsPortable(options: {
   return Boolean(env.PORTABLE_EXECUTABLE_DIR?.trim() || env.PORTABLE_EXECUTABLE_FILE?.trim());
 }
 
+const disabledFlag = (home: string) => path.join(home, 'cli-auto-install-disabled');
+
 export function shouldSyncCliShimOnStartup(options: {
   repoRoot?: string;
   platform?: NodeJS.Platform;
@@ -103,7 +106,7 @@ export function shouldSyncCliShimOnStartup(options: {
   ) {
     return false;
   }
-  return true;
+  return !existsSync(disabledFlag(resolveOpenTvHome(env)));
 }
 
 export function buildManagedCliPosixShim(options: {
@@ -284,7 +287,7 @@ export async function installManagedCliShim(options: CliShimOptions = {}): Promi
       cliStatePath,
       JSON.stringify(
         {
-          managedBy: '@opentv/installer',
+          managedBy: OPENTV_INSTALLER_OWNER,
           appVersion,
           repoRoot,
           projectsDir,
@@ -298,6 +301,8 @@ export async function installManagedCliShim(options: CliShimOptions = {}): Promi
         2,
       ) + '\n',
     );
+
+    await rm(disabledFlag(home), { force: true });
 
     // Optionally create/refresh symlink inside a user PATH bin dir (handling dangling symlinks safely).
     let linkedPath: string | undefined;
@@ -348,5 +353,44 @@ export async function installManagedCliShim(options: CliShimOptions = {}): Promi
       inPath,
       pathHint,
     };
+  });
+}
+
+// The desktop installs only these fixed paths. Never follow destinations from
+// cli-state.json or search the user's PATH for other installations.
+export async function uninstallManagedCliShim(env: NodeJS.ProcessEnv) {
+  const home = resolveOpenTvHome(env);
+  const stateFile = path.join(home, 'cli-state.json');
+  if (!existsSync(stateFile)) return;
+  const lockHome = path.basename(home) === '.opentv' ? path.dirname(home) : home;
+  await withConfigLock(lockHome, async () => {
+    const bytes = await readBytes(stateFile);
+    if (!bytes) return;
+    const state = JSON.parse(bytes.toString('utf8'));
+    const binDir = path.join(home, 'bin');
+    const posix = path.join(binDir, 'opentv');
+    const cmd = path.join(binDir, 'opentv.cmd');
+    if (state?.managedBy !== OPENTV_INSTALLER_OWNER || state.binDir !== binDir ||
+        (state.shimPath !== posix && state.shimPath !== cmd)) {
+      throw new Error('Unrecognized CLI installation');
+    }
+    // Do not let the next startup undo cleanup or overwrite an edited shim.
+    // An explicit install-shim command re-enables automatic refresh.
+    await writeTextAtomic(disabledFlag(home), '1\n');
+    if (existsSync(binDir) && !(await lstat(binDir)).isDirectory()) throw new Error('Unexpected CLI directory');
+    const { repoRoot, projectsDir, nodeCommand, appVersion } = state;
+    const files = [posix];
+    if (state.shimPath === cmd) files.push(cmd);
+    for (const file of files) {
+      const current = await readBytes(file);
+      if (!current) continue;
+      // Legacy state did not record whether the Electron fallback was used.
+      const build = file === cmd ? buildManagedCliWindowsCmdShim : buildManagedCliPosixShim;
+      const matches = [undefined, { ELECTRON_RUN_AS_NODE: '1' }].some(nodeEnv =>
+        current.equals(Buffer.from(build({ repoRoot, projectsDir, nodeCommand, appVersion, nodeEnv }))));
+      if (!matches) throw new Error('CLI shim has been modified');
+    }
+    for (const file of files) await rm(file, { force: true });
+    await rm(stateFile);
   });
 }
