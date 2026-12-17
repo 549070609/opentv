@@ -11,7 +11,6 @@ export function watchTasks(
 ) {
   let blocker: number | undefined;
   const active = new Map<string, { progress: number; expiry: NodeJS.Timeout }>();
-  const notifications = new Set<Notification>();
 
   function update() {
     const win = window();
@@ -32,12 +31,25 @@ export function watchTasks(
     if (window()?.isFocused() || !Notice.isSupported()) return;
     try {
       const notice = new Notice({ title: 'OpenDesign TV', body: notices[locale()][outcome], silent: true });
-      notifications.add(notice);
-      const release = () => { notifications.delete(notice); };
-      notice.once('click', () => { release(); focus(); });
+      // Some notification centers never send close. Retain click handling for
+      // a bounded period even when a native notification outlives its toast.
+      const expiry = setTimeout(release, 5 * 60 * 1000);
+      function release() {
+        clearTimeout(expiry);
+        notice.off('click', activate);
+        notice.off('close', release);
+        notice.off('failed', release);
+      }
+      function activate() { release(); focus(); }
+      notice.once('click', activate);
       notice.once('close', release);
       notice.once('failed', release);
-      notice.show();
+      try {
+        notice.show();
+      } catch (error) {
+        release();
+        throw error;
+      }
     } catch {
       console.warn('Desktop task notification unavailable');
     }

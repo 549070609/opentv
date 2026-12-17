@@ -2,7 +2,7 @@ import type { CursorOverlayPayload } from './cursorOverlay.ts';
 import type { StorageAction } from '../../shared/storage.ts';
 import type { UiLocale } from '../../shared/ui-preferences.ts';
 import type { UpdateBannerSource, UpdateReadyState } from './updateBanner.ts';
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webFrame } from 'electron';
 
 declare const __OPENTV_TEST_BUILD__: boolean;
 
@@ -30,6 +30,7 @@ export interface OpenTVDesktopBridge {
   readonly isDesktop: true;
   readonly platform: DesktopPlatform;
   readonly insetLeft: number;
+  pageZoom: () => number;
   storage: StorageAction;
   selectFolder: () => Promise<string | null>;
   getAppInfo: () => Promise<DesktopAppInfo>;
@@ -101,6 +102,7 @@ const bridge: OpenTVDesktopBridge = {
   } : {}),
   platform,
   insetLeft: platform === 'darwin' ? 76 : 0,
+  pageZoom: () => webFrame.getZoomFactor(),
   storage: (command, group) => ipcRenderer.invoke('opentv:storage', command, group),
   selectFolder: () => ipcRenderer.invoke('opentv:select-folder'),
   getAppInfo: () => ipcRenderer.invoke('opentv:get-app-info'),
@@ -117,7 +119,7 @@ const bridge: OpenTVDesktopBridge = {
     readyListeners.add(callback);
     void ipcRenderer.invoke('opentv:update-ready-state').then(state => {
       if (readyListeners.has(callback)) callback(state ?? null);
-    }, () => { /* fail-open: initial ready-state query is best-effort */ });
+    }, () => console.warn('Desktop update state unavailable'));
     return () => { readyListeners.delete(callback); };
   },
   updateReadyAction: (action, version, source) => ipcRenderer.invoke('opentv:update-ready-action', action, version, source),

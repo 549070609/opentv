@@ -9,25 +9,28 @@ function overlay() {
 
 function subscribe(listener: () => void) {
   const controls = overlay();
-  if (!controls) return () => {};
-  controls.addEventListener('geometrychange', listener);
+  controls?.addEventListener('geometrychange', listener);
   window.addEventListener('resize', listener);
   return () => {
-    controls.removeEventListener('geometrychange', listener);
+    controls?.removeEventListener('geometrychange', listener);
     window.removeEventListener('resize', listener);
   };
 }
 
 function measure() {
+  const host = getHost();
+  if (!host.available(titleBar)) return;
+  const insets = host.insets;
   const controls = overlay();
-  if (!controls?.visible) return;
-  const rect = controls.getTitlebarAreaRect();
-  if (rect.width > 0) return Math.max(0, Math.ceil(window.innerWidth - rect.right));
+  if (insets?.paddingRight && controls?.visible) {
+    const rect = controls.getTitlebarAreaRect();
+    if (rect.width > 0) return Math.max(0, Math.ceil(window.innerWidth - rect.right));
+  }
+  return insets?.paddingRight ?? insets?.paddingLeft;
 }
 
 export function useWindowInsets() {
-  const host = getHost();
-  const fallback = host.available(titleBar) ? host.insets : undefined;
-  const right = useSyncExternalStore(subscribe, measure, () => undefined);
-  return fallback?.paddingRight && right !== undefined ? { ...fallback, paddingRight: right } : fallback;
+  const inset = useSyncExternalStore(subscribe, measure, () => undefined);
+  if (inset === undefined) return;
+  return getHost().platform === 'win32' ? { paddingRight: inset } : { paddingLeft: inset };
 }

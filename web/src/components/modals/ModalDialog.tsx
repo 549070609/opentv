@@ -13,6 +13,11 @@ export function ModalDialog({ children, onDismiss, testId, className, style, bus
   style?: CSSProperties;
   busy?: boolean;
 }) {
+  // A portal has no destination during static rendering. Preserve the dialog
+  // contents for server-side consumers, including workspace permission checks.
+  if (import.meta.env.SSR) {
+    return <Dialog.Root open><div role="dialog" className={className} style={style}>{children}</div></Dialog.Root>;
+  }
   return (
     <Dialog.Root open disablePointerDismissal={busy} onOpenChange={open => { if (!open && !busy) onDismiss(); }}>
       <Dialog.Portal container={use(PortalContainer)}>

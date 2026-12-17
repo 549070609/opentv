@@ -270,3 +270,13 @@ test('a cancelled permission relaunch clears the return-to-settings marker', asy
   assert.match(settings, /relaunchAndReturn\(host, /);
   assert.doesNotMatch(settings, /otv_relaunch_return/);
 });
+
+test('desktop page zoom follows changes without scaling the legacy inset twice', () => {
+  let zoom = 1;
+  const host = createStandaloneHost({ __OPENTV_DESKTOP__: { platform: 'darwin', insetLeft: 76, pageZoom: () => zoom } });
+  assert.equal(host.insets?.paddingLeft, 76);
+  zoom = 0.5;
+  assert.equal(host.insets?.paddingLeft, 152);
+  zoom = 1;
+  assert.equal(host.insets?.paddingLeft, 76);
+});

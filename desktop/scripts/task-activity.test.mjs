@@ -12,7 +12,7 @@ test('sidecar activity strips job content, filters children and understands rema
     { type: 'opentv:activity', id: 'one', status: 'running', progress: 25 });
 });
 
-async function fixture(t) {
+async function fixture(t, show) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { watchTasks } = await import('../src/taskActivity.ts');
   const child = new EventEmitter();
@@ -24,7 +24,7 @@ async function fixture(t) {
   const notice = class extends EventEmitter {
     static isSupported() { return true; }
     constructor({ body }) { super(); this.body = body; }
-    show() { actions.push(this.body); this.emit('click'); }
+    show() { if (show) return show(this); actions.push(this.body); this.emit('click'); }
   };
   const power = {
     start: mode => { actions.push(mode); return 0; },
@@ -59,4 +59,20 @@ test('foreground, waiting, expired and disconnected tasks release without stale 
   child.emit('disconnect');
   send('four', 'completed');
   assert.deepEqual(actions, Array(4).fill(['prevent-app-suspension', 2, 'stop-0', -1]).flat());
+});
+
+test('notifications release native listeners after a missing close or synchronous failure', async t => {
+  const notices = [];
+  const { send } = await fixture(t, notice => {
+    notices.push(notice);
+    if (notices.length === 2) throw new Error('notifications disabled');
+  });
+  for (const id of ['missing', 'failed']) {
+    send(id, 'running');
+    send(id, 'completed');
+  }
+  assert.equal(notices[1].listenerCount('click'), 0);
+  assert.equal(notices[0].listenerCount('click'), 1);
+  t.mock.timers.tick(5 * 60 * 1000);
+  assert.equal(notices[0].listenerCount('click'), 0);
 });

@@ -1462,7 +1462,6 @@ const CanvasInner: React.FC = () => {
     };
 
     const onAutoLayoutEv = () => handleAutoLayout();
-
     const onKeyDown = (ev: KeyboardEvent) => {
       const target = ev.target as HTMLElement | null;
       if (
@@ -1512,6 +1511,7 @@ const CanvasInner: React.FC = () => {
             return;
           }
         }
+        if (ev.altKey) return;
         if (ev.key === '0') {
           ev.preventDefault();
           dismissCanvasMenus();

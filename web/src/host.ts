@@ -33,6 +33,7 @@ export interface NativeCursorOverlayPayload {
 interface Preload {
   platform?: ClientPlatform;
   insetLeft?: number;
+  pageZoom?: () => number;
   storage?: StorageAction;
   selectFolder?: SelectFolder;
   getAppInfo?: () => Promise<unknown>;
@@ -122,9 +123,13 @@ export function createStandaloneHost(win?: HostWindow): ProductHost {
   const desktop = win?.__OPENTV_DESKTOP__;
   const select = desktop?.selectFolder ?? win?.opentvDesktop?.selectFolder;
   const platform = desktop?.platform ?? clientPlatform(win?.navigator);
-  const insets = desktop
-    ? desktop.platform === 'win32' ? { paddingRight: 138 } : { paddingLeft: desktop.insetLeft ?? 76 }
-    : undefined;
+  const getInsets = () => {
+    if (!desktop) return;
+    const zoom = desktop.pageZoom?.() || 1;
+    return desktop.platform === 'win32'
+      ? { paddingRight: Math.ceil(138 / zoom) }
+      : { paddingLeft: Math.ceil((desktop.insetLeft ?? 76) / zoom) };
+  };
 
   const providers: Provider[] = [];
   // Electron calls flushCanvasSaves before showing its native discard dialog.
@@ -135,7 +140,7 @@ export function createStandaloneHost(win?: HostWindow): ProductHost {
   }
   const { getAppInfo, setLocale, setTheme, openExternal, subscribeMenuActions } = desktop ?? {};
   if (typeof select === 'function') providers.push({ id: folder, methods: { selectFolder: async () => hostOk(await select()) } });
-  if (insets) providers.push({ id: titleBar, methods: { getInsets: () => hostOk(insets) } });
+  if (desktop) providers.push({ id: titleBar, methods: { getInsets: () => hostOk(getInsets()) } });
   const switchEnvironment = desktop?.switchApiEnvironment;
   if (switchEnvironment) {
     providers.push({
@@ -275,7 +280,7 @@ export function createStandaloneHost(win?: HostWindow): ProductHost {
   if (typeof subscribeMenuActions === 'function') providers.push({ id: menu, methods: {}, events: ['action'] });
 
   return {
-    platform, insets, surface: desktop ? 'desktop' : 'web',
+    platform, get insets() { return getInsets(); }, surface: desktop ? 'desktop' : 'web',
     info: async () => ({
       // A legacy folder picker alone does not establish a desktop surface.
       hostKind: desktop ? 'electron' : 'web',
