@@ -3,7 +3,7 @@ import type { UpdateStatus } from '../../shared/update-status.ts';
 import { resolveRuntimeStatePath } from '../../server/mcp/runtime-path.ts';
 import type { StorageCommand, StorageGroup } from '../../shared/storage-contract.ts';
 import { initializeStorage, updateCacheRoot } from './storageLayout.ts';
-import { findActivation, parseLink, type Activation } from './activation.ts';
+import { desktopTargetRoute, findActivation, parseLink, parseOpenTargetArgs, type Activation, type DesktopOpenTarget } from './activation.ts';
 import { nativeStrings, resolveNativeLocale } from './i18n.ts';
 import { API_ENV, desktopEnvironment } from '../../shared/api-environment.ts';
 import { mainFrameGuard, isUiUrl, secureWindow } from './window-security.ts';
@@ -18,12 +18,11 @@ import { parseUiLocale, type UiLocale } from '../../shared/ui-preferences.ts';
 import { isAllowedExternalUrl } from '../../shared/external-urls.ts';
 import type { UpdateChannel } from './updatePolicy.ts';
 import { prepareInstallUnlessRelaunching, stopThenRelaunch, type PendingRelaunch } from './relaunch.ts';
-import { desktopTargetRoute, parseOpenTargetArgs, type DesktopOpenTarget } from './relaunchRoute.ts';
 import { createDesktopUpdates, createShutdown, updateErrorCategory } from './updates.ts';
 import { ownsUpdateProtocol, toastRequest, updateProtocolFor, updateReadiness } from './updateActivation.ts';
 import { createDesktopTracker } from './desktopTracking.ts';
 import { createSessionHealth } from './sessionHealth.ts';
-import { observeHome, splashUrl, startupTiming } from './startup.ts';
+import { splashUrl, startupTiming } from './startup.ts';
 import { startMemorySampler } from './memory-sampler.ts';
 import { cacheDirectory, pruneOldCaches } from './compile-cache.ts';
 import type { createUpdateTracking } from './updateTracking.ts';
@@ -201,6 +200,7 @@ function currentLocale() {
 function strings() { return nativeStrings[currentLocale()]; }
 
 let mainWindow: BrowserWindow | null = null;
+let requestWake: (() => void) | undefined;
 let currentTheme: 'light' | 'dark' = 'dark';
 let sidecarAppUrl: string | null = null;
 const pending: Activation[] = [];
@@ -251,8 +251,7 @@ async function drainActivations(): Promise<void> {
     draining = false;
   }
 }
-// Installation errors can arrive after the sidecar has exited.
-const health = tracker && createSessionHealth(tracker, profile, app.getVersion(), isCandidate ? 'candidate' : 'stable', undefined, diagnostics.incidentId);
+const health = tracker && createSessionHealth(tracker, profile, app.getVersion(), isCandidate ? 'candidate' : 'stable', undefined, diagnostics.incidentId, warmProfile);
 app.on('quit', () => health?.end());
 // Launch health and performance are independent of lazy update tracking.
 const performanceTracker = !candidate && updateChannel === 'stable' ? tracker : undefined;
@@ -268,13 +267,8 @@ function initializeUpdates() {
   });
 }
 
-let observedHome = false;
-async function reportHome(win: BrowserWindow) {
-  if (observedHome || !performanceTracker?.isActive()) return;
-  if (!await observeHome(win) || win.isDestroyed() || shutdown.active || startupFailed) return;
-  observedHome = true;
-  if (performanceTracker.isActive()) timing.home(performanceTracker, warmProfile);
-}
+// Protocol links can replace the initial document immediately after loadURL.
+const initialActivations = Promise.withResolvers<void>();
 
 let relaunchAfterStop: PendingRelaunch | undefined;
 const recovery = desktopRecovery({
@@ -285,8 +279,7 @@ const recovery = desktopRecovery({
   publish: url => { sidecarAppUrl = url; },
   ready() {
     diagnostics.logger.log('main', 'info', 'window_loaded');
-    if (mainWindow) void reportHome(mainWindow).catch(() => diagnostics.logger.log('main', 'warn', 'home_timing_unavailable'));
-    void drainActivations();
+    initialActivations.resolve(drainActivations());
   },
 });
 shutdown = createShutdown(
@@ -368,12 +361,13 @@ function sendUpdateStatus() {
 }
 
 // The in-app notice works without notification permission. Load it only once
-// an update is staged, and never while a minimum version is enforced.
+// an update is staged. A required dialog takes priority unless it failed to load.
+let fallbackVersion: string | undefined;
 let updateBanner: UpdateBanner | undefined;
 let loadingBanner: Promise<void> | undefined;
 function syncUpdateBanner() {
   const staged = updates?.staged;
-  const ready = staged && !updates.mandatory ? staged.target : undefined;
+  const ready = staged && (!updates.mandatory || staged.target === fallbackVersion) ? staged.target : undefined;
   if (updateBanner || !ready) return updateBanner?.sync(ready);
   loadingBanner ??= import('./updateBanner.ts').then(({ createUpdateBanner }) => {
     updateBanner = createUpdateBanner({
@@ -501,7 +495,7 @@ function registerIpc(): void {
     fromMain,
     preloadPath: path.join(srcDir, 'preload.cjs'),
     iconPath: resolveDesktopIconPath,
-    focusMain: focusMainWindow,
+    focusMain: win => focusMainWindow(win, false),
   };
   for (const name of ['get-native-permissions', 'open-permission-guide', 'close-permission-guide', 'relaunch-app', 'capture-window', 'cursor-overlay']) {
     ipcMain.handle('opentv:' + name, (event, ...args) => guideAllowed(event, name) ? loadPermissionGuide().then<unknown>(mod => name !== 'relaunch-app'
@@ -712,10 +706,27 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
   refreshTaskProgress?.();
   win.webContents.on('did-finish-load', sendUpdateStatus);
   let closing = false;
+  let loaded = false;
+  let revealed = false;
+  // One external activation can restore, show and focus the same window,
+  // then navigate it. Consume the request on the first foreground signal.
+  let waking = false;
+  requestWake = () => {
+    if (loaded && revealed && (win.isMinimized() || !win.isVisible() || !BrowserWindow.getFocusedWindow())) {
+      waking = true;
+    }
+  };
+  win.on('focus', () => {
+    if (!waking) return;
+    waking = false;
+    if (!closing && !shutdown.active) health?.warmLaunch();
+  });
   win.on('session-end', () => { health?.end(); diagnostics.endSession(); });
   win.once('ready-to-show', () => {
     if (closing || startupFailed || shutdown.active) return;
-    health?.windowRevealed();
+    revealed = true;
+    if (initial) health?.windowRevealed();
+    else if (loaded) health?.warmLaunch();
     if (platform === 'darwin' && typeof win.setWindowButtonPosition === 'function') {
       try {
         win.setWindowButtonPosition({ x: 16, y: 14 });
@@ -739,6 +750,7 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
   win.on('closed', () => {
     if (mainWindow === win) {
       mainWindow = null;
+      requestWake = undefined;
       opening = undefined;
       health?.cancelLaunch();
     }
@@ -754,9 +766,21 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
       relaunchRoute = undefined;
       return route ? new URL(route, origin).href : origin;
     },
+    loaded() {
+      loaded = true;
+      if (!initial) {
+        if (revealed) health?.warmLaunch();
+        return;
+      }
+      health?.loaded(tracker?.isActive() ? async () => {
+        const started = performance.now();
+        const { reportFirstFrame } = await import('./firstFrame.ts');
+        return reportFirstFrame(win, started, initialActivations.promise, timing, performanceTracker, warmProfile,
+          () => !shutdown.active && !startupFailed && tracker.isActive());
+      } : undefined);
+    },
     launch: initial ? {
       sidecarReady: () => health?.sidecarReady(),
-      loaded: () => health?.loaded(),
       failed: failStartup,
     } : undefined,
   });
@@ -775,8 +799,9 @@ app.on('open-file', (event, filePath) => {
   enqueue(activation);
 });
 
-function focusMainWindow(win: BrowserWindow): void {
+function focusMainWindow(win: BrowserWindow, external = true): void {
   if (win.isDestroyed()) return;
+  if (external && !opening && win === mainWindow) requestWake?.();
   const wasMinimized = win.isMinimized();
   const applyFocus = () => {
     if (win.isDestroyed()) return;
@@ -894,13 +919,39 @@ const restartAndInstall: typeof shutdown.restartAndInstall = async (updater, ver
 };
 
 function createUpdates() {
-  let waitingForJobs: string | undefined;
   // The macOS application menu remains available after closing the last window.
   function show(options: MessageBoxOptions) {
     options.title = BRAND.displayName;
     return mainWindow && !mainWindow.isDestroyed()
       ? dialog.showMessageBox(mainWindow, options)
       : dialog.showMessageBox(options);
+  }
+
+  let loadingDialogs: Promise<ReturnType<typeof import('./updateDialogs.ts').createUpdateDialogs>> | undefined;
+  async function dialogs(version?: string, current = false) {
+    if (shutdown.active) return;
+    loadingDialogs ??= import('./updateDialogs.ts').then(({ createUpdateDialogs }) => createUpdateDialogs({
+      show, currentLocale, stopping: () => shutdown.active, readiness: () => updateReadiness(sidecar),
+      messages: () => updates.installMessages,
+    }));
+    try {
+      const loaded = await loadingDialogs;
+      if (shutdown.active) return;
+      if (fallbackVersion) {
+        fallbackVersion = undefined;
+        syncUpdateBanner();
+      }
+      return loaded;
+    } catch {
+      loadingDialogs = undefined;
+      diagnostics.logger.log('updater', 'warn', 'update_dialog_unavailable');
+      if (shutdown.active) return;
+      if (version) {
+        fallbackVersion = version;
+        syncUpdateBanner();
+      }
+      dialog.showErrorBox(BRAND.displayName, version ? strings().required(version) : current ? strings().upToDate : strings().checkFailed);
+    }
   }
 
   return createDesktopUpdates({
@@ -929,67 +980,11 @@ function createUpdates() {
         installMenu();
       }
     },
-    async required(version, ready, url, move) {
-      const t = strings();
-      const state = await updateReadiness(sidecar);
-      if (shutdown.active) return;
-      const message = t.required(version);
-      if (state === 'busy') {
-        // Leave the canvas usable so the user can inspect or cancel stuck work.
-        if (waitingForJobs !== version && Notification.isSupported()) {
-          waitingForJobs = version;
-          const notice = new Notification({
-            title: message, silent: true,
-            body: t.waiting,
-          });
-          notice.show();
-        }
-        return 'wait';
-      }
-      waitingForJobs = undefined;
-      const install = state === 'idle' && ready;
-      const { response } = await show({
-        type: 'warning', message,
-        detail: move ? updates.installMessages![currentLocale()].detail : state === 'unavailable' ? t.paused : install ? t.unsupportedVersion : t.retryRequired,
-        buttons: [install ? t.saveRestart : t.recheck, t.downloadManually, t.quit + '…'],
-        defaultId: 0, cancelId: 2,
-      });
-      if (shutdown.active) return;
-      if (response === 0) return install ? 'restart' : 'retry';
-      if (response === 1) {
-        await shell.openExternal(url).catch(() => dialog.showErrorBox(BRAND.displayName, url));
-      } else {
-        // Escape also reaches this path. Never exit or launch a browser implicitly.
-        const confirm = await show({
-          type: 'question', message: t.confirmQuit,
-          buttons: [t.cancel, t.quit], defaultId: 0, cancelId: 0,
-        });
-        if (confirm.response === 1) app.quit();
-      }
-      return 'wait';
+    async required(...args) {
+      const loaded = await dialogs(args[0]);
+      if (!shutdown.active) return loaded ? loaded.required(...args) : 'wait';
     },
-    async notify(notice) {
-      if (shutdown.active) return;
-      const t = strings();
-      const details = {
-        move: updates.installMessages?.[currentLocale()].detail,
-        current: t.current(app.getVersion()),
-        development: t.development,
-        unsupported: t.unsupported,
-        failed: t.failed,
-        download: t.download,
-        open: t.open,
-      };
-      await show({
-        type: 'info',
-        message: notice === 'move' ? updates.installMessages![currentLocale()].title :
-          notice === 'current' ? t.upToDate : t.checkFailed,
-        detail: details[notice],
-        buttons: [t.ok],
-        defaultId: 0,
-        cancelId: 0,
-      });
-    },
+    async notify(notice) { return (await dialogs(undefined, notice === 'current'))?.notify(notice); },
     userData: app.getPath('userData'),
     openExternal: url => shell.openExternal(url),
     async promptRelease(version, shown) {
