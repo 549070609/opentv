@@ -107,3 +107,35 @@ test('desktop PRs run the packaged Linux startup spec inside the required core c
   assert.equal(jobs.checks.name, 'OpenTV checks');
   assert.match(jobs.checks.steps[0].run, /"\$CORE" == success/);
 });
+
+test('scope consumes raw Git paths for packaged skills and keeps unrelated docs fast', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'opentv-scope-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  git('config', 'core.quotePath', 'true');
+  const commit = () => git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+    'commit', '--allow-empty', '-qm', 'fixture');
+  commit();
+  const scope = parse(read('.github/workflows/ci.yml')).jobs.scope.steps.find((step: { id?: string }) => step.id === 'scope');
+  const output = join(dir, 'outputs');
+  for (const [path, desktop] of [
+    ['skills/example/references/\u955c\u5934.md', true],
+    ['skills/example/with spaces\tand\nlines.md', true],
+    ['docs/\u955c\u5934.md', false],
+  ] as const) {
+    const base = git('rev-parse', 'HEAD');
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), 'fixture');
+    git('add', '--', path);
+    commit();
+    writeFileSync(output, '');
+    execFileSync('bash', ['-c', scope.run], { cwd: dir, env: {
+      PR_BASE_SHA: base, EVENT_NAME: 'pull_request', PR_BASE_REF: 'main',
+      RUNNER_TEMP: dir, GITHUB_OUTPUT: output,
+    } });
+    const flags = readFileSync(output, 'utf8').split('\n');
+    assert.ok(flags.includes('run_desktop=' + desktop), path);
+    assert.ok(flags.includes('run_core=' + desktop), path);
+  }
+});
