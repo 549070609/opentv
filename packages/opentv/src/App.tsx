@@ -1,4 +1,4 @@
-import { BRAND } from '../../../shared/brand.ts';
+import { BRAND } from '@shared/brand';
 import { isBasePath, type ProductMount } from '@opendesignai/contracts';
 import { connectShell } from '@opendesignai/shell-sdk';
 import { ShellProvider } from '@opendesignai/shell-sdk/react';
