@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { parse } from 'yaml';
 import { stagingPercentage, type Rollout } from './channel.ts';
 
 /** New stable releases reach this share of updater clients until someone expands the rollout. */
@@ -10,24 +11,73 @@ export const stableStartPercentage = 10;
 const file = 'start-rollout.json';
 
 /**
+ * The rollout the public updater feeds serve for `version`: 100 when full,
+ * a percentage or per-OS percentages while staged, and null when neither feed
+ * serves the version yet.
+ */
+export function liveRollout(version: string, feeds: { mac?: string; windows?: string }): Rollout | null {
+  const read = (source?: string) => {
+    if (source === undefined) return undefined;
+    const doc = parse(source, { maxAliasCount: 0 }) as { version?: unknown; stagingPercentage?: unknown } | null;
+    if (typeof doc?.version !== 'string') throw new Error('Unreadable public updater feed. Pass staging_percentage explicitly.');
+    if (doc.version !== version) return undefined;
+    return doc.stagingPercentage === undefined ? 100 : Number(doc.stagingPercentage);
+  };
+  let mac: number | undefined;
+  let windows: number | undefined;
+  try {
+    mac = read(feeds.mac);
+    windows = read(feeds.windows);
+  } catch (error) {
+    throw new Error('Cannot read the live rollout from the public updater feeds. Pass staging_percentage explicitly.', { cause: error });
+  }
+  if (mac === undefined && windows === undefined) return null;
+  if (mac === undefined || windows === undefined || ![mac, windows].every(p => Number.isInteger(p) && p >= 0 && p <= 100)) {
+    throw new Error(`The public updater feeds disagree about ${version}. Pass staging_percentage explicitly.`);
+  }
+  return mac === windows ? mac : { mac, windows };
+}
+
+function isFull(value: Rollout) {
+  return typeof value === 'object' ? value.mac === 100 && value.windows === 100 : value === 100;
+}
+
+/**
  * The rollout for a publication run. Explicit percentages win, including 100
- * for a full rollout. A new stable release that will move the channel
- * pointers starts at 10%. Test builds and backfills keep their behavior.
+ * for a full rollout. For the newest stable release, a version the feeds
+ * already serve keeps its live rollout, so retries and card previews never
+ * reset it. A version not served yet starts at 10%. Test builds and backfills
+ * keep their behavior.
  */
 export function startRollout(options: {
   requested: Rollout | undefined; channel: string; latestRelease: boolean; minVersion?: string; dir: string;
+  /** From liveRollout(). Undefined when unknown, which starts at 10% like null. */
+  live?: Rollout | null;
 }): Rollout | undefined {
-  const { requested, channel, latestRelease, minVersion, dir } = options;
+  const { requested, channel, latestRelease, minVersion, dir, live } = options;
+  // Never let a decision from an earlier run in a reused directory leak into this one.
+  rmSync(join(dir, file), { force: true });
   if (requested !== undefined || channel !== 'stable' || !latestRelease) return requested;
+  if (live != null && isFull(live)) return undefined;
+  const start = live ?? stableStartPercentage;
   if (minVersion) {
-    throw new Error(`Stable releases start at ${stableStartPercentage}% by default, and min_version requires a full rollout. ` +
-      'For an emergency forced upgrade pass staging_percentage=100 together with min_version.');
+    throw new Error(`This run would ${live == null ? `start the stable rollout at ${stableStartPercentage}%` : 'keep the active staged rollout'}, ` +
+      'and min_version requires a full rollout. For an emergency forced upgrade, follow the runbook: ' +
+      'run release-sync.yml with feeds_only=true, the tag, staging_percentage=100 and min_version.');
   }
-  writeFileSync(join(dir, file), JSON.stringify(stableStartPercentage) + '\n');
-  return stableStartPercentage;
+  writeFileSync(join(dir, file), JSON.stringify(start) + '\n');
+  return start;
 }
 
-export function loadStartRollout(dir: string) {
+export function loadStartRollout(dir: string): Rollout | undefined {
   const path = join(dir, file);
-  return existsSync(path) ? stagingPercentage(String(JSON.parse(readFileSync(path, 'utf8')))) : undefined;
+  if (!existsSync(path)) return undefined;
+  const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
+  if (typeof value === 'number') return stagingPercentage(String(value));
+  const { mac, windows } = (value ?? {}) as { mac?: unknown; windows?: unknown };
+  const percent = (p: unknown) => {
+    if (!Number.isInteger(p) || (p as number) < 0 || (p as number) > 100) throw new Error('Invalid stored start rollout');
+    return p as number;
+  };
+  return { mac: percent(mac), windows: percent(windows) };
 }

@@ -5,11 +5,11 @@ import { channelObjects, isLatestRelease, partial, rollout, setFloor } from './c
 import { checkInstalledClients } from './compatibility.ts';
 import { buildCard, send } from './feishu-release-card.ts';
 import { recordSyncAction, syncActionTime, withReleaseFacts } from './feishu-release-facts.ts';
-import { loadStartRollout, stableStartPercentage, startRollout } from './default-rollout.ts';
+import { liveRollout, loadStartRollout, stableStartPercentage, startRollout } from './default-rollout.ts';
 import { completeRelease, moveLatest, promotionTarget, repo, rollbackTag, updateNotes, type Release } from './github.ts';
 import { inspectRelease, versionOf, type Manifest } from './manifest.ts';
 import { updatePointers } from './pointers.ts';
-import { latestKey, publish, r2Store } from './r2.ts';
+import { downloadPublic, latestKey, publish, r2Store } from './r2.ts';
 
 const env = process.env;
 const dir = join(env.RUNNER_TEMP!, 'opentv-release');
@@ -35,6 +35,15 @@ function listReleases() {
 function promoted(release: Release) {
   if (!staged && !release.prerelease) moveLatest(release);
   appendFileSync(env.GITHUB_OUTPUT!, 'synced=true\npointers_updated=true\nfull=' + !staged + '\n');
+}
+
+async function servedRollout(manifest: Manifest) {
+  const root = new URL(`/opentv/desktop/${manifest.channel}/`, env.PUBLIC_ORIGIN || 'https://releases.open-design.ai');
+  const read = async (name: string) => {
+    const path = join(dir, 'live-' + name);
+    return await downloadPublic(new URL(name, root), path, true) === false ? undefined : readFileSync(path, 'utf8');
+  };
+  return liveRollout(manifest.version, { mac: await read('latest-mac.yml'), windows: await read('latest.yml') });
 }
 
 function summary(message: string) {
@@ -113,10 +122,16 @@ switch (process.argv[2]) {
     if (recovered.length) summary('Recovered from R2: ' + recovered.map(f => f.name).join(', '));
     const latestRelease = isLatestRelease(manifest, listReleases());
     if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `latest_release=${latestRelease}\n`);
-    percentage = startRollout({ requested, channel: manifest.channel, latestRelease, minVersion: env.MIN_VERSION, dir });
+    // Without a percentage, the newest stable release keeps what the public feeds already serve.
+    const live = requested === undefined && manifest.channel === 'stable' && latestRelease ? await servedRollout(manifest) : undefined;
+    percentage = startRollout({ requested, channel: manifest.channel, latestRelease, minVersion: env.MIN_VERSION, dir, live });
     const defaulted = percentage !== requested;
     staged = partial(percentage);
-    if (defaulted) summary(`Starting the stable rollout at ${stableStartPercentage}%. Pass staging_percentage=100 for a full rollout.`);
+    if (defaulted) {
+      summary(live == null
+        ? `Starting the stable rollout at ${stableStartPercentage}%. Pass staging_percentage=100 for a full rollout.`
+        : `Keeping the live rollout of ${tag} (${JSON.stringify(percentage ?? 100)}). Pass a percentage to change it.`);
+    }
     if (latestRelease) {
       const { copies, feeds } = channelObjects(manifest, files, percentage);
       if (manifest.channel === 'stable' && manifest.version !== '0.1.0') checkInstalledClients(manifest, files);
@@ -125,8 +140,10 @@ switch (process.argv[2]) {
           promotionTarget(tag, manifest.channel, true);
         } catch (error) {
           if (!defaulted) throw error;
-          throw new Error(`Cannot start ${tag} at the default ${stableStartPercentage}%. ` +
-            'If GitHub already serves it as Latest, re-run release-sync.yml with staging_percentage=100 for a full rollout.', { cause: error });
+          throw new Error(`Cannot stage ${tag} without an explicit percentage. If GitHub already serves it as Latest ` +
+            '(for example "Set as the latest release" was left checked), mark the previous stable release as Latest with ' +
+            '`gh release edit <previous-tag> --latest` and re-run release-sync.yml with this tag to start at 10%, ' +
+            'or re-run with staging_percentage=100 for a full rollout.', { cause: error });
         }
       }
       showPlan(manifest, { copies, feeds }, staged);
