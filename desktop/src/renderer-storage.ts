@@ -6,7 +6,7 @@ import { DEFAULT_OPENTV_PORT } from '../../shared/ports.ts';
 // Chromium keys localStorage by port. The profile remembers only the last
 // port, never the draft text. A sandboxed, preload-free data document can
 // access that origin's storage without contacting whoever now owns its port.
-export async function migrateRendererStorage(session: Session, url: string) {
+export async function migrateRendererStorage(session: Session, url: string, warmProfile: boolean) {
   const profile = session.storagePath;
   if (!profile) return;
   const target = new URL(url);
@@ -22,10 +22,11 @@ export async function migrateRendererStorage(session: Session, url: string) {
     await writeFile(marker + '.tmp', target.port, { mode: 0o600 });
     await rename(marker + '.tmp', marker);
   };
-  if (previous === target.port) return save();
+  // First launch has no legacy storage. Avoid starting another renderer on the cold path.
+  if ((!old && !warmProfile) || previous === target.port) return save();
 
   const origin = 'http://127.0.0.1:' + previous;
-  const { webContents: page } = new WebContentsView({ webPreferences: { session, sandbox: true, nodeIntegration: false } });
+  const { webContents: page } = new WebContentsView({ webPreferences: { session, sandbox: true, nodeIntegration: false, backgroundThrottling: false } });
   async function blank(base: string) {
     await page.loadURL('data:text/html,<html></html>', { baseURLForDataURL: base + '/' });
     if (await page.executeJavaScript('origin') !== base) throw new Error('Unexpected storage origin');

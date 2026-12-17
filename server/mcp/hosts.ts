@@ -730,7 +730,7 @@ async function setupMcpHostUnlocked(
     );
   }
 
-  const transportMode = options.transport ?? 'stdio';
+  let transportMode = options.transport ?? 'stdio';
   if (transportMode !== 'stdio' && transportMode !== 'http') {
     throw new McpSetupError(
       'MCP_TRANSPORT_INVALID',
@@ -755,6 +755,10 @@ async function setupMcpHostUnlocked(
   const execPath = options.execPath ?? process.execPath;
   const appVersion = options.appVersion ?? OPENTV_INSTALLER_APP_VERSION;
   const notes: string[] = [];
+  if (transportMode === 'http' && endpoint === options.session?.endpoint && (options.launcherOnly || !isSupportedMcpHost(host))) {
+    transportMode = 'stdio';
+    notes.push('Use the managed stdio launcher so this host can reconnect without copying a session bearer.');
+  }
 
   if (!dryRun && !force && isMacAppTranslocated({ platform, execPath, repoRoot, env })) {
     throw new McpSetupError(

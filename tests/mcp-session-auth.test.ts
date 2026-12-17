@@ -110,3 +110,17 @@ test('startup rotates only HTTP registrations owned by the active desktop profil
   assert.deepEqual(await rotate(session('stable', 43504)), ['cursor']);
   assert.equal(await readFile(candidate, 'utf8'), updated);
 });
+
+test('generic host handoffs use the managed launcher for authenticated Studio without printing secrets', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'generic-mcp-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const session = { endpoint: 'http://127.0.0.1:45679/mcp', token: 'fixture-never-print' };
+  const options = { home, projectsDir: home, host: 'windsurf', transport: 'http' as const, session };
+  const result = await setupMcpHost(options);
+  assert.equal(result.transport, 'stdio');
+  assert.ok(result.agentRegistration && 'args' in result.agentRegistration.transport);
+  assert.deepEqual(result.agentRegistration.transport.args, [result.launcherPath]);
+  assert.ok(!JSON.stringify(result).includes(session.token));
+  const custom = await setupMcpHost({ ...options, endpoint: 'http://localhost:42000/mcp' });
+  assert.equal(custom.transport, 'http');
+});
