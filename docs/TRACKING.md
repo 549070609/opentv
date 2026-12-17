@@ -115,8 +115,8 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 | `product` | `string` | 固定 `'opentv'`（用于数仓与其他 OpenDesign 产品隔离） | `properties.product` / `context.runtime` |
 | `surface` | `string` | `'web' \| 'desktop' \| 'external_mcp' \| 'server'` | `properties.surface` / `context.runtime` |
 | `install_id` | `string` | 桌面安装 UUID，复用 `tracking-identity.json` 的 `installation_id`，普通网页不提供 | `context.custom.install_id` |
-| `tracert_session_id` | `string` | 桌面渲染端与主进程共用进程会话 UUID。普通网页和由请求头关联的桌面 API 事件取 SDK 会话，API 关联仍使用 `identity.session_id` | `context.custom.tracert_session_id` |
-| `platform` / `arch` | `string` | Node、HTTP / Stdio MCP 和桌面主进程的运行平台与架构，取 Node 的 `process.platform` 和 `process.arch`。桌面回报上次会话时以原事件属性为准 | `context.custom` 和 `properties` 同名字段，另写 `context.device.os` |
+| `tracert_session_id` | `string` | 桌面渲染端与主进程共用进程会话 UUID。普通网页和由请求头关联的桌面 API 事件取 SDK 会话（仅复制合法 UUID），API 关联仍使用 `identity.session_id` | `context.custom.tracert_session_id` |
+| `platform` / `arch` | `string` | Node、HTTP / Stdio MCP 和桌面主进程的运行平台与架构，取 Node 的 `process.platform` 和 `process.arch`。桌面补报上次会话时沿用当时的架构 | `context.custom` 和 `properties` 同名字段，另写 `context.device.os` |
 | `release_channel` | `string` | 稳定更新包为 `stable`，测试渠道或关闭更新的桌面包为 `candidate`，独立运行的服务端和 MCP 为 `standalone`。候选包切到 Prod API 后仍为 `candidate` | `context.custom.release_channel` / `properties.release_channel` |
 | `os_version` | `string` | 操作系统内核版本，仅取 `os.release()` 开头至多四段数字，无法解析时为 `unknown`，不传构建后缀 | `context.custom.os_version` / `context.device.os_version` / `properties.os_version` |
 | `page` | `string` | **全浏览器事件自动注入**（含自动 `page_view` / `page_engagement` / `page_performance` 与全部自定义事件，空值和非法值按事件自身路径、规范路径、当前路由依次回退，无法识别时用 `other`），16 值闭集：`home \| projects \| assets \| plugins \| pricing \| mcp \| usage \| remake \| academy \| featured \| skills \| challenge \| settings \| canvas \| storyboard \| other` | `properties.page` |

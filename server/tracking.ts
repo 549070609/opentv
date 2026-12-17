@@ -63,10 +63,10 @@ import {
 
 declare const __OPENTV_UPDATE_CHANNEL__: 'stable' | 'test' | 'none';
 
-function runtimePlatform() {
+function runtimePlatform(arch: string = process.arch) {
   return {
     platform: process.platform,
-    arch: process.arch,
+    arch,
     release_channel: typeof __OPENTV_UPDATE_CHANNEL__ === 'undefined' ? 'standalone'
       : __OPENTV_UPDATE_CHANNEL__ === 'stable' ? 'stable' : 'candidate',
     // A custom kernel suffix can contain a hostname or a local build label.
@@ -98,6 +98,7 @@ export interface SaveInstallationAttributionOptions {
 }
 
 export interface RequestTrackingContext {
+  readonly sessionArch?: string;
   readonly sessionId?: string;
   readonly anonymousId?: string;
   readonly userId?: string | null;
@@ -794,16 +795,13 @@ export class OpenTvTrackingClient {
       const localFirstTouch = identityToUtmTouch(identity);
       const requestFirstTouch = sanitizeUtmTouch(ctx?.firstTouch ?? null);
       const requestUtm = sanitizeUtmTouch(ctx?.utm ?? null);
-      const firstTouch =
-        localFirstTouch ??
-        requestFirstTouch ??
-        (ctx?.utmScope === 'first_touch' ? requestUtm : null);
+      const firstTouch = localFirstTouch ?? requestFirstTouch ?? (ctx?.utmScope === 'first_touch' ? requestUtm : null);
       const sessionUtm = ctx?.utmScope === 'first_touch' ? null : requestUtm;
       const utmProps = buildUtmEventProperties({ firstTouch, sessionUtm });
       const utmContext = buildUtmContextAttribution({ firstTouch, sessionUtm });
       const defaultSurface: TrackingSurface =
         this.sdkName === 'tracert-mcp-stdio' ? 'external_mcp' : 'server';
-      const platform = runtimePlatform();
+      const platform = runtimePlatform(ctx?.sessionArch);
       const cleanedProps = sanitizeTrackingProperties({
         ...platform,
         product: OPENTV_PRODUCT,
@@ -821,7 +819,8 @@ export class OpenTvTrackingClient {
         },
         context: {
           custom: ctx?.surface === 'desktop'
-            ? { ...platform, install_id: identity.installation_id, tracert_session_id: sessionId }
+            ? { ...platform, install_id: identity.installation_id,
+                ...(UUID_RE.test(sessionId) ? { tracert_session_id: sessionId } : {}) }
             : platform,
           device: { os: platform.platform, os_version: platform.os_version },
           ...(utmContext ? { attribution: sanitizeTrackingProperties(utmContext) } : {}),

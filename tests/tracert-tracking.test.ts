@@ -358,6 +358,14 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
       assert.equal(event.identity?.session_id, join.tracert_session_id);
     }
     launch.end();
+    const marker = path.join(dir, 'desktop-session.json');
+    const previousArch = process.arch === 'arm64' ? 'x64' : 'arm64';
+    await writeFile(marker, JSON.stringify({ ...JSON.parse(await readFile(marker, 'utf8')), arch: previousArch }));
+    createSessionHealth(tracker, dir, '0.1.4', 'stable').end();
+    await tracker.flush();
+    const recovered = collector.events.find(e => e.event === 'desktop_session_ended');
+    assert.equal(recovered?.properties?.arch, previousArch);
+    assert.equal(recovered?.context?.custom?.arch, previousArch);
     await writeFile(configFilePath, '{');
     assert.equal(tracker.getDesktopTrackingContext(), undefined);
   });

@@ -76,7 +76,7 @@ export function createSessionHealth(
     tracker.capture(event, {
       current_version: session.current_version, release_channel: channel, arch: session.arch,
       platform: process.platform, ...facts,
-    }, { surface: 'desktop', sessionId: session.sessionId });
+    }, { surface: 'desktop', sessionId: session.sessionId, sessionArch: session.arch });
   }
 
   function consumePrevious() {
