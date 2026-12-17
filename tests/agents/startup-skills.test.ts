@@ -163,3 +163,17 @@ test('individual disconnect retains cleanup responsibility without enabling sync
   assert.deepEqual(await cleanupLocalIntegrations(options.env), { ok: true, failedHosts: [] });
   assert.ok(!existsSync(skill));
 });
+
+test('a later custom skill install preserves cleanup of the previously shared directory', async t => {
+  const { options, skills } = await fixture(t);
+  const custom = path.join(options.env.HOME, '自定义 skills');
+  await mcp.setupMcpHost({ ...options, host: 'codex', installSkills: true });
+  await mcp.setupMcpHost({ ...options, host: 'cursor', installSkills: false });
+  await mcp.uninstallMcpHost({ ...options, host: 'codex' });
+  await mcp.setupMcpHost({ ...options, host: 'cursor', installSkills: true, skillsDirectory: custom });
+  const skill = (dir: string) => path.join(dir, 'opentv-director', 'SKILL.md');
+  assert.ok(existsSync(skill(skills)) && existsSync(skill(custom)));
+  await mcp.uninstallMcpHost({ ...options, host: 'cursor' });
+  assert.ok(!existsSync(skill(custom)));
+  assert.ok(!existsSync(skill(skills)));
+});

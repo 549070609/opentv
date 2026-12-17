@@ -759,7 +759,7 @@ async function setupMcpHostUnlocked(
   const changes: Change[] = [];
   const now = new Date().toISOString();
   const record: HostInstallRecord = { transport: transportMode, skillsDirectory, launcherPath, endpoint, updatedAt: now };
-  if (!skillsDirectory) record.retainedSkillsDirectory = saved?.retainedSkillsDirectory;
+  if (saved?.retainedSkillsDirectory !== skillsDirectory) record.retainedSkillsDirectory = saved?.retainedSkillsDirectory;
   if (!skillsDirectory && (internalOpts.pendingSkills || (internalOpts.repair && saved?.pendingSkills))) {
     record.pendingSkills = true;
   }
@@ -1242,14 +1242,19 @@ async function uninstallMcpHostUnlocked(
     if (existing.invalid || entryReferencesPath(existing.raw, launcherPath)) launcherReferences.push(ref);
   }
 
-  const recordedSkills = saved?.skillsDirectory ?? saved?.retainedSkillsDirectory;
-  const targetSkillsDir = recordedSkills ? path.resolve(recordedSkills)
-    : prepared ? defaultHostSkillsDir(host, env) : undefined;
+  const cleanupDirs = (record?: HostInstallRecord) =>
+    [record?.skillsDirectory, record?.retainedSkillsDirectory].flatMap(dir => dir ? [path.resolve(dir)] : []);
+  const targets = new Map<string, string>();
+  for (const dir of cleanupDirs(saved)) targets.set(normalizeForMatch(dir), dir);
+  if (!targets.size && prepared) {
+    const dir = path.resolve(defaultHostSkillsDir(host, env));
+    targets.set(normalizeForMatch(dir), dir);
+  }
   delete hostsMap[host];
 
   const remainingHosts = Object.values(hostsMap);
+  const sharedDirs = new Set(remainingHosts.flatMap(cleanupDirs).map(normalizeForMatch));
   let otherDiskHostUsesLauncher = false;
-  let otherDiskHostUsesSameSkillsDir = false;
   for (const otherHost of SUPPORTED_MCP_HOSTS) {
     if (otherHost === host) continue;
     const otherSaved = Object.hasOwn(hostsMap, otherHost) ? hostsMap[otherHost] : undefined;
@@ -1261,33 +1266,20 @@ async function uninstallMcpHostUnlocked(
     if (!otherEntry.present) continue;
     if (entryReferencesPath(otherEntry.raw, launcherPath)) {
       otherDiskHostUsesLauncher = true;
-      if (targetSkillsDir) {
-        const otherSkillsDir = path.resolve(
-          otherSaved?.skillsDirectory ?? otherSaved?.retainedSkillsDirectory ?? defaultHostSkillsDir(otherHost, env),
-        );
-        if (normalizeForMatch(otherSkillsDir) === normalizeForMatch(targetSkillsDir)) {
-          otherDiskHostUsesSameSkillsDir = true;
-          // Keep a cleanup reference without granting consent to future sync.
-          if (removeSkills && otherSaved && !otherSaved.skillsDirectory) {
-            otherSaved.retainedSkillsDirectory = targetSkillsDir;
-          }
-        }
+      if (targets.size && !otherSaved?.skillsDirectory) {
+        const key = normalizeForMatch(path.resolve(defaultHostSkillsDir(otherHost, env)));
+        sharedDirs.add(key);
+        // Keep a cleanup reference without granting consent to future sync.
+        if (removeSkills && otherSaved && targets.has(key)) otherSaved.retainedSkillsDirectory = targets.get(key);
       }
     }
   }
 
-  const sharedSkillsStillUsed = Boolean(
-    targetSkillsDir &&
-      (otherDiskHostUsesSameSkillsDir ||
-        remainingHosts.some(
-          (rec) =>
-            rec.skillsDirectory &&
-            normalizeForMatch(path.resolve(rec.skillsDirectory)) === normalizeForMatch(targetSkillsDir),
-        )),
-  );
-
+  const sharedSkillsStillUsed = [...targets.keys()].some(key => sharedDirs.has(key));
   const removedSkills: string[] = [];
-  if (removeSkills && targetSkillsDir && !sharedSkillsStillUsed && existsSync(targetSkillsDir)) {
+  const prunable: string[] = [];
+  for (const [key, targetSkillsDir] of targets) {
+    if (!removeSkills || sharedDirs.has(key) || !existsSync(targetSkillsDir)) continue;
     const entries = await readdir(targetSkillsDir, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
@@ -1309,6 +1301,7 @@ async function uninstallMcpHostUnlocked(
           changes.push(removal);
         }
         removedSkills.push(entry.name);
+        prunable.push(skillDir);
       }
     }
   }
@@ -1362,14 +1355,14 @@ async function uninstallMcpHostUnlocked(
     changes.push({ file: statePath, before: stateBytes, after: jsonText(nextState) });
   }
   await tx.apply(changes);
-  if (targetSkillsDir) for (const name of removedSkills) await pruneSkill(path.join(targetSkillsDir, name));
+  for (const dir of prunable) await pruneSkill(dir);
 
   return {
     ok: true,
     host,
     configFile,
     removedConfig,
-    removedSkills,
+    removedSkills: [...new Set(removedSkills)],
     keptSharedSkills: sharedSkillsStillUsed,
     removedLauncher,
   };
@@ -1859,7 +1852,7 @@ export function setStartupSkillConsent(allow: boolean, options: BootstrapMcpHost
       if (!allow) continue;
       const skillsDirectory = path.resolve(defaultHostSkillsDir(host, env));
       record.skillsDirectory = skillsDirectory;
-      delete record.retainedSkillsDirectory;
+      if (record.retainedSkillsDirectory === skillsDirectory) delete record.retainedSkillsDirectory;
       const key = normalizeForMatch(skillsDirectory);
       if (dirs.has(key)) continue;
       dirs.add(key);
