@@ -5,21 +5,28 @@ import { findActivation, parseLink, type Activation } from './activation.ts';
 import { nativeStrings, resolveNativeLocale } from './i18n.ts';
 import { uploadBundle } from './import-bundle.ts';
 import { API_ENV, desktopEnvironment } from '../../shared/api-environment.ts';
-import { app, autoUpdater, BrowserWindow, Notification, dialog, ipcMain, Menu, nativeTheme, powerMonitor, session, shell, type BrowserWindowConstructorOptions, type MessageBoxOptions } from 'electron';
+import { isUiUrl, secureWindow } from './window-security.ts';
+import { app, session, safeStorage, autoUpdater, BrowserWindow, Notification, dialog, ipcMain, Menu, nativeTheme, powerMonitor, shell, type BrowserWindowConstructorOptions, type MessageBoxOptions } from 'electron';
 import { existsSync, mkdirSync } from 'node:fs';
+import { flushCompileCache } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DesktopAppInfo, DesktopMenuAction, DesktopPlatform } from './preload.ts';
 import { parseUiLocale, type UiLocale } from '../../shared/ui-preferences.ts';
-import { isAllowedExternalUrl, isAllowedWebExternalUrl } from '../../shared/external-urls.ts';
+import { isAllowedExternalUrl } from '../../shared/external-urls.ts';
 import { updateReadiness, type UpdateChannel } from './updatePolicy.ts';
 import { createDesktopUpdates, createShutdown } from './updates.ts';
+import { ownsUpdateProtocol, toastRequest, updateProtocolFor } from './windowsUpdateToast.ts';
 import { createDesktopTracker } from './desktopTracking.ts';
 import { createSessionHealth } from './sessionHealth.ts';
-import { createUpdateTracking } from './updateTracking.ts';
+import { observeHome, splashUrl, startupTiming } from './startup.ts';
+import { startMemorySampler } from './memory-sampler.ts';
+import { cacheDirectory, pruneOldCaches } from './compile-cache.ts';
+import type { createUpdateTracking } from './updateTracking.ts';
 import { guardCanvasLeave } from './canvasLeave.ts';
-import { readPersistedDesktopPreferences, resolveDesktopStartupTheme } from './preferences.ts';
+import { startDiagnostics } from './observability.ts';
+import { resolveDesktopConfigPath, readPersistedDesktopPreferences, resolveDesktopStartupTheme } from './preferences.ts';
 import { desktopRecovery } from './desktopRecovery.ts';
 import { DesktopSidecarManager } from './sidecar.ts';
 
@@ -48,11 +55,11 @@ const logs = platform === 'darwin'
   : path.join(profile, 'logs');
 // Recursive creation also prepares the profile on first launch.
 mkdirSync(crashDumps, { recursive: true, mode: 0o700 });
-mkdirSync(logs, { recursive: true, mode: 0o700 });
+try { mkdirSync(logs, { recursive: true, mode: 0o700 }); } catch { /* Logging is best effort. */ }
 app.setPath('userData', profile);
 app.setPath('sessionData', profile);
 app.setPath('crashDumps', crashDumps);
-app.setPath('logs', logs);
+if (existsSync(logs)) app.setPath('logs', logs);
 
 // Electron 43 takes the macOS Keychain service and Linux password store name
 // from app.name during PostCreateMainMessageLoop, before ready.
@@ -72,8 +79,14 @@ function resolveProjectsDir(): string {
   return process.env.OPENTV_PROJECTS_DIR?.trim() || path.join(os.homedir(), 'OpenTVProjects');
 }
 
-const singleLock = app.requestSingleInstanceLock();
-if (!singleLock) {
+// SSE and video ranges can occupy all six HTTP/1.1 slots on the app origin.
+app.commandLine.appendSwitch('ignore-connections-limit', '127.0.0.1,localhost');
+const initialArgs = process.argv.slice(1);
+const toastLaunch = platform === 'win32' ? toastRequest(initialArgs) : undefined;
+const singleLock = toastLaunch ? app.requestSingleInstanceLock(toastLaunch) : app.requestSingleInstanceLock();
+// Only an existing instance can own this card. Exit after forwarding even
+// if we acquired the lock, before creating a sidecar, window or updater.
+if (!singleLock || toastLaunch) {
   app.quit();
   process.exit(0);
 }
@@ -139,10 +152,31 @@ function desktopTargetRoute(target: DesktopOpenTarget): string {
   return target.view && Object.hasOwn(viewPaths, target.view) ? viewPaths[target.view] : '/';
 }
 
-let pendingOpenTarget: DesktopOpenTarget | null = parseOpenTargetArgs(process.argv.slice(1));
+let pendingOpenTarget: DesktopOpenTarget | null = parseOpenTargetArgs(initialArgs);
 
-const sidecar = new DesktopSidecarManager({
-  resolveProxy: url => session.defaultSession.resolveProxy(url),
+const timing = startupTiming();
+const cacheDir = cacheDirectory(profile, app.getVersion());
+const warmProfile = existsSync(path.join(profile, 'Preferences'));
+const isCandidate = Boolean(candidate) || updateChannel !== 'stable';
+const tracker = app.isPackaged ? createDesktopTracker(appRoot, app.getVersion(), candidate?.home) : undefined;
+let startupFailed = false;
+let shutdown: ReturnType<typeof createShutdown>;
+const diagnostics = startDiagnostics({
+  tracker, logs, crashDumps, dist: srcDir, channel: isCandidate ? 'candidate-' + API_ENV : 'stable',
+  config: resolveDesktopConfigPath({ candidateHome: candidate?.home, apiEnv: API_ENV, appRoot, env: process.env }),
+  locale: currentLocale, window: () => mainWindow, stopping: () => startupFailed || !!shutdown?.active,
+  archive: client => sidecar.archive(client),
+});
+const sidecar: DesktopSidecarManager = new DesktopSidecarManager({
+  diagnostics: diagnostics.sidecar,
+  storage: safeStorage,
+  cacheDir,
+  onSpawn: () => timing.mark('sidecar_spawn'),
+  resolveProxy: async url => {
+    // Port selection and OS proxy reads can start before Electron's session exists.
+    await app.whenReady();
+    return session.defaultSession.resolveProxy(url);
+  },
   appRoot,
   packaged: app.isPackaged,
   projectsDir,
@@ -190,11 +224,10 @@ function strings() {
 }
 
 let mainWindow: BrowserWindow | null = null;
-let startupFailed = false;
 let currentTheme: 'light' | 'dark' = 'dark';
 let sidecarAppUrl: string | null = null;
 const pending: Activation[] = [];
-const initial = pendingOpenTarget ? undefined : findActivation(process.argv.slice(1), isolated);
+const initial = pendingOpenTarget ? undefined : findActivation(initialArgs, isolated);
 if (initial) pending.push(initial);
 let draining = false;
 let opening: Promise<void> | undefined;
@@ -247,25 +280,46 @@ async function drainActivations(): Promise<void> {
   }
 }
 // Installation errors can arrive after the sidecar has exited.
-const tracker = app.isPackaged ? createDesktopTracker(appRoot, app.getVersion(), candidate?.home) : undefined;
-const health = tracker && createSessionHealth(tracker, profile, app.getVersion(), candidate || updateChannel !== 'stable' ? 'candidate' : 'stable');
+const health = tracker && createSessionHealth(tracker, profile, app.getVersion(), isCandidate ? 'candidate' : 'stable');
 app.on('quit', () => health?.end());
-const updateTracking = tracker && !candidate && updateChannel === 'stable'
-  ? createUpdateTracking(appRoot, profile, app.getVersion(), tracker)
-  : undefined;
+// Launch health and performance share one tracker. Neither depends on the
+// lazy updater module being ready when the renderer first paints.
+const performanceTracker = !candidate && updateChannel === 'stable' ? tracker : undefined;
+let updateTracking: ReturnType<typeof createUpdateTracking> | undefined;
+async function initializeUpdates() {
+  if (!performanceTracker) return;
+  const { createUpdateTracking } = await import('./updateTracking.ts');
+  updateTracking = createUpdateTracking(appRoot, profile, app.getVersion(), performanceTracker);
+}
+
+let observedHome = false;
+async function reportHome(win: BrowserWindow) {
+  if (observedHome || !performanceTracker?.isActive()) return;
+  if (!await observeHome(win) || win.isDestroyed() || shutdown.active || startupFailed) return;
+  observedHome = true;
+  if (performanceTracker.isActive()) timing.home(performanceTracker, warmProfile);
+}
+
+let switchCandidate: (() => void) | undefined;
 const recovery = desktopRecovery({
-  app, Window: BrowserWindow, dialogs: dialog, manager: sidecar,
+  diagnostics, Window: BrowserWindow, dialogs: dialog, manager: sidecar,
   locale: currentLocale, shuttingDown: () => startupFailed || shutdown.active,
   rendererGone: reason => { health?.rendererGone(reason); },
   publish: url => { sidecarAppUrl = url; },
-  ready: () => { void drainActivations(); },
+  ready() {
+    diagnostics.logger.log('main', 'info', 'window_loaded');
+    if (mainWindow) void reportHome(mainWindow).catch(() => {});
+    void drainActivations();
+  },
 });
-const shutdown = createShutdown(
-  () => {
+shutdown = createShutdown(
+  async () => {
     // Shutdown has been approved. Stopping the sidecar can reject startup
     // before Electron emits quit, while the final telemetry flush is pending.
     health?.cancelLaunch();
-    return recovery.stop();
+    await recovery.stop();
+    // No connector may still be writing to the outgoing candidate session.
+    switchCandidate?.();
   },
   () => app.quit(),
   reason => {
@@ -274,9 +328,18 @@ const shutdown = createShutdown(
       reason === 'failed' ? t.verificationFailed : t.installFailed;
     dialog.showErrorBox('OpenDesign TV', detail);
   },
-  updateTracking && { ...updateTracking, staged: () => updates?.staged },
+  {
+    report: event => updateTracking?.report(event),
+    flush: () => updateTracking?.flush(),
+    staged: () => updates?.staged,
+  },
   async mode => updates ? updates.prepareInstall(mode) : { status: 'withdrawn' },
 );
+
+// open() joins this supervised launch and handles any failure with the window.
+void recovery.start().then(started => {
+  if (started) timing.mark('sidecar_ready');
+}, () => {});
 
 let afterCanvasSave: ReturnType<typeof guardCanvasLeave>;
 
@@ -310,7 +373,7 @@ function buildWindowOptions(preloadPath: string): BrowserWindowConstructorOption
     height: 920,
     minWidth: 960,
     minHeight: 620,
-    show: false,
+    show: true,
     title: 'OpenDesign TV',
     ...(iconPath ? { icon: iconPath } : {}),
     backgroundColor,
@@ -322,6 +385,7 @@ function buildWindowOptions(preloadPath: string): BrowserWindowConstructorOption
       nodeIntegration: false,
       sandbox: true,
       spellcheck: false,
+      v8CacheOptions: 'bypassHeatCheck',
     },
   };
 
@@ -377,19 +441,13 @@ function checkForUpdates() {
 }
 
 function registerIpc(): void {
-  function isSidecarPage(url: string) {
-    const page = URL.parse(url);
-    return page && ['http:', 'https:'].includes(page.protocol) && sidecarAppUrl &&
-      page.origin === new URL(sidecarAppUrl).origin;
-  }
-
   function handle<Args extends unknown[]>(channel: string, run: (win: BrowserWindow, ...args: Args) => unknown) {
     ipcMain.handle(channel, (event, ...args: Args) => {
       const win = mainWindow;
       const frame = event.senderFrame;
       if (!win || win.isDestroyed() || !sidecarAppUrl || event.sender !== win.webContents ||
           !frame || frame !== win.webContents.mainFrame) return;
-      if (!isSidecarPage(frame.url)) return;
+      if (!isUiUrl(frame.url, sidecarAppUrl)) return;
       return run(win, ...args);
     });
   }
@@ -398,7 +456,7 @@ function registerIpc(): void {
     const frame = win.webContents.mainFrame;
     // Recheck after asynchronous scans and the native confirmation dialog.
     const trusted = () => win === mainWindow && !win.isDestroyed() &&
-      frame === win.webContents.mainFrame && isSidecarPage(frame.url);
+      frame === win.webContents.mainFrame && isUiUrl(frame.url, sidecarAppUrl);
     if (command === 'scan') return inventory.scan();
     if (!storageGroups.includes(group)) throw new Error('Invalid storage group');
     if (command === 'reveal') {
@@ -424,6 +482,9 @@ function registerIpc(): void {
   });
 
   handle('opentv:check-for-updates', () => checkForUpdates());
+  handle('opentv:export-diagnostics', (_win, client: unknown) => diagnostics.exportArchive(client));
+  handle('opentv:open-logs-dir', () => diagnostics.openLogs());
+  handle('opentv:renderer-error', (_win, reason: unknown, fault: unknown) => diagnostics.rendererError(reason, fault));
 
   if (candidate) {
     handle('opentv:switch-api-environment', async (win, next: unknown) => {
@@ -440,8 +501,10 @@ function registerIpc(): void {
       });
       if (response !== 1 || win !== mainWindow || shutdown.active) return;
       await afterCanvasSave('quit', () => {
-        candidate.saveSelection(next);
-        app.relaunch();
+        switchCandidate = () => {
+          candidate.saveSelection(next);
+          app.relaunch();
+        };
         win.hide();
         void shutdown.quit();
       });
@@ -625,20 +688,30 @@ function installMenu(): void {
       ],
     }] : []),
     // Windows uses a hidden title bar with an overlay. Settings exposes About & Updates.
-    ...(platform === 'linux' ? [{ label: t.help, submenu: [checkItem] }] : []),
+    {
+      label: t.help,
+      submenu: [
+        ...(platform === 'linux' ? [checkItem] : []),
+        { label: t.exportDiagnostics + '…', accelerator: 'CmdOrCtrl+Shift+D', click: () => void diagnostics.exportArchive() },
+        { label: t.openLogs, click: () => void diagnostics.openLogs() },
+      ],
+    },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
   menuStrings = t;
 }
 
 function openMainWindow(preferences = readDesktopPreferences(), initial = false): Promise<void> {
-  return opening ??= createMainWindow(preferences, initial).then(() => {
+  if (startupFailed || shutdown.active) return Promise.resolve();
+  if (mainWindow) return opening ?? Promise.resolve();
+  // A Mac window can close before its service is ready. Its pending launch
+  // must neither block a reopen nor drain activations for the replacement.
+  const task = createMainWindow(preferences, initial).finally(() => {
+    if (opening !== task) return;
     opening = undefined;
     void drainActivations();
-  }, error => {
-    opening = undefined;
-    throw error;
   });
+  return opening = task;
 }
 
 async function createMainWindow(preferences: typeof startupPreferences, initial: boolean): Promise<void> {
@@ -657,6 +730,8 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
   nativeTheme.themeSource = startupTheme.themeSource;
 
   const win = new BrowserWindow(buildWindowOptions(preloadPath));
+  timing.mark('window_shown');
+  secureWindow(win, () => sidecarAppUrl, session.defaultSession, url => shell.openExternal(url));
   mainWindow = win;
   win.webContents.on('did-finish-load', sendUpdateStatus);
   void win.webContents.setVisualZoomLevelLimits(1, 1);
@@ -665,7 +740,6 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
   win.on('session-end', () => health?.end());
   win.once('ready-to-show', () => {
     if (closing || startupFailed || shutdown.active) return;
-    win.show();
     health?.windowRevealed();
     if (platform === 'darwin' && typeof win.setWindowButtonPosition === 'function') {
       try {
@@ -706,18 +780,13 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
   win.on('closed', () => {
     if (mainWindow === win) {
       mainWindow = null;
+      opening = undefined;
       health?.cancelLaunch();
     }
   });
 
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (isAllowedWebExternalUrl(url)) {
-      void shell.openExternal(url).catch(() => undefined);
-    }
-    return { action: 'deny' };
-  });
-
   await recovery.open(win, afterCanvasSave, {
+    splash: splashUrl(currentTheme === 'light', currentLocale()),
     closing: () => closing,
     initialUrl(origin) {
       const target = pendingOpenTarget;
@@ -773,8 +842,16 @@ function focusMainWindow(win: BrowserWindow): void {
   applyFocus();
 }
 
-app.on('second-instance', (_event, argv, cwd) => {
+// Retain the Electron object too, so GC cannot detach live banner events.
+let windowsUpdateToast: { notification: Notification; uri?: string; restart: () => void } | undefined;
+
+app.on('second-instance', (_event, argv, cwd, data) => {
   const args = argv.slice(1);
+  const request = platform === 'win32' ? toastRequest(args, data) : undefined;
+  if (request) {
+    if (request.updateToast && request.updateToast === windowsUpdateToast?.uri) windowsUpdateToast.restart();
+    return;
+  }
   const target = parseOpenTargetArgs(args);
   const activation = target ? { route: desktopTargetRoute(target) } : findActivation(args, isolated, cwd);
   if (activation) enqueue(activation);
@@ -847,11 +924,19 @@ function createUpdates() {
   }
 
   return createDesktopUpdates({
-    report: updateTracking?.report,
+    logger: diagnostics.logger.updater,
+    report(event) {
+      diagnostics.logger.log('updater', 'error_category' in event ? 'warn' : 'info', event.type, {
+        outcome: 'outcome' in event ? event.outcome : undefined,
+        category: 'error_category' in event ? event.error_category : undefined,
+      });
+      updateTracking?.report(event);
+    },
     packaged: app.isPackaged,
     channel: updateChannel,
     currentVersion: app.getVersion(),
     invalidated() {
+      windowsUpdateToast = undefined;
       if (menuUpdateVersion) {
         menuUpdateVersion = undefined;
         installMenu();
@@ -937,7 +1022,7 @@ function createUpdates() {
       return response === 2 ? 'skip' : 'later';
     },
     nativeMacUpdater: autoUpdater,
-    showReady(version, restart, shown, failed) {
+    async showReady(version, restart, shown, failed) {
       if (shutdown.active) return;
       // On macOS isSupported() can be true even when the user hasn't granted
       // permission. Keep a passive command available even with no window open.
@@ -953,24 +1038,33 @@ function createUpdates() {
         silent: true,
         ...(platform === 'darwin' ? { actions: [{ type: 'button' as const, text: t.restart }] } : {}),
       });
+      let activate = restart;
       if (platform === 'win32') {
-        // Electron 43's default toast has no launch arguments. A click in
-        // Action Center can arrive via COM after the live banner times out.
+        // Use Windows protocol activation for both the banner and its retained
+        // card. Electron generates a fresh UUID for each Notification. Only
+        // this running instance can match it to the current staged update.
+        const updateProtocol = updateProtocolFor(isolated);
+        const useProtocol = await ownsUpdateProtocol(app, process.execPath, updateProtocol);
+        if (shutdown.active || updates.staged?.target !== version) return;
+        const launch = useProtocol ? `${updateProtocol}://restart/${notification.id}` : `type=click&tag=${notification.id}`;
+        activate = () => {
+          if (windowsUpdateToast?.notification === notification &&
+              !shutdown.active && updates.staged?.target === version) restart();
+        };
+        windowsUpdateToast = { notification, uri: useProtocol ? launch : undefined, restart: activate };
         const xml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-        notification.toastXml = `<toast launch="type=click&amp;tag=${notification.id}">` +
+        notification.toastXml = `<toast activationType="${useProtocol ? 'protocol' : 'foreground'}" launch="${xml(launch)}">` +
           `<visual><binding template="ToastGeneric"><text>${xml(notification.title)}</text>` +
           `<text>${xml(notification.body)}</text></binding></visual><audio silent="true"/></toast>`;
-        // Keep this notification alive and ignore other or stale activations.
-        // The live click and COM callback share the same one-shot restart.
+        // Keep Electron's COM path for installs without our protocol handler.
         Notification.handleActivation(details => {
-          if (details.type === 'click' && details.arguments === `type=click&tag=${notification.id}` &&
-              !shutdown.active && updates.staged?.target === version) restart();
+          if (details.type === 'click' && details.arguments === launch) activate();
         });
       }
       notification.once('show', shown);
       notification.once('failed', failed);
-      notification.once('click', restart);
-      notification.once('action', restart);
+      notification.once('click', activate);
+      notification.once('action', activate);
       notification.show();
     },
     async confirmRestart(version, shown) {
@@ -993,14 +1087,23 @@ function createUpdates() {
 }
 
 void app.whenReady().then(async () => {
+  timing.mark('electron_ready');
   health?.electronReady();
   if (platform !== 'win32') powerMonitor.on('shutdown', () => health?.end());
   app.setName('OpenDesign TV');
   updates = createUpdates();
+  diagnostics.ready();
   registerIpc();
   installMenu();
-  await openMainWindow(startupPreferences, true);
+  if (performanceTracker) {
+    app.on('will-quit', startMemorySampler(performanceTracker, () => app.getAppMetrics(), () => sidecar.readRss()));
+  }
+  await Promise.all([openMainWindow(startupPreferences, true), initializeUpdates()]);
   if (startupFailed || shutdown.active) return;
+  if (cacheDir) {
+    flushCompileCache();
+    void pruneOldCaches(cacheDir).catch(() => {});
+  }
   app.on('browser-window-focus', () => sidecar.refreshProjects());
   powerMonitor.on('resume', () => sidecar.refreshProjects());
   const stopUpdates = updates.start(powerMonitor);
@@ -1012,8 +1115,12 @@ void app.whenReady().then(async () => {
 async function failStartup(error: unknown) {
   if (startupFailed || shutdown.active) return;
   startupFailed = true;
-  await health?.failed(error);
-  dialog.showErrorBox('OpenDesign TV', strings().startFailed(String(error)));
-  // The failed window cannot service a canvas save request.
-  await shutdown.quit();
+  try {
+    // Both reporters have bounded flushes. A telemetry failure must never
+    // prevent local recovery or trigger a second launch report.
+    await Promise.allSettled([health?.failed(error), diagnostics.startupFailed(error)]);
+  } finally {
+    // The failed window cannot service a canvas save request.
+    await shutdown.quit();
+  }
 }
