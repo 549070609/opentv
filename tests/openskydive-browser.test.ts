@@ -113,7 +113,8 @@ for (const hosted of [true, false]) {
         window.unmountVoice();
         window.releaseVoice();
         await new Promise(resolve => setTimeout(resolve, 50));
-        return { ...document.body.dataset, cancelledBeforeUnmount };
+        const { capture, attempts } = document.body.dataset;
+        return { capture, attempts, cancelledBeforeUnmount };
       });
       assert.equal(state.capture, undefined);
       assert.equal(state.attempts, '1');
