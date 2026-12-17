@@ -192,7 +192,7 @@ test('Windows upgrade dialogs cannot select a renderer Later button or stale UIA
   assert.match(script, /throw 'Upgrade process exited/);
 });
 
-test('only the pinned baseline gets a disposable Chromium data directory', async () => {
+test('only the pinned baseline gets the Chromium user-data-dir switch for SPKI', async () => {
   const source = await readFile(new URL('./upgrade.mjs', import.meta.url), 'utf8');
   assert.match(source, /launchPackaged\(\{ \.\.\.options, args: \[[^\]]*'--user-data-dir=' \+ join\(work, 'chromium'\)[^\]]*\.\.\.feed.args/);
   assert.equal(source.match(/--user-data-dir/g)?.length, 1);
@@ -289,4 +289,23 @@ test('only the public 0.1.2 installer uses the pre-layout, default connection po
   const spec = await readFile(new URL('./packaged.spec.mjs', import.meta.url), 'utf8');
   assert.match(spec, /packagedChecks\(version, desktop.env.OPENTV_E2E_PUBLIC_VERSION\)/);
   assert.match(spec, /checkLoopbackConnections\(page, streams\)[\s\S]*if \(layout\) [\s\S]*layout\.json/);
+});
+
+test('Windows upgrade preflight rejects the actual roaming OpenTV profile before installing', async t => {
+  const { checkWindowsUser } = await import('./lifecycle.mjs');
+  const roaming = join(await workspace(t), '测试 用户', 'Roaming');
+  const lookup = (file, args) => {
+    assert.equal(file, 'pwsh');
+    assert.ok(args.at(-1).includes("[Environment]::GetFolderPath('ApplicationData')"));
+    return roaming + '\r\n';
+  };
+  await mkdir(join(roaming, 'OpenTV Test'), { recursive: true });
+  checkWindowsUser(lookup);
+  await mkdir(join(roaming, 'OpenTV'));
+  await writeFile(join(roaming, 'OpenTV', 'Preferences'), '{}');
+  assert.throws(() => checkWindowsUser(lookup), /Existing OpenTV user data/);
+  assert.throws(() => checkWindowsUser(() => ''), /ApplicationData/);
+  assert.throws(() => checkWindowsUser(() => { throw new Error('lookup failed'); }), /lookup failed/);
+  const source = await readFile(new URL('./upgrade.mjs', import.meta.url), 'utf8');
+  assert.match(source, /if \(win\) checkWindowsUser\(\);[\s\S]+checkMacUser\(homedir\(\)\)[\s\S]+await target.install\(\)/);
 });

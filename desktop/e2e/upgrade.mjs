@@ -11,7 +11,7 @@ import {
 } from './upgrade-driver.mjs';
 import { serveUpdate, versionParts } from './feed.mjs';
 import { alive } from './fixture.mjs';
-import { checkMacUser, json, readRuntime, until } from './lifecycle.mjs';
+import { checkMacUser, checkWindowsUser, json, readRuntime, until } from './lifecycle.mjs';
 import { windowAction as macWindowAction, windowTool } from './window.mjs';
 import { installation, reports, seedProject, verifyProject, win } from './install.mjs';
 
@@ -20,7 +20,8 @@ assert.ok(['restart', 'quit'].includes(requestedMode));
 const previous = /^OpenDesign-TV-(\d+\.\d+\.\d+)-/.exec(basename(baseline))?.[1];
 versionParts(previous);
 assert.equal((await readFile(join(candidateDir, 'candidate-api-env.txt'), 'utf8')).trim(), 'prod');
-if (process.platform === 'darwin') checkMacUser(homedir());
+if (win) checkWindowsUser();
+else if (process.platform === 'darwin') checkMacUser(homedir());
 const dialogs = win || await canUseMacDialogs(await windowTool());
 const mode = macUpgradeMode(previous, requestedMode, dialogs, process.argv.includes('--allow-legacy-quit'));
 const target = await installation(resolve(baseline), process.argv.includes('--legacy'));
@@ -65,6 +66,7 @@ try {
   await writeFile(config, JSON.stringify({ settings: { telemetryEnabled: false, locale: 'en-US' } }), { flag: 'wx' });
   async function launchBaseline() {
     app = await launchPackaged({ ...options, args: [
+      // Enable Chromium's SPKI exception. Electron still uses the OS profile checked above.
       '--user-data-dir=' + join(work, 'chromium'), '--no-proxy-server', ...feed.args, '--noerrdialogs',
     ] });
     const { page } = app;
