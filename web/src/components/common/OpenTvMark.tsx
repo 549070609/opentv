@@ -11,7 +11,7 @@ export interface OpenTvMarkProps {
 export function OpenTvMark({
   size = 20,
   className,
-  title = 'OpenDesign TV',
+  title = 'OpenTV',
   decorative = true,
   style,
 }: OpenTvMarkProps) {

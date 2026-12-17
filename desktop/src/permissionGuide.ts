@@ -262,8 +262,8 @@ function buildGuideHtml(iconDataUrl: string, initialPane: PermissionPane, locale
     </div>
     <div class="stage">
       <div class="drag-tile" id="dragTile" draggable="true" title="${copy.dragTitle}">
-        <img src="${iconDataUrl}" alt="OpenDesign TV" />
-        <span class="drag-name">OpenDesign TV</span>
+        <img src="${iconDataUrl}" alt="OpenTV" />
+        <span class="drag-name">OpenTV</span>
       </div>
       <div class="hint">
         <span class="arrow">${copy.arrow}</span>

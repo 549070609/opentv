@@ -43,12 +43,12 @@
     !insertmacro removeOwnedProtocol HKCU "${UPDATE_PROTOCOL_KEY}" "$previousUserInstall"
   ${EndIf}
 
-  WriteRegStr SHELL_CONTEXT "${DEEP_LINK_PROTOCOL_KEY}" "" "URL:OpenDesign TV"
+  WriteRegStr SHELL_CONTEXT "${DEEP_LINK_PROTOCOL_KEY}" "" "URL:OpenTV"
   WriteRegStr SHELL_CONTEXT "${DEEP_LINK_PROTOCOL_KEY}" "URL Protocol" ""
   WriteRegStr SHELL_CONTEXT "${DEEP_LINK_PROTOCOL_KEY}\shell\open\command" "" '"$appExe" -- "%1"'
 
   # Notification Center can launch the installed app after the banner expires.
-  WriteRegStr SHELL_CONTEXT "${UPDATE_PROTOCOL_KEY}" "" "URL:OpenDesign TV Update"
+  WriteRegStr SHELL_CONTEXT "${UPDATE_PROTOCOL_KEY}" "" "URL:OpenTV Update"
   WriteRegStr SHELL_CONTEXT "${UPDATE_PROTOCOL_KEY}" "URL Protocol" ""
   WriteRegStr SHELL_CONTEXT "${UPDATE_PROTOCOL_KEY}\shell\open\command" "" '"$appExe" -- "%1"'
   System::Call 'shell32::SHChangeNotify(i, i, i, i) v (0x08000000, 0, 0, 0)'

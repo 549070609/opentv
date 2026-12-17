@@ -385,7 +385,7 @@ export function getClientConfigs(
       stdioSetupCommand: 'npm run setup -- --host claude',
       httpSetupCommand: 'npm run setup -- --host claude --transport http',
       pluginInstallCommand:
-        'claude plugin marketplace add nexu-io/opendesign-tv && claude plugin install opentv@opentv',
+        'claude plugin marketplace add nexu-io/opentv && claude plugin install opentv@opentv',
       supportsOneClickSetup: true,
       configText: claudeStdio,
       stdioConfigText: claudeStdio,
@@ -401,7 +401,7 @@ export function getClientConfigs(
       stdioSetupCommand: 'npm run setup -- --host codex',
       httpSetupCommand: 'npm run setup -- --host codex --transport http',
       pluginInstallCommand:
-        'codex plugin marketplace add https://github.com/nexu-io/opendesign-tv && codex plugin add opentv@opentv',
+        'codex plugin marketplace add https://github.com/nexu-io/opentv && codex plugin add opentv@opentv',
       supportsOneClickSetup: true,
       configText: codexStdio,
       stdioConfigText: codexStdio,
@@ -485,7 +485,7 @@ export function getClientConfigs(
       nativePlugin: {
         pathHint: '~/.dsh/profiles/web/cordis.patch.yml (or integrations/dsh/)',
         startCommand: `node --experimental-strip-types ${JSON.stringify(path.join(repoDir, 'integrations', 'dsh', 'start.ts'))}`,
-        configText: `# 1) Install the native OpenDesign TV DSH Cordis plugin (Sidebar + Canvas + MCP + Action Cards):
+        configText: `# 1) Install the native OpenTV DSH Cordis plugin (Sidebar + Canvas + MCP + Action Cards):
 # npm run pack --prefix ${JSON.stringify(path.join(repoDir, 'integrations', 'dsh'))}
 # dsh plugin --profile web add ${JSON.stringify(path.join(repoDir, 'integrations', 'dsh', 'dist', 'opentv-dsh-0.1.0.tgz'))}
 #
@@ -714,8 +714,8 @@ async function handleJsonRpcMessage(
           {
             uriTemplate: 'opentv://skills/{slug}',
             name: 'opentv-skills',
-            title: 'OpenDesign TV Skill Playbooks',
-            description: 'Dynamic OpenDesign TV skill playbooks (SKILL.md) enabled in the Skill Marketplace.',
+            title: 'OpenTV Skill Playbooks',
+            description: 'Dynamic OpenTV skill playbooks (SKILL.md) enabled in the Skill Marketplace.',
             mimeType: 'text/markdown',
           },
         ],

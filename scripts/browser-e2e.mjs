@@ -153,7 +153,7 @@ async function main() {
       page,
       'e2e-01-home-dark.png',
       'home-dashboard.png',
-      'OpenDesign TV Home Dashboard (1440x900 dark theme) with a composer, playable samples and editable templates',
+      'OpenTV Home Dashboard (1440x900 dark theme) with a composer, playable samples and editable templates',
     );
 
     // Check the whole grid, including the two playable samples and the partial last row.
@@ -206,7 +206,7 @@ async function main() {
     await page.waitForSelector('dialog[open] video', { hidden: true });
     assert.equal(await countProjects(), projectCount);
     assert.equal(await page.$('[data-testid="tab-add-project-btn"]'), null);
-    assert.equal(await page.$eval('.otv-wordmark', el => el.textContent), 'OpenDesign TV');
+    assert.equal(await page.$eval('.otv-wordmark', el => el.textContent), 'OpenTV');
     assert.ok(await page.$('.otv-announcement + [data-testid="project-tab-bar"]'));
     assert.equal(await page.$('.otv-row1-start button'), null);
     await page.click('[data-testid="home-import-menu"]');
@@ -229,7 +229,7 @@ async function main() {
       page,
       'e2e-01b-home-light.png',
       null,
-      'OpenDesign TV Home Dashboard (1440x900 light theme) matching LibTV light layout',
+      'OpenTV Home Dashboard (1440x900 light theme) matching LibTV light layout',
     );
     await page.click('[data-testid="sidebar-user-btn"]');
     await page.waitForSelector('[data-slot="dark-mode-option"][data-mode="dark"]', { timeout: 5_000 });
@@ -298,7 +298,7 @@ async function main() {
       page,
       'e2e-11-usage-analytics.png',
       'usage-analytics.png',
-      'Usage & Cost Analytics Dashboard comparing OpenDesign TV spend vs Seedance 2.5 benchmark',
+      'Usage & Cost Analytics Dashboard comparing OpenTV spend vs Seedance 2.5 benchmark',
     );
 
     // Featured Templates Remix -> opens real multi-node template project
@@ -457,7 +457,7 @@ async function main() {
       page,
       'e2e-02-canvas-dark.png',
       'canvas-workspace.png',
-      'OpenDesign TV Infinite Canvas (Fit-View) showing full Neon Rain 9:16 Short Drama DAG + Docked Agent Panel',
+      'OpenTV Infinite Canvas (Fit-View) showing full Neon Rain 9:16 Short Drama DAG + Docked Agent Panel',
     );
 
     // Test Branch A/B Compare button on Shot 1 Video node, then Undo it back so DAG stays clean
@@ -620,7 +620,7 @@ async function main() {
       page,
       'e2e-06-storyboard-dark.png',
       'storyboard-mode.png',
-      'OpenDesign TV v2 Storyboard Mode with Consistency Lock, Multi-Track Timeline, Shot Controls & FFmpeg Player',
+      'OpenTV v2 Storyboard Mode with Consistency Lock, Multi-Track Timeline, Shot Controls & FFmpeg Player',
     );
 
     await clickByText(page, '.otv-storyboard button', '返回节点画布');
@@ -684,7 +684,7 @@ async function main() {
       page,
       'e2e-09-canvas-light.png',
       'canvas-light.png',
-      'OpenDesign TV Infinite Canvas in Light Theme (Fit-View)',
+      'OpenTV Infinite Canvas in Light Theme (Fit-View)',
     );
 
     await page.click('[data-testid="rail-settings-btn"]');
@@ -840,7 +840,7 @@ async function main() {
       page,
       'e2e-10-narrow-900px.png',
       null,
-      'OpenDesign TV Canvas Workspace at narrow 900x720 viewport with zero horizontal overflow',
+      'OpenTV Canvas Workspace at narrow 900x720 viewport with zero horizontal overflow',
     );
 
     await page.click('[data-testid="tab-home-btn"]');

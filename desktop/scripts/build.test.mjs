@@ -57,8 +57,9 @@ test('builder keeps the NSIS install identity and expands the renamed artifacts'
   assert.equal(win.appInfo.id, 'io.opentv.desktop');
   assert.equal(win.appInfo.productFilename, 'OpenTV');
   assert.equal(getWindowsInstallationDirName(win.appInfo, true), 'OpenTV');
-  assert.equal(nsis.shortcutName, 'OpenDesign TV');
-  assert.equal(nsis.uninstallDisplayName, 'OpenDesign TV');
+  assert.equal(packager.config.linux.desktop.entry.Name, 'OpenTV');
+  assert.equal(nsis.shortcutName, 'OpenTV');
+  assert.equal(nsis.uninstallDisplayName, 'OpenTV');
   assert.equal(win.expandArtifactNamePattern(nsis, 'exe', Arch.x64), prefix + '-win-x64-setup.exe');
   assert.equal(win.expandArtifactNamePattern(portable, 'exe', Arch.x64), prefix + '-win-x64-portable.exe');
   for (const arch of ['arm64', 'x64']) {
@@ -96,7 +97,7 @@ test('candidate keeps separate OS handlers and leaves stable project association
   const packager = new Packager({ projectDir: path.resolve(import.meta.dirname, '..') });
   await packager.validateConfig();
   assert.equal(new WinPackager(packager).appInfo.id, 'io.opentv.desktop.candidate');
-  assert.equal(packager.config.nsis.shortcutName, 'OpenDesign TV Candidate');
+  assert.equal(packager.config.nsis.shortcutName, 'OpenTV Candidate');
   assert.deepEqual(packager.config.fileAssociations, []);
   assert.deepEqual(packager.config.protocols[0].schemes, ['opendesign-tv-candidate']);
 });
@@ -154,7 +155,7 @@ test('Mac DMG and updater preserve both installed paths and the pre-launch MCP c
   const contents = path.join(app, 'Contents');
   const info = await parsePlistFile(path.join(contents, 'Info.plist'));
   assert.equal(info.CFBundleName, 'OpenDesign TV');
-  assert.equal(info.CFBundleDisplayName, 'OpenDesign TV');
+  assert.equal(info.CFBundleDisplayName, 'OpenTV');
   assert.equal(info.CFBundleExecutable, 'OpenTV');
   assert.deepEqual(info.CFBundleLocalizations, ['en', 'zh_CN', 'ja', 'ko']);
   assert.deepEqual(info.CFBundleURLTypes.flatMap(type => type.CFBundleURLSchemes), ['opendesign-tv']);

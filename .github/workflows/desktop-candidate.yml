@@ -635,7 +635,7 @@ jobs:
           codesign --verify --deep --strict -R="identifier \"$bundle_id\" and $developer_id" "$app"
           [[ "$(plutil -extract CFBundleExecutable raw "$plist")" == OpenTV ]]
           [[ "$(plutil -extract CFBundleName raw "$plist")" == "OpenDesign TV" ]]
-          [[ "$(plutil -extract CFBundleDisplayName raw "$plist")" == "OpenDesign TV" ]]
+          [[ "$(plutil -extract CFBundleDisplayName raw "$plist")" == "OpenTV" ]]
           test -x "$app/Contents/MacOS/OpenTV"
           test -x "$app/Contents/Frameworks/Squirrel.framework/Resources/ShipIt"
           server="$app/Contents/Resources/app-server"
@@ -811,7 +811,7 @@ jobs:
           ### 内部测试包首次打开说明
           仅供内部测试。请先确认安装包来自本次构建。
 
-          - macOS 包未经公证，首次打开 OpenDesign TV（OpenDesign TV.app）如被拦截，请前往「系统设置 → 隐私与安全性」，在 OpenDesign TV 提示旁点「仍要打开」。
+          - macOS 包未经公证，首次打开 OpenTV（OpenDesign TV.app）如被拦截，请前往「系统设置 → 隐私与安全性」，在 OpenTV 提示旁点「仍要打开」。
           - Windows 安装包如未签名且被 SmartScreen 拦截，请点「更多信息 → 仍要运行」。
           EOF
 

@@ -394,6 +394,11 @@ test('desktop hides direct pricing before page load, renders notices as text, an
   await page.click('[data-testid="dismiss-banner"]');
   await page.waitForSelector('.otv-row1-start[data-window-inset]');
   assert.equal(await page.$eval('.otv-row1-start', el => (el as HTMLElement).style.paddingLeft), '76px');
+  assert.deepEqual(await page.$eval('.otv-wordmark', el => {
+    const mark = el.getBoundingClientRect();
+    const row = el.closest('.otv-row1-start')!.getBoundingClientRect();
+    return { text: el.textContent, fits: mark.width > 0 && mark.right <= row.right };
+  }), { text: 'OpenTV', fits: true });
 
   signedIn = true;
   await page.goto(url + '/settings/account?lang=en', { waitUntil: 'domcontentloaded' });

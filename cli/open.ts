@@ -212,7 +212,7 @@ async function spawnDetachedLocalServer(
   const fallbackOrigin = `http://127.0.0.1:${port}`;
   while (Date.now() < deadline) {
     if (spawnError) {
-      throw new CliError('STUDIO_START_FAILED', `Failed to start local OpenDesign TV server: ${spawnError.message}`, {
+      throw new CliError('STUDIO_START_FAILED', `Failed to start local OpenTV server: ${spawnError.message}`, {
         exitCode: CLI_EXIT.ERROR,
       });
     }
@@ -228,7 +228,7 @@ async function spawnDetachedLocalServer(
   }
   throw new CliError(
     'STUDIO_START_TIMEOUT',
-    `Local OpenDesign TV server did not become healthy on ${fallbackOrigin} within ${Math.round(waitMs / 1000)}s.`,
+    `Local OpenTV server did not become healthy on ${fallbackOrigin} within ${Math.round(waitMs / 1000)}s.`,
     { exitCode: CLI_EXIT.ERROR },
   );
 }
@@ -270,7 +270,7 @@ export async function openStudioCanvas(
         ...(options.projectId ? { projectId: options.projectId } : {}),
         ...(options.canvasId ? { canvasId: options.canvasId } : {}),
         view,
-        hint: preview.hint || 'Running inside DeepSeek Harness: open the embedded OpenDesign TV panel.',
+        hint: preview.hint || 'Running inside DeepSeek Harness: open the embedded OpenTV panel.',
       };
     }
     const isDesktop = client.runtime?.managedBy === 'desktop-sidecar';
@@ -298,7 +298,7 @@ export async function openStudioCanvas(
       ...(options.projectId ? { projectId: options.projectId } : {}),
       ...(options.canvasId ? { canvasId: options.canvasId } : {}),
       view,
-      hint: 'Running inside DeepSeek Harness: open the embedded OpenDesign TV right split panel.',
+      hint: 'Running inside DeepSeek Harness: open the embedded OpenTV right split panel.',
     };
   }
 

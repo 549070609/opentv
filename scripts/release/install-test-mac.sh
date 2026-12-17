@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# OpenDesign TV macOS test-channel installer
+# OpenTV macOS test-channel installer
 # Installs a Developer ID signed test build without Apple notarization quarantine prompts.
 
 DEFAULT_LATEST_URL="https://releases.open-design.ai/opentv/desktop/test/latest.json"
@@ -25,7 +25,7 @@ Options:
   --arch <arm64|x64>   Override detected macOS architecture
   --install-dir <dir>  Target Applications directory (default: /Applications)
   --latest-url <url>   Override latest.json URL
-  --no-launch          Install without launching OpenDesign TV
+  --no-launch          Install without launching OpenTV
   -h, --help           Show this help
 EOF
 }
@@ -158,13 +158,13 @@ DOWNLOAD_URL="$PRIMARY_URL"
 
 if [[ "$USE_MIRROR" == "1" && "$MIRROR_ORIGIN" == https://* ]]; then
   MIRROR_URL="${MIRROR_ORIGIN%/}/$VERSION/$FILE_NAME"
-  echo "==> Downloading OpenDesign TV v$VERSION ($ARCH) from internal mirror..."
+  echo "==> Downloading OpenTV v$VERSION ($ARCH) from internal mirror..."
   if ! curl --proto =https -fL --progress-bar "$MIRROR_URL" -o "$ARCHIVE_PATH"; then
     echo "Mirror download failed, falling back to $PRIMARY_URL..." >&2
     curl --proto =https -fL --progress-bar "$PRIMARY_URL" -o "$ARCHIVE_PATH"
   fi
 else
-  echo "==> Downloading OpenDesign TV v$VERSION ($ARCH) from $DOWNLOAD_URL..."
+  echo "==> Downloading OpenTV v$VERSION ($ARCH) from $DOWNLOAD_URL..."
   curl --proto =https -fL --progress-bar "$DOWNLOAD_URL" -o "$ARCHIVE_PATH"
 fi
 
@@ -245,7 +245,7 @@ if [[ -n "$BACKUP_APP" && -d "$BACKUP_APP" ]]; then
   BACKUP_APP=""
 fi
 
-echo "==> OpenDesign TV v$VERSION ($ARCH) installed to $TARGET_APP"
+echo "==> OpenTV v$VERSION ($ARCH) installed to $TARGET_APP"
 if [[ "$NO_LAUNCH" != "1" ]]; then
   open "$TARGET_APP"
 fi

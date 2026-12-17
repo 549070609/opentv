@@ -867,7 +867,7 @@ describe('desktop update entry points', () => {
     assert.deepEqual(proxyCalls, ['https://example.invalid/']);
     assert.equal(splashes.length, 1);
     if (platform === 'win32') assert.equal(await readFile(path.join(profile, 'Preferences'), 'utf8'), 'existing');
-    assert.deepEqual(names, platform === 'win32' ? ['OpenDesign TV'] : [profileName, 'OpenDesign TV']);
+    assert.deepEqual(names, platform === 'win32' ? ['OpenTV'] : [profileName, 'OpenTV']);
     return {
       launches, splashes, get starts() { return starts; },
       handlers, event, bridge, dialogs, result, updater, updates, actions, sidecarDir,
@@ -1357,7 +1357,7 @@ describe('desktop update entry points', () => {
       ]);
       assert.equal(existsSync(f.marker), false);
       assert.equal(f.dialogs.length, 1);
-      assert.equal(f.dialogs[0].message, 'Unable to start OpenDesign TV');
+      assert.equal(f.dialogs[0].message, 'Unable to start OpenTV');
       const marker = JSON.parse(await readFile(path.join(f.logs, 'crash-marker.json'), 'utf8'));
       assert.equal(marker.reason, reason);
       assert.equal(marker.role, 'renderer');
@@ -1398,7 +1398,7 @@ describe('desktop update entry points', () => {
       ]);
       assert.deepEqual(f.actions, ['flush:1000', 'stop', 'quit']);
       assert.equal(f.dialogs.length, 1);
-      assert.equal(f.dialogs[0].message, 'Unable to start OpenDesign TV');
+      assert.equal(f.dialogs[0].message, 'Unable to start OpenTV');
       const marker = JSON.parse(await readFile(path.join(f.logs, 'crash-marker.json'), 'utf8'));
       assert.equal(marker.reason, reason);
       assert.equal(marker.role, 'renderer');
@@ -1429,7 +1429,7 @@ describe('desktop update entry points', () => {
     ]);
     assert.deepEqual(f.actions, ['flush:1000', 'stop', 'quit']);
     assert.equal(f.dialogs.length, 1);
-    assert.equal(f.dialogs[0].message, 'Unable to start OpenDesign TV');
+    assert.equal(f.dialogs[0].message, 'Unable to start OpenTV');
   });
 
   test('an error page revealed before load rejection cannot count as a launch or trigger a second recovery', async t => {
@@ -1447,7 +1447,7 @@ describe('desktop update entry points', () => {
     assert.deepEqual(f.actions, ['flush:1000', 'stop', 'quit']);
     assert.equal(f.dialogs.length, 1);
     assert.equal(message.mock.calls[0].arguments[0], f.window);
-    assert.equal(f.dialogs[0].message, 'Unable to start OpenDesign TV');
+    assert.equal(f.dialogs[0].message, 'Unable to start OpenTV');
   });
 
   test('only a loaded and revealed workspace can recover in place and mark the running session crashed', async t => {
@@ -1498,7 +1498,7 @@ describe('desktop update entry points', () => {
       ]);
       assert.deepEqual(f.actions, fail ? ['flush:1000', 'stop', 'quit'] : []);
       assert.equal(f.dialogs.length, fail ? 2 : 1);
-      if (fail) assert.equal(f.dialogs[1].message, 'Unable to start OpenDesign TV');
+      if (fail) assert.equal(f.dialogs[1].message, 'Unable to start OpenTV');
     }
   });
 
@@ -1550,7 +1550,7 @@ describe('desktop update entry points', () => {
       assert.deepEqual(states, [true, false]);
       assert.equal(fixture.checks, 1);
       assert.equal(dialogs.length, 1);
-      assert.equal(dialogs[0].message, zh ? 'OpenDesign TV 已是最新版本' : 'OpenDesign TV is up to date');
+      assert.equal(dialogs[0].message, zh ? 'OpenTV 已是最新版本' : 'OpenTV is up to date');
       assert.equal(dialogs[0].detail, zh ? '当前版本 0.1.0' : 'Current version: 0.1.0');
     }
   });
@@ -1569,7 +1569,7 @@ describe('desktop update entry points', () => {
         const file = menu.find(item => item.label === (zh ? '文件' : 'File'));
         assert.equal(file.submenu[0].label, zh ? '新建项目' : 'New Project');
         if (platform === 'darwin') {
-          assert.equal(menu[0].submenu[0].label, zh ? '关于 OpenDesign TV' : 'About OpenDesign TV');
+          assert.equal(menu[0].submenu[0].label, zh ? '关于 OpenTV' : 'About OpenTV');
           assert.equal(menu.find(item => item.role === 'windowMenu').label, zh ? '窗口' : 'Window');
         }
         if (platform !== 'win32') {
@@ -1579,7 +1579,7 @@ describe('desktop update entry points', () => {
         const pending = bridge.checkForUpdates();
         result.resolve({ isUpdateAvailable: false });
         await pending;
-        assert.equal(dialogs[0].message, zh ? 'OpenDesign TV 已是最新版本' : 'OpenDesign TV is up to date');
+        assert.equal(dialogs[0].message, zh ? 'OpenTV 已是最新版本' : 'OpenTV is up to date');
         assert.equal(dialogs[0].detail, zh ? '当前版本 0.1.0' : 'Current version: 0.1.0');
         assert.equal(dialogs[0].buttons[0], zh ? '好' : 'OK');
         assert.equal(await bridge.selectFolder(), null);
@@ -1650,12 +1650,12 @@ describe('desktop update entry points', () => {
     assert.equal(fixture.menu[0].submenu[1].label, '检查更新…');
     result.reject(new Error('offline'));
     await pending;
-    assert.equal(dialogs[0].message, 'OpenDesign TV 检查更新失败');
+    assert.equal(dialogs[0].message, 'OpenTV 检查更新失败');
     await bridge.setLocale('system');
     assert.equal(fixture.menuCount, 3);
     assert.equal(fixture.menu[0].submenu[1].label, 'Check for Updates…');
     await bridge.checkForUpdates();
-    assert.equal(dialogs[1].message, 'OpenDesign TV could not check for updates');
+    assert.equal(dialogs[1].message, 'OpenTV could not check for updates');
   });
 
   test('release prompts, notifications and restart confirmations read the current language', async t => {
@@ -1668,18 +1668,18 @@ describe('desktop update entry points', () => {
       if (platform === 'darwin') native.emit('update-downloaded');
       await updates.check('startup');
       if (platform === 'linux') {
-        assert.equal(dialogs[0].message, '发现新版本 OpenDesign TV 0.1.1');
+        assert.equal(dialogs[0].message, '发现新版本 OpenTV 0.1.1');
         assert.equal(dialogs[0].buttons[0], '下载新版本');
         continue;
       }
-      assert.equal(fixture.toast.title, 'OpenDesign TV 0.1.1 已准备好');
+      assert.equal(fixture.toast.title, 'OpenTV 0.1.1 已准备好');
       if (platform === 'darwin') assert.equal(fixture.toast.actions[0].text, '立即重启');
       else assert.match(fixture.toast.toastXml, /点击此通知立即重启/);
       await bridge.checkForUpdates();
       assert.equal(dialogs[0].buttons[0], '立即重启');
       await bridge.setLocale('en-US');
       await bridge.checkForUpdates();
-      assert.equal(dialogs[1].message, 'Restart to install OpenDesign TV 0.1.1?');
+      assert.equal(dialogs[1].message, 'Restart to install OpenTV 0.1.1?');
       if (platform === 'darwin') {
         assert.equal(fixture.menu[0].submenu[2].label, 'Restart to Install 0.1.1');
       }

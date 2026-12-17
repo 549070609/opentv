@@ -134,20 +134,20 @@ export function startDiagnostics(options: {
       const data = await createDesktopArchive({ logs, crashDumps, includeMemory, incidentId: incident, version, channel, gpu, marker: snapshot, sidecar });
       await writeFile(result.filePath, data, { mode: 0o600 });
     } catch {
-      if (!parent?.isDestroyed()) dialog.showErrorBox('OpenDesign TV', t.saveDiagnosticsFailed);
+      if (!parent?.isDestroyed()) dialog.showErrorBox('OpenTV', t.saveDiagnosticsFailed);
     } finally { exporting = false; }
   }
 
   async function openLogs() {
     if (await shell.openPath(logs).catch(() => 'failed')) {
-      dialog.showErrorBox('OpenDesign TV', nativeStrings[locale()].openLogsFailed);
+      dialog.showErrorBox('OpenTV', nativeStrings[locale()].openLogsFailed);
     }
   }
 
   async function showStartupFailure() {
     const t = nativeStrings[locale()];
     const result = await showMessage({
-      type: 'info', title: 'OpenDesign TV',
+      type: 'info', title: 'OpenTV',
       message: t.startFailed,
       detail: t.incidentId + ' ' + id,
       buttons: [t.quit, t.exportDiagnostics + '…', t.openLogs],

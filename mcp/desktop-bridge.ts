@@ -7,7 +7,7 @@ import { desktopAccountDir } from '../server/providers/desktop-account.ts';
 import { hasEncryptedKey } from '../server/providers/desktop-secrets.ts';
 import { readConfigBytes } from '../server/providers/private-config.ts';
 
-export const desktopRequired = 'Open OpenDesign TV with the same profile and reconnect this MCP client to use protected credentials. Check task state before retrying. For independent use, set a separate OPENTV_CONFIG_PATH.';
+export const desktopRequired = 'Launch OpenTV with the same profile and reconnect this MCP client to use protected credentials. Check task state before retrying. For independent use, set a separate OPENTV_CONFIG_PATH.';
 
 // Check again on each standalone call. A client may have started before the
 // desktop migrated the profile. Never silently switch users to a stale CLI login.

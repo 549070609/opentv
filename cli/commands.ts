@@ -56,7 +56,7 @@ const VALID_VIEWS = new Set<OpenStudioView>([
 
 export function renderMainHelp(): string {
   return [
-    `OpenDesign TV CLI (opentv) v${OPENTV_INSTALLER_APP_VERSION}`,
+    `OpenTV CLI (opentv) v${OPENTV_INSTALLER_APP_VERSION}`,
     '',
     'Usage:',
     '  opentv <command> [subcommand] [args] [options]',
@@ -72,8 +72,8 @@ export function renderMainHelp(): string {
     '  opentv login [--wait]           Sign in to OpenDesign via browser authorization',
     '  opentv logout                   Sign out of OpenDesign',
     '  opentv workspace list|use <id>  List or switch OpenDesign billing workspace',
-    '  opentv open [projectId]         Open or focus OpenDesign TV Studio on a project canvas',
-    '  opentv update check [--refresh] Check if a newer OpenDesign TV Desktop client is available',
+    '  opentv open [projectId]         Open or focus OpenTV Studio on a project canvas',
+    '  opentv update check [--refresh] Check if a newer OpenTV Desktop client is available',
     '',
     'Canvas & Workflow Authoring:',
     '  opentv project list|create|use|unuse|export|import',
@@ -669,7 +669,7 @@ export async function dispatchCommand(
       if (!wait && explicitNoWait && rt.client.mode === 'local') {
         throw new CliError(
           'LOGIN_WAIT_REQUIRED',
-          '`opentv login --no-wait` requires a running OpenDesign TV Studio server; in local mode the login session exits when the CLI exits.',
+          '`opentv login --no-wait` requires a running OpenTV Studio server; in local mode the login session exits when the CLI exits.',
           {
             exitCode: CLI_EXIT.USAGE,
             hint: 'Run `opentv login --wait` (or omit `--no-wait`) to complete browser login locally.',

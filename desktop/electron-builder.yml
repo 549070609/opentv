@@ -1,5 +1,6 @@
 # Channel-specific appId, protocols, fileAssociations and shortcuts.
 extends: file:scripts/channel.cjs
+# Keep existing installation paths and macOS Helper names for upgrades.
 productName: OpenDesign TV
 copyright: Copyright © OpenTV Contributors
 artifactName: OpenDesign-TV-${version}-${os}-${arch}.${ext}
@@ -69,11 +70,12 @@ mac:
   # ShipIt relaunches from the installed path. Keep its executable identity
   # independent of the display name and the DMG's OpenDesign TV.app filename.
   extendInfo:
+    CFBundleDisplayName: OpenTV
     CFBundleExecutable: OpenTV
     CFBundleLocalizations: *uiLanguages
-    NSMicrophoneUsageDescription: OpenDesign TV 需要使用麦克风来接收你的语音操控指令（仅在本地识别）。
-    NSScreenCaptureUsageDescription: OpenDesign TV 需要读取当前画面以实现实时视觉操控与屏幕指引。
-    NSAppleEventsUsageDescription: OpenDesign TV 需要系统事件权限以跨应用协作与操控。
+    NSMicrophoneUsageDescription: OpenTV 需要使用麦克风来接收你的语音操控指令（仅在本地识别）。
+    NSScreenCaptureUsageDescription: OpenTV 需要读取当前画面以实现实时视觉操控与屏幕指引。
+    NSAppleEventsUsageDescription: OpenTV 需要系统事件权限以跨应用协作与操控。
   icon: build/icon.icns
   category: public.app-category.video
   hardenedRuntime: true
@@ -133,6 +135,9 @@ linux:
   electronLanguages: *resourceLanguages
   executableName: opentv
   syncDesktopName: true
+  desktop:
+    entry:
+      Name: OpenTV
   icon: build/icon.png
   category: Video
   maintainer: OpenTV <maintainers@opentv.dev>

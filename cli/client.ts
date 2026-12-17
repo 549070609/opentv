@@ -416,7 +416,7 @@ export class CliClient {
       name: 'Quick Studio',
       kind: 'video',
       aspectRatio: aspectRatio || '9:16',
-      description: 'Auto-created workspace for OpenDesign TV CLI quick generations.',
+      description: 'Auto-created workspace for OpenTV CLI quick generations.',
       tags: ['cli-quick'],
     });
     const projectId = created.project?.id;

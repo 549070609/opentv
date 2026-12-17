@@ -305,7 +305,7 @@ export function OpenSkydiveSettingsSection() {
       setMicGranted(true);
       pushToast(isZh ? '麦克风权限已开启' : 'Microphone permission granted', 'success');
     } catch {
-      pushToast(isZh ? '请在系统设置中允许 OpenDesign TV 访问麦克风' : 'Allow microphone in System Settings', 'error');
+      pushToast(isZh ? '请在系统设置中允许 OpenTV 访问麦克风' : 'Allow microphone in System Settings', 'error');
     }
   };
 

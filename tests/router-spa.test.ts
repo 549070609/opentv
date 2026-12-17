@@ -98,7 +98,7 @@ describe('Desktop project shortcuts', () => {
   });
 });
 
-describe('OpenDesign TV History Router & SPA Fallback Tests', () => {
+describe('OpenTV History Router & SPA Fallback Tests', () => {
   const tempDirs: string[] = [];
 
   async function makeTempDir(prefix: string): Promise<string> {
@@ -1678,7 +1678,7 @@ describe('OpenDesign TV History Router & SPA Fallback Tests', () => {
       await page.waitForSelector('.tv-estimates b', { visible: true });
       await page.evaluate(() => document.fonts.ready);
       assert.equal(await page.evaluate(() => location.pathname), '/pricing');
-      assert.equal(await page.title(), '料金 · OpenDesign TV');
+      assert.equal(await page.title(), '料金 · OpenTV');
       assert.ok(requestedAssets.some(p => p.includes('PricingPage')));
       assert.equal(await page.$$eval('.tv-packs article', cards => cards.length), 5);
       assert.equal(await page.$$eval('.tv-estimates b', nodes => nodes.length), 40);
@@ -1777,13 +1777,18 @@ describe('OpenDesign TV History Router & SPA Fallback Tests', () => {
 
       // Direct navigation to restored routes renders their views cleanly
       for (const [restoredRoute, expectedSelector] of [
-        ['/academy', 'main h1.otv-page-title'],
-        ['/challenge', 'main h1.otv-page-title'],
+        ['/academy', '[data-testid="academy-coming-soon"]'],
+        ['/challenge', '[data-testid="challenge-coming-soon"]'],
         ['/usage', '[data-testid="usage-view"]'],
       ] as const) {
         await page.goto(`${url}${restoredRoute}`, { waitUntil: 'domcontentloaded', timeout: 20_000 });
         await page.waitForSelector(expectedSelector, { timeout: 10_000 });
         assert.equal(await page.$('[data-testid="not-found-page"]'), null);
+        if (restoredRoute === '/academy' || restoredRoute === '/challenge') {
+          assert.match(await page.title(), / · OpenTV$/);
+          assert.equal(await page.$eval('.otv-coming-soon-pill', el => el.textContent?.trim()), 'Coming soon');
+          assert.equal(await page.$$eval('.otv-coming-soon-actions button', els => els.length), 2);
+        }
       }
 
       // Also verify modal cards (HelpModal) do not get vertically crushed in short viewports.

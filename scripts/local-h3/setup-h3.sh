@@ -129,7 +129,7 @@ elif [[ -n "$ACTIVE_ENDPOINT" && -n "$ACTIVE_ENGINE" && -z "$OFFLINE_DIR" ]]; th
         --base-url "$ACTIVE_ENDPOINT" \
         --engine "$ACTIVE_ENGINE"
     fi
-    log "OpenDesign TV is now connected to your running local MiniMax H3 service!"
+    log "OpenTV is now connected to your running local MiniMax H3 service!"
     exit 0
   fi
 fi
@@ -147,7 +147,7 @@ log "Selected local engine: ${ENGINE} (platform: ${PLATFORM}/${ARCH}, dir: ${INS
 
 # 4A. ComfyUI reuse path
 if [[ "$ENGINE" == "comfyui" ]]; then
-  log "Configuring OpenDesign TV to connect to ComfyUI at http://127.0.0.1:${PORT}."
+  log "Configuring OpenTV to connect to ComfyUI at http://127.0.0.1:${PORT}."
   log "Make sure your ComfyUI instance has MiniMax H3 nodes installed and is started on port ${PORT}."
   node "$SCRIPT_DIR/register-h3.mjs" --base-url "http://127.0.0.1:${PORT}" --engine comfyui
   log "Done! Start ComfyUI (or run: bash scripts/local-h3/start-h3.sh --engine comfyui)."
@@ -207,15 +207,15 @@ if [[ "$ENGINE" == "h3c" ]]; then
     --h3c-bin "$H3C_BIN" \
     --h3c-model-dir "$MODEL_DIR"
 
-  log "h3.c setup complete and registered in OpenDesign TV!"
+  log "h3.c setup complete and registered in OpenTV!"
   exit 0
 fi
 
 # 4C. macOS default -> pure headless Metal h3.c (never install third-party GUI wrapper apps)
 if [[ "$PLATFORM" == "Darwin" ]]; then
-  log "On macOS Apple Silicon, OpenDesign TV uses pure headless Metal h3.c (no third-party GUI app required)."
+  log "On macOS Apple Silicon, OpenTV uses pure headless Metal h3.c (no third-party GUI app required)."
   exec bash "$SCRIPT_DIR/setup-h3.sh" --engine h3c --mirror "$MIRROR" --dir "$INSTALL_DIR" --port "$PORT" ${OFFLINE_DIR:+--offline-dir "$OFFLINE_DIR"}
 fi
 
-log "Start FreeVideo or ComfyUI first, then rescan Local H3 in OpenDesign TV."
+log "Start FreeVideo or ComfyUI first, then rescan Local H3 in OpenTV."
 exit 1

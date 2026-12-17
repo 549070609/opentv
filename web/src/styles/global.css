@@ -197,8 +197,9 @@ select option {
   transition: opacity 140ms ease;
 }
 
-.otv-row1-start[data-window-inset] .otv-wordmark {
-  display: none;
+/* Leave room for the wordmark beside macOS controls on the narrow sidebar. */
+.otv-row1-start[data-window-inset] .otv-brand-lockup {
+  padding-inline: 0;
 }
 
 .otv-brand-lockup:hover {

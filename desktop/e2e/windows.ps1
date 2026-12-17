@@ -16,7 +16,7 @@ if ($env:OPENTV_API_ENV -eq 'test' -or $env:OPENTV_UPDATE_CHANNEL -eq 'test') {
   $appId = 'io.opentv.desktop.candidate'
   $schemes = 'opendesign-tv-candidate', 'opentv-update-candidate'
   $key = 'Software\2ab22c32-2d01-5c91-b44c-95da1bdf6c17'
-  $names = '^(OpenTV|OpenDesign TV|OpenDesign TV Candidate)( \(\d+\))?$'
+  $names = '^(OpenTV|OpenDesign TV|OpenTV Candidate|OpenDesign TV Candidate)( \(\d+\))?$'
 }
 function Get-Installs {
   foreach ($hive in 'HKCU:', 'HKLM:') {
