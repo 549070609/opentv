@@ -8,7 +8,7 @@ import { test, type TestContext } from 'node:test';
 import { parse } from 'yaml';
 import { BRAND } from '../shared/brand.ts';
 import {
-  channelFeed, compareVersions, compatFeedAssetName, compatPayloadPairs,
+  channelFeed, channelObjects, compareVersions, compatFeedAssetName, compatPayloadPairs,
   isLatestRelease, latestAliasNames, rollout, stagingPercentage,
 } from '../scripts/release/channel.ts';
 import { checkInstalledClients } from '../scripts/release/compatibility.ts';
@@ -1298,4 +1298,20 @@ test('renamed test assets cannot bypass compatibility mapping with the wrong ver
   const zip = release.assets.find(asset => asset.name.endsWith('.zip'))!;
   zip.name = zip.name.replace('0.1.4-test.1', '0.1.4');
   assert.throws(() => plan(release), /Unexpected release asset/);
+});
+
+test('manual downloads keep both brand names on stable and test when pointing at an older release', t => {
+  for (const channel of ['test', 'stable']) {
+    const { manifest, objects, root, prefix } = existingChannel('OpenDesign-TV', channel, '0.1.3', true);
+    const files = temp(t);
+    for (const name of ['latest-mac.yml', 'latest.yml']) writeFileSync(join(files, name), objects.get(prefix + name)!);
+    const { copies } = channelObjects(manifest, files, undefined, 'OpenTV');
+    assert.equal(copies.length, 8);
+    for (const { suffix } of platforms) {
+      for (const name of ['OpenTV', 'OpenDesign-TV']) {
+        const alias = copies.find(copy => copy.key === root + 'latest/' + name + suffix);
+        assert.equal(alias?.source, prefix + 'OpenDesign-TV-0.1.3' + suffix);
+      }
+    }
+  }
 });

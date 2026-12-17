@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { detach, json, readRuntime, tempDirectory, until, verifyInstalledWindow } from './lifecycle.mjs';
+import { detach, installMacBundle, json, readRuntime, tempDirectory, until, verifyInstalledWindow } from './lifecycle.mjs';
 import { fileURLToPath } from 'node:url';
 import { launchPackaged } from './launch.mjs';
 import security from '../scripts/security.cjs';
@@ -35,11 +35,7 @@ export async function installation(installer, legacy = false) {
       const mount = join(work, 'mount');
       execFileSync('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mount, installer]);
       try {
-        const apps = (await readdir(mount, { withFileTypes: true })).filter(entry => entry.name.endsWith('.app'));
-        assert.ok(apps.length === 1 && apps[0].isDirectory(), 'Expected one app bundle on the disk image');
-        root ??= join(parent, legacy ? 'OpenTV.app' : apps[0].name);
-        if (overwrite) await rm(root, { recursive: true });
-        execFileSync('ditto', [join(mount, apps[0].name), root]);
+        root = await installMacBundle(mount, parent, { legacy, root, overwrite });
       } finally {
         await detach(mount);
       }

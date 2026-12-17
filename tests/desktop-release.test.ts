@@ -173,7 +173,7 @@ function fixture(t: TestContext, prerelease = false, version = prerelease ? '0.1
   const output = join(dir, 'assets');
   const tag = 'v' + version;
   const prefix = brandPrefix + '-' + version + '-';
-  const options = { tag, prerelease, dryRun: false, brandPrefix };
+  const options = { tag, prerelease, dryRun: false };
   const expected: string[] = [sums, 'latest-mac.yml'];
 
   function artifact(runner: string, metadata: string, suffix: string) {
@@ -380,5 +380,40 @@ test('0.1.4 keeps OpenTV in release YAML, checksums and SBOMs while satisfying t
     const mixed = assets.map(asset => asset.name.endsWith(suffix)
       ? { ...asset, name: asset.name.replace('OpenTV-', 'OpenDesign-TV-') } : asset);
     assert.throws(() => plan({ ...release, assets: mixed }), /single known artifact prefix/);
+  }
+});
+
+test('draft assembly follows the candidate prefix even across a change of release checkout', async t => {
+  for (const product of ['OpenTV', 'OpenDesign-TV']) {
+    for (const prerelease of [false, true]) {
+      const version = prerelease ? '0.1.4-test.1' : '0.1.4';
+      const { source, output, linux, options, expected } = fixture(t, prerelease, version, product);
+      linux();
+      // Use the actual prepare-draft arguments, without a prefix override.
+      await assemble(source, output, { tag: options.tag, prerelease, dryRun: false });
+      assert.deepEqual(readdirSync(output).sort(), expected.sort());
+      const assets = await Promise.all(expected.map(async name => ({
+        name, size: readFileSync(join(output, name)).length, digest: 'sha256:' + await sha256(join(output, name)),
+      })));
+      const manifest = plan({ tag_name: options.tag, draft: false, published_at: date, prerelease, assets });
+      await verify(manifest, output);
+      checkInstalledClients(manifest, output);
+    }
+  }
+});
+
+test('draft assembly rejects inconsistent candidate prefixes within and across platforms', async t => {
+  for (const wholePlatform of [false, true]) {
+    const { source, output, arm, options } = fixture(t, true, '0.1.4-test.1');
+    const renamed = fixture(t, true, '0.1.4-test.1', 'OpenTV');
+    if (wholePlatform) {
+      rmSync(arm.path, { recursive: true });
+      renameSync(renamed.arm.path, arm.path);
+    } else {
+      const name = readdirSync(arm.path).find(name => name.endsWith('.cdx.json'))!;
+      renameSync(join(arm.path, name), join(arm.path, name.replace('OpenDesign-TV-', 'OpenTV-')));
+    }
+    await assert.rejects(assemble(source, output, { tag: options.tag, prerelease: true, dryRun: false }),
+      /single known artifact prefix/);
   }
 });

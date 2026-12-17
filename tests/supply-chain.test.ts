@@ -270,3 +270,34 @@ test('rendered installer validates the bundle and signature before removing quar
   assert.equal(install(candidate, 0, renamed).status, 0);
   assert.ok(readdirSync(dir).includes('OpenDesign TV Candidate.app'));
 });
+
+test('the SBOM command emits the renamed candidate filename and component for the upload step', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'opentv-sbom-name-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const path of ['shared', 'scripts/release', 'desktop/scripts', 'desktop/.media', 'desktop/release']) {
+    mkdirSync(join(dir, path), { recursive: true });
+  }
+  for (const file of ['shared/brand.ts', 'scripts/release/sbom.ts', 'desktop/scripts/media.sh']) {
+    writeFileSync(join(dir, file), read(file));
+  }
+  const config = JSON.parse(read('shared/brand.json'));
+  config.brand.displayName = config.brand.artifactPrefix = 'OpenTV';
+  writeFileSync(join(dir, 'shared/brand.json'), JSON.stringify(config));
+  const version = '0.1.4';
+  writeFileSync(join(dir, 'desktop/package.json'), JSON.stringify({ version }));
+  for (const file of ['package-lock.json', 'desktop/package-lock.json']) {
+    writeFileSync(join(dir, file), JSON.stringify({ version, packages: { '': { version } } }));
+  }
+  const sources = Array.from(read('desktop/scripts/media.sh').matchAll(/^fetch (\S+) ([\da-f]{64}) /gm),
+    ([, file, digest]) => `${digest}  ${file}  https://example.invalid/${file}`);
+  writeFileSync(join(dir, 'desktop/.media/SOURCES.txt'), sources.join('\n'));
+  const output = join(dir, 'output');
+  const result = spawnSync(process.execPath, ['--experimental-strip-types', 'scripts/release/sbom.ts'], {
+    cwd: dir, env: { GITHUB_OUTPUT: output }, encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const platform = process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : process.platform;
+  const name = `desktop/release/OpenTV-0.1.4-${platform}-${process.arch}.cdx.json`;
+  assert.equal(read(output), 'path=' + name + '\n');
+  assert.equal(JSON.parse(read(join(dir, name))).metadata.component.name, 'OpenTV');
+});
