@@ -21,9 +21,28 @@ export function testShutdownHealth(desktopFixture) {
       assert.equal(read(session).end, undefined);
       if (platform === 'win32') f.window.emit('session-end');
       else f.electron.powerMonitor.emit('shutdown');
-      assert.equal(read(f.marker).state, 'exited');
+      const marker = read(f.marker);
+      assert.equal(marker.state, 'exited');
+      assert.equal(marker.incidentId, f.electron.crashOptions.globalExtra['sentry[tags][incident_id]']);
+      assert.ok(Number.isSafeInteger(marker.durationMs));
       assert.ok(Date.parse(read(session).end));
       assert.equal(read(path.join(f.logs, 'session-state.json')).active, false);
+      const { createSessionHealth } = await import('../src/sessionHealth.ts');
+      let recovery;
+      const next = await desktopFixture(t, platform, false, 'silent', {}, 'system', {
+        previousHome: f.home,
+        mocks: { './sessionHealth.ts': { createSessionHealth: (...args) => {
+          const health = createSessionHealth(...args);
+          recovery = health.recovered;
+          return health;
+        } } },
+      });
+      await recovery;
+      const ended = next.healthEvents.find(event => event.event === 'desktop_session_ended');
+      assert.equal(ended?.status, 'clean');
+      assert.equal(ended.incident_id, marker.incidentId);
+      assert.equal(ended.session_duration_ms, marker.durationMs);
+      assert.equal(ended.process_role, 'main');
     });
   }
 }

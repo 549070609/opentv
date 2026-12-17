@@ -294,7 +294,7 @@ async function drainActivations(): Promise<void> {
   }
 }
 // Installation errors can arrive after the sidecar has exited.
-const health = tracker && createSessionHealth(tracker, profile, app.getVersion(), isCandidate ? 'candidate' : 'stable');
+const health = tracker && createSessionHealth(tracker, profile, app.getVersion(), isCandidate ? 'candidate' : 'stable', undefined, diagnostics.incidentId);
 app.on('quit', () => health?.end());
 // Launch health and performance share one tracker. Neither depends on the
 // lazy updater module being ready when the renderer first paints.

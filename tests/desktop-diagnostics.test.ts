@@ -168,10 +168,12 @@ test('attributes test channel launches and completed sessions without accepting 
   session.loaded();
   session.windowRevealed();
   session.end();
-  createSessionHealth(tracker, dir, '0.1.4-test.1', 'candidate').end();
+  const next = createSessionHealth(tracker, dir, '0.1.4-test.1', 'candidate');
+  await next.recovered;
+  next.end();
   assert.deepEqual(events, [
     ['desktop_launch_finished', '0.1.3-test.3', undefined],
-    ['desktop_session_ended', '0.1.3-test.3', 'exited'],
+    ['desktop_session_ended', '0.1.3-test.3', 'clean'],
   ]);
 });
 
@@ -207,4 +209,31 @@ test('Sentry events include bounded OS and active GPU fields without machine or 
   assert.equal(payloads[0].contexts.gpu, undefined);
   assert.deepEqual(payloads[1].contexts.gpu, { vendor_id: '4318', id: '123', driver_version: '32.1' });
   assert.equal(payloads[2].contexts.gpu, undefined);
+});
+
+test('recovery never borrows the new incident or forwards untrusted duration and identity fields', async t => {
+  const dir = fixture(t);
+  const file = join(dir, 'desktop-session.json');
+  const events: Record<string, unknown>[] = [];
+  const tracker = {
+    isActive: () => true, flush: async () => null,
+    capture: (_: string, props?: Record<string, unknown>) => { if (props) events.push(props); },
+  };
+  for (const extra of [{}, { incidentId: 'private', durationMs: -1, process_role: 'secret' },
+    { incidentId: ['ABCD-EFGH'], durationMs: 'private' }]) {
+    writeFileSync(file, JSON.stringify({
+      sessionId: '00000000-0000-4000-8000-000000000000', startedAt: 1, current_version: '0.1.3',
+      release_channel: 'stable', arch: 'x64', state: 'exited', ...extra,
+    }));
+    const session = createSessionHealth(tracker, dir, '0.1.4', 'stable', () => 0, 'ABCD-EFGH');
+    await session.recovered;
+    session.end();
+  }
+  assert.equal(events.length, 3);
+  for (const event of events) {
+    assert.equal(event.status, 'clean');
+    assert.equal(event.process_role, 'main');
+    assert.equal(event.session_duration_ms, null);
+    assert.equal(event.incident_id, undefined);
+  }
 });
