@@ -24,6 +24,7 @@ export interface CliShimOptions {
   execPath?: string;
   env?: NodeJS.ProcessEnv;
   linkToBinDir?: string;
+  startup?: boolean;
   appVersion?: string;
 }
 
@@ -227,6 +228,7 @@ export async function installManagedCliShim(options: CliShimOptions = {}): Promi
   const lockHome = path.basename(home) === '.opentv' ? path.dirname(home) : home;
 
   return await withConfigLock(lockHome, async () => {
+    if (options.startup && existsSync(disabledFlag(home))) throw new Error('CLI installation disabled by cleanup');
     const platform = options.platform ?? process.platform;
     const execPath = options.execPath ?? process.execPath;
     const repoRoot = path.resolve(options.repoRoot ?? REPO_ROOT);
@@ -302,7 +304,7 @@ export async function installManagedCliShim(options: CliShimOptions = {}): Promi
       ) + '\n',
     );
 
-    await rm(disabledFlag(home), { force: true });
+    if (!options.startup) await rm(disabledFlag(home), { force: true });
 
     // Optionally create/refresh symlink inside a user PATH bin dir (handling dangling symlinks safely).
     let linkedPath: string | undefined;
@@ -361,9 +363,11 @@ export async function installManagedCliShim(options: CliShimOptions = {}): Promi
 export async function uninstallManagedCliShim(env: NodeJS.ProcessEnv) {
   const home = resolveOpenTvHome(env);
   const stateFile = path.join(home, 'cli-state.json');
-  if (!existsSync(stateFile)) return;
   const lockHome = path.basename(home) === '.opentv' ? path.dirname(home) : home;
   await withConfigLock(lockHome, async () => {
+    // Do not let the next startup undo cleanup or overwrite an edited shim.
+    // An explicit install-shim command re-enables automatic refresh.
+    await writeTextAtomic(disabledFlag(home), '1\n');
     const bytes = await readBytes(stateFile);
     if (!bytes) return;
     const state = JSON.parse(bytes.toString('utf8'));
@@ -374,9 +378,6 @@ export async function uninstallManagedCliShim(env: NodeJS.ProcessEnv) {
         (state.shimPath !== posix && state.shimPath !== cmd)) {
       throw new Error('Unrecognized CLI installation');
     }
-    // Do not let the next startup undo cleanup or overwrite an edited shim.
-    // An explicit install-shim command re-enables automatic refresh.
-    await writeTextAtomic(disabledFlag(home), '1\n');
     if (existsSync(binDir) && !(await lstat(binDir)).isDirectory()) throw new Error('Unexpected CLI directory');
     const { repoRoot, projectsDir, nodeCommand, appVersion } = state;
     const files = [posix];

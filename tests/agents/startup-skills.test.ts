@@ -78,3 +78,36 @@ test('upgrades preserve pre-consent installs and explicit MCP-only setups', asyn
   assert.ok(!existsSync(path.join(options.env.HOME, '.claude', 'skills')));
   assert.deepEqual(await pending(), []);
 });
+
+test('the first desktop config read sees pending skills even when the installer lock delays bootstrap', async t => {
+  const { createServer } = await import('../fixtures/server.ts');
+  const { withConfigLock } = await import('../../server/agent-models/engine/io.ts');
+  const { options, skills } = await fixture(t);
+  const root = options.env.HOME;
+  t.mock.property(process, 'env', {
+    ...options.env, OPENTV_DESKTOP_APP: '1', OPENTV_AUTO_CONNECT_MCP: '1',
+    OPENTV_TELEMETRY: '0', AMR_HOME: path.join(root, '.amr'),
+  });
+  const server = await createServer({
+    writeRuntimeState: true, enableWatcher: false, projectsDir: path.join(root, 'projects'),
+    configPath: path.join(root, 'config.json'),
+  });
+  t.after(() => server.close());
+  const config = await withConfigLock(root, async () => {
+    await server.listen(0, '127.0.0.1');
+    const response = server.app.request('/api/mcp/config');
+    await new Promise(resolve => setTimeout(resolve, 3000));
+    return { response };
+  });
+  const body = await (await config.response).json() as { pendingSkillHosts: string[] };
+  assert.deepEqual(body.pendingSkillHosts, ['codex']);
+  assert.ok(!existsSync(skills));
+  const decide = (allow: unknown) => server.app.request('/api/mcp/startup-skills', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ allow }),
+  });
+  assert.equal((await decide('true')).status, 403);
+  assert.ok(!existsSync(skills));
+  assert.equal((await decide(false)).status, 200);
+  assert.equal((await decide(true)).status, 200);
+  assert.ok(!existsSync(skills));
+});

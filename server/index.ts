@@ -3480,7 +3480,9 @@ export async function createServer(
   });
 
   api.get('/mcp/config', async (c) => {
-    await waitForStartupMcpReady();
+    // The background desktop read drives consent, even on slow home directories.
+    const desktopBootstrap = desktopApp && shouldAutoConnectMcpOnStartup();
+    await (desktopBootstrap ? startupMcpReady : waitForStartupMcpReady());
     const origin = resolveRequestOrigin(c.req.raw, currentBaseUrl);
     const { listMcpResourceCatalogAsync } = await import('./mcp/tools.ts');
     const { getClientConfigs } = await import('./mcp/http.ts');
@@ -3504,7 +3506,7 @@ export async function createServer(
       hostStatuses: statusReport.hosts,
       failedHosts: failedMcpHosts,
       newHosts: newMcpHosts.splice(0),
-      pendingSkillHosts: desktopApp && shouldAutoConnectMcpOnStartup() ? statusReport.pendingSkillHosts : [],
+      pendingSkillHosts: desktopBootstrap ? statusReport.pendingSkillHosts : [],
       clients: baseConfig.clients.map((client) => ({
         ...client,
         connection: statusReport.hosts[client.hostId],
@@ -3907,6 +3909,7 @@ export async function createServer(
         });
         if (shouldSyncCliShimOnStartup({ repoRoot: REPO_ROOT })) {
           await installManagedCliShim({
+            startup: true,
             repoRoot: REPO_ROOT,
             projectsDir: store.projectsRoot,
             desktopAppPath,

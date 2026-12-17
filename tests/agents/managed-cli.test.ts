@@ -66,3 +66,14 @@ test('CLI cleanup reports edits and untrusted state without following redirected
   assert.equal((await cleanupLocalIntegrations(opts.env)).ok, true);
   assert.ok(!existsSync(state));
 });
+
+test('cleanup disables startup sync even if CLI state was lost and leaves unknown files alone', async t => {
+  const opts = await fixture(t);
+  const shim = await installManagedCliShim(opts);
+  await rm(path.join(opts.home, 'cli-state.json'));
+  await writeFile(shim.shimPath, 'mine');
+  assert.equal((await cleanupLocalIntegrations(opts.env)).ok, true);
+  assert.equal(shouldSyncCliShimOnStartup(opts), false);
+  await assert.rejects(installManagedCliShim({ ...opts, startup: true }), /disabled by cleanup/);
+  assert.equal(await readFile(shim.shimPath, 'utf8'), 'mine');
+});
