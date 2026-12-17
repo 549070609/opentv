@@ -129,29 +129,14 @@ import {
 } from '../../shared/tracking-config.ts';
 import type { OpenTvTracker, RequestTrackingContext } from '../tracking.ts';
 
-function parseAgentModelTracking(rawModelId?: string): {
-  modelId?: string;
-  modelProvider?: string;
-  billingRoute?: TrackingBillingRoute;
-} {
+function parseAgentModelTracking(rawModelId?: string) {
   const trimmed = rawModelId?.trim();
   if (!trimmed || trimmed === 'default') return {};
   if (trimmed.startsWith('opendesign:')) {
-    return {
-      modelId: trimmed.slice('opendesign:'.length),
-      modelProvider: 'opendesign-account',
-      billingRoute: 'platform',
-    };
+    return { modelId: trimmed.slice('opendesign:'.length), modelProvider: 'opendesign-account' };
   }
   const parsed = agentModelRequest(trimmed);
-  if (parsed.providerId) {
-    return {
-      modelId: parsed.model,
-      modelProvider: parsed.providerId,
-      billingRoute: resolveTrackingBillingRoute(parsed.providerId),
-    };
-  }
-  return { modelId: trimmed };
+  return { modelId: parsed.model, modelProvider: parsed.providerId };
 }
 
 export class TurnInProgressError extends Error {}
@@ -248,6 +233,7 @@ export class StaleAgentSelectionError extends Error {}
 export class AgentTurnNotSavedError extends Error {}
 
 type TurnReporter = (result: {
+  executionTurnId: string;
   workId: string;
   chatId: string;
   turnId: string;
@@ -2870,38 +2856,19 @@ ${choiceHint}
         const filename = `final-${randomUUID()}.mp4`;
         const outputPath = path.join(root, 'assets', 'videos', filename);
         await mkdir(path.dirname(outputPath), { recursive: true });
-        const stitchStartedAt = Date.now();
+        const finishExport = this.tracker?.startExport({
+          workId: projectId, exportKind: 'video_stitch', caller: 'agent', ctx: guard?.trackingContext,
+        });
         try {
           await ffmpegMedia.stitchClips({
             clips,
             ...(audioTracks ? { audioTracks } : {}),
             outputPath,
           });
-          this.tracker?.trackExportFinished({
-            workId: projectId,
-            exportKind: 'video_stitch',
-            format: 'mp4',
-            caller: 'agent',
-            durationMs: Date.now() - stitchStartedAt,
-            outcome: 'success',
-            clipCount: clips.length,
-            hasSubtitles: false,
-            ctx: guard?.trackingContext,
-          });
+          finishExport?.({ outcome: 'success', clipCount: clips.length, hasSubtitles: false });
         } catch (error) {
           const aborted = Boolean(this.activeRuns.get(runKey(projectId, session.id))?.abortController.signal.aborted);
-          this.tracker?.trackExportFinished({
-            workId: projectId,
-            exportKind: 'video_stitch',
-            format: 'mp4',
-            caller: 'agent',
-            durationMs: Date.now() - stitchStartedAt,
-            outcome: aborted ? 'cancelled' : 'failure',
-            clipCount: clips.length,
-            hasSubtitles: false,
-            error,
-            ctx: guard?.trackingContext,
-          });
+          finishExport?.({ outcome: aborted ? 'cancelled' : 'failure', clipCount: clips.length, hasSubtitles: false, error });
           throw error;
         }
         const rel = `videos/${filename}`;
@@ -3339,8 +3306,10 @@ ${choiceHint}
         );
         const outName = `final-${randomUUID()}.mp4`;
         const outAbs = path.join(root, 'assets', 'videos', outName);
-        const stitchStartedAt = Date.now();
-        let stitched;
+        const finishExport = this.tracker?.startExport({
+          workId: projectId, exportKind: 'video_stitch', caller: 'agent', ctx: guard?.trackingContext,
+        });
+        let stitched, saved;
         try {
           stitched = await ffmpegMedia.stitchClips({
             clips: resolvedClips,
@@ -3349,42 +3318,21 @@ ${choiceHint}
             width: dims.width,
             height: dims.height,
           });
-          this.tracker?.trackExportFinished({
-            workId: projectId,
-            exportKind: 'video_stitch',
-            format: 'mp4',
-            caller: 'agent',
-            durationMs: Date.now() - stitchStartedAt,
-            outcome: 'success',
-            clipCount: resolvedClips.length,
-            hasSubtitles: false,
-            ctx: guard?.trackingContext,
+          saved = await this.projectStore.registerExistingAsset(projectId, path.relative(root, stitched.outputPath), {
+            kind: 'video',
+            category: 'final',
+            role: 'final',
+            width: stitched.width,
+            height: stitched.height,
+            durationSec: stitched.durationSec,
+            source: 'generated',
           });
+          finishExport?.({ outcome: 'success', clipCount: resolvedClips.length, hasSubtitles: false });
         } catch (error) {
           const aborted = Boolean(this.activeRuns.get(runKey(projectId, session.id))?.abortController.signal.aborted);
-          this.tracker?.trackExportFinished({
-            workId: projectId,
-            exportKind: 'video_stitch',
-            format: 'mp4',
-            caller: 'agent',
-            durationMs: Date.now() - stitchStartedAt,
-            outcome: aborted ? 'cancelled' : 'failure',
-            clipCount: resolvedClips.length,
-            hasSubtitles: false,
-            error,
-            ctx: guard?.trackingContext,
-          });
+          finishExport?.({ outcome: aborted ? 'cancelled' : 'failure', clipCount: resolvedClips.length, hasSubtitles: false, error });
           throw error;
         }
-        const saved = await this.projectStore.registerExistingAsset(projectId, path.relative(root, stitched.outputPath), {
-          kind: 'video',
-          category: 'final',
-          role: 'final',
-          width: stitched.width,
-          height: stitched.height,
-          durationSec: stitched.durationSec,
-          source: 'generated',
-        });
         emitEvent({ type: 'assets:updated', projectId, payload: { asset: saved } });
         return {
           result: { asset: storedAsset(saved, projectId), durationSec: stitched.durationSec, width: stitched.width, height: stitched.height },
@@ -5470,6 +5418,7 @@ ${choiceHint}
             ? 'success'
             : 'failure';
         const parsedModel = parseAgentModelTracking(lastAssistantMessage?.modelId ?? turn.modelId);
+        const provider = (native && session.textTarget?.providerId) || parsedModel.modelProvider;
         const toolFailureCount = turnToolCalls.filter((item) => item.status === 'error').length;
         const isWorkModified =
           turnChangedFilesMap.size > 0 ||
@@ -5478,11 +5427,12 @@ ${choiceHint}
           workId: projectId,
           chatId: sessionId,
           turnId: lastAssistantMessage?.id ?? messageId,
+          executionTurnId: messageId,
           agentId: agentId === NATIVE_AGENT_ID ? agentId : getBuiltinAgentDef(agentId)?.id ?? 'custom',
           mode: mode === 'plan' || mode === 'canvas-only' ? mode : 'auto',
           modelId: parsedModel.modelId,
-          modelProvider: parsedModel.modelProvider,
-          billingRoute: parsedModel.billingRoute,
+          modelProvider: provider,
+          billingRoute: provider ? resolveTrackingBillingRoute(provider) : undefined,
           toolCallCount: turnToolCalls.length,
           toolFailureCount,
           attachmentCount: input.attachments?.length ?? 0,
