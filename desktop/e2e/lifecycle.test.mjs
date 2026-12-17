@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { spawnSync } from 'node:child_process';
 import { mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -101,10 +102,25 @@ test('normal quit allows the native updater to finish before CDP cleanup', async
   const source = await readFile(new URL('./upgrade.mjs', import.meta.url), 'utf8');
   // Squirrel verification alone can take 120 seconds on quit. The generic
   // launcher's 20-second close deadline would kill a healthy installation.
-  assert.match(source, /windowAction\('Close', before\.pid\)[\s\S]*child\.exitCode, 0\), 180_000\)[\s\S]*await app\.close\(\)/);
+  assert.match(source, /windowAction\('Close', before\.pid\)[\s\S]*waitForUpgradeExit\(child, 180_000\)[\s\S]*await app\.close\(\)/);
 });
 
-for (const previous of ['0.1.2', '0.1.3']) {
+test('native exit rejects crashes and signals immediately, including an already dead child', async () => {
+  const { waitForUpgradeExit } = await import('./upgrade-driver.mjs');
+  const child = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null });
+  const pending = waitForUpgradeExit(child, 500);
+  child.emit('exit', 7, null);
+  await assert.rejects(pending, /exit code 7/);
+  child.signalCode = 'SIGTERM';
+  await assert.rejects(waitForUpgradeExit(child, 500), /SIGTERM/);
+  child.signalCode = null;
+  await assert.rejects(waitForUpgradeExit(child, 5), /timed out/i);
+  assert.equal(child.listenerCount('exit'), 0);
+  child.exitCode = 0;
+  await waitForUpgradeExit(child, 500);
+});
+
+for (const previous of ['0.1.0', '0.1.2', '0.1.3', '0.1.10']) {
   test(previous + ' stages via the renderer, chooses Later and uses the available restart UI', async () => {
     const { stageUpdate } = await import('./upgrade-driver.mjs');
     const actions = [];
@@ -129,7 +145,7 @@ for (const previous of ['0.1.2', '0.1.3']) {
       'check', ['OpenDesign TV could not check for updates', 'OK'], 'online', 'check', [confirm, 'Later'],
     ]);
     await restart();
-    assert.deepEqual(actions, previous === '0.1.2' ? ['check', [confirm, 'Restart now']] : ['update-ready-restart']);
+    assert.deepEqual(actions, ['0.1.0', '0.1.2'].includes(previous) ? ['check', [confirm, 'Restart now']] : ['update-ready-restart']);
     feed.offlineChecks = 0;
     await assert.rejects(stageUpdate(page, previous, feed, dialog), /offline/i);
     feed.offlineChecks = 1;

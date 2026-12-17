@@ -3,9 +3,29 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
+import { compareVersions } from '../../shared/desktop-version.ts';
 import { digest } from './feed.mjs';
 import { json } from './lifecycle.mjs';
 import { run, windowTool } from './window.mjs';
+
+export const hasRestartNotice = previous => compareVersions(previous, '0.1.3') >= 0;
+
+export async function waitForUpgradeExit(child, timeout) {
+  const [code, signal] = child.exitCode !== null || child.signalCode
+    ? [child.exitCode, child.signalCode]
+    : await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        child.off('exit', exited);
+        reject(new Error('Timed out waiting for native upgrade exit'));
+      }, timeout);
+      function exited(code, signal) {
+        clearTimeout(timer);
+        resolve([code, signal]);
+      }
+      child.once('exit', exited);
+    });
+  assert.equal(code, 0, 'Unexpected native upgrade exit: ' + (signal || 'exit code ' + code));
+}
 
 export async function chooseDialog(pid, executable, message, button) {
   const args = [String(pid), executable, message, button];
@@ -41,9 +61,9 @@ export async function stageUpdate(page, previous, feed, dialog) {
   }
 
   // 0.1.2 predates the in-app notice. Rechecking opens its restart dialog.
-  return previous === '0.1.2' || previous === '0.1.1'
-    ? () => check(confirm, 'Restart now', true)
-    : () => page.getByTestId('update-ready-restart').click({ timeout: 30_000 });
+  return hasRestartNotice(previous)
+    ? () => page.getByTestId('update-ready-restart').click({ timeout: 30_000 })
+    : () => check(confirm, 'Restart now', true);
 }
 
 // Read the same pending file electron-updater uses, without a main-process handle.

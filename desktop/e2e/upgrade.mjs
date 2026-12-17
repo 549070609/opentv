@@ -5,7 +5,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { launchPackaged } from './launch.mjs';
-import { chooseDialog, stageUpdate, stagedInstaller } from './upgrade-driver.mjs';
+import { chooseDialog, stageUpdate, stagedInstaller, waitForUpgradeExit } from './upgrade-driver.mjs';
 import { serveUpdate, versionParts } from './feed.mjs';
 import { alive } from './fixture.mjs';
 import { checkMacUser, json, readRuntime, until } from './lifecycle.mjs';
@@ -75,7 +75,7 @@ try {
   else await windowAction('Close', before.pid);
   // Squirrel can spend 120s verifying on quit. Only release the CDP
   // connection after the native exit, outside the launcher's kill deadline.
-  await until(() => assert.equal(child.exitCode, 0), 180_000);
+  await waitForUpgradeExit(child, 180_000);
   await app.close();
   app = undefined;
   await until(() => assert.equal(installedVersion(), feed.version), 180_000);
