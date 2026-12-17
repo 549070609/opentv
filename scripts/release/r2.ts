@@ -102,6 +102,10 @@ export async function publish(manifest: Manifest, dir: string, store: Store, lat
   const newerVersion = currentVersion !== undefined && compareVersions(currentVersion, manifest.version) > 0;
   if (minVersion && partial(percentage)) throw new Error('Set min_version only at full rollout');
   setFloor(manifest, minVersion);
+  // Versioned files cannot be overwritten. Reject invalid candidates before
+  // their first write and recheck Latest after the potentially long upload.
+  const verify = latestRelease && !newerVersion && currentVersion !== manifest.version ? beforePromotion : undefined;
+  verify?.();
   for (const file of manifest.files) {
     const fileKey = new URL(file.url).pathname.slice(1);
     const fileEtag = store.get(fileKey, previous);
@@ -115,7 +119,7 @@ export async function publish(manifest: Manifest, dir: string, store: Store, lat
   if (!latestRelease) return { pointersUpdated: false, status: 'Kept newer GitHub release pointers' };
   if (newerVersion) return { pointersUpdated: false, status: 'Kept newer latest.json' };
   const objects = channelObjects(manifest, join(dir, 'files'), percentage);
-  if (currentVersion !== manifest.version) beforePromotion?.();
+  verify?.();
   if (partial(percentage)) {
     if (!etag) throw new Error('Staging requires an existing full release');
     const staged = 'opentv/desktop/' + manifest.channel + '/rollout.json';

@@ -215,6 +215,10 @@ esac
   const proof = { name: 'upgrade-' + evidence + '-1', expired: false };
   let latest = 456;
   let jobs = [windows, apple];
+  const release = {
+    id: 777, tag_name: manifest.tag, draft: false, prerelease: false, body,
+    assets: manifest.files.map(file => ({ name: file.name, digest: 'sha256:' + file.sha256 })),
+  };
   const api = (path: string) => {
     if (path === 'actions/runs/123') return JSON.stringify(candidate);
     if (path === 'actions/runs/999') return JSON.stringify(draft);
@@ -225,12 +229,22 @@ esac
     if (path === 'releases/latest') return JSON.stringify({ id: latest });
     throw new Error(path);
   };
-  const promote = (notes: string | null = body) => checkPromotion(manifest, notes, repo, api);
+  const promote = (notes: string | null = body) => checkPromotion(manifest, release.id, repo,
+    path => path === 'releases/777' ? JSON.stringify({ ...release, body: notes }) : api(path));
   promote();
+  // A staged release can be edited on GitHub before full promotion.
+  const [asset] = release.assets;
+  release.assets = [{ ...asset, digest: 'sha256:' + 'd'.repeat(64) }];
+  assert.throws(() => promote(), /assets/);
+  release.assets = [];
+  assert.throws(() => promote(), /assets/);
+  release.assets = [asset];
   // Editing both the release assets and the hidden comment cannot change the Actions record.
   const original = manifest.files[0].sha256;
   manifest.files[0].sha256 = 'c'.repeat(64);
+  release.assets = [{ ...asset, digest: 'sha256:' + manifest.files[0].sha256 }];
   assert.throws(() => promote(body.replace(original, manifest.files[0].sha256)), /evidence/);
+  release.assets = [asset];
   manifest.files[0].sha256 = original;
   proof.expired = true;
   assert.throws(() => promote(), /evidence/);
@@ -245,7 +259,7 @@ esac
   for (const notes of [null, body + body, body.replace('attempt=1', 'attempt=2'), body.replace(sha, 'b'.repeat(40)),
     body.replace(manifest.files[0].sha256, '0'.repeat(64))]) assert.throws(() => promote(notes), /evidence/);
   for (const change of [{ version: '0.1.3' }, { channel: 'test' }]) {
-    checkPromotion({ ...manifest, ...change }, null, repo, api);
+    checkPromotion({ ...manifest, ...change }, release.id, repo, api);
   }
 });
 

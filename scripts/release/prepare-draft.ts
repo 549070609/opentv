@@ -6,6 +6,7 @@ import { partial, rollout } from './channel.ts';
 import { assemble } from './assemble.ts';
 import { sha256, sums, versionOf } from './manifest.ts';
 import { compareVersions } from '../../shared/desktop-version.ts';
+import type { Release } from './github.ts';
 import { driverError, driverStep, requireUpgradeDriver } from './check-upgrade-driver.ts';
 
 type Run = {
@@ -116,9 +117,16 @@ const marker = '<!-- opentv-upgrade ';
 const evidenceHash = (record: string) => createHash('sha256').update(record).digest('hex');
 type Promotion = { channel: string; version: string; tag: string; files: { name: string; sha256: string }[] };
 
-export function checkPromotion(manifest: Promotion, body: string | null, repo: string, api = releaseApi(repo)) {
+export function checkPromotion(manifest: Promotion, releaseId: number, repo: string, api = releaseApi(repo)) {
   if (manifest.channel !== 'stable' || compareVersions(manifest.version, '0.1.4') < 0) return;
-  const parts = body?.split(marker);
+  // A staged rollout or a long upload can outlive a change on GitHub.
+  const release: Release = JSON.parse(api(`releases/${releaseId}`));
+  if (release.id !== releaseId || release.tag_name !== manifest.tag || release.draft || release.prerelease ||
+      release.assets.length !== manifest.files.length || !manifest.files.every(file =>
+        release.assets.some(asset => asset.name === file.name && asset.digest === 'sha256:' + file.sha256))) {
+    throw new Error('Published GitHub assets no longer match the verified release manifest');
+  }
+  const parts = release.body?.split(marker);
   const match = parts?.length === 2 &&
     /^candidate=([1-9]\d*) attempt=([1-9]\d*) baseline=([1-9]\d*) sha=([a-f0-9]{40}) sums=([a-f0-9]{64}) draft=([1-9]\d*) -->/.exec(parts[1]);
   if (!match) throw new Error('Missing or invalid stable upgrade evidence in release notes');

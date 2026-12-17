@@ -75,7 +75,7 @@ switch (process.argv[2]) {
       preflight(candidate, promoting) {
         if (dryRun) return;
         target = promotionTarget(candidate.tag, candidate.channel, staged);
-        if (promoting) checkPromotion(candidate, target.body, repo);
+        if (promoting) checkPromotion(candidate, target.id, repo);
       },
     }, dryRun ? undefined : r2Store(env.BUCKET!, env.ENDPOINT!));
     summary(`### ${dryRun ? 'Preview' : 'Updated'} ${manifest.channel} ${feedsOnly ? 'feeds' : 'rollback'} · ${previous} → ${manifest.version}`);
@@ -131,7 +131,7 @@ switch (process.argv[2]) {
     const manifest: Manifest = JSON.parse(readFileSync(latest, 'utf8'));
     const release: Release = JSON.parse(readFileSync(snapshot, 'utf8'));
     const { status, pointersUpdated } = await publish(manifest, dir, r2Store(BUCKET, ENDPOINT), env.LATEST_RELEASE === 'true',
-      percentage, env.MIN_VERSION, () => checkPromotion(manifest, release.body, repo));
+      percentage, env.MIN_VERSION, () => checkPromotion(manifest, release.id, repo));
     summary(`R2 synchronized. ${status}.`);
     if (!pointersUpdated) appendFileSync(env.GITHUB_OUTPUT!, 'synced=true\npointers_updated=false\nfull=false\n');
     else promoted(release);

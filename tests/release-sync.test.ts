@@ -924,6 +924,33 @@ test('release API calls follow the current repository name from Actions', () => 
   }
 });
 
+test('an empty version directory cannot be poisoned before checking the candidate evidence', async t => {
+  const { manifest, store, root, objects, events, prefix } = existingChannel();
+  const dir = temp(t);
+  const files = join(dir, 'files');
+  mkdirSync(files);
+  for (const file of manifest.files) {
+    writeFileSync(join(files, file.name), objects.get(prefix + file.name)!);
+    objects.delete(prefix + file.name);
+  }
+  objects.set(root + 'latest.json', JSON.stringify({ ...manifest, tag: 'v0.0.9', version: '0.0.9' }));
+  await assert.rejects(publish(manifest, dir, store, true, undefined, undefined, () => {
+    throw new Error('wrong candidate');
+  }), /wrong candidate/);
+  assert.ok(!events.some(e => /^(put|copy) /.test(e)));
+  let checked = false;
+  const writable = { ...store, put(key: string, path: string) {
+    assert.ok(checked && key.startsWith(prefix));
+    objects.set(key, readFileSync(path, 'utf8'));
+  } };
+  await assert.rejects(publish(manifest, dir, writable, true, undefined, undefined, () => {
+    if (checked) throw new Error('Latest changed during upload');
+    checked = true;
+  }), /Latest changed during upload/);
+  assert.equal(objects.has(prefix + sums), true);
+  assert.equal(JSON.parse(objects.get(root + 'latest.json')!).version, '0.0.9');
+});
+
 test('new releases and staged promotion recheck the baseline before changing any channel pointer', async t => {
   const { manifest, store, root, objects, events, prefix } = existingChannel();
   const dir = temp(t);
