@@ -7,8 +7,10 @@ function resolveRepository(env: NodeJS.ProcessEnv = process.env) {
     ? slug : 'nexu-io/opentv';
 }
 
+const repositoryId = '1496612577';
+
 function expectedRepository(env: NodeJS.ProcessEnv) {
-  return env.GITHUB_REPOSITORY_ID === '1496612577';
+  return env.GITHUB_REPOSITORY_ID === repositoryId;
 }
 
 export const repo = resolveRepository();
@@ -21,7 +23,7 @@ export function api(path: string, ...args: string[]) {
 
 type Pull = {
   number: number; state: string; updated_at: string; user: { login: string };
-  base: { ref: string }; head: { sha: string; ref: string; repo: { full_name: string } | null };
+  base: { ref: string; repo: { id: number } | null }; head: { sha: string; ref: string; repo: { full_name: string } | null };
   labels: { name: string }[];
 };
 type Event = {
@@ -35,7 +37,9 @@ type Event = {
 };
 
 export function trusted(pr: Pull, sha: string, targetRepo = repo) {
-  return pr.state === 'open' && pr.base.ref === 'main' && pr.head.repo?.full_name === targetRepo &&
+  // Plane handoffs also use this check, outside the Actions environment.
+  return pr.base.repo?.id === Number(repositoryId) && pr.state === 'open' &&
+    pr.base.ref === 'main' && pr.head.repo?.full_name === targetRepo &&
     /^[0-9a-f]{40}$/.test(sha) && pr.head.sha === sha;
 }
 
