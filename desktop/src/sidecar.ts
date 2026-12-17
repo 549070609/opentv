@@ -1,4 +1,3 @@
-import { sidecarArchive } from './diagnostics.ts';
 import type { DesktopLogger } from './logger.ts';
 import { attachSecretBridge, forwardLogs, type DesktopStorage } from './secret-bridge.ts';
 import { killSidecarTree, watchSidecarGroups } from './sidecar-process.ts';
@@ -122,12 +121,12 @@ export async function findFreePort(host = '127.0.0.1'): Promise<number> {
   });
 }
 
-// Managed startup uses IPC. Health and memory probes run later.
-async function loadHealth() {
+// Managed startup uses IPC. Diagnostics and health probes run later.
+async function loadSidecarTools() {
   try {
     return await import('./sidecar-network.ts');
   } catch {
-    console.warn('[opentv-sidecar] failed to load health probes');
+    console.warn('[opentv-sidecar] failed to load sidecar tools');
   }
 }
 
@@ -185,8 +184,9 @@ export class DesktopSidecarManager {
   private _origin = '';
   private _appUrl = '';
 
-  archive(client?: unknown) {
-    return sidecarArchive(this.child, client);
+  async archive(client?: unknown) {
+    const child = this.child;
+    return (await loadSidecarTools())?.sidecarArchive(child, client);
   }
 
   constructor(options: {
@@ -238,7 +238,7 @@ export class DesktopSidecarManager {
 
   async readRss() {
     const child = this.child;
-    return (await loadHealth())?.readSidecarRss(child);
+    return (await loadSidecarTools())?.readSidecarRss(child);
   }
 
   isRunning(): boolean {
@@ -249,7 +249,7 @@ export class DesktopSidecarManager {
     if (!this.isRunning()) return false;
     const { origin, child } = this;
     // A missing chunk cannot be repaired by repeatedly restarting a live child.
-    const probes = await loadHealth();
+    const probes = await loadSidecarTools();
     if (!probes) return this.child === child && this.isRunning() && child?.connected === true;
     return probes.checkServerHealth(origin, child?.pid);
   }
