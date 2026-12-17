@@ -167,7 +167,10 @@ esac
   }
   assert.match(verify({ LATEST_RELEASE: JSON.stringify({ id: 457 }) }), /upgrade/);
   assert.match(verify({ LATEST_RELEASE: '{}' }), /stable release/);
-  for (const jobs of [[windows], [apple, apple], [windows, { ...apple, name: 'Verify macos-15 from release 455' }],
+  const intel = job('Verify macos-15-intel from release 456', step);
+  assert.match(verify({ INSTALL_JOBS: JSON.stringify({ jobs: [windows, apple, intel] }) }), /Desktop version/);
+  for (const jobs of [[windows], [apple, apple], [windows, intel], [windows, apple, { ...intel, steps: [] }],
+    [windows, { ...apple, name: 'Verify macos-15 from release 455' }],
     [windows, { ...apple, conclusion: 'skipped' }],
     [windows, { ...apple, steps: [{ name: step, conclusion: 'skipped' }] }],
     [windows, { ...apple, started_at: '2026-12-16T08:00:00Z' }]]) {
@@ -192,7 +195,10 @@ test('install evidence distinguishes the requested candidate from public install
   assert.match(select.run, /releases\/\$BASELINE_ID" > release\.json/);
   assert.match(select.run, /gh run download "\$CANDIDATE_RUN"/);
   assert.equal(verify['runs-on'], '${{ matrix.os }}');
-  assert.deepEqual(verify.strategy.matrix.include.map(({ os }: { os: string }) => os.split('-')[0]), ['windows', 'macos']);
+  const runners: string[] = verify.strategy.matrix.include.map(({ os }: { os: string }) => os);
+  assert.ok(runners.some(os => os.startsWith('windows-')));
+  assert.ok(runners.some(os => os.startsWith('macos-') && !os.endsWith('-intel')));
+  assert.equal(new Set(runners).size, runners.length);
   assert.equal(verify.env.CANDIDATE_RUN, '${{ inputs.candidate_run }}');
   const step = verify.steps.find(({ name }: { name: string }) => name === 'Check installation or real upgrade');
   assert.match(step.run, /if \[\[ -z "\$CANDIDATE_RUN" \]\][\s\S]*else[\s\S]*node desktop\/e2e\/upgrade\.mjs/);

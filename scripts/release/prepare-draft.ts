@@ -84,13 +84,14 @@ function checkReleaseEvidence(candidate: Run, prerelease: boolean, api: (path: s
   const baseline = JSON.parse(api('releases/latest')).id;
   if (!Number.isSafeInteger(baseline) || baseline < 1) throw new Error('Invalid latest stable release ID');
   // A rebuilt candidate keeps its run ID. Both platforms must have tested the new build.
-  for (const platform of ['windows', 'macos']) {
-    if (!upgrades.some(job => job.name.startsWith(`Verify ${platform}-`) &&
-        job.name.endsWith(` from release ${baseline}`) && job.conclusion === 'success' &&
+  // An Intel rehearsal can supplement, but cannot replace, the arm64 check.
+  const checks = upgrades.filter(job => job.name.startsWith('Verify '));
+  if (!checks.some(job => job.name.startsWith('Verify windows-')) ||
+      !checks.some(job => job.name.startsWith('Verify macos-') && !job.name.includes('-intel ')) ||
+      !checks.every(job => job.name.endsWith(` from release ${baseline}`) && job.conclusion === 'success' &&
         Date.parse(job.started_at) >= Date.parse(candidate.updated_at ?? '') &&
         job.steps.some(step => step.name === 'Check installation or real upgrade' && step.conclusion === 'success'))) {
-      throw new Error(`${label} must pass on ${platform} from release ${baseline} after the latest build at ${sha}`);
-    }
+    throw new Error(`${label} must pass on Windows and macOS from release ${baseline} after the latest build at ${sha}`);
   }
 }
 
