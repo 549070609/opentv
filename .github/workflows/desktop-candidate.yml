@@ -233,6 +233,7 @@ jobs:
       }}
     timeout-minutes: 90
     env: &package_env
+      OPENTV_E2E_SHUFFLE: ${{ inputs.preview_id == 'nightly' }}
       OPENTV_API_ENV: ${{ inputs.api_env }}
       OPENTV_UPDATE_CHANNEL: ${{ inputs.profile == 'release' && inputs.sign && (matrix.certum || !startsWith(matrix.runner, 'windows')) && needs.validate.outputs.update_channel || 'none' }}
     steps: &package_steps
@@ -730,6 +731,8 @@ jobs:
           # The workflow run API omits dispatch inputs. Keep the channel with each artifact.
           printf '%s\n' "$OPENTV_API_ENV" > candidate-api-env.txt
           printf '%s\n' "$OPENTV_UPDATE_CHANNEL" > candidate-update-channel.txt
+      - name: Check final package sizes and resource changes
+        run: node desktop/scripts/check-package.mjs
       - name: Generate desktop CycloneDX SBOM
         if: inputs.profile == 'release'
         id: sbom

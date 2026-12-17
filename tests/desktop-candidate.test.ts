@@ -303,3 +303,25 @@ test('desktop previews supply the reusable candidate contract and resolve a vali
     }
   }
 });
+
+test('installed smoke measures all platforms and shuffles only nightly previews', () => {
+  const source = (path: string) => readFileSync('desktop/' + path, 'utf8');
+  assert.equal(source('e2e/fixture.mjs').match(/if \(measure\)/g)?.length, 2);
+  const packaged = source('e2e/packaged.spec.mjs');
+  for (const label of ['create-home', 'reopen-home', 'reopen-canvas']) {
+    assert.match(packaged, new RegExp("^  await sampleMemory\\(\\w+, '" + label + "'\\);", 'm'));
+  }
+  assert.match(source('e2e/playwright.config.ts'), /retryStrategy: 'deferred'/);
+  assert.match(pkg.env.OPENTV_E2E_SHUFFLE, /inputs.preview_id == 'nightly'/);
+  for (const path of ['e2e/install.mjs', 'scripts/smoke-linux.mjs']) {
+    assert.match(source(path), /execFileSync\(process.execPath, installedTests\(/);
+  }
+});
+
+test('final package budgets block candidate upload and attestation on every runner', () => {
+  const gate = pkg.steps.findIndex((s: { run?: string }) => s.run?.includes('scripts/check-package.mjs'));
+  assert.ok(gate > pkg.steps.findIndex((s: { name: string }) => s.name === 'Verify candidate files and update metadata'));
+  assert.equal(pkg.steps[gate].if, undefined);
+  assert.equal(pkg.steps[gate]['continue-on-error'], undefined);
+  assert.ok(gate < pkg.steps.findIndex((s: { uses?: string }) => s.uses?.startsWith('actions/attest@')));
+});
