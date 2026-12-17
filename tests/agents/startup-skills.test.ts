@@ -120,3 +120,18 @@ test('standalone opt-in auto-connect still installs skills without waiting for a
   assert.ok(existsSync(path.join(skills, 'opentv-director', 'SKILL.md')));
   assert.deepEqual(await pending(), []);
 });
+
+test('cleanup removes old managed skills when another auto-connected host declined installation', async t => {
+  const { cleanupLocalIntegrations } = await import('../../server/mcp/cleanup.ts');
+  const { options, skills } = await fixture(t);
+  await mcp.setupMcpHost({ ...options, host: 'codex', installSkills: true, appVersion: '0.1.3' });
+  const cursor = path.join(options.env.HOME, '.cursor', 'mcp.json');
+  await mkdir(path.dirname(cursor));
+  await writeFile(cursor, '{}');
+  await mcp.bootstrapDetectedMcpHosts(options);
+  await mcp.setStartupSkillConsent(false, options);
+  const skill = path.join(skills, 'opentv-director', 'SKILL.md');
+  assert.ok(existsSync(skill));
+  assert.deepEqual(await cleanupLocalIntegrations(options.env), { ok: true, failedHosts: [] });
+  assert.ok(!existsSync(skill));
+});

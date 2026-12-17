@@ -1259,10 +1259,10 @@ async function uninstallMcpHostUnlocked(
     if (!otherEntry.present) continue;
     if (entryReferencesPath(otherEntry.raw, launcherPath)) {
       otherDiskHostUsesLauncher = true;
-      if (targetSkillsDir) {
-        const otherSkillsDir = path.resolve(
-          otherSaved?.skillsDirectory ?? defaultHostSkillsDir(otherHost, env),
-        );
+      // Registered hosts below share only their actual skill directories.
+      // Infer the default only for unrecorded launchers, such as deep links.
+      if (targetSkillsDir && !otherSaved) {
+        const otherSkillsDir = path.resolve(defaultHostSkillsDir(otherHost, env));
         if (normalizeForMatch(otherSkillsDir) === normalizeForMatch(targetSkillsDir)) {
           otherDiskHostUsesSameSkillsDir = true;
         }
