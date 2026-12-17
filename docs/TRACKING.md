@@ -52,7 +52,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 
 ### 隐私开关、防污染门禁与标识符脱敏
 
-1. **用户开关**：设置中心「隐私与数据」的「使用统计」控制 Tracert（`userSettings.telemetryEnabled`），「基础诊断」独立控制桌面 Sentry（`userSettings.diagnosticsEnabled`）。两项均关闭时停止全部遥测。新安装沿用开启默认值。0.1.2 / 0.1.3 配置缺失诊断字段时继承旧开关，旧客户端单独提交 `telemetryEnabled: false` 仍撤销两项。
+1. **用户开关**：设置中心「隐私与数据」的「使用统计」控制 Tracert（`userSettings.telemetryEnabled`），「基础诊断」独立控制桌面 Sentry（`userSettings.diagnosticsEnabled`）。两项均关闭时停止全部遥测。新安装沿用开启默认值。0.1.2 / 0.1.3 配置缺失诊断字段时继承旧开关，新客户端切换使用统计时只提交该开关及 `usageOnly: true`，服务端保留磁盘中的最新诊断授权。旧客户端单独提交 `telemetryEnabled: false` 仍撤销两项。
    - 关闭使用统计后：浏览器立即调用 `lensClient.setConsent('denied')` 清空内存队列与 outbox，并**立即清除 `localStorage['opentv.tracking.first_touch']` 与 `sessionStorage['opentv.tracking.session_utm']`**，同时站内出站转化链接退化为不带 `od_entry_id` / `utm_*` 的干净 URL；服务端同步销毁 `TracertNode`；长驻 Stdio MCP 检测到 `config.json` 中的授权撤回后自动停报。
    - 服务端用文件标识、大小、修改时间和状态变更时间共同判断配置是否变化。连续写入的修改时间相同时，也要识别文件替换和配置损坏。
    - 若启动期拉取 `/api/settings` 失败或本地 `config.json` 损坏，均 **fail-closed（不采集、不写 `localStorage`/`sessionStorage`/`tracking-identity.json`、不覆写已有 `denied` 决定）**。
@@ -288,7 +288,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 
 - `renderer_long_frame` 在使用统计开启后观察 ≥50 ms 的长动画帧，批次内取最长一帧。字段为 `kind=loaf`、`duration_ms`、`blocking_ms`（毫秒取整，上限 60000）、`bundle`（耗时最长的脚本，限 index、CanvasPage、canvas-core、vendor-react、vendor-xyflow、vendor-three-core、vendor-ui、other）。不记录脚本 URL、哈希、函数名或代码。无 LoAF 时回退为 `kind=longtask`，只附耗时。与 SDK 自动汇总的 page_performance 分开分析，不相加。
 - 正式桌面渠道的 `desktop_stall` 按 `process_role=main|sidecar|renderer` 限频，`duration_ms` 上限 60000。主进程和 sidecar 每 30 秒检查一次事件循环延迟峰值（>2000 ms），渲染器取无响应对话框的 10000 ms 下限。系统唤醒后 30 秒内忽略。基础诊断按同一频率向 Sentry 发送非致命 `event_loop_stall` 或 `unresponsive`，不覆盖崩溃标记。
-- 正式桌面渠道的 `desktop_sidecar_health` 用 `state=down|recovered` 表示首次就绪后的服务中断和恢复，连续重试不重复计算。滚动五分钟内最多记录五次中断及其恢复，`outages_5m` 为本窗口中断次数，`flapping` 在三次及以上为 true。撤销使用统计清空计数。
+- 正式桌面渠道的 `desktop_sidecar_health` 用 `state=down|recovered` 表示首次就绪后的服务中断和恢复，连续重试不重复计算。滚动五分钟内最多记录五次中断及其恢复，`outages_5m` 为中断发生时的窗口计数，恢复事件沿用同一计数和采样决定，`flapping` 在三次及以上为 true。撤销使用统计清空计数。
 - `desktop_startup` 每个进程最多一次。以 Node 单调时钟原点为零，记录 `process_entry_ms`、`electron_ready_ms`、`sidecar_spawn_ms`、`sidecar_ready_ms`、`window_shown_ms`、`home_interactive_ms`，单位为毫秒。窗口创建即显示，服务与窗口的先后顺序可变。首页挂载并经过两帧、元素可见时记录最后一项，作为可交互近似值。未到达首页的启动不计入。启动前已有 Chromium Preferences 时 `startup_type=warm`，否则为 `cold`，仅区分已有和新建配置，无法判断 OS 页缓存。
 - `desktop_memory_sample` 首次在初始化采样器 30 秒后，每 60 秒一次。记录 `uptime_ms` 和以字节计的 `main_rss_bytes`、`renderer_rss_bytes`、`gpu_rss_bytes`、`utility_rss_bytes`、`sidecar_rss_bytes`。同类 Chromium 进程按工作集求和，缺失的项省略。主进程只在授权时请求子进程 RSS，等待期间撤回授权也会丢弃本次采样。
 

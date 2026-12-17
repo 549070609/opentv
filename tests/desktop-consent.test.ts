@@ -39,3 +39,15 @@ it('separates desktop diagnostics from analytics and preserves legacy opt-outs a
     assert.equal((await settings.getUserSettings()).diagnosticsEnabled, false);
   }
 });
+
+it('a usage-only patch preserves the latest diagnostics choice from another window', async t => {
+  const { ProviderService } = await import('../server/providers/store.ts');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-windows-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const settings = new ProviderService(path.join(dir, 'config.json'));
+  const usageOnly = { telemetryEnabled: false, usageOnly: true };
+  assert.equal((await settings.updateUserSettings(usageOnly)).diagnosticsEnabled, true);
+  await settings.updateUserSettings({ diagnosticsEnabled: false });
+  assert.equal((await settings.updateUserSettings({ ...usageOnly, telemetryEnabled: true })).diagnosticsEnabled, false);
+  assert.equal((await settings.updateUserSettings(usageOnly)).diagnosticsEnabled, false);
+});

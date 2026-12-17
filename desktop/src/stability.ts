@@ -13,6 +13,11 @@ export function monitorStability(options: {
   const { tracker } = options;
   const last = new Map<Role, number>();
   let outages: number[] = [];
+  let pending = 0;
+  function forget() {
+    pending = 0;
+    outages = [];
+  }
   let stopped = false;
   let resumed = -Infinity;
   function stall(role: Role, ms: number) {
@@ -41,22 +46,21 @@ export function monitorStability(options: {
   return {
     stall,
     resume() { resumed = Date.now(); histogram.reset(); },
-    forget() { outages = []; },
+    forget,
     health(state: 'down' | 'recovered') {
-      if (stopped || !tracker?.isActive()) {
-        outages = [];
-        return;
+      if (stopped || !tracker?.isActive()) return forget();
+      if (state === 'down') {
+        const now = Date.now();
+        outages = outages.filter(at => now - at < windowMs).slice(-5);
+        outages.push(now);
+        pending = outages.length <= 5 ? outages.length : 0;
       }
-      const now = Date.now();
-      outages = outages.filter(at => now - at < windowMs);
-      if (state === 'down') outages.push(now);
-      if (!outages.length || outages.length > 5) {
-        outages = outages.slice(-6);
-        return;
-      }
+      // A slow recovery retains the original outage's window and sample decision.
+      if (!pending) return;
       tracker.capture('desktop_sidecar_health', {
-        state, outages_5m: outages.length, flapping: outages.length >= 3,
+        state, outages_5m: pending, flapping: pending >= 3,
       }, { surface: 'desktop' });
+      if (state === 'recovered') pending = 0;
     },
     stop() {
       stopped = true;

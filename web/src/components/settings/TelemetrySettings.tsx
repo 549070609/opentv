@@ -20,7 +20,7 @@ export function TelemetrySettings() {
   const channels = [
     { id: 'telemetry-toggle', label: t.telemetry.usage, hint: t.telemetry.usageHint,
       checked: Boolean(userSettings.telemetryEnabled),
-      patch: { telemetryEnabled: !userSettings.telemetryEnabled, diagnosticsEnabled } },
+      patch: { telemetryEnabled: !userSettings.telemetryEnabled } },
     { id: 'diagnostics-toggle', label: t.telemetry.basic, hint: t.telemetry.basicHint,
       checked: diagnosticsEnabled, patch: { diagnosticsEnabled: !diagnosticsEnabled } },
   ];

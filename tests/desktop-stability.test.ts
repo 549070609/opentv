@@ -62,3 +62,31 @@ test('sidecar flapping counts separate outages only while analytics is permitted
     assert.deepEqual(events.at(-1), { state: 'down', outages_5m: 1, flapping: false });
   } finally { monitor.stop(); }
 });
+
+test('sidecar recovery stays paired across window expiry, throttling and revoked consent', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1 });
+  const events: unknown[] = [];
+  const monitor = monitorStability({
+    tracker: { isActive: () => true, capture: (_, props) => events.push(props) },
+    report: assert.fail, log: assert.fail,
+  });
+  t.after(monitor.stop);
+  monitor.health('down');
+  t.mock.timers.tick(310_000);
+  monitor.health('recovered');
+  assert.deepEqual(events.at(-1), { state: 'recovered', outages_5m: 1, flapping: false });
+  for (let i = 0; i < 5; i++) {
+    monitor.health('down');
+    monitor.health('recovered');
+    t.mock.timers.tick(1000);
+  }
+  monitor.health('down');
+  t.mock.timers.tick(296_000);
+  monitor.health('recovered');
+  assert.equal(events.length, 12);
+  t.mock.timers.tick(310_000);
+  monitor.health('down');
+  monitor.forget();
+  monitor.health('recovered');
+  assert.equal(events.length, 13);
+});

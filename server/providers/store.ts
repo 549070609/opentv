@@ -1004,7 +1004,7 @@ export class ProviderService {
   }
 
   async updateUserSettings(
-    patch: Partial<UserSettingsConfig>,
+    patch: Partial<UserSettingsConfig> & { usageOnly?: boolean },
     options: { uiPreferenceSource?: UiPreferenceSource } = {},
   ): Promise<UserSettingsConfig> {
     const uiPreferenceSource: UiPreferenceSource = options.uiPreferenceSource ?? 'explicit';
@@ -1070,7 +1070,7 @@ export class ProviderService {
         telemetryEnabled: patch.telemetryEnabled === undefined ? prior.telemetryEnabled : patch.telemetryEnabled === true,
         // A legacy client can still revoke both channels in a single PATCH.
         diagnosticsEnabled: patch.diagnosticsEnabled === undefined
-          ? patch.telemetryEnabled === false ? false : prior.diagnosticsEnabled
+          ? prior.diagnosticsEnabled && (patch.telemetryEnabled !== false || patch.usageOnly === true)
           : patch.diagnosticsEnabled === true,
         defaultAspectRatio: patch.defaultAspectRatio ?? prev.defaultAspectRatio ?? '16:9',
         defaultResolution: patch.defaultResolution ?? prev.defaultResolution ?? '720p',
