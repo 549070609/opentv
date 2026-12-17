@@ -10,6 +10,7 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { checkBrowserIdentity } from './helpers/tracking-identity.ts';
 import { launchBrowser } from './helpers/browser.ts';
 import { startupTiming } from '../desktop/src/startup.ts';
 import { startMemorySampler } from '../desktop/src/memory-sampler.ts';
@@ -1947,11 +1948,7 @@ exec sleep 30`);
                     return {
                       name: 'tracert-sync-mock',
                       init() {},
-                      identify() {},
-                      reset() {},
-                      setContext() {},
-                      setConsent() {},
-                      track() {},
+                      identify() {}, reset() {}, setContext() {}, setConsent() {}, track() {},
                       recordMetric() {},
                       getSessionId() { return null; },
                       getAnonymousId() { return null; },
@@ -1969,7 +1966,7 @@ exec sleep 30`);
                 source: \`
                   export let lastWebLensConfig = null;
                   export const consentCalls = [];
-                  export const browserLocales = [];
+                  export const browserLocales = [], events = [];
                   export function createWebLens(config) {
                     lastWebLensConfig = config;
                     return {
@@ -1979,7 +1976,7 @@ exec sleep 30`);
                         if (options?.scope === 'browser' && context.locale) browserLocales.push(context.locale);
                       },
                       setConsent(next) { consentCalls.push(next); },
-                      track() {},
+                      track(event) { events.push(event); },
                       captureError() {},
                       recordMetric() {},
                       startTimer() { return { end: () => 0, cancel() {} }; },
@@ -2071,6 +2068,8 @@ exec sleep 30`);
 
         const lensMod = await import('@powerformer/lens/web');
         const syncMod = await import('@powerformer/lens/plugins/tracert/sync');
+        mod.trackEvent('   ');
+        assert.deepEqual(lensMod.events, []);
         assert.equal(lensMod.browserLocales.at(-1), 'ja-JP');
         for (const locale of ['ko-KR', 'zh-CN', 'en-US']) {
           mod.syncTrackingLocale(locale);
@@ -2079,14 +2078,12 @@ exec sleep 30`);
         const cfg = lensMod.lastWebLensConfig;
         const pluginOpts = syncMod.lastSyncPluginOptions;
         const beforeSend = pluginOpts?.extraConfig?.beforeSend;
-        const stampedDraft = typeof beforeSend === 'function'
-          ? beforeSend({ context: {}, properties: { area: 'test', prompt: 'SECRET_MUST_STRIP' } })
-          : null;
-        // Calling initWebTracking({ telemetryEnabled: false }) on an active lensClient must revoke consent.
+        const draft = { type: 'capture', event: 'page_view', context: {} };
+        const stampedDraft = beforeSend({ ...draft, properties: { area: 'test', prompt: 'SECRET_MUST_STRIP' } });
+        assert.equal(beforeSend({ type: 'identify', context: {} }), null);
+        for (const event of [undefined, null, '', '   ']) assert.equal(beforeSend({ ...draft, event }), null);
         await mod.initWebTracking({ telemetryEnabled: false });
-        const blockedDraft = typeof beforeSend === 'function'
-          ? beforeSend({ context: {}, properties: { area: 'test' } })
-          : 'missing';
+        const blockedDraft = beforeSend({ ...draft, properties: { area: 'test' } });
 
         console.log(JSON.stringify({
           ...afterRecovery,
@@ -2291,6 +2288,7 @@ exec sleep 30`);
       let page: Awaited<ReturnType<typeof browser.newPage>> | null = null;
       try {
         const { url } = await handle.listen(0, '127.0.0.1');
+        await checkBrowserIdentity(browser, url, collector, waitForCondition);
         page = await browser.newPage();
         await page.setViewport({ width: 1440, height: 900 });
       const pageErrors: string[] = [];
