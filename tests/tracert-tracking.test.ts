@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { startMockCollector, waitForCondition } from './helpers/tracert-collector.ts';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,7 +11,6 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { checkBrowserIdentity } from './helpers/tracking-identity.ts';
 import { pricingAmount, pricingContext } from '../web/src/tracking/pricing.ts';
-import { startMockCollector, waitForCondition } from './helpers/tracking-collector.ts';
 import { launchBrowser } from './helpers/browser.ts';
 import { reportHome } from '../desktop/src/firstFrame.ts';
 import { startupTiming } from '../desktop/src/startup.ts';
@@ -22,7 +22,11 @@ import { callOpenTvMcpTool, createDefaultMcpDeps } from '../server/mcp/tools.ts'
 import { RUNTIME_SESSIONS } from '../server/projects/session-files.ts';
 import { cancelPendingLogin, clearOpenDesignCaches, isLoginPending, startLogin } from '../server/providers/opendesign.ts';
 import { NodeValidationError, WorkflowExecutor } from '../server/workflows/executor.ts';
-import { OpenTvTracker, readTrackingIdentitySync, saveInstallationAttribution } from '../server/tracking.ts';
+import {
+  OpenTvTracker, extractRequestTrackingContext,
+  readTrackingIdentitySync,
+  saveInstallationAttribution,
+} from '../server/tracking.ts';
 import { publicSkillTrackingId } from '../shared/skill-catalog.ts';
 import {
   buildOpenDesignOutboundUrl,
@@ -73,9 +77,9 @@ const CHROME_PATH =
 
 describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
   it('reports one monotonic desktop launch and bounded memory totals, stopping on opt-out and quit', async t => {
-    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const events: Array<{ event: string; properties?: Record<string, unknown> }> = [];
-    let active = true;
+    let active = true, requests = 0;
     const tracker = {
       isActive: () => active,
       capture(event: string, properties?: Record<string, unknown>, ctx?: { surface?: string }) {
@@ -98,12 +102,13 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
       process_entry_ms: 0, sidecar_spawn_ms: 1, electron_ready_ms: 2, window_shown_ms: 3,
       sidecar_ready_ms: 4, home_interactive_ms: 5, startup_type: 'cold', platform: process.platform, arch: process.arch,
     });
-    let requests = 0;
+    t.mock.method(Math, 'random', () => 0, { times: 1 });
     const stop = startMemorySampler(tracker, () => ['Tab', 'Tab', 'GPU', 'Utility', 'private'].map(type =>
       ({ type, pid: 12345, memory: { workingSetSize: 10 } })), async () => { requests++; return 123; });
-    const tick = async (ms: number) => { t.mock.timers.tick(ms); await Promise.resolve(); };
+    const tick = async (ms: number) => { t.mock.timers.tick(ms); await new Promise(resolve => setImmediate(resolve)); };
     await tick(29_999);
     assert.equal(requests, 0);
+    await import('../desktop/src/memory-sample.ts');
     await tick(1);
     assert.equal(events[1].event, 'desktop_memory_sample');
     const props = events[1].properties!;
@@ -232,14 +237,22 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     report({ type: 'install_finished', mode: 'quit', target, outcome: 'failure', error_category: 'disk' });
     await flush();
     assert.deepEqual(events.map(e => e.event), ['desktop_update_install_started']);
-    launch('0.1.0');
-    launch('0.1.0');
+    const nextTracker = new OpenTvTracker({
+      configFilePath, endpoint: collector.url, environment: 'test', forceAllowInTests: true, env: {},
+    });
+    t.after(() => nextTracker.shutdown());
+    const replay = () => createUpdateTracking(dir, dir, '0.1.0', nextTracker).flush();
+    await replay();
+    await replay();
     await writeFile(marker, JSON.stringify({ target, mode: 'quit', error_category: '/Users/alice' }));
     launch(target);
     await flush();
     assert.deepEqual(events.map(e => e.event), ['desktop_update_install_started', 'desktop_update_install_finished']);
     assert.equal(events[1].properties?.error_category, 'disk');
     assert.equal(events[1].properties?.install_mode, 'quit');
+    assert.notEqual(nextTracker.processSessionId, tracker.processSessionId);
+    assert.equal(events[1].identity?.session_id, tracker.processSessionId);
+    assert.equal(events[1].context?.custom?.tracert_session_id, events[0].identity?.session_id);
 
     report(install);
     await flush();
@@ -250,6 +263,15 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     launch(target);
     await flush();
     assert.equal(events.length, 3);
+
+    for (const sessionId of [undefined, '/Users/alice']) {
+      await writeFile(marker, JSON.stringify({ target, mode: 'quit', error_category: 'disk', sessionId }));
+      await replay();
+      assert.equal(events.at(-1)?.properties?.error_category, 'disk');
+      assert.equal(events.at(-1)?.identity?.session_id, null);
+      assert.equal(events.at(-1)?.context?.custom?.tracert_session_id, undefined);
+    }
+    assert.equal(events.length, 5);
 
     // The in-app ready card and the Settings restart share the prompt events.
     collector.reset();
@@ -316,6 +338,60 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     `, dir], { cwd: REPO_ROOT, env: { OPENTV_CONFIG_PATH: 'data/config.json', OPENTV_TELEMETRY: '0' } });
   });
 
+  it('shares the active desktop installation and launch only with a consented renderer', async t => {
+    const collector = await startMockCollector();
+    const dir = await makeTempDir('opentv join-');
+    const configFilePath = path.join(dir, 'config.json');
+    const tracker = new OpenTvTracker({
+      configFilePath, endpoint: collector.url, environment: 'test', forceAllowInTests: true,
+    });
+    t.after(async () => { await tracker.shutdown(); await collector.close(); });
+    await writeFile(configFilePath, '{"settings":{"telemetryEnabled":false}}');
+    assert.equal(tracker.getDesktopTrackingContext(), undefined);
+    assert.equal(readTrackingIdentitySync(dir), null);
+    await writeFile(configFilePath, '{}');
+    const join = tracker.getDesktopTrackingContext()!;
+    assert.equal(join.install_id, readTrackingIdentitySync(dir)?.installation_id);
+    assert.ok(join.tracert_session_id);
+    assert.doesNotMatch(JSON.stringify(tracker.getBrowserRuntimeConfig()), /install_id|tracert_session_id/);
+    const launch = createSessionHealth(tracker, dir, '0.1.4', 'stable', { sessionId: tracker.processSessionId });
+    launch.windowRevealed();
+    launch.loaded();
+    tracker.capture('desktop_startup', {}, { surface: 'desktop' });
+    await tracker.flush();
+    assert.equal(collector.events.length, 2);
+    for (const event of collector.events) {
+      assert.equal(event.context?.custom?.install_id, join.install_id);
+      assert.equal(event.context?.custom?.tracert_session_id, join.tracert_session_id);
+      assert.equal(event.identity?.session_id, join.tracert_session_id);
+    }
+    const sdkSession = randomUUID();
+    for (const header of [undefined, 'legacy-session', sdkSession]) {
+      const headers = new Headers({ 'X-OpenTV-Surface': 'desktop' });
+      if (header) headers.set('X-Tracert-Session-Id', header);
+      tracker.capture('work_created', {}, extractRequestTrackingContext(new Request('http://localhost/', { headers })));
+      await tracker.flush();
+      const api = collector.events.at(-1)!;
+      assert.equal(api.event, 'work_created');
+      assert.equal(api.identity?.session_id, header ?? tracker.processSessionId);
+      assert.equal(api.context?.custom?.install_id, join.install_id);
+      assert.equal(api.context?.custom?.tracert_session_id, header === sdkSession ? sdkSession : undefined);
+    }
+    launch.end();
+    const marker = path.join(dir, 'desktop-session.json');
+    const previousArch = process.arch === 'arm64' ? 'x64' : 'arm64';
+    await writeFile(marker, JSON.stringify({ ...JSON.parse(await readFile(marker, 'utf8')), arch: previousArch }));
+    const next = createSessionHealth(tracker, dir, '0.1.4', 'stable');
+    await next.recovered;
+    next.end();
+    await tracker.flush();
+    const recovered = collector.events.find(e => e.event === 'desktop_session_ended');
+    assert.equal(recovered?.properties?.arch, previousArch);
+    assert.equal(recovered?.context?.custom?.arch, previousArch);
+    await writeFile(configFilePath, '{');
+    assert.equal(tracker.getDesktopTrackingContext(), undefined);
+  });
+
   it('attributes cold and warm launches to one session and keeps the original release on exit', async t => {
     const collector = await startMockCollector();
     const dir = await makeTempDir('opentv-health-');
@@ -328,7 +404,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
       await collector.close();
     });
     let ms = 0;
-    const start = (version: string) => createSessionHealth(tracker, dir, version, 'stable', () => ms, 'ABCD-EFGH');
+    const start = (version: string) => createSessionHealth(tracker, dir, version, 'stable', { elapsed: () => ms, incidentId: 'ABCD-EFGH' });
     const first = start('v0.1.0');
     ms = 12;
     first.electronReady();
@@ -390,6 +466,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     assert.ok(ids[0]);
     assert.deepEqual(ids.slice(1, 3), [ids[0], ids[0]]);
     assert.notEqual(ids[0], ids[3]);
+    for (const e of events) assert.equal(e.context?.custom?.tracert_session_id, e.identity?.session_id);
     assert.doesNotMatch(JSON.stringify(events), /alice|secret/);
   });
   it('separates interrupted launches, crash evidence and unexplained exits, ignoring untrusted marker data', async () => {
@@ -403,7 +480,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
       isActive: () => true, flush: async () => null,
       capture: (_event: string, props?: Record<string, unknown>) => { if (props) facts.push(props); },
     };
-    const start = () => createSessionHealth(tracker, dir, '0.1.3-test.3', 'candidate', () => 0);
+    const start = () => createSessionHealth(tracker, dir, '0.1.3-test.3', 'candidate', { elapsed: () => 0 });
     const run = async () => {
       const session = start();
       await session.recovered;
@@ -1453,6 +1530,35 @@ exec sleep 30`);
     assert.deepEqual(collector.events.filter(e => e.event === 'account_sign_in_result').map(e => e.properties?.outcome), ['cancelled']);
   });
 
+  it('stamps platform context on all terminal events for Node and stdio MCP', async t => {
+    const collector = await startMockCollector();
+    t.after(() => collector.close());
+    const configDir = await makeTempDir('opentv-platform-');
+    const names = [
+      'generation_finished', 'turn_finished', 'tool_call_finished', 'workflow_run_finished',
+      'export_finished', 'work_created', 'account_sign_in_result',
+    ];
+    for (const sdkName of ['tracert-node', 'tracert-mcp-stdio']) {
+      const tracker = new OpenTvTracker({
+        configDir, sdkName, endpoint: collector.url, environment: 'test', forceAllowInTests: true,
+      });
+      for (const name of names) tracker.capture(name);
+      await tracker.shutdown();
+      const events = collector.events.filter(e => e.context?.sdk?.name === sdkName);
+      assert.deepEqual(events.map(e => e.event), names);
+      for (const e of events) {
+        assert.equal(e.context?.device?.os, process.platform);
+        assert.equal(e.context?.device?.os_version, e.properties?.os_version);
+        for (const fields of [e.context?.custom, e.properties]) {
+          assert.equal(fields?.platform, process.platform);
+          assert.equal(fields?.arch, process.arch);
+          assert.equal(fields?.release_channel, 'standalone');
+          assert.equal(fields?.os_version, os.release().match(/^\d+(?:\.\d+){0,3}/)?.[0] ?? 'unknown');
+        }
+      }
+    }
+  });
+
   it('reports server & MCP events to mock Tracert Collector with session correlation and opt-out gate', async () => {
     const collector = await startMockCollector();
     const projectsRoot = await makeTempDir('opentv-track-proj-');
@@ -1902,7 +2008,11 @@ exec sleep 30`);
           },
         };
 
+        const clearOnDisable = process.env.OPENTV_TEST_CLEAR_ON_DISABLE === '1';
+        let ipcCalls = 0;
+        const join = { install_id: crypto.randomUUID(), tracert_session_id: crypto.randomUUID() };
         globalThis.window = {
+          __OPENTV_DESKTOP__: clearOnDisable ? undefined : { getTrackingContext: async () => { ipcCalls++; return join; } },
           location: {
             search: '?utm_source=transient_ph&utm_campaign=retry_launch',
             hostname: '127.0.0.1',
@@ -1923,7 +2033,6 @@ exec sleep 30`);
 
         const mod = await import(pathToFileURL(path.join(repoRoot, 'web', 'src', 'tracking', 'tracert.ts')).href);
         mod.registerTrackingLoader(() => import(pathToFileURL(path.join(repoRoot, 'web', 'src', 'tracking', 'tracert-client.ts')).href));
-        const clearOnDisable = process.env.OPENTV_TEST_CLEAR_ON_DISABLE === '1';
 
         await mod.initWebTracking({
           telemetryEnabled: false,
@@ -1933,6 +2042,7 @@ exec sleep 30`);
         assert.equal(sessionStorage.getItem(mod.SESSION_UTM_STORAGE_KEY), null);
         assert.deepEqual(mod.getTrackingAttributionHeaders(), {});
 
+        assert.equal(ipcCalls, 0);
         // Simulate SPA navigation stripping query string before settings recover.
         globalThis.window.location.search = '';
         await mod.initWebTracking({ telemetryEnabled: true, locale: 'ja-JP' });
@@ -1972,6 +2082,18 @@ exec sleep 30`);
         const stampedDraft = beforeSend({ ...draft, properties: { area: 'test', prompt: 'SECRET_MUST_STRIP' } });
         assert.equal(beforeSend({ type: 'identify', context: {} }), null);
         for (const event of [undefined, null, '', '   ']) assert.equal(beforeSend({ ...draft, event }), null);
+        const auto = beforeSend({
+          type: 'capture', event: 'page_engagement', identity: { sessionId: 'INVALID_SESSION' },
+          context: { page: { canonicalPath: '/plugins' }, custom: { app: 'opentv' } },
+          properties: { page: null, locale: '' },
+        });
+        assert.deepEqual({
+          page: auto.properties.page, locale: auto.properties.locale, calls: ipcCalls,
+          custom: auto.context.custom, pageLocale: auto.context.page.locale,
+        }, {
+          page: 'plugins', locale: 'en-US', calls: clearOnDisable ? 0 : 1,
+          custom: { app: 'opentv', ...(clearOnDisable ? {} : join) }, pageLocale: 'en-US',
+        });
         await mod.initWebTracking({ telemetryEnabled: false });
         const blockedDraft = beforeSend({ ...draft, properties: { area: 'test' } });
 
@@ -2261,6 +2383,12 @@ exec sleep 30`);
         (e) => e.event === 'page_view' && e.context?.page?.path === '/',
       );
       assert.ok(firstPageView);
+      assert.ok(firstPageView.properties?.locale);
+      assert.ok(Object.hasOwn(firstPageView.properties, 'locale'));
+      assert.match(firstPageView.properties.locale as string, /^(zh-CN|en-US|ja-JP|ko-KR)$/);
+      assert.equal(firstPageView.context?.page?.locale, firstPageView.properties.locale);
+      assert.equal(firstPageView.context?.custom?.tracert_session_id, firstPageView.identity?.session_id);
+      assert.equal(firstPageView.context?.custom?.install_id, undefined);
       assert.equal(firstPageView.properties?.utm_source, 'xcom');
       assert.equal(firstPageView.properties?.od_utm_source, 'xcom');
       assert.equal(firstPageView.properties?.utm_medium, 'social');

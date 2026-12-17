@@ -47,6 +47,7 @@ import {
   toTrackingWorkId,
   TRACERT_ANON_HEADER,
   TRACERT_SESSION_HEADER,
+  TRACKING_UUID_RE,
   UTM_PARAM_KEYS,
   type BrowserTrackingRuntimeConfig,
   type OpenTvHookId,
@@ -61,11 +62,22 @@ import {
   type UtmTouch,
 } from '../shared/tracking-config.ts';
 
-declare const __OPENTV_UPDATE_CHANNEL__: 'none' | 'test' | 'stable';
+declare const __OPENTV_UPDATE_CHANNEL__: 'stable' | 'test' | 'none';
+
+function runtimePlatform(arch: string = process.arch) {
+  return {
+    platform: process.platform,
+    arch,
+    release_channel: typeof __OPENTV_UPDATE_CHANNEL__ === 'undefined' ? 'standalone'
+      : __OPENTV_UPDATE_CHANNEL__ === 'stable' ? 'stable' : 'candidate',
+    // A custom kernel suffix can contain a hostname or a local build label.
+    os_version: os.release().match(/^\d+(?:\.\d+){0,3}/)?.[0] ?? 'unknown',
+  };
+}
+
 const DEFAULT_TRACKING_CONFIG: TrackingConfigFile = defaultTrackingConfig;
 const MAX_HEADER_ID_LENGTH = 256;
 const MAX_APP_VERSION_LENGTH = 128;
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface TrackingIdentity {
   readonly installation_id: string;
@@ -86,7 +98,9 @@ export interface SaveInstallationAttributionOptions {
 }
 
 export interface RequestTrackingContext {
-  readonly sessionId?: string;
+  readonly fromRequest?: boolean;
+  readonly sessionArch?: string;
+  readonly sessionId?: string | null; // null means an unattributed replay, undefined uses this process.
   readonly anonymousId?: string;
   readonly userId?: string | null;
   readonly surface?: TrackingSurface;
@@ -155,7 +169,7 @@ function defaultTrackingConfigDir(
 function normalizeStoredIdentity(raw: unknown): TrackingIdentity | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const record = raw as Record<string, unknown>;
-  if (typeof record.installation_id !== 'string' || !UUID_RE.test(record.installation_id)) {
+  if (typeof record.installation_id !== 'string' || !TRACKING_UUID_RE.test(record.installation_id)) {
     return null;
   }
   const utmSource =
@@ -461,6 +475,7 @@ export function extractRequestTrackingContext(
       ? 'first_touch'
       : undefined;
   return {
+    fromRequest: true,
     ...(sessionId ? { sessionId } : {}),
     ...(anonymousId ? { anonymousId } : {}),
     surface,
@@ -481,18 +496,11 @@ function resolveRuntime(options: OpenTvTrackerOptions): ResolvedTrackerRuntime {
     readPackageVersion()
   ).slice(0, MAX_APP_VERSION_LENGTH);
 
-  if (!endpoints.tracert || isTelemetryForceDisabled(env)) {
-    return {
-      spmA: null,
-      browserEndpoint: null,
-      nodeEndpoint: null,
-      environment: null,
-      appVersion,
-      locked: true,
-      reason: 'environment',
-      configured: false,
-    };
-  }
+  const disabled = (reason: TrackingLockReason): ResolvedTrackerRuntime => ({
+    spmA: null, browserEndpoint: null, nodeEndpoint: null, environment: null,
+    appVersion, locked: reason === 'environment', reason, configured: false,
+  });
+  if (!endpoints.tracert || isTelemetryForceDisabled(env)) return disabled('environment');
 
   const fileCfg = DEFAULT_TRACKING_CONFIG;
   const envSpmA = env.OPENTV_TRACERT_SPM_A?.trim();
@@ -580,7 +588,7 @@ export class OpenTvTrackingClient {
   private readonly buildChannel: 'source' | 'stable' | 'candidate';
   private readonly configDir: string;
   private readonly configFilePath?: string;
-  private readonly processSessionId: string;
+  readonly processSessionId = randomUUID();
   private readonly sdkName: string;
   private readonly fetchImpl?: typeof fetch;
   private readonly flushIntervalMs?: number;
@@ -608,7 +616,6 @@ export class OpenTvTrackingClient {
         ? path.dirname(options.configFilePath)
         : defaultTrackingConfigDir(env));
     this.startupUtm = resolveStartupInstallUtm(this.configDir, env);
-    this.processSessionId = randomUUID();
     this.sdkName = options.sdkName ?? 'tracert-node';
     this.fetchImpl = options.fetch;
     this.flushIntervalMs = options.flushIntervalMs;
@@ -647,6 +654,11 @@ export class OpenTvTrackingClient {
 
   getInstallationId(): string {
     return this.getTrackingIdentity().installation_id;
+  }
+
+  getDesktopTrackingContext() {
+    if (!this.isActive()) return undefined;
+    return { install_id: this.getInstallationId(), tracert_session_id: this.processSessionId };
   }
 
   /** Read-only effective installation UTM (never writes tracking-identity.json). */
@@ -784,21 +796,22 @@ export class OpenTvTrackingClient {
       if (!client) return;
       const identity = this.getTrackingIdentity();
       const anonymousId = ctx?.anonymousId || identity.installation_id;
-      const sessionId = ctx?.sessionId || this.processSessionId;
+      const sessionId = ctx?.sessionId === null ? null : ctx?.sessionId || this.processSessionId;
+      // A sidecar process UUID is not a renderer session when SDK headers are absent.
+      const joinSession = ctx?.fromRequest ? ctx.sessionId : sessionId;
       const userId = ctx?.userId !== undefined ? ctx.userId : (this.getUserId?.() ?? null);
       const localFirstTouch = identityToUtmTouch(identity);
       const requestFirstTouch = sanitizeUtmTouch(ctx?.firstTouch ?? null);
       const requestUtm = sanitizeUtmTouch(ctx?.utm ?? null);
-      const firstTouch =
-        localFirstTouch ??
-        requestFirstTouch ??
-        (ctx?.utmScope === 'first_touch' ? requestUtm : null);
+      const firstTouch = localFirstTouch ?? requestFirstTouch ?? (ctx?.utmScope === 'first_touch' ? requestUtm : null);
       const sessionUtm = ctx?.utmScope === 'first_touch' ? null : requestUtm;
       const utmProps = buildUtmEventProperties({ firstTouch, sessionUtm });
       const utmContext = buildUtmContextAttribution({ firstTouch, sessionUtm });
       const defaultSurface: TrackingSurface =
         this.sdkName === 'tracert-mcp-stdio' ? 'external_mcp' : 'server';
+      const platform = runtimePlatform(ctx?.sessionArch);
       const cleanedProps = sanitizeTrackingProperties({
+        ...platform,
         product: OPENTV_PRODUCT,
         surface: ctx?.surface ?? defaultSurface,
         ...utmProps,
@@ -808,13 +821,15 @@ export class OpenTvTrackingClient {
       });
       client.capture({
         event,
-        identity: {
-          anonymousId,
-          deviceId: anonymousId,
-          sessionId,
-          ...(userId ? { userId } : { userId: null }),
+        identity: { anonymousId, deviceId: anonymousId, sessionId, userId: userId || null },
+        context: {
+          custom: ctx?.surface === 'desktop'
+            ? { ...platform, install_id: identity.installation_id,
+                ...(joinSession && TRACKING_UUID_RE.test(joinSession) ? { tracert_session_id: joinSession } : {}) }
+            : platform,
+          device: { os: platform.platform, os_version: platform.os_version },
+          ...(utmContext ? { attribution: sanitizeTrackingProperties(utmContext) } : {}),
         },
-        ...(utmContext ? { context: { attribution: sanitizeTrackingProperties(utmContext) } } : {}),
         properties: cleanedProps,
       });
     } catch {

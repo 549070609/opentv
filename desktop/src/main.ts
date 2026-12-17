@@ -120,10 +120,10 @@ const timing = startupTiming();
 const cacheDir = cacheDirectory(profile, app.getVersion());
 const warmProfile = existsSync(path.join(profile, 'Preferences'));
 const isCandidate = Boolean(candidate) || updateChannel !== 'stable';
-const tracker = app.isPackaged ? createDesktopTracker(appRoot, app.getVersion(), candidate?.home) : undefined;
+const isolatedHome = resolveIsolatedDesktopHome(desktopEnvironment);
+const tracker = app.isPackaged ? createDesktopTracker(appRoot, app.getVersion(), isolatedHome) : undefined;
 let startupFailed = false;
 let shutdown: ReturnType<typeof createShutdown>;
-const isolatedHome = resolveIsolatedDesktopHome(desktopEnvironment);
 const diagnostics = startDiagnostics({
   tracker, logs, crashDumps, dist: srcDir, channel: isCandidate ? 'candidate-' + API_ENV : 'stable',
   config: resolveDesktopConfigPath({ candidateHome: isolatedHome, apiEnv: API_ENV, appRoot, env: process.env }),
@@ -250,9 +250,10 @@ async function drainActivations(): Promise<void> {
   }
 }
 // Installation errors can arrive after the sidecar has exited.
-const health = tracker && createSessionHealth(tracker, profile, app.getVersion(), isCandidate ? 'candidate' : 'stable', undefined, diagnostics.incidentId, warmProfile);
+const health = tracker && createSessionHealth(
+  tracker, profile, app.getVersion(), isCandidate ? 'candidate' : 'stable', { sessionId: tracker.processSessionId, incidentId: diagnostics.incidentId, warm: warmProfile });
 app.on('quit', () => health?.end());
-// Launch health and performance stay independent of the lazy updater.
+// Launch health and performance share a tracker independent of the lazy updater.
 const performanceTracker = !candidate && updateChannel === 'stable' ? tracker : undefined;
 let updateTracking: ReturnType<typeof createUpdateTracking> | undefined;
 async function initializeUpdates() {
@@ -444,7 +445,7 @@ function registerIpc(): void {
       if (win) return run(win, ...args);
     });
   }
-
+  handle('opentv:tracking-context', () => tracker?.getDesktopTrackingContext());
   handle('opentv:storage', async (win, command: StorageCommand, group: StorageGroup) => {
     const frame = win.webContents.mainFrame;
     // Recheck after asynchronous scans and the native confirmation dialog.

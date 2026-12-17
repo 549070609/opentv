@@ -31,7 +31,7 @@ import { createDesktopUpdates, createShutdown, notificationErrorCategory } from 
 import { createUpdateBanner } from '../src/updateBanner.ts';
 import { prepareInstallUnlessRelaunching } from '../src/relaunch.ts';
 import { ownsUpdateProtocol, toastRequest } from '../src/windowsUpdateToast.ts';
-
+import { testTrackingProfile } from './tracking-profile.mjs';
 const toastId = '4b2fa79e-7624-412d-a5bb-1a62063932e8';
 const toastUri = 'opentv-update://restart/' + toastId;
 // second-instance on NexuWin after a Notification Center click.
@@ -1018,7 +1018,7 @@ describe('desktop update entry points', () => {
         const module = {};
         runInNewContext(code, {
           window: startup.dom, Event, setInterval, clearInterval, clearTimeout,
-          module, require: id => startup.loadModule?.(id) ?? mocks[id] ?? require(id), process: runtime, URL, setTimeout, performance: startup.clock ?? performance,
+          module, require: id => startup.loadModule?.(id) ?? startup.mocks?.[id] ?? mocks[id] ?? require(id), process: runtime, URL, setTimeout, performance: startup.clock ?? performance,
           setImmediate: entry === 'observability' ? callback => rethrows.push(callback) : setImmediate,
           ...entry === 'permissionGuide' && { setInterval, clearInterval, clearTimeout },
         });
@@ -1059,7 +1059,7 @@ describe('desktop update entry points', () => {
       native: electron.autoUpdater, get checks() { return checks; }, guideModule: mocks['./permissionGuide.ts'],
     };
   }
-
+  testTrackingProfile(desktopFixture);
   test('the splash follows the native locale before the workspace loads', async t => {
     for (const [locale, text] of [['en-US', 'Starting…'], ['zh-CN', '正在启动…'], ['ja-JP', '起動中…'], ['ko-KR', '시작 중…']]) {
       const { splashes } = await desktopFixture(t, 'linux', false, 'silent', {}, locale);

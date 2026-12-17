@@ -192,7 +192,7 @@ export function testLaunchTracking(desktopFixture) {
     first.windowRevealed();
     first.loaded();
     first.end();
-    start('v0.1.4-test.1').end();
+    { const next = start('v0.1.4-test.1'); await next.recovered; next.end(); }
     assert.deepEqual(versions, ['0.1.3-test.3', '0.1.3-test.3']);
     await start('0.1.4-test.1+private').failed(new Error());
     assert.doesNotMatch(JSON.stringify(versions), /private/);
@@ -278,7 +278,7 @@ export function testLaunchTracking(desktopFixture) {
       capture: (event, facts, ctx) => events.push({ event, ...facts, session: ctx.sessionId }),
     };
     let ms = 10;
-    const start = () => createSessionHealth(tracker, dir, '0.1.4', 'stable', () => ms, undefined, true);
+    const start = () => createSessionHealth(tracker, dir, '0.1.4', 'stable', { elapsed: () => ms, warm: true });
     const first = start();
     first.electronReady();
     first.sidecarReady();
@@ -286,8 +286,8 @@ export function testLaunchTracking(desktopFixture) {
     ms = 20;
     first.loaded(() => new Promise(() => {}));
     assert.deepEqual(events, []);
-    start().end();
-    start().end();
+    { const next = start(); await next.recovered; next.end(); }
+    { const next = start(); await next.recovered; next.end(); }
     assert.deepEqual(events.map(e => e.event), ['desktop_launch_finished', 'desktop_session_ended']);
     assert.equal(events[0].session, events[1].session);
     assert.equal(events[0].outcome, 'success');
@@ -316,7 +316,7 @@ export function testLaunchTracking(desktopFixture) {
     assert.deepEqual(events, ['desktop_launch_finished']);
     frame.resolve(20_000);
     await frame.promise;
-    start().end();
+    { const next = start(); await next.recovered; next.end(); }
     assert.deepEqual(events, ['desktop_launch_finished', 'desktop_session_ended']);
   });
 
