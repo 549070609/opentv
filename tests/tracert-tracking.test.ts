@@ -22,11 +22,7 @@ import { callOpenTvMcpTool, createDefaultMcpDeps } from '../server/mcp/tools.ts'
 import { RUNTIME_SESSIONS } from '../server/projects/session-files.ts';
 import { cancelPendingLogin, clearOpenDesignCaches, isLoginPending, startLogin } from '../server/providers/opendesign.ts';
 import { NodeValidationError, WorkflowExecutor } from '../server/workflows/executor.ts';
-import {
-  OpenTvTracker,
-  readTrackingIdentitySync,
-  saveInstallationAttribution,
-} from '../server/tracking.ts';
+import { OpenTvTracker, readTrackingIdentitySync, saveInstallationAttribution } from '../server/tracking.ts';
 import { publicSkillTrackingId } from '../shared/skill-catalog.ts';
 import {
   buildOpenDesignOutboundUrl,
@@ -443,7 +439,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     `, dir], { cwd: REPO_ROOT, env: { OPENTV_CONFIG_PATH: 'data/config.json', OPENTV_TELEMETRY: '0' } });
   });
 
-  it('reports a single launch and attributes the previous session to its original release', async t => {
+  it('attributes cold and warm launches to one session and keeps the original release on exit', async t => {
     const collector = await startMockCollector();
     const dir = await makeTempDir('opentv-health-');
     const configFilePath = path.join(dir, 'config.json');
@@ -469,6 +465,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     first.sidecarReady();
     first.windowRevealed();
     first.loaded();
+    first.warmLaunch();
     first.rendererGone('killed');
     first.end();
 
@@ -488,11 +485,10 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     start('0.4.0').end();
     await tracker.flush();
     const events = collector.events;
-    assert.deepEqual(events.map(e => e.event), [
-      'desktop_launch_finished', 'desktop_session_ended', 'desktop_launch_finished',
-      'desktop_session_ended', 'desktop_launch_finished',
-    ]);
-    assert.deepEqual(events.map(e => e.properties?.current_version), ['0.1.0', '0.1.0', '0.2.0', '0.2.0', '0.3.0']);
+    const launch = 'desktop_launch_finished';
+    const end = 'desktop_session_ended';
+    assert.deepEqual(events.map(e => e.event), [launch, launch, end, launch, end, launch]);
+    assert.deepEqual(events.map(e => e.properties?.current_version), ['0.1.0', '0.1.0', '0.1.0', '0.2.0', '0.2.0', '0.3.0']);
     for (const e of events) {
       assert.equal(e.properties?.surface, 'desktop');
       assert.equal(e.properties?.release_channel, 'stable');
@@ -501,18 +497,20 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     }
     const facts = events.map(e => e.properties!);
     assert.equal(facts[0].outcome, 'success');
+    assert.deepEqual(facts.map(item => item.launch_type), ['cold', 'warm', undefined, 'cold', undefined, 'cold']);
     assert.equal(facts[0].electron_ready_ms, 12);
     assert.equal(facts[0].sidecar_ready_ms, 52);
     assert.equal(facts[0].window_revealed_ms, 71);
     assert.equal(facts[0].duration_ms, 80);
-    assert.equal(facts[1].status, 'exited');
-    assert.equal(facts[3].status, 'crashed');
-    assert.equal(facts[4].outcome, 'failure');
-    assert.equal(facts[4].failure_stage, 'sidecar');
-    assert.equal(facts[4].error_category, 'timeout');
-    assert.ok(events[0].identity?.session_id);
-    assert.equal(events[0].identity?.session_id, events[1].identity?.session_id);
-    assert.notEqual(events[0].identity?.session_id, events[2].identity?.session_id);
+    assert.equal(facts[2].status, 'exited');
+    assert.equal(facts[4].status, 'crashed');
+    assert.equal(facts[5].outcome, 'failure');
+    assert.equal(facts[5].failure_stage, 'sidecar');
+    assert.equal(facts[5].error_category, 'timeout');
+    const ids = events.map(e => e.identity?.session_id);
+    assert.ok(ids[0]);
+    assert.deepEqual(ids.slice(1, 3), [ids[0], ids[0]]);
+    assert.notEqual(ids[0], ids[3]);
     assert.doesNotMatch(JSON.stringify(events), /alice|secret/);
   });
 
@@ -538,6 +536,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     };
     start().electronReady();
     run();
+    assert.equal(facts[0].launch_type, 'cold');
     assert.equal(facts[0].failure_stage, 'sidecar');
     assert.equal(facts[0].error_category, 'interrupted');
     await utimes(dump, 1, 1);

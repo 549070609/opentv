@@ -858,7 +858,7 @@ describe('desktop update entry points', () => {
         isReady: () => true, whenReady: () => electronReady.promise,
       }),
       BrowserWindow: class extends EventEmitter {
-        static getFocusedWindow() { return null; }
+        static getFocusedWindow() { return window?.focused ? window : null; }
         webContents = sender;
         constructor(options) {
           super();
@@ -870,6 +870,9 @@ describe('desktop update entry points', () => {
             assert.equal(options.show, true);
             assert.equal(options.webPreferences.v8CacheOptions, 'bypassHeatCheck');
             window = this;
+            this.focused = true;
+            this.on('blur', () => { this.focused = false; });
+            this.on('focus', () => { this.focused = true; });
           }
         }
         destroy() { this.destroyed = true; this.emit('closed'); }
@@ -879,7 +882,7 @@ describe('desktop update entry points', () => {
         isVisible() { return this.visible; }
         isDestroyed() { return this.destroyed === true; }
         isMinimized() { return false; }
-        focus() { if (platform === 'win32') actions.push('focus'); }
+        focus() { this.emit('focus'); if (platform === 'win32') actions.push('focus'); }
         close() {
           let cancelled = false;
           this.emit('close', { preventDefault() { cancelled = true; } });
@@ -952,7 +955,8 @@ describe('desktop update entry points', () => {
       './updatePolicy.ts': { updateReadiness: async () => readiness.shift() ?? 'idle' },
       './desktopTracking.ts': { createDesktopTracker: () => ({
         isActive: () => startup.active ?? true, flush: async timeout => { actions.push(`flush:${timeout}`); },
-        capture: (event, facts) => (event === 'desktop_startup' ? launches : healthEvents).push({ event, ...facts }),
+        capture: (event, facts, context) => (event === 'desktop_startup' ? launches : healthEvents)
+          .push({ event, ...facts, sessionId: context.sessionId }),
       }) },
       get './firstFrame.ts'() { return startup.firstFrame?.(); },
       './updateTracking.ts': startup.tracking
@@ -1035,7 +1039,7 @@ describe('desktop update entry points', () => {
       launches, splashes, get starts() { return starts; },
       handlers, event, bridge, dialogs, result, updater, updates, actions, sidecarDir,
       home, electron, pages, sidecarDiagnostics, runtime, rethrows, logs: paths.get('logs'),
-      app: electron.app, window, navigations, healthEvents, errors, marker: path.join(profile, 'desktop-session.json'),
+      app: electron.app, get window() { return window; }, navigations, healthEvents, errors, marker: path.join(profile, 'desktop-session.json'),
       setSystemLocale(locale) { electron.app.getLocale = () => locale; },
       get menu() { return menu; }, get menuCount() { return menuCount; },
       get toast() { return toast; }, get activate() { return activate; },

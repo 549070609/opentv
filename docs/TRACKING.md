@@ -83,7 +83,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 | `draft_edited` | 界面交互 | Web / Desktop 前端 | 首页导演输入框首次有效动笔输入（带中文输入法合成防抖，单草稿只报一次，不含文本） | [`web/src/components/home/HomeView.tsx`](../web/src/components/home/HomeView.tsx) | 拆分「到达未动笔」vs「动笔未提交」 |
 | `desktop_startup` | 性能 | Electron 主进程 | 首页或画布首次可见 | [首帧采集](../desktop/src/firstFrame.ts) | 各阶段 P50 / P95 |
 | `desktop_memory_sample` | 性能 | Electron 主进程 | 首次采样后每 60 秒 | [内存采样](../desktop/src/memory-sampler.ts) | 分进程 RSS |
-| `desktop_launch_finished` | 业务事实 | Electron 主进程 | 首次窗口显示且加载成功、启动失败或发现上次启动中断 | [会话健康](../desktop/src/sessionHealth.ts) | 启动成功率、分阶段耗时 |
+| `desktop_launch_finished` | 业务事实 | Electron 主进程 | 进程首次启动成功或失败、补报上次启动、进程内重开或唤起窗口 | [会话健康](../desktop/src/sessionHealth.ts) | 冷启动成功率、分阶段耗时、热启动次数 |
 | `desktop_session_ended` | 业务事实 | Electron 主进程 | 下次启动回报上次运行终态 | 同上 | 无崩溃会话和设备占比、异常退出率 |
 | `desktop_update_check_started` | 业务事实 | Electron 主进程 | 支持的安装包实际开始检查 | [更新流程](../desktop/src/updates.ts) | 检查次数 |
 | `desktop_update_check_finished` | 业务事实 | Electron 主进程 | 检查结束，含已是最新、发现新版和失败 | 同上 | 检查成功率、新版可用率 |
@@ -275,8 +275,10 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 
 [主进程](../desktop/src/main.ts) 获得单实例锁后，启动、会话和原生更新共用一个 [OpenTvTracker](../desktop/src/desktopTracking.ts)。健康事件带 `surface=desktop`、`current_version`（三段数字，可带官方 `-test.N` 后缀，无法解析时为 `unknown`）、`release_channel`（`stable` 正式构建或 `candidate` 测试渠道、关闭更新或可切环境的候选构建）、`platform`、`arch`。分发来源另用已有的 `first_utm_source`。候选包只有使用 Prod API 时才可能记录健康事件。更新渠道独立选择，只有 stable 渠道上报更新事件。开发版、Test API、CI、环境禁用、缺少站点配置或配置损坏均停报。首次安装还没有 config.json 时沿用使用统计默认开启的规则，不另设诊断通道。
 
-- `desktop_launch_finished` 每个主进程至多一次。首次 `loadURL` 成功且窗口已在 `ready-to-show` 显示后记 `outcome=success`。以进程启动为零点，`electron_ready_ms`、`sidecar_ready_ms`、`window_revealed_ms` 是各节点累计整数毫秒，`duration_ms` 为到终态的总耗时。该指标衡量窗口启动，不代表 React 已可交互。重开窗口不重复计数。
-- `startup_type=cold / warm` 与 4.8 共用配置判定。成功时另附 `home_interactive_ms`，沿用字段名表示首页或直达画布首次可交互的近似值。窗口启动耗时和运行状态在加载、显示时确定，仅发送等待首帧，最多等 10 秒。超时、观察失败、关闭或崩溃时先报已有结果，缺失值不填 0，不因晚到首帧重报。等待首帧时若主进程意外退出，下次同渠道启动按原会话补报成功及已到达节点耗时。旧版中断记录可能没有 `startup_type`。
+- 从 0.1.4 起，`desktop_launch_finished` 新增 `launch_type`，枚举值为 `cold`（进程首次启动）和 `warm`（同一进程内重新打开窗口或从后台唤起）。看板按 `launch_type` 分组。计算进程启动次数、成功率和分阶段耗时只取 `cold`，单独统计 `warm` 次数。历史无此字段的数据单列，不能用 `startup_type` 推断。
+- `launch_type=cold` 每个主进程至多一次，已有用户配置也算冷启动。首次 `loadURL` 成功且窗口已在 `ready-to-show` 显示后记 `outcome=success`。以进程启动为零点，`electron_ready_ms`、`sidecar_ready_ms`、`window_revealed_ms` 是各节点累计整数毫秒，`duration_ms` 为到终态的总耗时。该指标衡量窗口启动，不代表 React 已可交互。失败和下次启动补报的原进程启动结果也标为 `cold`。
+- `launch_type=warm` 仅记录成功唤起（`outcome=success`）。macOS 关闭最后一个窗口后从 Dock 重开，等新窗口显示且工作区加载成功。已有窗口在后台、隐藏或最小化时，应用激活、`opendesign-tv://` 深链或第二实例转交等外部请求使主窗口重新获得焦点，计一次。一次唤起中的恢复、聚焦、导航合计一次。普通切换焦点、前台内导航、启动时随进程传入的链接不额外计数。热启动沿用原 `identity.session_id`，不创建会话、不重复发送 `desktop_startup` 或 `desktop_session_ended`，不带冷启动耗时和首帧数据。
+- `startup_type=cold / warm` 保留 4.8 的配置判定，始终反映进程启动前 Chromium Preferences 是否存在。冷启动成功时另附 `home_interactive_ms`，沿用字段名表示首页或直达画布首次可交互的近似值。窗口启动耗时和运行状态在加载、显示时确定，仅发送等待首帧，最多等 10 秒。超时、观察失败、关闭、崩溃或首次热唤起时先报已有结果，缺失值不填 0，不因晚到首帧重报。等待首帧时若主进程意外退出，下次同渠道启动按原会话补报成功及已到达节点耗时。旧版中断记录可能没有 `startup_type`。
 - 启动异常记 `outcome=failure`、`failure_stage=electron / sidecar / window`、`classifyTrackingError` 分类的 `error_category` 和已到达节点耗时，退出前最多排空 1 秒。若进程消失且只留下启动阶段，下次启动补记 `error_category=interrupted`，不推测耗时。用户确认退出或关闭尚在加载的窗口后取消启动记录，不算失败。选择「留下」则继续记录启动结果。启动失败不再计入运行期会话。
 - `desktop_session_ended` 在下次同渠道启动时回报已成功启动的上一会话。按事件属性 `current_version`、`arch` 和原 `identity.session_id` 归属，采集时的 `context.app_version` 可能已升级。版本无法解析时，当次启动记为 `unknown`，下次启动丢弃无法归属版本的记录。主窗口渲染器 `crashed` / `oom` 或未正常退出且期间发现新 Crashpad `.dmp` 记 `status=crashed`。正常退出、系统关机或注销记 `exited`。无崩溃证据的非正常退出记 `abnormal`，单独观察。只检查文件时间，不读内容、不传文件名或路径。检查本地 Crashpad 目录及当前渠道独立的上传目录。Crashpad 启动失败或转储已清理时，主进程崩溃可能落入 `abnormal`。
 - 用户数据目录 `desktop-session.json` 只保留一条记录（随机会话 UUID、启动时间、启动类型、版本、渠道、架构、状态和等待首帧期间的启动耗时）。复用现有匿名安装身份，不新增设备标识。写入、发送和退出时复核授权。检测到撤回、渠道不符或记录损坏时丢弃，不在恢复授权后补发。没有再次启动、创建记录前退出、离线或磁盘故障均可能缺样。

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +9,133 @@ import { createSessionHealth } from '../src/sessionHealth.ts';
 import { observeHome } from '../src/firstFrame.ts';
 
 export function testLaunchTracking(desktopFixture) {
+  const link = 'opendesign-tv://open?project=proj-12345678';
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+
+  test('cold launch on an existing profile includes initial protocol navigation only once', async t => {
+    const f = await desktopFixture(t, 'win32', false, 'silent', {}, 'system', { argv: ['app', link] });
+    f.window.emit('ready-to-show');
+    assert.deepEqual(f.healthEvents.map(e => [e.launch_type, e.startup_type]), [['cold', 'warm']]);
+    assert.equal(f.launches.length, 1);
+  });
+
+  test('warm Mac Dock reopen waits for the new window and preserves the process session', async t => {
+    const f = await desktopFixture(t, 'darwin', false, 'silent');
+    f.window.emit('ready-to-show');
+    const marker = await readFile(f.marker, 'utf8');
+    const closed = once(f.window, 'closed');
+    f.window.close();
+    await closed;
+    f.app.emit('activate');
+    f.app.emit('activate');
+    await settle();
+    assert.equal(f.healthEvents.length, 1);
+    f.window.emit('ready-to-show');
+    f.app.emit('activate');
+    assert.deepEqual(f.healthEvents.map(e => e.launch_type), ['cold', 'warm']);
+    assert.equal(await readFile(f.marker, 'utf8'), marker);
+    assert.equal(f.launches.length, 1);
+    f.app.emit('quit');
+    const next = await desktopFixture(t, 'darwin', false, 'silent', {}, 'system', { previousHome: f.home });
+    assert.deepEqual(next.healthEvents.map(e => [e.event, e.status, e.launch_type]),
+      [['desktop_session_ended', 'exited', undefined]]);
+    assert.ok(f.healthEvents.every(e => e.sessionId === JSON.parse(marker).sessionId));
+    assert.equal(next.healthEvents[0].sessionId, JSON.parse(marker).sessionId);
+  });
+
+  for (const [name, platform, activate] of [
+    ['deep link', 'darwin', f => f.app.emit('open-url', { preventDefault() {} }, link)],
+    ['second instance', 'win32', f => f.app.emit('second-instance', {}, ['app'], '')],
+    ['forwarded link', 'win32', f => f.app.emit('second-instance', {}, ['app', link], '')],
+    ['hidden window', 'linux', f => f.app.emit('activate')],
+  ]) {
+    test('warm activation counts one background transition for ' + name, async t => {
+      const f = await desktopFixture(t, platform, false, 'silent');
+      f.window.emit('ready-to-show');
+      f.window.emit('blur');
+      f.window.emit('focus');
+      f.app.emit('browser-window-focus');
+      assert.equal(f.healthEvents.length, 1);
+      for (let i = 1; i <= 2; i++) {
+        if (name === 'hidden window') f.window.hide();
+        else f.window.emit('blur');
+        activate(f);
+        await settle();
+        assert.equal(f.healthEvents.length, i + 1);
+        f.app.emit('activate');
+        await settle();
+        f.app.emit('browser-window-focus');
+        assert.equal(f.healthEvents.length, i + 1);
+        const warm = f.healthEvents[i];
+        assert.equal(warm.event, 'desktop_launch_finished');
+        assert.equal(warm.launch_type, 'warm');
+        assert.equal(warm.outcome, 'success');
+        assert.equal(warm.sessionId, f.healthEvents[0].sessionId);
+        assert.equal(warm.duration_ms, undefined);
+        assert.equal(warm.home_interactive_ms, undefined);
+      }
+      assert.equal(f.launches.length, 1);
+    });
+  }
+
+  test('warm activation during the first-frame wait sends cold first and honors opt-out', async t => {
+    const startup = { frame: Promise.withResolvers(), channel: 'none' };
+    const f = await desktopFixture(t, 'linux', false, 'silent', {}, 'system', startup);
+    f.window.emit('ready-to-show');
+    assert.deepEqual(f.healthEvents, []);
+    const wake = () => {
+      f.window.emit('blur');
+      f.app.emit('second-instance', {}, ['app'], '');
+    };
+    wake();
+    assert.deepEqual(f.healthEvents.map(e => e.launch_type), ['cold', 'warm']);
+    startup.frame.resolve(true);
+    await settle();
+    startup.active = false;
+    wake();
+    startup.active = true;
+    wake();
+    assert.deepEqual(f.healthEvents.map(e => e.launch_type), ['cold', 'warm']);
+    await assert.rejects(readFile(f.marker), { code: 'ENOENT' });
+  });
+
+  test('warm protocol reopen joins load after reveal and queued focus only once', async t => {
+    const startup = {};
+    const f = await desktopFixture(t, 'darwin', false, 'silent', {}, 'system', startup);
+    f.window.emit('ready-to-show');
+    const closed = once(f.window, 'closed');
+    f.window.close();
+    await closed;
+    startup.load = Promise.withResolvers();
+    f.app.emit('open-url', { preventDefault() {} }, link);
+    f.window.emit('ready-to-show');
+    await settle();
+    assert.equal(f.healthEvents.length, 1);
+    startup.load.resolve();
+    await settle();
+    assert.equal(f.navigations.at(-1), 'http://localhost/projects/proj-12345678/canvas');
+    assert.deepEqual(f.healthEvents.map(e => e.launch_type), ['cold', 'warm']);
+  });
+
+  test('warm restore and delayed macOS refocus report only on actual focus', async t => {
+    const f = await desktopFixture(t, 'darwin', false, 'silent');
+    f.window.emit('ready-to-show');
+    f.window.emit('blur');
+    f.window.isMinimized = () => true;
+    f.window.restore = () => {
+      f.window.isMinimized = () => false;
+      f.window.emit('restore');
+    };
+    f.window.focus = () => {};
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    f.app.emit('activate');
+    assert.equal(f.healthEvents.length, 1);
+    f.window.emit('focus');
+    t.mock.timers.tick(150);
+    f.window.emit('focus');
+    assert.deepEqual(f.healthEvents.map(e => e.launch_type), ['cold', 'warm']);
+  });
+
   test('loads the observer only after navigation and preserves launch if the chunk fails', async t => {
     const load = Promise.withResolvers();
     let attempts = 0;
@@ -164,6 +292,7 @@ export function testLaunchTracking(desktopFixture) {
     assert.equal(events[0].session, events[1].session);
     assert.equal(events[0].outcome, 'success');
     assert.equal(events[0].startup_type, 'warm');
+    assert.equal(events[0].launch_type, 'cold');
     assert.equal(events[0].duration_ms, 20);
     assert.equal(events[0].window_revealed_ms, 10);
     assert.equal(events[0].home_interactive_ms, undefined);

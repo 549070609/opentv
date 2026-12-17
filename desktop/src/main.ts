@@ -1,9 +1,8 @@
 import { resolveRuntimeStatePath } from '../../server/mcp/runtime-path.ts';
 import { formatStorage, storageGroups, storageText, type StorageCommand, type StorageGroup } from '../../shared/storage.ts';
 import { createInventory } from './storage.ts';
-import { findActivation, parseLink, type Activation } from './activation.ts';
+import { desktopTargetRoute, findActivation, parseLink, parseOpenTargetArgs, type Activation, type DesktopOpenTarget } from './activation.ts';
 import { nativeStrings, resolveNativeLocale } from './i18n.ts';
-import { uploadBundle } from './import-bundle.ts';
 import { API_ENV, desktopEnvironment } from '../../shared/api-environment.ts';
 import { isUiUrl, secureWindow } from './window-security.ts';
 import { app, session, safeStorage, autoUpdater, BrowserWindow, Notification, dialog, ipcMain, Menu, nativeTheme, powerMonitor, shell, type BrowserWindowConstructorOptions, type MessageBoxOptions } from 'electron';
@@ -114,57 +113,6 @@ const inventory = createInventory({
   runtime: resolveRuntimeStatePath(),
 });
 
-interface DesktopOpenTarget {
-  projectId?: string;
-  canvasId?: string;
-  view?: string;
-}
-
-function parseOpenTargetArgs(argv: readonly string[]): DesktopOpenTarget | null {
-  let projectId: string | undefined;
-  let canvasId: string | undefined;
-  let view: string | undefined;
-  for (let i = 0; i < argv.length; i++) {
-    const token = argv[i];
-    if (token === '--open-project' && argv[i + 1]) {
-      projectId = argv[++i];
-    } else if (token?.startsWith('--open-project=')) {
-      projectId = token.slice('--open-project='.length);
-    } else if (token === '--open-canvas' && argv[i + 1]) {
-      canvasId = argv[++i];
-    } else if (token?.startsWith('--open-canvas=')) {
-      canvasId = token.slice('--open-canvas='.length);
-    } else if (token === '--open-view' && argv[i + 1]) {
-      view = argv[++i];
-    } else if (token?.startsWith('--open-view=')) {
-      view = token.slice('--open-view='.length);
-    }
-  }
-  if (!projectId && !view) return null;
-  return {
-    ...(projectId ? { projectId } : {}),
-    ...(canvasId ? { canvasId } : {}),
-    ...(view ? { view } : {}),
-  };
-}
-
-function desktopTargetRoute(target: DesktopOpenTarget): string {
-  if (target.projectId) {
-    const base = `/projects/${encodeURIComponent(target.projectId)}/canvas`;
-    return target.canvasId ? `${base}/${encodeURIComponent(target.canvasId)}` : base;
-  }
-  const viewPaths: Record<string, string> = {
-    home: '/',
-    projects: '/projects',
-    assets: '/assets',
-    plugins: '/plugins',
-    featured: '/featured',
-    settings: '/settings/providers',
-    canvas: '/',
-  };
-  return target.view && Object.hasOwn(viewPaths, target.view) ? viewPaths[target.view] : '/';
-}
-
 let pendingOpenTarget: DesktopOpenTarget | null = parseOpenTargetArgs(initialArgs);
 
 const timing = startupTiming();
@@ -239,6 +187,7 @@ function strings() {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let requestWake: (() => void) | undefined;
 let currentTheme: 'light' | 'dark' = 'dark';
 let sidecarAppUrl: string | null = null;
 const pending: Activation[] = [];
@@ -273,6 +222,11 @@ async function drainActivations(): Promise<void> {
         if ('route' in activation) {
           await navigateTo(mainWindow, activation.route);
           continue;
+        }
+        const { uploadBundle } = await import('./import-bundle.ts');
+        if (!sidecarAppUrl || !mainWindow || shutdown.active) {
+          pending.unshift(activation);
+          break;
         }
         const payload = await uploadBundle(sidecarAppUrl, activation.file) as {
           project?: { id?: string; activeCanvasId?: string };
@@ -593,7 +547,7 @@ function registerIpc(): void {
     fromMain,
     preloadPath: path.join(srcDir, 'preload.cjs'),
     iconPath: resolveDesktopIconPath,
-    focusMain: focusMainWindow,
+    focusMain: win => focusMainWindow(win, false),
   };
   for (const name of ['get-native-permissions', 'open-permission-guide', 'close-permission-guide', 'relaunch-app', 'capture-window', 'cursor-overlay']) {
     ipcMain.handle('opentv:' + name, (event, ...args) => guideAllowed(event, name) ? loadPermissionGuide().then<unknown>(mod => name !== 'relaunch-app'
@@ -800,10 +754,27 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
   void win.webContents.setVisualZoomLevelLimits(1, 1);
 
   let closing = false;
+  let loaded = false;
+  let revealed = false;
+  // One external activation can restore, show and focus the same window,
+  // then navigate it. Consume the request on the first foreground signal.
+  let waking = false;
+  requestWake = () => {
+    if (loaded && revealed && (win.isMinimized() || !win.isVisible() || !BrowserWindow.getFocusedWindow())) {
+      waking = true;
+    }
+  };
+  win.on('focus', () => {
+    if (!waking) return;
+    waking = false;
+    if (!closing && !shutdown.active) health?.warmLaunch();
+  });
   win.on('session-end', () => health?.end());
   win.once('ready-to-show', () => {
     if (closing || startupFailed || shutdown.active) return;
-    health?.windowRevealed();
+    revealed = true;
+    if (initial) health?.windowRevealed();
+    else if (loaded) health?.warmLaunch();
     if (platform === 'darwin' && typeof win.setWindowButtonPosition === 'function') {
       try {
         win.setWindowButtonPosition({ x: 16, y: 14 });
@@ -826,6 +797,7 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
   win.on('closed', () => {
     if (mainWindow === win) {
       mainWindow = null;
+      requestWake = undefined;
       opening = undefined;
       health?.cancelLaunch();
     }
@@ -839,14 +811,21 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
       pendingOpenTarget = null;
       return target ? new URL(desktopTargetRoute(target), origin).href : origin;
     },
-    launch: initial ? {
-      sidecarReady: () => health?.sidecarReady(),
-      loaded: () => health?.loaded(tracker?.isActive() ? async () => {
+    loaded() {
+      loaded = true;
+      if (!initial) {
+        if (revealed) health?.warmLaunch();
+        return;
+      }
+      health?.loaded(tracker?.isActive() ? async () => {
         const started = performance.now();
         const { reportFirstFrame } = await import('./firstFrame.ts');
         return reportFirstFrame(win, started, initialActivations.promise, timing, performanceTracker, warmProfile,
           () => !shutdown.active && !startupFailed && tracker.isActive());
-      } : undefined),
+      } : undefined);
+    },
+    launch: initial ? {
+      sidecarReady: () => health?.sidecarReady(),
       failed: failStartup,
     } : undefined,
   });
@@ -865,8 +844,9 @@ app.on('open-file', (event, filePath) => {
   enqueue(activation);
 });
 
-function focusMainWindow(win: BrowserWindow): void {
+function focusMainWindow(win: BrowserWindow, external = true): void {
   if (win.isDestroyed()) return;
+  if (external && !opening && win === mainWindow) requestWake?.();
   const wasMinimized = win.isMinimized();
   const applyFocus = () => {
     if (win.isDestroyed()) return;

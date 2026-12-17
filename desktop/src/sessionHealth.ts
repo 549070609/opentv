@@ -72,14 +72,19 @@ export function createSessionHealth(
     }
   }
 
-  function capture(session: Session, event: 'desktop_launch_finished' | 'desktop_session_ended', facts: Record<string, unknown>) {
+  function capture(
+    session: Session, event: 'desktop_launch_finished' | 'desktop_session_ended',
+    facts: Record<string, unknown>, launchType: 'cold' | 'warm' = 'cold',
+  ) {
     if (!active) return;
     if (!tracker.isActive()) return forget();
     tracker.capture(event, {
       current_version: session.current_version, release_channel: channel, arch: session.arch,
       platform: process.platform,
-      ...(event === 'desktop_launch_finished' && (session.startup_type === 'warm' || session.startup_type === 'cold')
-        ? { startup_type: session.startup_type } : {}),
+      ...(event === 'desktop_launch_finished' && {
+        launch_type: launchType,
+        ...((session.startup_type === 'warm' || session.startup_type === 'cold') && { startup_type: session.startup_type }),
+      }),
       ...facts,
     }, { surface: 'desktop', sessionId: session.sessionId });
   }
@@ -183,6 +188,12 @@ export function createSessionHealth(
   }
 
   return {
+    warmLaunch() {
+      if (current.state !== 'running' && current.state !== 'crashed') return;
+      // A backgrounded window may still be waiting for its first visible frame.
+      reportSuccess();
+      capture(current, 'desktop_launch_finished', { outcome: 'success' }, 'warm');
+    },
     electronReady() {
       if (finished || current.state !== 'electron') return;
       timing.electron_ready_ms = elapsed();
