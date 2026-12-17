@@ -1,3 +1,4 @@
+import { nativeWindowTests } from './native-window.test.mjs';
 import './recovery.test.mjs';
 import './permissionGuide.test.mjs';
 import assert from 'node:assert/strict';
@@ -779,7 +780,8 @@ describe('desktop update entry points', () => {
         actions.push('save');
         return true;
       },
-      setWindowOpenHandler() {}, setVisualZoomLevelLimits() {},
+      setWindowOpenHandler() {}, setVisualZoomLevelLimits(...limits) { this.zoomLimits = limits; },
+      replaceMisspelling(word) { this.replacement = word; },
       send(channel, value) { ipcRenderer.emit(channel, {}, value); },
     });
     const event = { sender, senderFrame: sender.mainFrame };
@@ -858,6 +860,7 @@ describe('desktop update entry points', () => {
         webContents = sender;
         constructor(options) {
           super();
+          this.options = options;
           this.visible = options.show !== false;
           if (options.modal) {
             this.webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {} });
@@ -875,6 +878,10 @@ describe('desktop update entry points', () => {
         isVisible() { return this.visible; }
         isDestroyed() { return this.destroyed === true; }
         isMinimized() { return false; }
+        getNormalBounds() { return this.bounds; }
+        isFullScreen() { return false; }
+        maximize() { this.maximized = true; }
+        isMaximized() { return Boolean(this.maximized); }
         focus() { if (platform === 'win32') actions.push('focus'); }
         close() {
           let cancelled = false;
@@ -915,7 +922,11 @@ describe('desktop update entry points', () => {
         }
       },
       nativeTheme: {}, powerMonitor: new EventEmitter(),
-      Menu: { buildFromTemplate: items => items, setApplicationMenu(items) { menu = items; menuCount++; } },
+      screen: {
+        getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1600, height: 1000 } }),
+        getDisplayMatching: () => ({ workArea: startup.display ?? { x: 0, y: 0, width: 1600, height: 1000 } }),
+      },
+      Menu: { buildFromTemplate: items => Object.assign(items, { popup() { sender.popup = items; } }), setApplicationMenu(items) { menu = items; menuCount++; } },
       shell: { async openExternal(url) { actions.push(url); } },
       dialog: {
         showErrorBox(_title, message) { actions.push('error'); errors.push(message); },
@@ -1038,25 +1049,7 @@ describe('desktop update entry points', () => {
     };
   }
 
-  test('the splash follows the native locale before the workspace loads', async t => {
-    for (const [locale, text] of [['en-US', 'Starting…'], ['zh-CN', '正在启动…'], ['ja-JP', '起動中…'], ['ko-KR', '시작 중…']]) {
-      const { splashes } = await desktopFixture(t, 'linux', false, 'silent', {}, locale);
-      assert.ok(decodeURIComponent(splashes[0]).includes(text));
-    }
-  });
-
-  test('a splash crash and interrupted navigation share a single fatal startup path', async t => {
-    const splash = Promise.withResolvers();
-    const f = await desktopFixture(t, 'linux', false, 'silent', {}, 'system', { splash });
-    f.window.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 });
-    splash.reject(new Error('ERR_ABORTED'));
-    await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(f.navigations, []);
-    assert.deepEqual(f.healthEvents.map(item => item.outcome), ['failure']);
-    assert.deepEqual(f.actions, ['flush:1000', 'stop', 'quit']);
-    assert.equal(f.dialogs.length, 1);
-    assert.match(f.dialogs[0].detail, /Incident ID/);
-  });
+  nativeWindowTests(desktopFixture);
 
   test('the first home frame is measured once even if the update module is late', async t => {
     const tracking = Promise.withResolvers();

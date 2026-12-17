@@ -5,8 +5,9 @@ import { findActivation, parseLink, type Activation } from './activation.ts';
 import { nativeStrings, resolveNativeLocale } from './i18n.ts';
 import { uploadBundle } from './import-bundle.ts';
 import { API_ENV, desktopEnvironment } from '../../shared/api-environment.ts';
+import { buildWindowOptions, rememberWindow, restoreWindow } from './windowState.ts';
 import { isUiUrl, secureWindow } from './window-security.ts';
-import { app, session, safeStorage, autoUpdater, BrowserWindow, Notification, dialog, ipcMain, Menu, nativeTheme, powerMonitor, shell, type BrowserWindowConstructorOptions, type MessageBoxOptions } from 'electron';
+import { app, screen, session, safeStorage, autoUpdater, BrowserWindow, Notification, dialog, ipcMain, Menu, nativeTheme, powerMonitor, shell, type MessageBoxOptions } from 'electron';
 import { existsSync, mkdirSync } from 'node:fs';
 import { flushCompileCache } from 'node:module';
 import os from 'node:os';
@@ -388,53 +389,6 @@ function resolveDesktopIconPath(): string | undefined {
   return candidates.find((p) => existsSync(p));
 }
 
-function buildWindowOptions(preloadPath: string): BrowserWindowConstructorOptions {
-  const backgroundColor = currentTheme === 'light' ? '#f7f7f8' : '#080808';
-  const iconPath = resolveDesktopIconPath();
-  const base: BrowserWindowConstructorOptions = {
-    width: 1440,
-    height: 920,
-    minWidth: 960,
-    minHeight: 620,
-    show: true,
-    title: 'OpenDesign TV',
-    ...(iconPath ? { icon: iconPath } : {}),
-    backgroundColor,
-    webPreferences: {
-      backgroundThrottling: true,
-      preload: preloadPath,
-      ...(candidate ? { partition: 'persist:opentv-candidate-' + API_ENV } : {}),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      spellcheck: false,
-      v8CacheOptions: 'bypassHeatCheck',
-    },
-  };
-
-  if (platform === 'darwin') {
-    return {
-      ...base,
-      titleBarStyle: 'hiddenInset',
-      trafficLightPosition: { x: 16, y: 14 },
-    };
-  }
-
-  if (platform === 'win32') {
-    return {
-      ...base,
-      titleBarStyle: 'hidden',
-      titleBarOverlay: {
-        color: backgroundColor,
-        symbolColor: currentTheme === 'light' ? '#111111' : '#f5f5f5',
-        height: 40,
-      },
-    };
-  }
-
-  return base;
-}
-
 function dispatchMenuAction(action: DesktopMenuAction): void {
   if (action === 'reload-app' && mainWindow && !mainWindow.isDestroyed()) {
     recovery.reload();
@@ -736,6 +690,10 @@ function installMenu(): void {
       label: t.view,
       submenu: [
         { label: t.reload, accelerator: 'CmdOrCtrl+R', click: () => dispatchMenuAction('reload-app') },
+        // Keep Ctrl/Cmd +/- and 0 available to the canvas and timeline.
+        { role: 'zoomIn', accelerator: 'CmdOrCtrl+Alt+=' },
+        { role: 'zoomOut', accelerator: 'CmdOrCtrl+Alt+-' },
+        { role: 'resetZoom', accelerator: 'CmdOrCtrl+Alt+0' },
         { role: 'toggleDevTools', label: t.devTools },
         { type: 'separator' },
         { role: 'togglefullscreen', label: t.fullscreen },
@@ -793,7 +751,13 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
   currentTheme = startupTheme.resolved;
   nativeTheme.themeSource = startupTheme.themeSource;
 
-  const win = new BrowserWindow(buildWindowOptions(preloadPath));
+  const stateFile = path.join(profile, 'window-state.json');
+  const { bounds, maximized } = restoreWindow(stateFile, screen);
+  const partition = candidate ? 'persist:opentv-candidate-' + API_ENV : undefined;
+  const options = buildWindowOptions(preloadPath, platform, currentTheme, resolveDesktopIconPath(), partition);
+  const win = new BrowserWindow({ ...options, ...bounds });
+  rememberWindow(stateFile, win);
+  if (maximized) win.maximize();
   timing.mark('window_shown');
   secureWindow(win, () => sidecarAppUrl, session.defaultSession, url => shell.openExternal(url), {
     onPermissionRequest: (permission, callback) =>
@@ -803,7 +767,29 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
   });
   mainWindow = win;
   win.webContents.on('did-finish-load', sendUpdateStatus);
-  void win.webContents.setVisualZoomLevelLimits(1, 1);
+  void win.webContents.setVisualZoomLevelLimits(1, 3);
+  win.webContents.on('context-menu', (_event, params) => {
+    if (!isUiUrl(win.webContents.getURL(), sidecarAppUrl)) return;
+    const { isEditable, selectionText, editFlags, misspelledWord, dictionarySuggestions } = params;
+    if (!isEditable && !selectionText) return;
+    const t = strings();
+    const items: Electron.MenuItemConstructorOptions[] = [];
+    if (isEditable) {
+      if (misspelledWord && dictionarySuggestions.length) {
+        for (const label of dictionarySuggestions) {
+          items.push({ label, click: () => win.webContents.replaceMisspelling(label) });
+        }
+        items.push({ type: 'separator' });
+      }
+      items.push({ role: 'cut', label: t.cut, enabled: editFlags.canCut });
+    }
+    items.push({ role: 'copy', label: t.copy, enabled: editFlags.canCopy });
+    if (isEditable) items.push(
+      { role: 'paste', label: t.paste, enabled: editFlags.canPaste },
+      { role: 'selectAll', label: t.selectAll, enabled: editFlags.canSelectAll },
+    );
+    Menu.buildFromTemplate(items).popup({ window: win });
+  });
 
   let closing = false;
   win.on('session-end', () => health?.end());
@@ -814,7 +800,7 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
       try {
         win.setWindowButtonPosition({ x: 16, y: 14 });
       } catch {
-        // Ignore on unsupported Electron states.
+        console.warn('Window button positioning unavailable');
       }
     }
   });
