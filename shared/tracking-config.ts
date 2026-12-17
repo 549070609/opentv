@@ -211,6 +211,7 @@ const KNOWN_PROVIDER_IDS = /* @__PURE__ */ new Set([
   'gemini',
   'deepseek',
   'comfyui',
+  'local-agent',
   'local-minimax-h3',
   'sculta',
   'openai-compatible',
@@ -567,15 +568,8 @@ export function resolveTrackingBillingRoute(
   if (pid === 'opendesign-account' || pid === 'opendesign' || kind === 'opendesign-account') {
     return 'platform';
   }
-  if (
-    pid === 'local-minimax-h3' ||
-    pid === 'local-h3' ||
-    pid === 'comfyui' ||
-    pid === 'sculta' ||
-    kind === 'local-video'
-  ) {
-    return 'local';
-  }
+  const local = ['local-agent', 'local-minimax-h3', 'local-h3', 'comfyui', 'sculta'];
+  if (kind === 'local-video' || local.includes(pid)) return 'local';
   return 'byok';
 }
 
@@ -603,6 +597,7 @@ export function normalizeTrackingModelId(
   const trimmed = modelId.trim();
   if (!trimmed) return undefined;
   const provider = normalizeTrackingProvider(providerId);
+  if (provider === 'local-agent' || (!provider && trimmed.startsWith('local-agent/'))) return 'local-agent';
   if (provider === 'custom_byok' || provider === 'openai-compatible') {
     return 'custom_model';
   }

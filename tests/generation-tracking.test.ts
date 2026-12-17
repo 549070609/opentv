@@ -259,3 +259,13 @@ test('cancelling image recovery retains the last submission HTTP status', async 
   trace.finish({ outcome: 'cancelled' });
   assert.equal(result().http_status, 503);
 });
+
+test('local coding agent text keeps its explicit zero cost without exposing agent names', t => {
+  const { trace, result } = fixture(t, 'text');
+  trace.finish({ model: 'local-agent/private-name', modelProvider: 'local-agent', outcome: 'success', estimatedCostUsd: 0 });
+  assert.equal(result().billing_route, 'local');
+  assert.equal(result().estimated_cost_usd, 0);
+  assert.equal(result().model_provider, 'local-agent');
+  assert.equal(result().model, 'local-agent');
+  assert.doesNotMatch(JSON.stringify(result()), /private-name/);
+});
