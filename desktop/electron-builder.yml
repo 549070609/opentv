@@ -63,11 +63,16 @@ mac:
   # Qualify English for the resource matcher on all targets. Bare en also
   # keeps en_GB.lproj and en-GB.pak. en-US still matches macOS en.lproj.
   electronLanguages: &resourceLanguages [en-US, zh_CN, ja, ko]
+  extraResources:
+    - from: build/localizations
+      filter: ["*.lproj/InfoPlist.strings"]
   # ShipIt relaunches from the installed path. Keep its executable identity
   # independent of the display name and the DMG's bundle filename.
   extendInfo:
     CFBundleExecutable: OpenTV
     CFBundleLocalizations: *uiLanguages
+    NSMicrophoneUsageDescription: OpenDesign TV uses the microphone to hear your voice commands.
+    NSScreenCaptureUsageDescription: OpenDesign TV captures your screen to provide real-time visual controls and on-screen guidance.
   icon: build/icon.icns
   category: public.app-category.video
   hardenedRuntime: true

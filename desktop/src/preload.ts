@@ -31,6 +31,8 @@ export interface OpenTVDesktopBridge {
   readonly isDesktop: true;
   readonly platform: DesktopPlatform;
   readonly insetLeft: number;
+  readonly startupLocale?: string;
+  readonly resumeLocale: boolean;
   storage: StorageAction;
   selectFolder: () => Promise<string | null>;
   getAppInfo: () => Promise<DesktopAppInfo>;
@@ -111,6 +113,8 @@ const bridge: OpenTVDesktopBridge = {
   } : {}),
   platform,
   insetLeft: platform === 'darwin' ? 76 : 0,
+  resumeLocale: process.argv.includes('--opentv-resume-locale'),
+  startupLocale: process.argv.find(arg => arg.startsWith('--opentv-startup-locale='))?.split('=')[1],
   storage: (command, group) => ipcRenderer.invoke('opentv:storage', command, group),
   selectFolder: () => ipcRenderer.invoke('opentv:select-folder'),
   getAppInfo: () => ipcRenderer.invoke('opentv:get-app-info'),

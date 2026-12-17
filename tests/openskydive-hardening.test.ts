@@ -4,7 +4,6 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import os from 'node:os';
-import { createServer } from 'node:http';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
@@ -827,6 +826,7 @@ test('unreadable artifacts preserve independent final, partial and later file si
   assert.equal(result.storageIncomplete, true);
 });
 
+const posix = { skip: process.platform === "win32" && "POSIX process groups" };
 test('concurrent MLX starts share a single listener after first-use provisioning', posix, async t => {
   const dir = path.join(home, 'mlx-vlm');
   const python = path.join(dir, '.venv', 'bin', 'python');

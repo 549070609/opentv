@@ -2728,6 +2728,10 @@ export async function createServer(
 
   api.patch('/settings', async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as Partial<UserSettingsConfig>;
+    const source = c.req.header('X-OpenTV-Settings-Source');
+    if (source === 'initial-locale' || source === 'legacy-locale') {
+      return c.json({ settings: await providers.updateUserSettings({ locale: body.locale }, { uiPreferenceSource: source }) });
+    }
     if (body.defaultModels && typeof body.defaultModels === 'object') {
       const prevDefaults = (await providers.getUserSettings()).defaultModels ?? {};
       const modalities: ModelModality[] = ['text', 'image', 'video', 'audio'];
@@ -2765,7 +2769,7 @@ export async function createServer(
         }
       }
     }
-    const uiPreferenceSource = parseUiPreferenceSource(c.req.header('X-OpenTV-Settings-Source'));
+    const uiPreferenceSource = parseUiPreferenceSource(source);
     const settings = await providers.updateUserSettings(
       body,
       uiPreferenceSource ? { uiPreferenceSource } : undefined,

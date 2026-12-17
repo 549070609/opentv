@@ -1,6 +1,7 @@
 import { registerIpcContracts } from './ipc-contract.test.mjs';
 import { BRAND, CURRENT_MAC_HELPER, LEGACY_MAC_HELPERS } from '../../shared/brand.ts';
 import { testLaunchTracking } from './launch-tracking.mjs';
+import { testStartupLocale } from './startup-locale.test.mjs';
 import './recovery.test.mjs';
 import { resolveIsolatedDesktopHome } from '../../server/config-path.ts';
 import { installTests } from './update-install.test.mjs';
@@ -809,7 +810,7 @@ describe('desktop update entry points', () => {
     const isolated = resolveIsolatedDesktopHome({ testChannel: channel === 'test' && !testApi }, home);
     const config = path.join(isolated ?? home, 'config.json');
     await mkdir(path.dirname(config), { recursive: true });
-    await writeFile(config, JSON.stringify({ settings: { locale } }));
+    if (startup.config !== null) await writeFile(config, JSON.stringify(startup.config ?? { settings: { locale } }));
     env = { ...env, OPENTV_CONFIG_PATH: config };
     const appData = path.join(home, 'appData');
     const paths = new Map([['appData', appData], ['home', home]]);
@@ -849,7 +850,7 @@ describe('desktop update entry points', () => {
             startup.quit?.resolve();
           }
         },
-        getLocale: () => zh ? 'zh-CN' : 'en-US', getVersion: () => startup.version ?? '0.1.0',
+        getLocale: () => startup.systemLocale ?? (zh ? "zh-CN" : "en-US"), getVersion: () => startup.version ?? '0.1.0',
         getPath(key) { assert.ok(paths.has(key), key); return paths.get(key); },
         setPath(key, value) {
           assert.ok(statSync(value).isDirectory(), key);
@@ -884,6 +885,7 @@ describe('desktop update entry points', () => {
           } else {
             assert.equal(options.show, true);
             assert.equal(options.webPreferences.v8CacheOptions, 'bypassHeatCheck');
+            this.arguments = options.webPreferences.additionalArguments;
             window = this;
             this.focused = true;
             this.on('blur', () => { this.focused = false; });
@@ -1034,7 +1036,7 @@ describe('desktop update entry points', () => {
         const module = {};
         runInNewContext(code, {
           window: startup.dom, Event, setInterval, clearInterval, clearTimeout,
-          module, require: id => startup.loadModule?.(id) ?? startup.mocks?.[id] ?? mocks[id] ?? require(id), process: runtime, URL, setTimeout, performance: startup.clock ?? performance,
+          module, require: id => startup.loadModule?.(id) ?? startup.mocks?.[id] ?? startup.modules?.[id] ?? mocks[id] ?? require(id), process: runtime, URL, setTimeout, performance: startup.clock ?? performance,
           setImmediate: entry === 'observability' ? callback => rethrows.push(callback) : setImmediate,
           ...entry === 'permissionGuide' && { setInterval, clearInterval, clearTimeout },
         });
@@ -1082,6 +1084,8 @@ describe('desktop update entry points', () => {
       assert.ok(decodeURIComponent(splashes[0]).includes(text));
     }
   });
+
+  testStartupLocale(desktopFixture);
 
   test('a splash crash and interrupted navigation share a single fatal startup path', async t => {
     const splash = Promise.withResolvers();
@@ -1806,7 +1810,7 @@ describe('desktop update entry points', () => {
       for (const [locale, systemZh, zh] of [
         ['zh-CN', false, true], ['en-US', true, false],
         ['system', true, true], ['system', false, false],
-        [null, false, true], // first run matches the renderer default
+        [null, false, true], [null, true, true], // existing config without a valid language
       ]) {
         const fixture = await desktopFixture(t, platform, systemZh, 'show', {}, locale);
         const { menu, bridge, dialogs, result } = fixture;

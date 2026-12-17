@@ -9,7 +9,7 @@ import {
   UI_PREFERENCE_KEYS,
   type BootstrappedUiPreferences,
   type PersistedUiPreferences,
-  type UiPreferenceSource,
+  type UiPreferenceWriteSource,
   type UiPreferenceSources,
 } from '../../shared/ui-preferences.ts';
 import { videoChoices } from '../../shared/run-review.ts';
@@ -20,6 +20,7 @@ import { defaultAgentId, normalizeAgentId } from '../../shared/agent-selection.t
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { appendTextPath } from './text-url.ts';
+import { initializeLocale } from './initial-locale.ts';
 import { readConfigBytes, writePrivateConfig } from './private-config.ts';
 import { desktopSecrets, hasEncryptedKey, KeychainUnavailableError, lockedProvider, openProvider, sealProvider, type SecretBox } from './desktop-secrets.ts';
 import { withProviderConfigLock } from './config-lock.ts';
@@ -976,6 +977,7 @@ export class ProviderService {
     if (unreadable) return { values: {}, sources: {} };
     const values = extractConfigUiPreferences(cfg);
     const sources = sanitizeUiPreferenceSources(cfg.uiPreferenceSources, values);
+    if (values.locale && cfg.desktopLocaleDefault === values.locale) sources.locale = 'migrated';
     return { values, sources };
   }
 
@@ -994,22 +996,20 @@ export class ProviderService {
 
   async updateUserSettings(
     patch: Partial<UserSettingsConfig> & { usageOnly?: boolean },
-    options: { uiPreferenceSource?: UiPreferenceSource } = {},
+    options: { uiPreferenceSource?: UiPreferenceWriteSource } = {},
   ): Promise<UserSettingsConfig> {
-    const uiPreferenceSource: UiPreferenceSource = options.uiPreferenceSource ?? 'explicit';
+    const uiPreferenceSource = options.uiPreferenceSource ?? 'explicit';
     const patchUiPrefs = extractPersistedUiPreferences(patch);
-    const hasNonUiPatchFields =
-      patch.defaultAgent !== undefined ||
-      patch.defaultModels !== undefined ||
-      patch.permissionMode !== undefined ||
-      patch.followUpBehavior !== undefined ||
-      patch.autoGenerateMultimodal !== undefined ||
-      patch.telemetryEnabled !== undefined ||
-      patch.diagnosticsEnabled !== undefined ||
-      patch.defaultAspectRatio !== undefined ||
-      patch.defaultResolution !== undefined ||
-      patch.customAgentModels !== undefined;
-
+    if (uiPreferenceSource === 'initial-locale' || uiPreferenceSource === 'legacy-locale') {
+      await this.writeConfigFile((cfg, { unreadable }) =>
+        unreadable ? null : initializeLocale(cfg, patchUiPrefs.locale, uiPreferenceSource === 'initial-locale'));
+      return this.getUserSettings();
+    }
+    const hasNonUiPatchFields = [
+      patch.defaultAgent, patch.defaultModels, patch.permissionMode, patch.followUpBehavior,
+      patch.autoGenerateMultimodal, patch.telemetryEnabled, patch.diagnosticsEnabled, patch.defaultAspectRatio,
+      patch.defaultResolution, patch.customAgentModels,
+    ].some(value => value !== undefined);
     let nextSettings: UserSettingsConfig | undefined;
     await this.writeConfigFile((cfg, { unreadable }) => {
       const prev = cfg.settings ?? {};
@@ -1074,6 +1074,7 @@ export class ProviderService {
       nextSettings = merged;
       const cleanedSources = sanitizeUiPreferenceSources(nextSources, nextUiPrefs);
       const nextConfig: OpenTvConfigFile = { ...cfg, settings: merged };
+      if (patchUiPrefs.locale && uiPreferenceSource === "explicit") delete nextConfig.desktopLocaleDefault;
       if (cfg.settings?.telemetryEnabled !== true || cfg.settings.diagnosticsEnabled !== true ||
           !merged.telemetryEnabled || !merged.diagnosticsEnabled) delete nextConfig.nativeCrashReportsEnabled;
       if (Object.keys(cleanedSources).length > 0) {
