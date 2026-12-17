@@ -1,5 +1,3 @@
-import type { BootstrapMcpHostsOptions, BootstrapMcpHostsResult, HostInstallRecord, OpenTvInstallState } from './host-types.ts';
-export type { BootstrapMcpHostsOptions, BootstrapMcpHostsResult, HostInstallRecord, OpenTvInstallState } from './host-types.ts';
 import { SwitchError } from '../agent-models/error.ts';
 import { macHelperNames } from '../../shared/mac-helpers.ts';
 import { decode, hash, readBytes, withConfigLock } from '../agent-models/engine/io.ts';
@@ -204,6 +202,38 @@ export function resolveExternalNodeRuntime(options: {
     exists: options.exists,
   });
   return { command: helperCommand, env: { ELECTRON_RUN_AS_NODE: '1' } };
+}
+
+export interface HostInstallRecord {
+  snapshot?: string;
+  createdConfig?: boolean;
+  written?: string;
+  entryHash?: string;
+  restoreEntry?: boolean;
+  transport: 'stdio' | 'http';
+  configFile?: string;
+  skillsDirectory?: string;
+  launcherPath: string;
+  endpoint?: string;
+  updatedAt: string;
+}
+
+export interface OpenTvInstallState {
+  managedBy: string;
+  repoRoot: string;
+  launcherPath: string;
+  projectsDir: string;
+  appVersion?: string;
+  lastSyncedAt?: string;
+  lastAutoConnectAt?: string;
+  autoConnectedHosts?: string[];
+  dismissedHosts?: string[];
+  launcherHash?: string;
+  // Read-only references restored on uninstall. Never treat these as owned.
+  launcherReferences?: { host: SupportedMcpHost; configFile: string }[];
+  preparedHosts?: string[];
+  autoConnectDisabled?: boolean;
+  hosts: Record<string, HostInstallRecord>;
 }
 
 function normalizeHostList(value: unknown): string[] {
@@ -683,7 +713,7 @@ export async function setupMcpHost(options: SetupMcpHostOptions): Promise<SetupM
 
 async function setupMcpHostUnlocked(
   options: SetupMcpHostOptions,
-  internalOpts: { pendingSkills?: boolean; auto?: boolean; repair?: boolean; skipConflicts?: Set<string> } = {},
+  internalOpts: { auto?: boolean; repair?: boolean; skipConflicts?: Set<string> } = {},
 ): Promise<SetupMcpHostResult> {
   const env = options.env ?? process.env;
   const host = normalizeMcpHost(options.host);
@@ -759,14 +789,6 @@ async function setupMcpHostUnlocked(
   const changes: Change[] = [];
   const now = new Date().toISOString();
   const record: HostInstallRecord = { transport: transportMode, skillsDirectory, launcherPath, endpoint, updatedAt: now };
-  // Promotion removes the prepared-host record. Keep its previous cleanup
-  // destination without making it eligible for automatic skill updates.
-  const retained = saved?.retainedSkillsDirectory ??
-    (state?.preparedHosts?.includes(host) ? path.resolve(defaultHostSkillsDir(host, env)) : undefined);
-  if (retained && retained !== skillsDirectory) record.retainedSkillsDirectory = retained;
-  if (!skillsDirectory && (internalOpts.pendingSkills || (internalOpts.repair && saved?.pendingSkills))) {
-    record.pendingSkills = true;
-  }
   let configFile: string | undefined;
   if (!options.launcherOnly && isSupportedMcpHost(host)) {
     configFile = path.resolve(options.configFile ?? saved?.configFile ?? defaultHostConfigPath(host, env, platform));
@@ -873,7 +895,6 @@ export interface InspectMcpHostsResult {
   lastSyncedAt?: string;
   lastAutoConnectAt?: string;
   autoConnectedHosts: string[];
-  pendingSkillHosts: string[];
   dismissedHosts: string[];
   hosts: Record<string, McpHostStatusSummary>;
 }
@@ -1144,7 +1165,6 @@ export async function inspectMcpHostStatuses(options: {
     lastAutoConnectAt:
       typeof rawState?.lastAutoConnectAt === 'string' ? rawState.lastAutoConnectAt : undefined,
     autoConnectedHosts,
-    pendingSkillHosts: pendingSkillHosts(hosts, rawState),
     dismissedHosts,
     hosts,
   };
@@ -1246,19 +1266,13 @@ async function uninstallMcpHostUnlocked(
     if (existing.invalid || entryReferencesPath(existing.raw, launcherPath)) launcherReferences.push(ref);
   }
 
-  const cleanupDirs = (record?: HostInstallRecord) =>
-    [record?.skillsDirectory, record?.retainedSkillsDirectory].flatMap(dir => dir ? [path.resolve(dir)] : []);
-  const targets = new Map<string, string>();
-  for (const dir of cleanupDirs(saved)) targets.set(normalizeForMatch(dir), dir);
-  if (!targets.size && prepared) {
-    const dir = path.resolve(defaultHostSkillsDir(host, env));
-    targets.set(normalizeForMatch(dir), dir);
-  }
+  const targetSkillsDir = saved?.skillsDirectory ? path.resolve(saved.skillsDirectory)
+    : prepared ? defaultHostSkillsDir(host, env) : undefined;
   delete hostsMap[host];
 
   const remainingHosts = Object.values(hostsMap);
-  const sharedDirs = new Set(remainingHosts.flatMap(cleanupDirs).map(normalizeForMatch));
   let otherDiskHostUsesLauncher = false;
+  let otherDiskHostUsesSameSkillsDir = false;
   for (const otherHost of SUPPORTED_MCP_HOSTS) {
     if (otherHost === host) continue;
     const otherSaved = Object.hasOwn(hostsMap, otherHost) ? hostsMap[otherHost] : undefined;
@@ -1270,20 +1284,29 @@ async function uninstallMcpHostUnlocked(
     if (!otherEntry.present) continue;
     if (entryReferencesPath(otherEntry.raw, launcherPath)) {
       otherDiskHostUsesLauncher = true;
-      if (targets.size && !otherSaved?.skillsDirectory) {
-        const key = normalizeForMatch(path.resolve(defaultHostSkillsDir(otherHost, env)));
-        sharedDirs.add(key);
-        // Keep a cleanup reference without granting consent to future sync.
-        if (removeSkills && otherSaved && targets.has(key)) otherSaved.retainedSkillsDirectory = targets.get(key);
+      if (targetSkillsDir) {
+        const otherSkillsDir = path.resolve(
+          otherSaved?.skillsDirectory ?? defaultHostSkillsDir(otherHost, env),
+        );
+        if (normalizeForMatch(otherSkillsDir) === normalizeForMatch(targetSkillsDir)) {
+          otherDiskHostUsesSameSkillsDir = true;
+        }
       }
     }
   }
 
-  const sharedSkillsStillUsed = [...targets.keys()].some(key => sharedDirs.has(key));
+  const sharedSkillsStillUsed = Boolean(
+    targetSkillsDir &&
+      (otherDiskHostUsesSameSkillsDir ||
+        remainingHosts.some(
+          (rec) =>
+            rec.skillsDirectory &&
+            normalizeForMatch(path.resolve(rec.skillsDirectory)) === normalizeForMatch(targetSkillsDir),
+        )),
+  );
+
   const removedSkills: string[] = [];
-  const prunable: string[] = [];
-  for (const [key, targetSkillsDir] of targets) {
-    if (!removeSkills || sharedDirs.has(key) || !existsSync(targetSkillsDir)) continue;
+  if (removeSkills && targetSkillsDir && !sharedSkillsStillUsed && existsSync(targetSkillsDir)) {
     const entries = await readdir(targetSkillsDir, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
@@ -1305,7 +1328,6 @@ async function uninstallMcpHostUnlocked(
           changes.push(removal);
         }
         removedSkills.push(entry.name);
-        prunable.push(skillDir);
       }
     }
   }
@@ -1352,21 +1374,20 @@ async function uninstallMcpHostUnlocked(
       launcherHash: rawState?.launcherHash,
       launcherReferences: launcherReferences.length ? launcherReferences : undefined,
       autoConnectDisabled: rawState?.autoConnectDisabled,
-      startupSkillConsent: rawState?.startupSkillConsent,
       preparedHosts: rawState?.preparedHosts?.filter(h => h !== host),
       hosts: hostsMap,
     };
     changes.push({ file: statePath, before: stateBytes, after: jsonText(nextState) });
   }
   await tx.apply(changes);
-  for (const dir of prunable) await pruneSkill(dir);
+  if (targetSkillsDir) for (const name of removedSkills) await pruneSkill(path.join(targetSkillsDir, name));
 
   return {
     ok: true,
     host,
     configFile,
     removedConfig,
-    removedSkills: [...new Set(removedSkills)],
+    removedSkills,
     keptSharedSkills: sharedSkillsStillUsed,
     removedLauncher,
   };
@@ -1789,6 +1810,39 @@ export function detectInstalledMcpHosts(
   return detected;
 }
 
+export interface BootstrapMcpHostsOptions {
+  repoRoot?: string;
+  home?: string;
+  projectsDir?: string;
+  endpoint?: string;
+  appVersion?: string;
+  installSkills?: boolean;
+  dryRun?: boolean;
+  platform?: NodeJS.Platform;
+  execPath?: string;
+  nodeBinary?: string;
+  env?: NodeJS.ProcessEnv;
+  exists?: (candidate: string) => boolean;
+  isExecutable?: (candidate: string) => boolean;
+  applicationsDirs?: string[];
+}
+
+export interface BootstrapMcpHostsResult {
+  bootstrapped: boolean;
+  dryRun?: boolean;
+  skippedTranslocated?: boolean;
+  skippedEphemeralMount?: boolean;
+  reason?: string;
+  detectedHosts: SupportedMcpHost[];
+  connectedHosts: SupportedMcpHost[];
+  alreadyConnectedHosts: SupportedMcpHost[];
+  skippedDismissedHosts: SupportedMcpHost[];
+  skippedConflictHosts: SupportedMcpHost[];
+  failedHosts?: SupportedMcpHost[];
+  updatedSkills: string[];
+  skippedSkills: string[];
+}
+
 async function syncSkillsNonDestructive(options: {
   repoRoot: string;
   skillsDirectory: string;
@@ -1827,47 +1881,6 @@ async function syncSkillsNonDestructive(options: {
     await new InstallTransaction(options.home).apply(await stageManagedSkills(toCopy, options));
     for (const item of toCopy) options.updatedSkills.add(item.skillName);
   }
-}
-
-function pendingSkillHosts(hosts: Record<string, McpHostStatusSummary>, state?: Partial<OpenTvInstallState> | null) {
-  if (state?.managedBy !== OPENTV_INSTALLER_OWNER || state.autoConnectDisabled ||
-      typeof state.startupSkillConsent === 'boolean') return [];
-  return SUPPORTED_MCP_HOSTS.filter(host => state.hosts?.[host]?.pendingSkills === true &&
-    !state.hosts[host].skillsDirectory && (hosts[host]?.status === 'connected' || hosts[host]?.status === 'outdated'));
-}
-
-// Decide once for desktop auto-connect. Keep explicit MCP-only setups and
-// previous installations out of the decision. Never rewrite MCP entries here.
-export function setStartupSkillConsent(allow: boolean, options: BootstrapMcpHostsOptions = {}) {
-  const { env } = options;
-  const home = path.resolve(options.home ?? resolveOpenTvHome(env));
-  const repoRoot = path.resolve(options.repoRoot ?? OPENTV_REPO_ROOT);
-  const appVersion = options.appVersion ?? OPENTV_INSTALLER_APP_VERSION;
-  return queueSetup(() => withInstallLock(options, async () => {
-    const tx = new InstallTransaction(home);
-    const { state, before } = await installerState(tx.installState);
-    // The user may have removed or replaced the connection since the prompt opened.
-    const hosts = pendingSkillHosts((await inspectMcpHostStatuses(options)).hosts, state);
-    if (!state || !hosts.length) return;
-    const changes: Change[] = [];
-    const dirs = new Set<string>();
-    for (const host of hosts) {
-      const record = state.hosts[host];
-      delete record.pendingSkills;
-      if (!allow) continue;
-      const skillsDirectory = path.resolve(defaultHostSkillsDir(host, env));
-      record.skillsDirectory = skillsDirectory;
-      if (record.retainedSkillsDirectory === skillsDirectory) delete record.retainedSkillsDirectory;
-      const key = normalizeForMatch(skillsDirectory);
-      if (dirs.has(key)) continue;
-      dirs.add(key);
-      const plan = await planManagedSkillCopies({ repoRoot, skillsDirectory, home, force: false, skipped: new Set() });
-      changes.push(...await stageManagedSkills(plan, { home, repoRoot, host, appVersion }));
-    }
-    state.startupSkillConsent = allow;
-    changes.push({ file: tx.installState, before, after: jsonText(state) });
-    await tx.apply(changes);
-  }));
 }
 
 export function shouldAutoConnectMcpOnStartup(
@@ -1964,6 +1977,7 @@ async function bootstrapDetectedMcpHostsUnlocked(
     options.endpoint?.trim() || `http://127.0.0.1:${DEFAULT_OPENTV_PORT}/mcp`
   ).replace(/\/+$/, '');
   const appVersion = options.appVersion ?? OPENTV_INSTALLER_APP_VERSION;
+  const installSkills = options.installSkills !== false;
   const dryRun = Boolean(options.dryRun);
   const launcherPath = path.join(home, 'run-mcp.mjs');
   const statePath = path.join(home, 'install-state.json');
@@ -1997,12 +2011,6 @@ async function bootstrapDetectedMcpHostsUnlocked(
       ? { ...(rawState.hosts as Record<string, HostInstallRecord>) }
       : {};
   const dismissedHosts = normalizeHostList(rawState?.dismissedHosts);
-  const consent = rawState?.startupSkillConsent;
-  // A standalone server has no consent UI. Keep its explicit opt-in unless
-  // desktop cleanup or a previous refusal already disabled automatic writes.
-  const standalone = env.OPENTV_DESKTOP_APP !== '1' && env.OPENTV_AUTO_CONNECT_MCP === '1';
-  const installSkills = options.installSkills ?? (consent === true || (standalone && consent !== false));
-  const pendingSkills = !standalone && options.installSkills === undefined && typeof consent !== 'boolean';
   const dismissedSet = new Set(rawState?.autoConnectDisabled ? detectedHosts : dismissedHosts);
   const connectedHosts: SupportedMcpHost[] = [];
   const alreadyConnectedHosts: SupportedMcpHost[] = [];
@@ -2046,7 +2054,7 @@ async function bootstrapDetectedMcpHostsUnlocked(
       const result = await setupMcpHostUnlocked({
         host, transport: hostTransport, endpoint: hostEndpoint, repoRoot, home, projectsDir, configFile,
         skillsDirectory, installSkills, dryRun, nodeBinary: options.nodeBinary, appVersion, platform, execPath, env,
-      }, { auto: !existing.present, pendingSkills, skipConflicts: skippedSkills });
+      }, { auto: !existing.present, skipConflicts: skippedSkills });
       connectedHosts.push(host);
       if (!dryRun) for (const name of result.installedSkills) updatedSkills.add(name);
     } catch {

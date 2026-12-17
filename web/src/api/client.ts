@@ -185,7 +185,6 @@ export interface McpConfigResponse {
   autoConnectedHosts?: string[];
   failedHosts?: string[];
   newHosts?: string[];
-  pendingSkillHosts?: string[];
   dismissedHosts?: string[];
   hostStatuses?: Record<string, McpHostStatusSummary>;
   clients: McpClientConfig[];
@@ -1253,7 +1252,9 @@ export const api = {
     }, reportJob, undefined, onAccepted);
   },
 
-  getMcpConfig: () => request<McpConfigResponse>('/mcp/config'),
+  async getMcpConfig(): Promise<McpConfigResponse> {
+    return request<McpConfigResponse>('/mcp/config');
+  },
 
   async getScultaStatus(): Promise<ScultaStatus> {
     return request<ScultaStatus>('/3d/sculta/status');

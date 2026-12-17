@@ -1,13 +1,4 @@
 export const zh = {
-  startupSkills: {
-    cleanup: '移除托管的 MCP 配置、技能、启动器和 CLI 链接，恢复模型设置，停止自动连接和自动安装 CLI。保留作品和其他 Agent 配置。可通过独立版 CLI 运行 opentv install-shim 恢复命令。',
-    title: '为本机 Agent 安装 OpenDesign TV 技能？',
-    description: (hosts: string) => `OpenDesign TV 将在 ${hosts} 和今后自动连接的 Agent 的本机技能目录中安装并更新内置技能。跳过安装也能使用 MCP。`,
-    install: '安装技能',
-    skip: '跳过安装',
-    error: '未能保存选择，请重试。',
-    connected: '启动时已自动接入 MCP。点击「断开」后将不再自动连接。',
-  },
   agentFeedback: {
     destinationChanged: '画布或会话已变更，请返回原对话后继续。',
     modelsFailed: '模型列表加载失败。',

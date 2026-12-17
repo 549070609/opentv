@@ -19,7 +19,6 @@ import { LazyBoundary } from '../components/common/RouteBoundary';
 import { LoginNotice } from '../components/chrome/LoginNotice';
 import { LazyModalHost } from '../components/modals/LazyModalHost';
 import { useUpdateReady } from '../components/updates/updateReady';
-const StartupSkillsDialog = lazy(() => import('../components/modals/StartupSkillsDialog'));
 const LazyUpdateReadyNotice = lazy(() => import('../components/updates/UpdateReadyNotice'));
 const LazyVoiceCompanion = lazy(() =>
   import('../components/voice/VoiceCompanion').then((m) => ({ default: m.VoiceCompanion })),
@@ -58,7 +57,6 @@ export function RootLayout() {
   const route = useAppStore((s) => s.route);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   const locale = useAppStore((s) => s.locale);
-  const pendingSkillHosts = useAppStore(s => s.mcpConfig?.pendingSkillHosts);
   const modal = useAppStore((s) => s.modal);
   const toasts = useAppStore((s) => s.toasts);
   const canLogin = useAppStore(s => s.canLogin);
@@ -508,11 +506,6 @@ export function RootLayout() {
       </ProjectActionsProvider>
 
       <LazyModalHost />
-      {!hosted && !modal && !!pendingSkillHosts?.length && (
-        <Suspense fallback={null}>
-          <StartupSkillsDialog hosts={pendingSkillHosts} />
-        </Suspense>
-      )}
       {!mountedBuild && !hosted && <LoginNotice />}
       {!hosted && updateReady && !updateReady.dismissed && (
         <Suspense fallback={null}>

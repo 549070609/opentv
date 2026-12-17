@@ -4042,8 +4042,8 @@ describe('Desktop first-launch MCP auto-connect', () => {
 
     // 3. First launch bootstrap
     const firstBoot = await bootstrapDetectedMcpHosts({
-      home, projectsDir,
-      installSkills: true,
+      home,
+      projectsDir,
       appVersion: '0.1.1',
       platform: 'darwin',
       applicationsDirs: [fakeAppsDir],
@@ -4229,7 +4229,7 @@ describe('Desktop first-launch MCP auto-connect', () => {
       OPENTV_HOME: cdOnlyHome,
     };
     const cdBoot1 = await bootstrapDetectedMcpHosts({
-      home: cdOnlyHome, installSkills: true,
+      home: cdOnlyHome,
       projectsDir,
       appVersion: '0.1.2',
       platform: 'darwin',

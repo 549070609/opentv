@@ -1,11 +1,9 @@
 import { useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { api } from '../../api/client';
-import { useI18n } from '../../store/useI18n';
 import { useAppStore } from '../../store/useAppStore';
 
 export function LocalIntegrationCleanup({ isZh }: { isZh: boolean }) {
-  const t = useI18n();
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -34,7 +32,9 @@ export function LocalIntegrationCleanup({ isZh }: { isZh: boolean }) {
       <div className="otv-sc-row-info">
         <div className="otv-sc-row-label">{isZh ? '卸载前清理本机集成' : 'Clean up local integrations before uninstalling'}</div>
         <div className="otv-sc-row-desc">
-          {t.startupSkills.cleanup}
+          {isZh
+            ? '移除 OpenDesign TV 管理的 MCP 配置、技能和启动器，恢复模型设置，停止自动连接。保留作品和其他 Agent 配置。'
+            : 'Remove managed MCP entries, skills and the launcher, restore model settings and stop automatic connections. Projects and other agent settings stay in place.'}
         </div>
         {!!failed?.length && <div className="otv-sc-row-desc">
           {isZh ? '同步失败，请检查配置。' : 'Sync failed. Check the configuration. '} {failed.join(', ')}

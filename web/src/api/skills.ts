@@ -124,10 +124,3 @@ export async function deleteSkill(id: string): Promise<void> {
     method: 'DELETE',
   });
 }
-
-export function setStartupSkillConsent(allow: boolean) {
-  return apiRequest<{ ok: true }>('/mcp/startup-skills', {
-    method: 'POST',
-    body: JSON.stringify({ allow }),
-  });
-}
