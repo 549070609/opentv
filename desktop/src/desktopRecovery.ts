@@ -3,6 +3,7 @@ import type { BrowserWindow, dialog } from 'electron';
 import type { guardCanvasLeave } from './canvasLeave.ts';
 import type { DesktopSidecarManager } from './sidecar.ts';
 import { superviseSidecar } from './sidecarSupervisor.ts';
+import { watchDraftFrame } from './canvasDraftIpc.ts';
 import { guardNavigation } from './window-security.ts';
 import { guardRenderer } from './rendererGuard.ts';
 import { showRecoveryPage, type Incident } from './recoveryPage.ts';
@@ -192,6 +193,7 @@ export function desktopRecovery(options: {
       guardBlankWindow(win, () => live() && !paused && !needsLoad && service.url === loadedUrl ? loadedUrl : undefined,
         reload, options.tracker),
     ).catch(() => console.warn('Blank window probe unavailable'));
+    watchDraftFrame(win, () => service.url);
     win.on('closed', () => {
       if (launch && !loadedUrl) abandonedBoot = true;
       view = undefined;

@@ -1,3 +1,4 @@
+import { zhCanvasDraft } from './canvas-draft.ts';
 import { zhEditorSave } from './editor-save.ts';
 import { zhExportTask } from './export-task.ts';
 import { openskydiveZh } from './openskydive.ts';
@@ -22,6 +23,7 @@ export const zh = {
     service: '本地服务已离线，按 {shortcut} 重试。',
   },
   desktopControls: { projects: '已打开的项目', model: '模型名称', script: '建模脚本' },
+  canvasDraft: zhCanvasDraft,
   agentFeedback: {
     destinationChanged: '画布或会话已变更，请返回原对话后继续。',
     modelsFailed: '模型列表加载失败。',

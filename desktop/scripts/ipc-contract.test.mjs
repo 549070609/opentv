@@ -10,16 +10,21 @@ export function registerIpcContracts(desktopFixture) {
     const { handlers, event, bridge } = await desktopFixture(t, 'linux', false);
     assert.equal(handlers.has('opentv:open-path'), false);
     assert.equal(bridge.openPath, undefined);
-    for (const [channel, handler] of handlers) {
-      assert.equal(handler({ ...event, sender: {} }), undefined, channel);
-      assert.equal(handler({ ...event, senderFrame: { ...event.senderFrame } }), undefined, channel);
-      assert.equal(handler({ ...event, senderFrame: null }), undefined, channel);
+    async function assertDenied(caller) {
+      for (const [channel, handler] of handlers) {
+        // Draft clients require an explicit failure to retry local writes.
+        if (channel === 'opentv:canvas-drafts') await assert.rejects(handler(caller), /Untrusted canvas draft caller/);
+        else assert.equal(handler(caller), undefined, channel);
+      }
     }
+    await assertDenied({ ...event, sender: {} });
+    await assertDenied({ ...event, senderFrame: { ...event.senderFrame } });
+    await assertDenied({ ...event, senderFrame: null });
     const credentialed = new URL(event.senderFrame.url);
     credentialed.username = 'untrusted';
     for (const url of [credentialed.href, 'https://recovery.invalid/export', 'http://localhost:9999', 'https://other.example', 'about:blank', 'file:///etc/passwd', 'app://localhost']) {
       event.senderFrame.url = url;
-      for (const [channel, handler] of handlers) assert.equal(handler(event), undefined, channel);
+      await assertDenied(event);
     }
   });
 

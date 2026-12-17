@@ -1,3 +1,4 @@
+import { enCanvasDraft } from './canvas-draft.ts';
 import { enEditorSave } from './editor-save.ts';
 import { enExportTask } from './export-task.ts';
 import { openskydiveEn } from './openskydive.ts';
@@ -22,6 +23,7 @@ export const en = {
     service: 'Local service offline. Press {shortcut} to retry.',
   },
   desktopControls: { projects: 'Open projects', model: 'Model name', script: 'Model script' },
+  canvasDraft: enCanvasDraft,
   agentFeedback: {
     destinationChanged: 'The canvas or session changed. Return to the original conversation to continue.',
     modelsFailed: 'Failed to load models.',

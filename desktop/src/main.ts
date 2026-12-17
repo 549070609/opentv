@@ -28,6 +28,7 @@ import { startMemorySampler } from './memory-sampler.ts';
 import { cacheDirectory, pruneOldCaches } from './compile-cache.ts';
 import type { createUpdateTracking } from './updateTracking.ts';
 import type { UpdateBanner } from './updateBanner.ts';
+import { draftHandler } from './canvasDraftIpc.ts';
 import { guardCanvasLeave } from './canvasLeave.ts';
 import { startDiagnostics } from './observability.ts';
 import { resolveIsolatedDesktopHome } from '../../server/config-path.ts';
@@ -290,8 +291,8 @@ const recovery = desktopRecovery({
 });
 shutdown = createShutdown(
   async () => {
-    // Shutdown has been approved. Stopping the sidecar can reject startup
-    // before Electron emits quit, while the final telemetry flush is pending.
+    // Only after the final update check can the pending discard commit.
+    await afterCanvasSave?.beforeStop();
     health?.cancelLaunch();
     await stopThenRelaunch(() => recovery.stop(), () => relaunchAfterStop,
       () => diagnostics.logger.log('main', 'warn', 'relaunch_after_failed_sidecar_stop'));
@@ -421,6 +422,8 @@ function registerIpc(): void {
     });
   }
   handle('opentv:tracking-context', () => tracker?.getDesktopTrackingContext());
+  ipcMain.handle('opentv:canvas-drafts', draftHandler(() => mainWindow,
+    async () => (await import('./canvasDrafts.ts')).desktopDrafts(profile, API_ENV)));
   handle('opentv:storage', async (win, command: StorageCommand, group: StorageGroup) => {
     const frame = win.webContents.mainFrame;
     // Recheck after asynchronous scans and the native confirmation dialog.
@@ -749,8 +752,7 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
     }
   });
 
-  // On macOS closing a window can abort navigation before 'closed' without
-  // quitting the app. A cancelled save prompt must leave startup untouched.
+  // A cancelled close must leave startup untouched, including on macOS.
   afterCanvasSave = guardCanvasLeave(win, () => startupFailed || shutdown.active, () => confirmDiscard(win), {
     canFlush: recovery.canFlush,
     onCloseApproved() {

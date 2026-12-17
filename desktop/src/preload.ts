@@ -34,6 +34,7 @@ export interface OpenTVDesktopBridge {
   readonly startupLocale?: string;
   readonly resumeLocale: boolean;
   pageZoom: () => number;
+  canvasDrafts: import('../../shared/canvas-drafts.ts').DesktopDrafts;
   storage: StorageAction;
   selectFolder: () => Promise<string | null>;
   getAppInfo: () => Promise<DesktopAppInfo>;
@@ -117,6 +118,7 @@ const bridge: OpenTVDesktopBridge = {
   resumeLocale: process.argv.includes('--opentv-resume-locale'),
   startupLocale: process.argv.find(arg => arg.startsWith('--opentv-startup-locale='))?.split('=')[1],
   pageZoom: () => webFrame.getZoomFactor(),
+  canvasDrafts: request => ipcRenderer.invoke('opentv:canvas-drafts', request),
   storage: (command, group) => ipcRenderer.invoke('opentv:storage', command, group),
   selectFolder: () => ipcRenderer.invoke('opentv:select-folder'),
   getAppInfo: () => ipcRenderer.invoke('opentv:get-app-info'),

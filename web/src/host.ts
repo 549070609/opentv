@@ -39,6 +39,7 @@ interface Preload {
   platform?: ClientPlatform;
   insetLeft?: number;
   pageZoom?: () => number;
+  canvasDrafts?: import('../../shared/canvas-drafts.ts').DesktopDrafts;
   storage?: StorageAction;
   selectFolder?: SelectFolder;
   getAppInfo?: () => Promise<unknown>;
@@ -72,6 +73,10 @@ interface HostWindow {
   __OPENTV_DESKTOP__?: Preload;
   opentvDesktop?: { selectFolder?: SelectFolder };
   navigator?: Pick<Navigator, 'platform' | 'userAgent'>;
+}
+
+export function desktopCanvasDrafts() {
+  return typeof window !== 'undefined' ? (window as HostWindow).__OPENTV_DESKTOP__?.canvasDrafts : undefined;
 }
 
 // Local extensions. The platform's chrome@1 does not define desktop IPC methods.
