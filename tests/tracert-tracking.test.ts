@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { createServer as createHttpServer, type Server } from 'node:http';
+import { startMockCollector } from './helpers/tracert-collector.ts';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
-import type { AddressInfo } from 'node:net';
+import { monitorStability } from '../desktop/src/stability.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -73,116 +73,6 @@ const CHROME_PATH =
   process.env.CHROME_PATH ||
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
-interface MockCollectorBatch {
-  schema_version: number;
-  spmA: string | number;
-  batch: Array<{
-    id: string;
-    type: string;
-    event?: string;
-    identity?: {
-      anonymous_id?: string | null;
-      user_id?: string | null;
-      session_id?: string | null;
-      device_id?: string | null;
-    };
-    context?: {
-      environment?: string;
-      app_version?: string;
-      sdk?: { name?: string; version?: string };
-      page?: { path?: string; url?: string };
-      attribution?: Record<string, unknown>;
-    };
-    properties?: Record<string, unknown>;
-  }>;
-}
-
-interface MockCollectorHandle {
-  url: string;
-  batches: MockCollectorBatch[];
-  events: MockCollectorBatch['batch'];
-  reset: () => void;
-  close: () => Promise<void>;
-}
-
-async function startMockCollector(): Promise<MockCollectorHandle> {
-  const batches: MockCollectorBatch[] = [];
-  const events: MockCollectorBatch['batch'] = [];
-
-  const server: Server = createHttpServer((req, res) => {
-    const origin = req.headers.origin;
-    const corsHeaders: Record<string, string> = origin
-      ? {
-          'Access-Control-Allow-Origin': origin,
-          'Access-Control-Allow-Methods': 'POST, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-          Vary: 'Origin',
-        }
-      : {};
-
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204, corsHeaders);
-      res.end();
-      return;
-    }
-
-    if (req.method !== 'POST' || req.url !== '/t/events') {
-      res.writeHead(404, { 'Content-Type': 'application/json', ...corsHeaders });
-      res.end(JSON.stringify({ error: 'Not found' }));
-      return;
-    }
-
-    const chunks: Buffer[] = [];
-    req.on('data', (chunk: Buffer) => chunks.push(chunk));
-    req.on('end', () => {
-      try {
-        const raw = Buffer.concat(chunks).toString('utf8');
-        const payload = JSON.parse(raw) as MockCollectorBatch;
-        batches.push(payload);
-        const batchList = Array.isArray(payload.batch) ? payload.batch : [];
-        events.push(...batchList);
-
-        res.writeHead(200, { 'Content-Type': 'application/json', ...corsHeaders });
-        res.end(
-          JSON.stringify({
-            schema_version: 1,
-            request_id: randomUUID(),
-            results: batchList.map((item, index) => ({
-              index,
-              id: item.id,
-              status: 'accepted',
-            })),
-          }),
-        );
-      } catch {
-        res.writeHead(400, { 'Content-Type': 'application/json', ...corsHeaders });
-        res.end(JSON.stringify({ error: 'Invalid JSON' }));
-      }
-    });
-  });
-
-  await new Promise<void>((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve());
-  });
-  const addr = server.address() as AddressInfo;
-
-  return {
-    url: `http://127.0.0.1:${addr.port}/t/events`,
-    batches,
-    events,
-    reset: () => {
-      batches.length = 0;
-      events.length = 0;
-    },
-    close: async () => {
-      server.closeAllConnections?.();
-      await new Promise<void>((resolve, reject) => {
-        server.close((err) => (err ? reject(err) : resolve()));
-      });
-    },
-  };
-}
-
 async function waitForCondition(
   predicate: () => boolean,
   timeoutMs = 8_000,
@@ -247,6 +137,36 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     await tick(60_000);
     assert.equal(requests, 2);
     assert.equal(events.length, 3);
+  });
+
+  it('delivers bounded desktop stall and outage facts through Tracert only during usage consent', async t => {
+    const collector = await startMockCollector();
+    const configFilePath = path.join(await makeTempDir('opentv-stall-'), 'config.json');
+    const tracker = new OpenTvTracker({
+      configFilePath, endpoint: collector.url, environment: 'test', env: {}, forceAllowInTests: true,
+    });
+    const monitor = monitorStability({ tracker, diagnosticsAllowed: () => false, report: assert.fail, log() {} });
+    t.after(async () => {
+      monitor.stop();
+      await tracker.shutdown();
+      await collector.close();
+    });
+    monitor.stall('renderer', 10000, Date.now() - 10000);
+    monitor.health('down');
+    monitor.health('recovered');
+    await tracker.flush(3000);
+    assert.deepEqual(collector.events.map(item => item.event), ['desktop_stall', 'desktop_sidecar_health', 'desktop_sidecar_health']);
+    assert.partialDeepStrictEqual(collector.events[0].properties, {
+      product: 'opentv', surface: 'desktop', process_role: 'renderer', duration_ms: 10000,
+    });
+    for (const [index, state] of ['down', 'recovered'].entries()) {
+      assert.partialDeepStrictEqual(collector.events[index + 1].properties, { state, outages_5m: 1, flapping: false });
+    }
+    await writeFile(configFilePath, '{"settings":{"telemetryEnabled":false,"diagnosticsEnabled":true}}');
+    monitor.health('down');
+    monitor.stall('sidecar', 3000, Date.now() - 30000);
+    await tracker.flush(3000);
+    assert.equal(collector.events.length, 3);
   });
 
   it('sends only bounded desktop update facts and consumes an install marker once across launches', async t => {
@@ -1969,6 +1889,7 @@ exec sleep 30`);
                 source: \`
                   export let lastWebLensConfig = null;
                   export const consentCalls = [];
+                  export const tracked = [];
                   export const browserLocales = [];
                   export function createWebLens(config) {
                     lastWebLensConfig = config;
@@ -1979,7 +1900,7 @@ exec sleep 30`);
                         if (options?.scope === 'browser' && context.locale) browserLocales.push(context.locale);
                       },
                       setConsent(next) { consentCalls.push(next); },
-                      track() {},
+                      track(event, properties) { tracked.push({event, properties}); },
                       captureError() {},
                       recordMetric() {},
                       startTimer() { return { end: () => 0, cancel() {} }; },
@@ -2057,7 +1978,17 @@ exec sleep 30`);
 
         // Simulate SPA navigation stripping query string before settings recover.
         globalThis.window.location.search = '';
+        let deliverFrame;
+        globalThis.PerformanceObserver = class {
+          static supportedEntryTypes = ['long-animation-frame'];
+          constructor(callback) { deliverFrame = callback; }
+          observe() {}
+          disconnect() {}
+        };
+        const random = Math.random;
+        Math.random = () => 0;
         await mod.initWebTracking({ telemetryEnabled: true, locale: 'ja-JP' });
+        Math.random = random;
 
         const afterRecovery = {
           firstTouch: JSON.parse(localStorage.getItem(mod.FIRST_TOUCH_STORAGE_KEY) || 'null'),
@@ -2079,11 +2010,24 @@ exec sleep 30`);
         const cfg = lensMod.lastWebLensConfig;
         const pluginOpts = syncMod.lastSyncPluginOptions;
         const beforeSend = pluginOpts?.extraConfig?.beforeSend;
+        const emitFrame = () => deliverFrame({ getEntries: () => [{
+          duration: 150, blockingDuration: 81, startTime: performance.now(),
+          scripts: [{ duration: 100, sourceURL: 'https://example.test/assets/vendor-react-12345678.js?token=private' }],
+        }] });
+        emitFrame();
+        assert.equal(lensMod.tracked[0].event, 'renderer_long_frame');
+        const sample = beforeSend({ context: {}, ...lensMod.tracked[0] });
+        assert.partialDeepStrictEqual(sample.properties, {
+          product: 'opentv', kind: 'loaf', duration_ms: 150, blocking_ms: 81, bundle: 'vendor-react',
+        });
+        assert.doesNotMatch(JSON.stringify(sample), /private|12345678/);
         const stampedDraft = typeof beforeSend === 'function'
           ? beforeSend({ context: {}, properties: { area: 'test', prompt: 'SECRET_MUST_STRIP' } })
           : null;
         // Calling initWebTracking({ telemetryEnabled: false }) on an active lensClient must revoke consent.
         await mod.initWebTracking({ telemetryEnabled: false });
+        emitFrame();
+        assert.equal(lensMod.tracked.length, 1);
         const blockedDraft = typeof beforeSend === 'function'
           ? beforeSend({ context: {}, properties: { area: 'test' } })
           : 'missing';

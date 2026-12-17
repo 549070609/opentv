@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { observeFrames } from '../web/src/tracking/renderer-performance.ts';
 
-function fixture(types: string[], sample = 0) {
+function fixture(types: string[], sample = 0, now = () => 0) {
   let allowed = true;
   let update = () => {};
   let dispatch = (_entries: unknown[]) => {};
@@ -17,7 +17,7 @@ function fixture(types: string[], sample = 0) {
     disconnect() { subscriptions.push('stop'); }
   }
   observeFrames(() => allowed, listener => { update = listener; },
-    (event, facts) => events.push({ event, facts }), Observer as unknown as typeof PerformanceObserver, sample);
+    (event, facts) => events.push({ event, facts }), Observer as unknown as typeof PerformanceObserver, sample, now);
   return {
     subscriptions, events, emit: (entries: unknown[]) => dispatch(entries),
     consent(value: boolean) { allowed = value; update(); },
@@ -58,4 +58,18 @@ test('no observer outside the sample or on unsupported engines, with a bounded l
   assert.equal(f.events.length, 0);
   f.emit([{ duration: 990000, startTime: 100, name: 'private' }]);
   assert.deepEqual(f.events, [{ event: 'renderer_long_frame', facts: { kind: 'longtask', duration_ms: 60000 } }]);
+});
+
+test('frames spanning a grant are ignored even when delivered after the observer starts', () => {
+  let now = 100;
+  const f = fixture(['longtask'], 0, () => now);
+  f.emit([{ startTime: 80, duration: 200 }]);
+  assert.deepEqual(f.events, []);
+  f.consent(false);
+  now = 90000;
+  f.consent(true);
+  f.emit([{ startTime: now - 1, duration: 200 }]);
+  assert.deepEqual(f.events, []);
+  f.emit([{ startTime: now + 1, duration: 51 }]);
+  assert.equal(f.events.length, 1);
 });

@@ -23,6 +23,7 @@ export function observeFrames(
   track: (event: string, properties: Record<string, unknown>) => void,
   Observer = globalThis.PerformanceObserver,
   sample = Math.random(),
+  now = () => performance.now(),
 ) {
   if (sample >= 0.05 || !Observer) return;
   const type = ['long-animation-frame', 'longtask'].find(key => Observer.supportedEntryTypes?.includes(key));
@@ -36,10 +37,12 @@ export function observeFrames(
       return;
     }
     if (observer) return;
+    const since = now();
     const next = new Observer(list => {
       if (next !== observer || !allowed() || globalThis.document?.hidden) return;
       let worst: Frame | undefined;
       for (const entry of list.getEntries()) {
+        if (!Number.isFinite(entry.startTime) || entry.startTime < since) continue;
         if (!Number.isFinite(entry.duration) || entry.duration < 50 || entry.startTime - last < 60_000) continue;
         if (!worst || entry.duration > worst.duration) worst = entry;
       }
