@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createGithubStarsRelay, failureCooldown, OPENTV_STARS_REPOSITORY } from '../server/github-stars.ts';
 import { BRAND, brandViteDefine } from '../shared/brand.ts';
-import { OPENTV_GITHUB_REPOSITORY } from '../web/src/utils/githubRepository.ts';
 import { createTestViteModuleLoader } from './helpers/vite-loader.ts';
 
 test('repository links and star requests follow the Vite override without using the default relay', async t => {
   assert.equal(OPENTV_STARS_REPOSITORY, BRAND.repositorySlug);
-  assert.equal(OPENTV_GITHUB_REPOSITORY, `https://github.com/${BRAND.repositorySlug}`);
+  const plain = await createTestViteModuleLoader(t, { configFile: false });
+  const fallback = await plain.ssrLoadModule('/web/src/utils/githubRepository.ts');
+  assert.equal(fallback.OPENTV_GITHUB_REPOSITORY, `https://github.com/${BRAND.repositorySlug}`);
   const vite = await createTestViteModuleLoader(t, { define: brandViteDefine({ GITHUB_REPOSITORY: 'example/studio' }) });
   const client = await vite.ssrLoadModule('/src/utils/githubRepository.ts');
   assert.equal(client.OPENTV_GITHUB_REPOSITORY, 'https://github.com/example/studio');
