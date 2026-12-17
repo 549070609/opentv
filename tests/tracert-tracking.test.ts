@@ -2892,19 +2892,19 @@ exec sleep 30`);
       assert.equal(customExplicitClick?.properties?.work_id, expectedCustomWorkId);
       assert.equal(customRouteClick?.properties?.work_id, expectedCustomWorkId);
 
-      // 5. Turn OFF telemetry in Settings -> Privacy & data -> Help us improve
       await page.goto(`${url}/settings/privacy`, { waitUntil: 'domcontentloaded', timeout: 20_000 });
-      await page.waitForSelector('[data-testid="telemetry-toggle"]', { timeout: 10_000 });
-      const checkedBefore = await page.$eval(
-        '[data-testid="telemetry-toggle"]',
-        (el) => el.getAttribute('aria-checked'),
-      );
-      assert.equal(checkedBefore, 'true');
+      const usageSwitch = '[data-testid="telemetry-toggle"]';
+      await page.waitForSelector(usageSwitch, { timeout: 10_000 });
+      assert.equal(await page.$eval(usageSwitch, el => el.getAttribute("aria-checked")), "true");
 
-      await page.click('[data-testid="telemetry-toggle"]');
+      await page.click(usageSwitch);
       await waitForCondition(() => !handle.tracker.isActive(), 5_000);
       await new Promise((resolve) => setTimeout(resolve, 200));
 
+      assert.equal(handle.tracker.isDiagnosticsActive(), true);
+      await page.click('[data-testid="diagnostics-toggle"]');
+      await waitForCondition(() => !handle.tracker.isDiagnosticsActive(), 5_000);
+      assert.equal(handle.tracker.isActive(), false);
       // Opt-out immediately clears stored UTM keys and degrades outbound links to clean URLs
       const storageAfterOptOut = await page.evaluate(() => ({
         firstTouch: window.localStorage.getItem('opentv.tracking.first_touch'),

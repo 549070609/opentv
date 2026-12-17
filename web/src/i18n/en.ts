@@ -1,4 +1,12 @@
 export const en = {
+  telemetry: {
+    usage: 'Usage statistics',
+    usageHint: 'Share feature usage and sampled performance data to help improve OpenDesign TV.',
+    basic: 'Basic diagnostics',
+    basicHint: 'Send redacted desktop crash and freeze reports. Turn off both switches to stop all telemetry.',
+    locked: 'Telemetry is disabled in this environment.',
+    dnt: 'Your browser’s privacy settings have paused telemetry.',
+  },
   agentFeedback: {
     destinationChanged: 'The canvas or session changed. Return to the original conversation to continue.',
     modelsFailed: 'Failed to load models.',

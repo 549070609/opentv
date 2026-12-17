@@ -1,3 +1,4 @@
+import { telemetryConsent } from '../../shared/telemetry-consent.ts';
 import { API_ENV, desktopEnvironment } from '../../shared/api-environment.ts';
 import {
   extractConfigUiPreferences,
@@ -957,11 +958,6 @@ export class ProviderService {
   private buildUserSettingsFromConfig(cfg: OpenTvConfigFile, unreadable: boolean): UserSettingsConfig {
     const s = cfg.settings ?? {};
     const uiPrefs = unreadable ? {} : extractConfigUiPreferences(cfg);
-    const telemetryEnabled = unreadable
-      ? false
-      : typeof s.telemetryEnabled === 'boolean'
-        ? s.telemetryEnabled
-        : true;
     return {
       defaultAgent: normalizeDefaultAgent(s.defaultAgent),
       defaultModels: {
@@ -973,7 +969,7 @@ export class ProviderService {
       permissionMode: validPermissionMode(s.permissionMode) ?? 'auto',
       followUpBehavior: s.followUpBehavior ?? 'steer',
       autoGenerateMultimodal: s.autoGenerateMultimodal ?? true,
-      telemetryEnabled,
+      ...telemetryConsent(cfg.settings, unreadable),
       defaultAspectRatio: s.defaultAspectRatio ?? '16:9',
       defaultResolution: s.defaultResolution ?? '720p',
       customAgentModels: s.customAgentModels ?? {},
@@ -1020,6 +1016,7 @@ export class ProviderService {
       patch.followUpBehavior !== undefined ||
       patch.autoGenerateMultimodal !== undefined ||
       patch.telemetryEnabled !== undefined ||
+      patch.diagnosticsEnabled !== undefined ||
       patch.defaultAspectRatio !== undefined ||
       patch.defaultResolution !== undefined ||
       patch.customAgentModels !== undefined;
@@ -1055,11 +1052,7 @@ export class ProviderService {
         nextSources[key] = uiPreferenceSource;
       }
 
-      const fallbackTelemetryEnabled = unreadable
-        ? false
-        : typeof prev.telemetryEnabled === 'boolean'
-          ? prev.telemetryEnabled
-          : true;
+      const prior = telemetryConsent(cfg.settings, unreadable);
       const merged: UserSettingsConfig = {
         defaultAgent: normalizeDefaultAgent(patch.defaultAgent ?? prev.defaultAgent),
         defaultModels: {
@@ -1074,8 +1067,11 @@ export class ProviderService {
           patch.autoGenerateMultimodal !== undefined
             ? patch.autoGenerateMultimodal
             : (prev.autoGenerateMultimodal ?? true),
-        telemetryEnabled:
-          patch.telemetryEnabled !== undefined ? patch.telemetryEnabled : fallbackTelemetryEnabled,
+        telemetryEnabled: patch.telemetryEnabled === undefined ? prior.telemetryEnabled : patch.telemetryEnabled === true,
+        // A legacy client can still revoke both channels in a single PATCH.
+        diagnosticsEnabled: patch.diagnosticsEnabled === undefined
+          ? patch.telemetryEnabled === false ? false : prior.diagnosticsEnabled
+          : patch.diagnosticsEnabled === true,
         defaultAspectRatio: patch.defaultAspectRatio ?? prev.defaultAspectRatio ?? '16:9',
         defaultResolution: patch.defaultResolution ?? prev.defaultResolution ?? '720p',
         customAgentModels:

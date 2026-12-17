@@ -2848,7 +2848,7 @@ export async function createServer(
       body,
       uiPreferenceSource ? { uiPreferenceSource } : undefined,
     );
-    if (body.telemetryEnabled !== undefined) {
+    if (body.telemetryEnabled !== undefined || body.diagnosticsEnabled !== undefined) {
       tracker.setTelemetryEnabled(Boolean(settings.telemetryEnabled));
       desktopConsentChanged();
     }
