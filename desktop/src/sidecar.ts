@@ -5,11 +5,11 @@ import { killSidecarTree, watchSidecarGroups } from './sidecar-process.ts';
 import { macHelperNames } from '../../shared/mac-helpers.ts';
 import { API_ENV, desktopEnvironment } from '../../shared/api-environment.ts';
 import { resolveIsolatedDesktopHome } from '../../server/config-path.ts';
-import { checkServerHealth, prepareNetwork, type ResolveProxy } from './sidecar-network.ts';
+import { prepareNetwork, type ResolveProxy } from './sidecar-proxy.ts';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import { prewarmAppImage } from './prewarm.ts';
-import { readSidecarRss, waitForSidecar } from './sidecar-ipc.ts';
+import { waitForSidecar } from './sidecar-ipc.ts';
 import { asyncToolchainDirs } from '../../server/toolchain.ts';
 import { existsSync } from 'node:fs';
 import net from 'node:net';
@@ -17,7 +17,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_OPENTV_PORT } from '../../shared/ports.ts';
 
-const HEALTH_POLL_INTERVALS_MS = [40, 80, 120, 180, 250] as const;
 export const DEFAULT_SIDECAR_PORT = DEFAULT_OPENTV_PORT;
 
 export function resolveSidecarRuntimeBinary(options: {
@@ -123,20 +122,13 @@ export async function findFreePort(host = '127.0.0.1'): Promise<number> {
   });
 }
 
-// An external development API has no parent IPC channel.
-async function waitForDevServer(origin: string, signal?: AbortSignal) {
-  const timeoutMs = 45_000;
-  const deadline = Date.now() + timeoutMs;
-  let attempt = 0;
-  while (Date.now() < deadline) {
-    signal?.throwIfAborted();
-    if (await checkServerHealth(origin)) return;
-    const waitMs = HEALTH_POLL_INTERVALS_MS[Math.min(attempt, HEALTH_POLL_INTERVALS_MS.length - 1)]!;
-    attempt += 1;
-    await new Promise(resolve => setTimeout(resolve, waitMs));
+// Managed startup uses IPC. Health and memory probes run later.
+async function loadHealth() {
+  try {
+    return await import('./sidecar-network.ts');
+  } catch {
+    console.warn('[opentv-sidecar] failed to load health probes');
   }
-
-  throw new Error(`OpenDesign TV backend did not become ready within ${Math.round(timeoutMs / 1000)}s.`);
 }
 
 interface SidecarDiagnostics {
@@ -241,8 +233,9 @@ export class DesktopSidecarManager {
     return this._appUrl;
   }
 
-  readRss() {
-    return readSidecarRss(this.child);
+  async readRss() {
+    const child = this.child;
+    return (await loadHealth())?.readSidecarRss(child);
   }
 
   isRunning(): boolean {
@@ -250,7 +243,12 @@ export class DesktopSidecarManager {
   }
 
   async healthy() {
-    return this.isRunning() && checkServerHealth(this.origin, this.child?.pid);
+    if (!this.isRunning()) return false;
+    const { origin, child } = this;
+    // A missing chunk cannot be repaired by repeatedly restarting a live child.
+    const probes = await loadHealth();
+    if (!probes) return this.child === child && this.isRunning() && child?.connected === true;
+    return probes.checkServerHealth(origin, child?.pid);
   }
 
   async ensureStarted(): Promise<{ appUrl: string; apiOrigin: string; managed: boolean }> {
@@ -271,6 +269,7 @@ export class DesktopSidecarManager {
     if (!this.packaged && !desktopEnvironment?.candidate && devUrl && devApi) {
       this._appUrl = devUrl;
       this._origin = devApi;
+      const { waitForDevServer } = await import('./sidecar-network.ts');
       await waitForDevServer(devApi, signal);
       return { appUrl: devUrl, apiOrigin: devApi, managed: false };
     }
