@@ -882,7 +882,7 @@ function createStartSampler() {
 export class OpenTvTracker extends OpenTvTrackingClient {
   private readonly starts = { generation_started: createStartSampler(), export_started: createStartSampler() };
 
-  override capture(event: string, properties?: Record<string, unknown>, ctx?: RequestTrackingContext): void {
+  override capture(event: string, properties?: Record<string, unknown>, ctx?: RequestTrackingContext & { eventUuid?: string }): void {
     if (event === 'generation_started' || event === 'export_started') {
       if (ctx?.dnt || !this.isActive() || !this.starts[event](performance.now())) return;
     }

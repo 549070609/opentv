@@ -267,6 +267,7 @@ export function createUpdateEngine({
 
   return {
     run, prepareInstall, prepareRelaunch, installMessages,
+    get cacheBusy() { return Boolean(downloaded || mandatoryTarget || closing); },
     get mandatory() { return Boolean(mandatoryTarget); },
     get staged() {
       return downloaded && updater ? { target: downloaded, updater } : undefined;

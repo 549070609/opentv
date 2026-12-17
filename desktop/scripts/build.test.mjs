@@ -15,6 +15,26 @@ import { getWindowsInstallationDirName } from 'app-builder-lib/out/targets/targe
 import { stageH3, useBundledEncoder } from './build-h3.mjs';
 import { generateLicenses } from './licenses.mjs';
 
+test('storage scans and native confirmation copy stay out of the startup import graph', async () => {
+  const { metafile } = await build({
+    absWorkingDir: path.resolve(import.meta.dirname, '..'),
+    entryPoints: ['src/main.ts'], outdir: 'dist', platform: 'node', format: 'esm',
+    bundle: true, splitting: true, write: false, metafile: true, external: ['electron', 'electron-updater'],
+  });
+  const eager = new Set(['src/main.ts']);
+  for (const file of eager) {
+    for (const dep of metafile.inputs[file].imports) {
+      if (!dep.external && dep.kind !== 'dynamic-import') eager.add(dep.path);
+    }
+  }
+  const copy = metafile.inputs['src/storage.ts'].imports.find(dep => dep.path === '../shared/storage.ts');
+  assert.equal(copy?.kind, 'dynamic-import', 'a scan must not load confirmation strings');
+  for (const file of ['src/storage.ts', '../shared/storage.ts', '../shared/update-cache-text.json']) {
+    assert.ok(metafile.inputs[file], file + ' should be bundled');
+    assert.ok(!eager.has(file), file + ' should load on demand');
+  }
+});
+
 test('desktop tracking bundles without server event builders or login allowlists', async () => {
   const { outputFiles } = await build({
     entryPoints: [path.resolve(import.meta.dirname, '../src/desktopTracking.ts')],
@@ -474,6 +494,140 @@ test('external source maps and deterministic Debug IDs stay separate from instal
   for (const from of ['.stage', '../web/dist']) {
     assert.ok(config.extraResources.find(entry => entry.from === from).filter.includes('!**/*.map'));
   }
+});
+
+test('NSIS preflights the selected directory and silent upgrades before the old uninstaller runs', async () => {
+  const hook = await readFile(new URL('../build/installer.nsh', import.meta.url), 'utf8');
+  const page = hook.split('Function preserveInstallLocation')[1].split('FunctionEnd')[0];
+  assert.match(page, /Call instFilesPre[\s\S]*Call checkInstallSpace/);
+  const init = hook.split('!macro customInit')[1].split('!macroend')[0];
+  assert.match(init, /\$\{If\} \$\{Silent\}[\s\S]*Call checkInstallSpace/);
+  assert.match(hook, /GetDiskFreeSpaceExW/);
+  assert.match(hook, /APP_64_UNPACKED_SIZE/);
+  assert.match(hook, /SetErrorLevel 112\s+Quit/);
+});
+
+test('silent machine upgrades check the quota of the installing administrator only', async () => {
+  const hook = await readFile(new URL('../build/installer.nsh', import.meta.url), 'utf8');
+  const init = hook.split('!macro customInit')[1].split('!macroend')[0];
+  assert.match(init, /\$hasPerMachineInstallation != "1"\s+Call checkInstallSpace\s+\$\{ElseIf\} \$\{UAC_IsAdmin\}\s+!insertmacro setInstallModePerAllUsers\s+Call checkInstallSpace\s+\$\{EndIf\}/);
+  assert.equal(init.match(/Call checkInstallSpace/g)?.length, 2);
+});
+
+test('NSIS groups drive letters and folder mount points by volume GUID, retaining paths for quota queries', async () => {
+  const hook = await readFile(new URL('../build/installer.nsh', import.meta.url), 'utf8');
+  assert.match(hook, /GetVolumePathNameW[\s\S]*GetVolumeNameForVolumeMountPointW/);
+  for (const [index, dir] of ['$INSTDIR', '$TEMP', '$LOCALAPPDATA\\${APP_INSTALLER_STORE_FILE}'].entries()) {
+    assert.ok(hook.includes(`!insertmacro resolveVolume "${dir}" $${index} $R${index}`));
+  }
+  assert.ok(hook.includes('$R2 == $R0'));
+  assert.ok(hook.includes('$R2 == $R1'));
+  assert.ok(hook.includes('$R1 == $R0'));
+  assert.ok(hook.includes('GetDiskFreeSpaceExW(w "${root}"'));
+});
+
+test('NSIS discounts only an in-place replacement and the existing cached setup before grouping volumes', async () => {
+  const hook = await readFile(new URL('../build/installer.nsh', import.meta.url), 'utf8');
+  const body = hook.split('Function checkInstallSpace')[1].split('FunctionEnd')[0];
+  assert.match(body, /ReadRegStr .* InstallLocation[\s\S]*== \$INSTDIR[\s\S]*UninstallString[\s\S]*ReadRegDWORD .* EstimatedSize/);
+  assert.match(body, /IntOp \$5 \$4 \+ \$3[\s\S]*IntOp \$4 \$4 - \$[0-9][\s\S]*\$R2 == \$R0/);
+  assert.match(body, /allocatedFileKiB "\$LOCALAPPDATA\\\$\{APP_INSTALLER_STORE_FILE\}"[\s\S]*IntOp \$3 \$3 - \$[0-9][\s\S]*\$R2 == \$R0/);
+});
+
+test('the cache credit excludes links and uses allocation for sparse or compressed setup files', async () => {
+  const hook = await readFile(new URL('../build/installer.nsh', import.meta.url), 'utf8');
+  const credit = hook.split('!macro allocatedFileKiB')[1]?.split('!macroend')[0] ?? '';
+  assert.match(credit, /GetFileAttributesW[\s\S]*0x410[\s\S]*GetCompressedFileSizeW/);
+  assert.ok(hook.includes('!insertmacro allocatedFileKiB "$LOCALAPPDATA\\${APP_INSTALLER_STORE_FILE}" $6'));
+});
+
+test('hard links get no credit in either the old install or its cached setup', async () => {
+  const hook = await readFile(new URL('../build/installer.nsh', import.meta.url), 'utf8');
+  const credit = hook.split('!macro allocatedFileKiB')[1].split('!macroend')[0];
+  assert.match(credit, /CreateFileW[\s\S]*GetFileInformationByHandleEx[\s\S]*\(l,l,i .R8\)[\s\S]*\$R8 == 1[\s\S]*GetCompressedFileSizeW/);
+  assert.match(credit, /System::Free[\s\S]*CloseHandle/);
+  assert.match(hook, /Function measureInstalledFiles[\s\S]*!insertmacro allocatedFileKiB "\$9"/);
+});
+
+test('a binding NTFS quota only credits files owned by the installing account', async () => {
+  const hook = await readFile(new URL('../build/installer.nsh', import.meta.url), 'utf8');
+  const quota = hook.split('!macro detectQuota')[1]?.split('!macroend')[0] ?? '';
+  assert.match(quota, /GetDiskFreeSpaceExW.*\*l .r7, p 0, \*l .r8[\s\S]*Int64Op \$7 < \$8/);
+  assert.match(hook, /detectQuota \$2\s+!insertmacro allocatedFileKiB/);
+  assert.match(hook, /detectQuota \$0\s+Call measureInstalledFiles/);
+  assert.match(hook, /GetTokenInformation[\s\S]*GetSecurityInfo[\s\S]*EqualSid[\s\S]*LocalFree/);
+  assert.match(hook, /\$R3 != 0\s+Call checkQuotaOwner[\s\S]*\$R8 == 1[\s\S]*GetCompressedFileSizeW/);
+});
+
+test('equal free space does not hide a quota that would bind after uninstall', async () => {
+  const hook = await readFile(new URL('../build/installer.nsh', import.meta.url), 'utf8');
+  const quota = hook.split('!macro detectQuota')[1].split('!macroend')[0];
+  assert.match(quota, /GetDiskSpaceInformationW[\s\S]*\(l .r8,l,l,l .r7\)[\s\S]*Int64Op \$7 < \$8/);
+  assert.match(quota, /System::Free[\s\S]*GetDiskFreeSpaceExW/);
+});
+
+test('damaged installations cannot claim the full registered size or follow directory links', async () => {
+  const hook = await readFile(new URL('../build/installer.nsh', import.meta.url), 'utf8');
+  const measure = hook.split('Function measureInstalledFiles')[1]?.split('FunctionEnd')[0] ?? '';
+  assert.match(measure, /GetFileAttributesW[\s\S]*0x400[\s\S]*!insertmacro allocatedFileKiB/);
+  assert.match(hook, /EstimatedSize[\s\S]*Call measureInstalledFiles\s+\$\{If\} \$R4 < \$6\s+StrCpy \$6 \$R4/);
+});
+
+test('NSIS explains failed restart installs and propagates disk-full to the silent UAC parent', async () => {
+  const hook = await readFile(new URL('../build/installer.nsh', import.meta.url), 'utf8');
+  const fail = hook.split('!macro checkVolume')[1].split('!macroend')[0];
+  assert.match(fail, /\$\{IfNot\} \$\{Silent\}\s+\$\{OrIf\} \$\{isForceRun\}\s+MessageBox .*SpaceRequired.*SpaceAvailable/);
+  assert.doesNotMatch(fail, /\/SD/);
+  assert.match(fail, /\$\{UAC_IsInnerInstance\}\s+!insertmacro UAC_AsUser_Call Function diskFullExit 0/);
+  assert.match(hook, /Function diskFullExit\s+SetErrorLevel 112\s+FunctionEnd/);
+});
+
+test('NSIS compiles the x64 space check for paths with spaces and a separate staging volume', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv nsis-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const result = spawnSync('makensis', ['-V2', '-WX', '-'], {
+    cwd: path.join(import.meta.dirname, '../build'), encoding: 'utf8',
+    input: `
+      Unicode true
+      OutFile "${dir}/space-probe.exe"
+      !define APP_ID io.opentv.desktop
+      !define APP_FILENAME OpenTV
+      !define INSTALL_REGISTRY_KEY "Software\\Test"
+      !define APP_EXECUTABLE_FILENAME OpenTV.exe
+      !define UNINSTALL_REGISTRY_KEY "Software\\Uninstall\\Test"
+      !define isForceRun '\${Silent}'
+      !define UAC_IsInnerInstance '\${Silent}'
+      !macro UAC_AsUser_Call type name flags
+        Call \${name}
+      !macroend
+      !define APP_64_UNPACKED_SIZE 1200000
+      !define APP_INSTALLER_STORE_FILE "@opentvdesktop-updater\\installer.exe"
+      !define UAC_IsAdmin '\${Silent}'
+      !include "installer.nsh"
+      Var installMode
+      Var hasPerMachineInstallation
+      !macro setInstallModePerAllUsers
+        StrCpy $installMode all
+      !macroend
+      Function instFilesPre
+        StrCpy $INSTDIR "D:\\应用 文件\\OpenTV"
+      FunctionEnd
+      !insertmacro customPageAfterChangeDir
+      Function .onInit
+        StrCpy $installMode CurrentUser
+        StrCpy $hasPerMachineInstallation 0
+        !insertmacro customInit
+      FunctionEnd
+      Section
+        Call preserveInstallLocation
+        Call checkInstallSpace
+        DetailPrint "$previousUserInstall"
+      SectionEnd
+    `,
+  });
+  if (result.error?.code === 'ENOENT') return t.skip('makensis unavailable');
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
 test('NSIS removes only the previous owner’s full command on a scope switch or uninstall', async () => {

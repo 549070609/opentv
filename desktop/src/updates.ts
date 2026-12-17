@@ -185,6 +185,7 @@ export function createDesktopUpdates(options: UpdateOptions, loadEngine = () => 
   let startup: ReturnType<typeof setTimeout> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let pending: Promise<void> | undefined;
+  let cleaning: Promise<void> | undefined;
   let manual = false;
   let stopped = false;
 
@@ -201,10 +202,27 @@ export function createDesktopUpdates(options: UpdateOptions, loadEngine = () => 
     return engine!.run(source);
   }
 
-  function check(source: UpdateTrigger) {
+  function canCleanCache() {
+    return !(pending || cleaning || stopped || engine?.cacheBusy);
+  }
+
+  // Acquire after the native confirmation. A check requested while files
+  // are being revalidated or removed must still run once cleanup finishes.
+  function reserveCache() {
+    if (!canCleanCache()) throw new Error('Update busy');
+    const lock = Promise.withResolvers<void>();
+    cleaning = lock.promise;
+    return () => {
+      cleaning = undefined;
+      lock.resolve();
+    };
+  }
+
+  function check(source: UpdateTrigger): Promise<void> {
     // A click can join a background check, including its download and prompt.
     clearTimeout(startup);
     if (source === 'manual') manual = true;
+    if (cleaning) return cleaning.then(() => check(source));
     if (pending) return pending;
     clearTimeout(retry);
     status?.(null);
@@ -256,7 +274,7 @@ export function createDesktopUpdates(options: UpdateOptions, loadEngine = () => 
   }
 
   return {
-    check, start,
+    check, start, canCleanCache, reserveCache,
     prepareInstall(mode: 'quit' | 'restart' = 'restart', beforeNative?: QuitGuard): Promise<InstallPreparation> {
       if (engine) return engine.prepareInstall(mode, beforeNative);
       if (mode === 'quit') stopped = true;

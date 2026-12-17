@@ -6,6 +6,7 @@ import { resolveIsolatedDesktopHome } from '../../server/config-path.ts';
 import { installTests } from './update-install.test.mjs';
 import './permissionGuide.test.mjs';
 import { testShutdownHealth } from './shutdown-health.mjs';
+import { testStorageIpc, testUpdateCache } from './update-cache.test.mjs';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { createHash } from 'node:crypto';
@@ -96,10 +97,8 @@ async function nsisFixture(t, signatureError = null) {
   const url = `1.2.3/${BRAND.internal.updateFeedCompatArtifactPrefix}-1.2.3-win-x64-setup.exe`;
   const sha512 = createHash('sha512').update(contents).digest('base64');
   let feed = { version: '1.2.3', files: [{ url, sha512 }] };
-  let quit;
-  let restart;
-  const checks = [];
-  const calls = [];
+  let quit, restart;
+  const checks = [], calls = [];
   const updater = new NsisUpdater(null, {
     isPackaged: true, version: '1.2.2', appUpdateConfigPath, userDataPath: dir, baseCachePath: dir,
     whenReady: async () => {}, onQuit: fn => { quit = fn; },
@@ -140,6 +139,7 @@ async function nsisFixture(t, signatureError = null) {
     click() { restart(); },
   };
 }
+testUpdateCache(nsisFixture);
 
 test('NSIS checks the stable artifact and its SHA-512 before arming silent install on quit', async t => {
   const fixture = await nsisFixture(t);
@@ -965,6 +965,7 @@ describe('desktop update entry points', () => {
       quitAndInstall() { actions.push('restart'); },
     });
     const mocks = {
+      get './storage.ts'() { return startup.loadStorage?.(); },
       electron, ...startup.mocks,
       // The real module snapshots the build host's OPENTV_API_ENV on import.
       '../../shared/api-environment.ts': {
@@ -1832,15 +1833,7 @@ describe('desktop update entry points', () => {
     }
   });
 
-  test('storage rejects subframes, off-origin windows, raw paths and project deletion', async t => {
-    const { handlers, event, bridge } = await desktopFixture(t, 'linux', false);
-    const handle = handlers.get('opentv:storage');
-    assert.equal(handle({ ...event, senderFrame: {} }, 'scan'), undefined);
-    await assert.rejects(bridge.storage('clean', '../projects'), /Invalid storage/);
-    await assert.rejects(bridge.storage('clean', 'projects'), /Read-only/);
-    event.senderFrame.url = 'https://other.invalid';
-    assert.equal(await bridge.storage('scan'), undefined);
-  });
+  testStorageIpc(desktopFixture);
 
   test('Japanese and Korean menus follow explicit and system language changes', async t => {
     const fixture = await desktopFixture(t, 'darwin', false, 'show', {}, 'ja-JP');
