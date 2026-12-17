@@ -951,6 +951,7 @@ export async function handleMcpHttp(
     state: session?.state ?? (turn || serverDeps.canAccessProject ? {} : fallbackState),
     ...(serverDeps.tracker ? { tracker: serverDeps.tracker } : {}),
     transport: 'http',
+    dshPanel: req.headers.get('X-OpenTV-Host') === 'dsh',
     locale: req.headers.get('accept-language')?.split(',')[0]?.trim(),
     trackingContext: turn?.trackingContext ?? extractRequestTrackingContext(req, 'external_mcp'),
   };

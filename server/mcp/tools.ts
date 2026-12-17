@@ -131,6 +131,7 @@ export interface McpSessionState {
 }
 
 export interface McpDeps {
+  dshPanel?: boolean;
   onFailure?: (error: unknown) => void;
   canAccessProject?: (id: string) => boolean;
   /** Host-owned scope for calls originating in an embedded agent turn. */
@@ -3212,7 +3213,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         .optional()
         .describe('When no active OpenDesign TV browser tab is connected, open the default OS browser (default: true).'),
     },
-    handler: async (args) => {
+    handler: async (args, deps) => {
       const projectId = args.projectId?.trim() || undefined;
       const canvasId = args.canvasId?.trim() || undefined;
       const view = args.view ?? (projectId ? 'canvas' : 'home');
@@ -3247,7 +3248,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         }
       }
 
-      const isDshHost = process.env.OPENTV_HOST === 'dsh';
+      const isDshHost = deps.dshPanel || process.env.OPENTV_HOST === 'dsh';
       const isHeadlessTest = Boolean(process.env.CI || process.env.NODE_TEST_CONTEXT);
       const shouldOpenOsBrowser =
         activeClients === 0 && !desktopIpcSent && args.openBrowser !== false && !isDshHost && !isHeadlessTest;

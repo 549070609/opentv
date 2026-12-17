@@ -182,6 +182,36 @@ test('DSH stdio preview and panel use the embedded process alongside an authenti
   assert.match(String(result.hint), /opentv_dsh_open_panel/);
 });
 
+test('DSH uses panel previews when reusing a standalone Studio listener', async t => {
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
+  const dir = await mkdtemp(path.join(tmpdir(), 'studio reuse '));
+  const env = {
+    HOME: dir, USERPROFILE: dir, OPENTV_HOME: path.join(dir, '.opentv'), OPENTV_PROJECTS_DIR: path.join(dir, 'projects'),
+    OPENTV_CONFIG_PATH: path.join(dir, 'config.json'), OPENTV_TELEMETRY: '0', OPENTV_PRISM_ENV: 'off',
+    OPENTV_AUTO_CONNECT_MCP: '0', CI: '1',
+  };
+  const studio = fork(new URL('./fixtures/desktop-sidecar.ts', import.meta.url), [], { env, timeout: 30000 });
+  const client = new Client({ name: 'dsh-reuse', version: '1' });
+  t.after(async () => {
+    await client.close();
+    if (studio.exitCode === null && !studio.signalCode) {
+      studio.send('close');
+      await once(studio, 'exit');
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+  const [{ url }] = await once(studio, 'message');
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: ['--experimental-strip-types', 'mcp/index.ts'],
+    env: { ...env, OPENTV_HOST: 'dsh', OPENTV_SERVER_URL: url },
+  }));
+  const { structuredContent } = await client.callTool({ name: 'opentv_open_preview', arguments: {} });
+  assert.ok(structuredContent && typeof structuredContent === 'object' && 'hint' in structuredContent);
+  assert.match(String(structuredContent.hint), /opentv_dsh_open_panel/);
+  assert.ok('mode' in structuredContent && structuredContent.mode === 'url-only');
+});
+
 test('does not invent a desktop URL when runtime publication is late', async t => {
   const mock = t.mock.method(childProcess, 'spawn', () => ({ on() {}, unref() {} }));
   syncBuiltinESMExports();

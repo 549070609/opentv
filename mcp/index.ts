@@ -21,20 +21,20 @@ async function main(): Promise<void> {
   }
   const { OPENTV_MCP_URL, OPENTV_MCP_TOKEN, OPENTV_HOST, OPENTV_SERVER_URL } = process.env;
   const endpoint = studioTurnEndpoint(OPENTV_MCP_URL);
-  if (endpoint) return startTurnBridge(endpoint, undefined, OPENTV_MCP_TOKEN);
+  if (endpoint) return startTurnBridge(endpoint, { token: OPENTV_MCP_TOKEN });
 
   // The embedded panel subscribes to this process's events, even when a
   // desktop with the same profile is publishing a separate runtime.
   if (OPENTV_HOST === 'dsh' && OPENTV_SERVER_URL) {
     const target = OPENTV_SERVER_URL + '/mcp';
     if (!isStudioEndpoint(target)) throw new Error('Invalid embedded Studio origin');
-    return startTurnBridge(new URL(target));
+    return startTurnBridge(new URL(target), { dshPanel: true });
   }
 
   loadLocalEnvOnce(REPO_ROOT);
   const configPath = getProviderService().configPath;
   const desktop = await desktopBridge(configPath);
-  if (desktop) return startTurnBridge(desktop.url, desktop);
+  if (desktop) return startTurnBridge(desktop.url, { desktop });
 
   const tracker = new OpenTvTracker({
     configFilePath: configPath,
