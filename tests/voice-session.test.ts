@@ -51,3 +51,19 @@ test('streaming speech is offered only for WebSocket origins allowed by Studio C
   for (const url of ['http://localhost:9080/asr', 'http://127.0.0.1:8082']) assert.equal(service(url), url);
   for (const url of ['https://example.org/asr', 'http://[::1]:8082', 'http://example.org']) assert.equal(service(url), undefined);
 });
+
+test('explicit transcription servers can omit GET / while still accepting audio', async () => {
+  const script = `
+    import { voiceCompanionRoutes } from './server/voice-companion.ts';
+    globalThis.fetch = async (url, init) => init?.method === 'POST'
+      ? Response.json({ text: 'hello' }) : new Response(null, { status: 404 });
+    const routes = voiceCompanionRoutes();
+    const status = await (await routes.request('/status')).json();
+    const result = await (await routes.request('/transcribe', { method: 'POST', body: new Uint8Array(256) })).json();
+    if (!status.whisperReady || result.text !== 'hello') process.exitCode = 1;
+  `;
+  const child = spawn(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', script], {
+    env: { OPENTV_VOICE_WHISPER_URL: 'http://localhost:9012/v1/audio/transcriptions' }, stdio: 'inherit',
+  });
+  assert.deepEqual(await once(child, 'exit'), [0, null]);
+});

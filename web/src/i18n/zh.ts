@@ -1,6 +1,7 @@
 import { openskydiveZh } from './openskydive.ts';
 
 export const zh = {
+  transcriptionUnavailable: '语音识别不可用。请设置 OPENTV_VOICE_WHISPER_URL 后重启，或使用文字输入。',
   agentFeedback: {
     destinationChanged: '画布或会话已变更，请返回原对话后继续。',
     modelsFailed: '模型列表加载失败。',

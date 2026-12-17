@@ -1,6 +1,7 @@
 import { openskydiveEn } from './openskydive.ts';
 
 export const en = {
+  transcriptionUnavailable: 'Speech recognition unavailable. Set OPENTV_VOICE_WHISPER_URL and restart, or use text input.',
   agentFeedback: {
     destinationChanged: 'The canvas or session changed. Return to the original conversation to continue.',
     modelsFailed: 'Failed to load models.',

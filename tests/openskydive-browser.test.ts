@@ -10,9 +10,11 @@ declare global {
     statusRequests: AbortSignal[];
     render(settings: boolean): void;
     setPlatform(platform: string): void;
-    writeOpenSkydivePrefs(prefs: { hidden: boolean }): void;
+    writeOpenSkydivePrefs(prefs: { hidden: boolean } | { sttEngine: 'stream' }): void;
   }
 }
+
+const skipBrowser = !process.env.CHROME_PATH;
 
 async function openCompanion(t: TestContext) {
   const result = await build({
@@ -50,8 +52,32 @@ async function openCompanion(t: TestContext) {
   return { page, errors };
 }
 
+test('voice only requests microphone access when a transcription service is available', {
+  skip: skipBrowser, timeout: 60_000,
+}, async t => {
+  const { page } = await openCompanion(t);
+  await page.evaluate(() => {
+    window.writeOpenSkydivePrefs({ sttEngine: 'stream' });
+    navigator.mediaDevices.getUserMedia = async () => {
+      document.body.dataset.capture = 'requested';
+      throw new Error('No microphone in this fixture');
+    };
+  });
+  await page.evaluate(() => document.querySelector<HTMLElement>('.otv-sk-mini-orb')!.click());
+  await page.waitForSelector('.otv-sk-circle-btn.is-mic');
+  const start = () => page.click('.otv-sk-circle-btn.is-mic');
+  await start();
+  await page.waitForFunction(() => document.body.dataset.capture || document.body.innerText.includes('OPENTV_VOICE_WHISPER_URL'));
+  assert.equal(await page.evaluate(() => document.body.dataset.capture), undefined);
+  await page.evaluate(() => {
+    window.fetch = async () => Response.json({ whisperReady: true });
+  });
+  await start();
+  await page.waitForFunction(() => document.body.dataset.capture === 'requested');
+});
+
 test('OpenSkydive leaves idle sessions, editing shortcuts and background pages alone', {
-  skip: !process.env.CHROME_PATH, timeout: 60_000,
+  skip: skipBrowser, timeout: 60_000,
 }, async t => {
   const { page, errors } = await openCompanion(t);
   const doubleEscape = () => page.evaluate(() => {
@@ -110,7 +136,7 @@ test('OpenSkydive leaves idle sessions, editing shortcuts and background pages a
 });
 
 test('double Escape still stops the Agent after the first press cancels a mic-off drive', {
-  skip: !process.env.CHROME_PATH, timeout: 60_000,
+  skip: skipBrowser, timeout: 60_000,
 }, async t => {
   const { page, errors } = await openCompanion(t);
   await page.evaluate(() => {

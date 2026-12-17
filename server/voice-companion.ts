@@ -1162,7 +1162,8 @@ export function voiceCompanionRoutes(providers?: ProviderService): Hono {
       if (!endpoint) return false;
       try {
         const res = await fetch(new URL('/', endpoint), { redirect: 'error', signal: AbortSignal.timeout(800) });
-        return res.ok;
+        // Transcription-only servers often have no GET / health route.
+        return res.ok || ((endpoint === voice.whisper || endpoint === voice.sensevoice) && [404, 405].includes(res.status));
       } catch {
         // fail-open: Optional external services are reported as unavailable.
         return false;

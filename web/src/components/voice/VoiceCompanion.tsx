@@ -346,13 +346,16 @@ export function VoiceCompanion() {
     });
   }, []);
 
+  const voiceStatus = useCallback((signal: AbortSignal): Promise<typeof backendStatus> =>
+    fetch(`/api/voice-companion/status?locale=${encodeURIComponent(locale)}`, { signal })
+      .then(r => r.ok ? r.json() : null).catch(() => null), [locale]);
+
   useEffect(() => {
     if (!open) return;
     return observeOpenSkydiveVisibility((signal) => {
       const poll = () => {
         if (document.hidden || signal.aborted) return;
-        fetch(`/api/voice-companion/status?locale=${encodeURIComponent(locale)}`, { signal })
-          .then((r) => (r.ok ? r.json() : null))
+        voiceStatus(signal)
           .then((data) => {
             if (signal.aborted || !data) return;
             setBackendStatus(data);
@@ -367,14 +370,13 @@ export function VoiceCompanion() {
                 writeOpenSkydivePrefs({ visionModelSpec: data.defaultVisionModel });
               }
             }
-          })
-          .catch(() => undefined);
+          });
       };
       poll();
       const timer = window.setInterval(poll, 12_000);
       signal.addEventListener('abort', () => window.clearInterval(timer));
     });
-  }, [open, locale]);
+  }, [open, voiceStatus]);
 
   const driveCursor = useCallback(
     (x: number, y: number, label: string, opts?: { action?: 'move' | 'click' | 'guide'; rect?: { x: number; y: number; width: number; height: number }; isOs?: boolean; autoHideMs?: number }) => {
@@ -2164,7 +2166,12 @@ export function VoiceCompanion() {
     launch();
   }, [clearBrowserTimers, startWaveformVisualizer, stopMic, submitTurn]);
 
-  const startWhisperStt = useCallback(async () => {
+  const startWhisperStt = useCallback(async (status: typeof backendStatus) => {
+    if (!status?.sensevoiceReady && !status?.whisperReady) {
+      setEouStatus(t.transcriptionUnavailable);
+      useAppStore.getState().pushToast(t.transcriptionUnavailable, 'info');
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -2345,13 +2352,11 @@ export function VoiceCompanion() {
     } catch (err) {
       setEouStatus(err instanceof Error ? `麦克风启动失败：${err.message}` : '麦克风启动失败');
     }
-  }, [submitTurn, transcribeCurrentBuffer, tryExecuteFinishedClauses]);
+  }, [submitTurn, t.transcriptionUnavailable, transcribeCurrentBuffer, tryExecuteFinishedClauses]);
 
   // True streaming WebSocket ASR (sherpa-onnx Zipformer ~8ms/frame) + 250ms Speculative MLX Pre-flight.
-  const startStreamingAsr = useCallback(async () => {
+  const startStreamingAsr = useCallback(async (wsUrl: string, status: typeof backendStatus) => {
     try {
-      const wsUrl = backendStatus?.streamingAsrWsUrl;
-      if (!wsUrl) throw new Error('Streaming ASR is not configured');
       const ws = await new Promise<WebSocket>((resolve, reject) => {
         const sock = new WebSocket(wsUrl);
         const timer = window.setTimeout(() => {
@@ -2415,7 +2420,7 @@ export function VoiceCompanion() {
       // Polish buffered utterance through local SenseVoice (~60ms) when nothing has been consumed mid-stream yet.
       const polishWithSenseVoice = async (fallbackText: string): Promise<string> => {
         if (consumedLengthRef.current > 0) return fallbackText;
-        if (!backendStatus?.sensevoiceReady || chunksRef.current.length < 4) return fallbackText;
+        if (!status?.sensevoiceReady || chunksRef.current.length < 4) return fallbackText;
         try {
           const { text } = await transcribeCurrentBuffer();
           return text && text.trim().length >= 2 ? text.trim() : fallbackText;
@@ -2716,13 +2721,9 @@ export function VoiceCompanion() {
       source.connect(processor);
       processor.connect(ctx.destination);
     } catch { // fail-open: Fall back to local chunk mode when streaming is unavailable.
-      setSttEngine('local');
-      setEouStatus('流式端口未就绪，已自动回退至本地 SenseVoice');
-      await startWhisperStt();
+      await startWhisperStt(status);
     }
   }, [
-    backendStatus?.sensevoiceReady,
-    backendStatus?.streamingAsrWsUrl,
     cancelSpeculative,
     collectUiContext,
     commitResolvedPlan,
@@ -2733,10 +2734,11 @@ export function VoiceCompanion() {
   ]);
 
   const startMic = useCallback(async () => {
-    if (sttEngine === 'stream') return startStreamingAsr();
     if (sttEngine === 'browser' && browserSttAvailable) return startBrowserStt();
-    return startWhisperStt();
-  }, [browserSttAvailable, startBrowserStt, startStreamingAsr, startWhisperStt, sttEngine]);
+    const status = await voiceStatus(AbortSignal.timeout(3000));
+    if (sttEngine === 'stream' && status?.streamingAsrWsUrl) return startStreamingAsr(status.streamingAsrWsUrl, status);
+    return startWhisperStt(status);
+  }, [browserSttAvailable, startBrowserStt, startStreamingAsr, startWhisperStt, sttEngine, voiceStatus]);
 
   const toggleSttEngine = useCallback(() => {
     const order: SttEngine[] = browserSttAvailable ? ['stream', 'local', 'browser'] : ['stream', 'local'];
