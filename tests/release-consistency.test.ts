@@ -89,7 +89,8 @@ test('desktop PRs run the packaged Linux startup spec inside the required core c
   const detect = scope.run.match(/detect_scope\(\) \{[\s\S]*?^\}/m)?.[0];
   assert.ok(detect);
   for (const path of ['desktop/electron-builder.yml', 'desktop/package-lock.json', 'desktop/src/main.ts',
-    'package.json', 'package-lock.json', 'server/media/tools.ts', 'shared/types.ts', 'mcp/index.ts', 'web/src/main.tsx',
+    'package.json', 'package-lock.json', 'server/media/tools.ts', 'shared/types.ts', 'mcp/index.ts', 'cli/index.ts', 'cli/commands.ts',
+    'web/src/main.tsx',
     'scripts/local-h3/weights.mjs', 'skills/example/index.ts', 'skills/action-choreography-director/SKILL.md',
     'examples/short-drama-neon-rain/final.mp4']) {
     const flags = execFileSync('bash', ['-eu', '-c',

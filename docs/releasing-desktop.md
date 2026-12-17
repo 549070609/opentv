@@ -97,13 +97,13 @@ gh run list -R github.com/nexu-io/opendesign-tv --workflow desktop-candidate.yml
 
 正式草稿和自动发布都会核对候选 SHA 在 `main` 上最近一次推送的 `OpenTV checks`，以及同一候选签名作业中的 Windows 和两种 Mac 界面冒烟。跳过、失败或仍在运行都不能放行。自动发布测试版也要通过这些检查。
 
-正式版还要在候选构建成功后，从同一提交的 `main` 运行 [Desktop install check](../.github/workflows/desktop-install-check.yml)。将 `RUN_ID` 设为候选构建的 run ID，等待 Windows x64 和 macOS arm64 从上一正式版升级成功。
+正式版还要在候选构建成功后，从 `main` 运行 [Desktop install check](../.github/workflows/desktop-install-check.yml)。将 `RUN_ID` 设为候选构建的 run ID，等待 Windows x64 和 macOS arm64 从上一正式版升级成功。
 
 ```sh
 gh workflow run desktop-install-check.yml --ref main -f candidate_run="$RUN_ID" -f mode=restart
 ```
 
-只测公网安装、同一提交的其他候选和重打包前的结果都无效。若演练开始前 `main` 已前移，需在新提交重新构建候选并演练。历史包仍可用 `dry_run=true` 预演组装，预演不会核对这些新增证据。
+只测公网安装、同一提交的其他候选和重打包前的结果都无效。即使 `main` 已前移，仍可用原候选的 run ID 演练。工作流按该 ID 下载候选包，发版时按原候选 SHA 核对主干 CI。历史包仍可用 `dry_run=true` 预演组装，预演不会核对这些新增证据。
 
 ## 3. 从候选包发布或创建草稿
 

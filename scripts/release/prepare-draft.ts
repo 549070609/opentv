@@ -50,19 +50,26 @@ export function checkPublication(run: Run, jobs: Job[], workflowRef: string, dry
 
 function checkReleaseEvidence(candidate: Run, prerelease: boolean, api: (path: string) => string) {
   const sha = candidate.head_sha;
-  const requireJobs = (workflow: string, event: string, label: string, title?: string) => {
-    const query = `event=${event}&branch=main&head_sha=${sha}&per_page=100`;
-    const { workflow_runs }: { workflow_runs: Run[] } = JSON.parse(api(`actions/workflows/${workflow}/runs?${query}`));
-    // Select before checking success so an older green run cannot mask a failed rerun.
-    const latest = workflow_runs.find(run => !title || run.display_title === title);
-    if (latest?.status !== 'completed' || latest.conclusion !== 'success' || latest.head_sha !== sha ||
+  const requireJobs = (workflow: string, event: 'push' | 'workflow_dispatch', label: string, title?: string) => {
+    // A dispatch runs at the current main tip. Its validated candidate run ID
+    // identifies the exact artifacts, even if main advanced during the build.
+    const query = `event=${event}&branch=main&per_page=100` + (event === 'push' ? `&head_sha=${sha}` : '');
+    let latest: Run | undefined;
+    for (let page = 1; ; page++) {
+      const result: { workflow_runs: Run[]; total_count: number } =
+        JSON.parse(api(`actions/workflows/${workflow}/runs?${query}&page=${page}`));
+      // Select before checking success so an older green run cannot mask a failed rerun.
+      latest = result.workflow_runs.find(run => !title || run.display_title === title);
+      if (latest || result.workflow_runs.length < 100 || page * 100 >= result.total_count) break;
+    }
+    if (latest?.status !== 'completed' || latest.conclusion !== 'success' || (event === 'push' && latest.head_sha !== sha) ||
         latest.head_branch !== 'main' || latest.head_repository?.full_name !== candidate.head_repository.full_name ||
         latest.path !== `.github/workflows/${workflow}` || latest.event !== event) {
-      throw new Error(`${label} must pass on main at ${sha}`);
+      throw new Error(`${label} must pass on main for candidate commit ${sha}`);
     }
     const jobs: (Job & { name: string; started_at: string })[] =
       JSON.parse(api(`actions/runs/${latest.id}/jobs?per_page=100`)).jobs;
-    console.log(`Checking ${label} on ${sha} in run ${latest.id}`);
+    console.log(`Checking ${label} in run ${latest.id} at ${latest.head_sha} for candidate commit ${sha}`);
     return jobs;
   };
   const ci = requireJobs('ci.yml', 'push', 'OpenTV checks');
@@ -75,8 +82,8 @@ function checkReleaseEvidence(candidate: Run, prerelease: boolean, api: (path: s
   const upgrades = requireJobs('desktop-install-check.yml', 'workflow_dispatch', label,
     `Desktop install check · ${candidate.id}`);
   // A rebuilt candidate keeps its run ID. Both platforms must have tested the new build.
-  for (const platform of ['Windows', 'macOS']) {
-    if (!upgrades.some(job => job.name === `Verify ${platform}` && job.conclusion === 'success' &&
+  for (const platform of ['windows', 'macos']) {
+    if (!upgrades.some(job => job.name.startsWith(`Verify ${platform}-`) && job.conclusion === 'success' &&
         Date.parse(job.started_at) >= Date.parse(candidate.updated_at ?? '') &&
         job.steps.some(step => step.name === 'Check installation or real upgrade' && step.conclusion === 'success'))) {
       throw new Error(`${label} must pass on ${platform} after the latest build at ${sha}`);

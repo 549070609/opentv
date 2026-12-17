@@ -136,7 +136,7 @@ jobs:
               esac
 
               case "$file" in
-                desktop/*|shared/*|server/*|mcp/*|web/*|scripts/local-h3/*|examples/short-drama-neon-rain/*|examples/comic-drama-cyber-changan/*|package.json|package-lock.json|.github/workflows/ci.yml)
+                desktop/*|shared/*|server/*|mcp/*|cli/*|web/*|scripts/local-h3/*|examples/short-drama-neon-rain/*|examples/comic-drama-cyber-changan/*|package.json|package-lock.json|.github/workflows/ci.yml)
                   run_desktop=true
                   ;;
               esac

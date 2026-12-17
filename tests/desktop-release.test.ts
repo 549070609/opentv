@@ -112,8 +112,8 @@ test('publication checks main CI and the latest two-platform upgrade for the exa
   const win = job('win', 'Verify NSIS installer and every installed Windows executable and DLL',
     'Smoke test the installed Windows UI', ...attest);
   const step = 'Check installation or real upgrade';
-  const windows = job('Verify Windows', step);
-  const apple = job('Verify macOS', step);
+  const windows = job('Verify windows-2025', step);
+  const apple = job('Verify macos-15', step);
   const checks = job('OpenTV checks');
   const sha = candidate.head_sha;
   writeFileSync(join(dir, 'gh'), `#!/bin/sh
@@ -122,7 +122,9 @@ case "$2" in
   */runs/123/jobs*) echo '${JSON.stringify({ jobs: [mac, mac, win] })}' ;;
   */ci.yml/runs*event=push*head_sha=${sha}*) echo "$CI_RUNS" ;;
   */runs/124/jobs*) echo "$CI_JOBS" ;;
-  */desktop-install-check.yml/runs*event=workflow_dispatch*head_sha=${sha}*) echo "$INSTALL_RUNS" ;;
+  */desktop-install-check.yml/runs*head_sha=*) echo '{"workflow_runs":[]}' ;;
+  */desktop-install-check.yml/runs*branch=main*"&page=2") echo "$INSTALL_PAGE_2" ;;
+  */desktop-install-check.yml/runs*event=workflow_dispatch*branch=main*) echo "$INSTALL_RUNS" ;;
   */runs/125/jobs*) echo "$INSTALL_JOBS" ;;
   */contents/desktop/package.json*) echo '{"content":"e30="}' ;;
   *) exit 42 ;;
@@ -149,8 +151,16 @@ esac
     assert.match(verify({ CI_RUNS: JSON.stringify({ workflow_runs: [{ ...ci, ...change }, ci] }) }), /OpenTV checks/);
   }
   const publicOnly = { ...upgrade, display_title: 'Desktop install check · public' };
+  const laterMain = { ...upgrade, head_sha: 'b'.repeat(40) };
+  assert.match(verify({ INSTALL_RUNS: JSON.stringify({ workflow_runs: [laterMain] }) }), /Desktop version/);
+  assert.match(verify({
+    INSTALL_RUNS: JSON.stringify({ total_count: 101, workflow_runs: Array(100).fill(publicOnly) }),
+    INSTALL_PAGE_2: JSON.stringify({ total_count: 101, workflow_runs: [laterMain] }),
+  }), /Desktop version/);
   for (const runs of [[], [publicOnly], [{ ...upgrade, display_title: 'Desktop install check · 1234' }],
-    [{ ...upgrade, head_sha: 'b'.repeat(40) }], [{ ...upgrade, conclusion: 'failure' }, upgrade]]) {
+    [{ ...laterMain, head_branch: 'other' }], [{ ...laterMain, head_repository: { full_name: 'other/fork' } }],
+    [{ ...laterMain, event: 'push' }], [{ ...laterMain, path: ci.path }], [{ ...laterMain, status: 'in_progress' }],
+    [{ ...laterMain, conclusion: 'failure' }, upgrade]]) {
     assert.match(verify({ INSTALL_RUNS: JSON.stringify({ workflow_runs: runs }) }), /upgrade/);
   }
   for (const jobs of [[windows], [apple, apple], [windows, { ...apple, conclusion: 'skipped' }],
@@ -167,8 +177,9 @@ test('install evidence distinguishes the requested candidate from public install
   const workflow = parse(readFileSync(new URL('../.github/workflows/desktop-install-check.yml', import.meta.url), 'utf8'));
   assert.equal(workflow['run-name'], "Desktop install check · ${{ inputs.candidate_run || 'public' }}");
   const verify = workflow.jobs.verify;
-  assert.equal(verify.name, 'Verify ${{ matrix.platform }}');
-  assert.deepEqual(verify.strategy.matrix.include.map(({ platform }: { platform: string }) => platform), ['Windows', 'macOS']);
+  assert.equal(verify.name, 'Verify ${{ matrix.os }}');
+  assert.equal(verify['runs-on'], '${{ matrix.os }}');
+  assert.deepEqual(verify.strategy.matrix.include.map(({ os }: { os: string }) => os.split('-')[0]), ['windows', 'macos']);
   assert.equal(verify.env.CANDIDATE_RUN, '${{ inputs.candidate_run }}');
   const step = verify.steps.find(({ name }: { name: string }) => name === 'Check installation or real upgrade');
   assert.match(step.run, /if \[\[ -z "\$CANDIDATE_RUN" \]\][\s\S]*else[\s\S]*node desktop\/e2e\/upgrade\.mjs/);

@@ -23,17 +23,15 @@ permissions:
 
 jobs:
   verify:
-    name: Verify ${{ matrix.platform }}
+    name: Verify ${{ matrix.os }}
     if: github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-2025
-            platform: Windows
             artifact: OpenDesign-TV-windows-2025-x64
           - os: macos-15
-            platform: macOS
             artifact: OpenDesign-TV-*-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
