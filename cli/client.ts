@@ -1,3 +1,4 @@
+import { liveRuntimeSession } from '../server/mcp/session.ts';
 import { loopbackFetch } from '../server/loopback-fetch.ts';
 import { standaloneApiPrefix } from '../shared/api-prefix.ts';
 import { readFile } from 'node:fs/promises';
@@ -58,21 +59,12 @@ export async function detectLiveRuntime(
   const explicitUrl = options.serverUrl?.trim() || env.OPENTV_SERVER_URL?.trim();
   const runtime = await readRuntimeState(resolveRuntimeStatePath(env)).catch(() => null);
 
-  if (explicitUrl) {
-    const origin = explicitUrl.replace(/\/+$/, '');
-    const alive = await probeOriginHealth(origin);
-    return alive ? { alive: true, origin, runtime } : null;
-  }
-
-  if (runtime?.origin) {
-    const origin = runtime.origin.replace(/\/+$/, '');
-    const alive = await probeOriginHealth(origin);
-    if (alive) {
-      return { alive: true, origin, runtime };
-    }
-  }
-
-  return null;
+  const origin = (explicitUrl || runtime?.origin)?.replace(/\/+$/, '');
+  if (!origin) return null;
+  const matching = runtime?.origin === origin ? runtime : null;
+  const alive = matching?.apiToken || matching?.mcpToken
+    ? await liveRuntimeSession(matching) : await probeOriginHealth(origin);
+  return alive ? { alive: true, origin, runtime: matching } : null;
 }
 
 export class CliClient {
@@ -143,10 +135,13 @@ export class CliClient {
     }>;
   }
 
-  private request(url: string, init: RequestInit = {}) {
+  private async request(url: string, init: RequestInit = {}) {
     const headers = new Headers(init.headers);
     const runtime = this.runtime;
     if (runtime && runtime.origin === this.origin && runtime.origin === 'http://127.0.0.1:' + runtime.port) {
+      if ((runtime.apiToken || runtime.mcpToken) && !await liveRuntimeSession(runtime)) {
+        throw new CliError('STUDIO_INSTANCE_CHANGED', 'Studio instance changed. Reconnect before retrying.');
+      }
       if (url === runtime.origin + '/mcp' && runtime.mcpToken) headers.set('Authorization', 'Bearer ' + runtime.mcpToken);
       if (url.startsWith(runtime.origin + standaloneApiPrefix + '/') && runtime.apiToken) headers.set('X-OpenTV-Token', runtime.apiToken);
       return loopbackFetch(url, { ...init, headers });

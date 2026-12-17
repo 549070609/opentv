@@ -392,6 +392,7 @@ export async function createServer(
     options.writeRuntimeState ?? process.env.OPENTV_WRITE_RUNTIME_STATE === '1';
   const desktop = desktopSecrets && desktopApp
     ? { profile: desktopProfileId(providers.configPath), instance: randomUUID() } : undefined;
+  const instance = desktop?.instance ?? (desktopApp ? randomUUID() : undefined);
   const runtimeStatePath = options.runtimeStatePath ?? resolveRuntimeStatePath();
   let startupMcpReady: Promise<void> = Promise.resolve();
   let failedMcpHosts: string[] = [];
@@ -539,7 +540,7 @@ export async function createServer(
   }, 200, { 'Cache-Control': 'no-store' }));
 
   api.get('/health', async (c) => {
-    if (desktop) c.header('X-OpenTV-Instance', desktop.instance);
+    if (instance) c.header('X-OpenTV-Instance', instance);
     if (apiToken && !matchesToken(c.req.raw.headers.get('X-OpenTV-Token'), apiToken)) {
       c.header('X-OpenTV-Auth', 'required');
       return c.json({ ok: true, version: healthVersion(), pid: process.pid });
@@ -3856,7 +3857,7 @@ export async function createServer(
           projectsDir: store.projectsRoot,
           version: OPENTV_INSTALLER_APP_VERSION,
           startedAt: new Date().toISOString(),
-          desktop, apiToken, mcpToken, mcpProfile: mcpToken ? sessionProfile(undefined, env) : undefined,
+          desktop, instance, apiToken, mcpToken, mcpProfile: mcpToken ? sessionProfile(undefined, env) : undefined,
           managedBy: desktopApp ? 'desktop-sidecar' : 'server',
           ...(desktopAppPath ? { desktopAppPath } : {}),
         },

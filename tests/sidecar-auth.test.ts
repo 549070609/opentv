@@ -4,14 +4,15 @@ import { syncBuiltinESMExports } from 'node:module';
 import childProcess, { fork, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { runtimeSession } from '../server/mcp/session.ts';
 import { setupMcpHost } from '../server/mcp/hosts.ts';
 import { embeddedOrigin } from '../integrations/dsh/plugin/src/studio-health.ts';
-import { CliClient } from '../cli/client.ts';
+import { createServer } from 'node:http';
+import { CliClient, detectLiveRuntime } from '../cli/client.ts';
 import { DesktopSidecarManager } from '../desktop/src/sidecar.ts';
 
 test('managed desktop asks the kernel for an ephemeral port', () => {
@@ -121,4 +122,37 @@ test('does not invent a desktop URL when runtime publication is late', async t =
   assert.equal(result.mode, 'desktop-launch');
   assert.equal(result.studioUrl, undefined);
   assert.match(result.hint ?? '', /not yet available/i);
+});
+
+test('CLI checks the published instance at discovery and before sending credentials', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'studio-cli-'));
+  const env = { OPENTV_HOME: home };
+  let instance = 'original';
+  const unexpected: string[] = [];
+  const server = createServer((request, response) => {
+    if (request.headers.authorization || request.headers['x-opentv-token'] || request.url !== '/api/health') {
+      unexpected.push(request.url ?? '');
+    }
+    response.setHeader('X-OpenTV-Instance', instance);
+    response.end(JSON.stringify({ ok: true, pid: process.pid, account: {} }));
+  });
+  server.listen(0, '127.0.0.1');
+  t.after(async () => { server.close(); await rm(home, { recursive: true, force: true }); });
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const origin = 'http://127.0.0.1:' + address.port;
+  const runtime = {
+    origin, port: address.port, pid: process.pid, mcpUrl: origin + '/mcp', host: '127.0.0.1',
+    managedBy: 'desktop-sidecar', desktop: { instance, profile: 'profile' }, apiToken: 'rest', mcpToken: 'mcp',
+  };
+  await writeFile(path.join(home, 'runtime.json'), JSON.stringify(runtime));
+  const cli = await CliClient.connect({ env });
+  assert.equal(cli.mode, 'http');
+  instance = 'replacement';
+  assert.equal(await detectLiveRuntime({ env }), null);
+  assert.equal(await detectLiveRuntime({ env, serverUrl: origin }), null);
+  await assert.rejects(cli.getAccountDetails(), /instance/i);
+  await assert.rejects(cli.callTool('opentv_account_status'), /instance/i);
+  assert.deepEqual(unexpected, []);
 });

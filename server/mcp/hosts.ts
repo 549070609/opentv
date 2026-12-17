@@ -2033,7 +2033,9 @@ async function bootstrapDetectedMcpHostsUnlocked(
       continue;
     }
     const existing = await readExistingHostEntry(host, configFile);
-    if (existing.present && !isOwnedEntry(existing.raw, undefined, launcherPath, endpoint, repoRoot)) {
+    const legacy = existing.transport === 'http' && existing.url === `http://127.0.0.1:${DEFAULT_OPENTV_PORT}/mcp`;
+    if (existing.present && ((legacy && sessionProfile(options.session, env) !== 'stable') ||
+        !isOwnedEntry(existing.raw, undefined, launcherPath, endpoint, repoRoot))) {
       skippedConflictHosts.push(host);
       continue;
     }

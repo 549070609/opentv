@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { lookup, parseConfig } from '../server/agent-models/engine/patch.ts';
-import { setupMcpHost, SUPPORTED_MCP_HOSTS, syncInstalledMcpHosts, uninstallMcpHost } from '../server/mcp/hosts.ts';
+import { bootstrapDetectedMcpHosts, setupMcpHost, SUPPORTED_MCP_HOSTS, syncInstalledMcpHosts, uninstallMcpHost } from '../server/mcp/hosts.ts';
 
 test('sync rotates owned 0.1.2 and 0.1.3 HTTP hosts transactionally, leaving foreign entries and stdio alone', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'Studio 配置 '));
@@ -123,4 +123,24 @@ test('generic host handoffs use the managed launcher for authenticated Studio wi
   assert.ok(!JSON.stringify(result).includes(session.token));
   const custom = await setupMcpHost({ ...options, endpoint: 'http://localhost:42000/mcp' });
   assert.equal(custom.transport, 'http');
+});
+
+test('a candidate leaves unrecorded default HTTP entries for stable to adopt', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'studio-adoption-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, '.codex'));
+  const config = path.join(root, '.codex', 'config.toml');
+  const original = '[mcp_servers.opentv]\nurl = "http://127.0.0.1:41730/mcp"\n';
+  await writeFile(config, original);
+  const adopt = (profile: 'candidate-test' | 'stable') => {
+    const endpoint = 'http://127.0.0.1:42222/mcp';
+    return bootstrapDetectedMcpHosts({
+      home: path.join(root, '.opentv'), env: { HOME: root, USERPROFILE: root, PATH: '' },
+      endpoint, session: { profile, endpoint, token: 'fixture' }, installSkills: false, applicationsDirs: [],
+    });
+  };
+  assert.ok((await adopt('candidate-test')).skippedConflictHosts.includes('codex'));
+  assert.equal(await readFile(config, 'utf8'), original);
+  assert.ok((await adopt('stable')).connectedHosts.includes('codex'));
+  assert.ok((await readFile(config, 'utf8')).includes('Bearer fixture'));
 });

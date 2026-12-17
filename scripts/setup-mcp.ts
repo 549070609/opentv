@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { DEFAULT_MCP_URL } from '../shared/ports.ts';
 import { readRuntimeState } from '../server/mcp/runtime-state.ts';
-import { runtimeSession } from '../server/mcp/session.ts';
+import { liveRuntimeSession } from '../server/mcp/session.ts';
 import { checkHttpMcpEndpoint, checkStdioMcpTransport } from '../server/mcp/doctor.ts';
 import {
   bootstrapDetectedMcpHosts,
@@ -227,7 +227,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const session = runtimeSession(await readRuntimeState(opts.home ? path.join(opts.home, 'runtime.json') : undefined));
+  const session = await liveRuntimeSession(await readRuntimeState(opts.home ? path.join(opts.home, 'runtime.json') : undefined));
   if (opts.auto) {
     const bootstrap = await bootstrapDetectedMcpHosts({
       home: opts.home,

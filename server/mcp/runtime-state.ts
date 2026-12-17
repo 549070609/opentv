@@ -16,6 +16,7 @@ export function desktopProfileId(configPath: string) {
 }
 
 export interface OpenTvRuntimeState {
+  instance?: string;
   apiToken?: string;
   mcpToken?: string;
   mcpProfile?: McpSession['profile'];

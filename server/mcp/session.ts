@@ -1,3 +1,5 @@
+import { standaloneApiPrefix } from '../../shared/api-prefix.ts';
+import { loopbackFetch } from '../loopback-fetch.ts';
 import { desktopEnvironment } from '../../shared/api-environment.ts';
 import type { OpenTvRuntimeState } from './runtime-state.ts';
 
@@ -32,4 +34,23 @@ export function isStudioEndpoint(raw: string | undefined) {
 export function authorization(endpoint: string, session?: McpSession): Record<string, string> {
   return session && session.endpoint === endpoint && isStudioEndpoint(endpoint)
     ? { Authorization: 'Bearer ' + session.token } : {};
+}
+
+// runtime.json may survive a crash. Probe without credentials and confirm that
+// the same desktop process still owns the published address, even after discovery.
+export async function liveRuntimeSession(runtime: OpenTvRuntimeState | null) {
+  const session = runtimeSession(runtime);
+  const instance = runtime?.desktop?.instance ?? runtime?.instance;
+  if (!runtime || !session || !instance || runtime.managedBy !== 'desktop-sidecar' ||
+      runtime.host !== '127.0.0.1' || !Number.isSafeInteger(runtime.pid) || runtime.pid <= 0) return;
+  try {
+    process.kill(runtime.pid, 0);
+    const response = await loopbackFetch(runtime.origin + standaloneApiPrefix + '/health', {
+      method: 'HEAD', signal: AbortSignal.timeout(1500),
+    });
+    if (response.status === 200 && response.headers.get('X-OpenTV-Instance') === instance) return session;
+  } catch {
+    // fail-open: Offline CLI mode remains available without authorizing this connection.
+    return undefined;
+  }
 }
