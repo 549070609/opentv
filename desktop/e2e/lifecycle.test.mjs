@@ -366,3 +366,12 @@ test('a missing UIA button provider still requires a visible enabled native butt
   assert.match(source, /button == "OK" \? GetDlgCtrlID\(child\) == 1 :[\s\S]*== button/);
   assert.match(source, /if \(!\$text\) \{ continue \}[\s\S]*if \(!\$target\)[\s\S]*ClickNativeButton\(\$handle, \$AppPid, \$Button\)/);
 });
+
+test('the Windows fixture distinguishes localized IDOK from a misleading English OK control', async () => {
+  const fixture = await readFile(new URL('./upgrade-dialog.test.ps1', import.meta.url), 'utf8');
+  assert.match(fixture, /DialogBoxIndirectParam/);
+  assert.match(fixture, /GetWindow\(dialog, GW_OWNER\) != owner/);
+  assert.match(fixture, /"Button", "OK", 2/);
+  assert.match(fixture, /GetWindowText\(target,[\s\S]*caption/);
+  assert.match(fixture, /lParam == target/);
+});
