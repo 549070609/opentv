@@ -27,6 +27,7 @@ import type { AgentPermissionMode } from '@shared/agent-types';
 import { getAgentModelItems } from '@shared/agent-utils';
 import {
   HOME_IMPORT_ACCEPT,
+  PROJECT_IMPORT_ACCEPT,
   deriveImportProjectName,
   partitionHomeImportFiles,
 } from '@shared/asset-drop';
@@ -48,10 +49,7 @@ import { useExampleReplacement } from '../common/useExampleReplacement';
 import { AgentModelPicker } from '../agent/AgentModelPicker';
 import { GenerationModelMentions } from '../agent/GenerationModelMentions';
 import { useProjectActions } from '../chrome/ProjectActions';
-import {
-  ComposerAttachmentTray,
-  type ComposerAttachmentItem,
-} from '../common/ComposerAttachmentTray';
+import { ComposerAttachmentTray, type ComposerAttachmentItem } from '../common/ComposerAttachmentTray';
 import {
   MAX_COMPOSER_FILES,
   MAX_UPLOAD_FILE_BYTES,
@@ -1093,7 +1091,7 @@ export function HomeView() {
                 <input
                   ref={zipInputRef}
                   type="file"
-                  accept=".zip,.opendesign-tv.zip,.opentv.zip,.odtv"
+                  accept={PROJECT_IMPORT_ACCEPT}
                   hidden
                   onChange={(e) => {
                     void handleZipChange(e.currentTarget.files?.[0]);

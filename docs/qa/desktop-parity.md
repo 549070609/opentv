@@ -31,7 +31,7 @@
 
 - **单测**包括 [desktop 脚本测试](../../desktop/scripts) 与 [离线测试](../../scripts/test-offline.mjs)，含模拟宿主、接口和浏览器测试。**打包**和**验签**分别指 C02、C03。
 - **浏览器**指可单独运行的 [网页测试](../../scripts/browser-e2e.mjs)。Linux 用同一套 C05 检查，另在无系统 FFmpeg 的主机验证缺失提示。
-- A04 的 Windows 专项由 Agent 工作流在匹配的主分支推送或手动运行时执行，普通 PR 的该工作流只跑 Linux。另查 [Windows PR 测试](https://github.com/nexu-io/opendesign-tv/pull/367) 是否已接入并实际执行 A04 和 M03。
+- A04 的 Windows 专项由 Agent 工作流在匹配的主分支推送或手动运行时执行，普通 PR 的该工作流只跑 Linux。另查 [Windows PR 测试](https://github.com/nexu-io/opentv/pull/367) 是否已接入并实际执行 A04 和 M03。
 
 ## 安装与首次启动 · 6 项
 
@@ -143,12 +143,12 @@ X02 退出前分别采样空闲画布和 M04 运镜期间的 CPU、内存及进�
 
 | 编号 | 状态与复验重点 |
 | --- | --- |
-| `U02`、`U01` | [#352](https://github.com/nexu-io/opendesign-tv/pull/352) 后 Windows 隐藏原生帮助菜单是预期差异，设置入口必须可发现。曾有 0.0.9 进程显示 0.1.0，须用低版本样本复验。 |
+| `U02`、`U01` | [#352](https://github.com/nexu-io/opentv/pull/352) 后 Windows 隐藏原生帮助菜单是预期差异，设置入口必须可发现。曾有 0.0.9 进程显示 0.1.0，须用低版本样本复验。 |
 | `U06`、`U07` | 旧包实时横幅成功，通知中心留存卡片曾只消失、不重启。#352 已补激活处理和模拟测试。失败时可从设置重启，U07 仍记失败。 |
 | `U10` | 自动重启未继承进程级 `OPENTV_PROJECTS_DIR` 的情况已观察到。该变量不持久化。区分打开了默认目录与同一目录中数据确实丢失。 |
 | `X03` | 改名覆盖后卸载曾留下 Codex 受管项和 `.opentv/run-mcp.mjs`，目标已删除。另见 `%LOCALAPPDATA%\@opentvdesktop-updater\installer.exe` 及 pending 缓存。失效配置和残留安装包分别记为未修问题，勿删用户项目或手工配置。 |
 | `I01`、`I02`、`I04` | 旧未签名包曾显示未知发布者。现按签名包核对 UAC，签名不保证 SmartScreen 信誉。NSIS 临时文件写入报错若复现，记录原文、安装阶段、临时目录可写性和剩余空间。 |
-| `A04`、`M03` | [#236](https://github.com/nexu-io/opendesign-tv/pull/236) 修复仅有 .cmd 时的 DSH 配置读取，[#218](https://github.com/nexu-io/opendesign-tv/pull/218) 包含 Windows 缺失素材恢复回归测试。分别用真实命令入口和真实磁盘复验。 |
+| `A04`、`M03` | [#236](https://github.com/nexu-io/opentv/pull/236) 修复仅有 .cmd 时的 DSH 配置读取，[#218](https://github.com/nexu-io/opentv/pull/218) 包含 Windows 缺失素材恢复回归测试。分别用真实命令入口和真实磁盘复验。 |
 | `S02`、`S03` | 旧包远端技能目录曾返回 404，随包目录可用。短剧拆解曾出现接口 502 与界面 Link HTTP 401 混杂。两项分别复验，离线改编成功不代表在线拆解通过。 |
 | `M06` | 两处时长均缺失时曾回退到 5 秒，字幕延至 4.85 秒。与 M05 的旁支台词隔离分开判定。 |
-| `U09` | Mac 对照项。改名升级曾安装成功却未自动重新打开。[#360](https://github.com/nexu-io/opendesign-tv/pull/360) 保留可执行文件和旧 Helper。签名 ZIP 冒烟无法证明 ShipIt 真正拉起窗口。 |
+| `U09` | Mac 对照项。改名升级曾安装成功却未自动重新打开。[#360](https://github.com/nexu-io/opentv/pull/360) 保留可执行文件和旧 Helper。签名 ZIP 冒烟无法证明 ShipIt 真正拉起窗口。 |

@@ -88,7 +88,7 @@ gh api "repos/$repo/actions/variables" --jq '.variables[].name'
 在可信分支上运行以下命令。将 `test_platform` 设为 `windows`（默认）、`mac-arm64` 或 `linux`，只构建所选平台。同一个非 main 分支再次触发会取消旧候选构建，包括其他平台。main 的每次构建独立运行。
 
 ```sh
-gh workflow run desktop-candidate.yml -R github.com/nexu-io/opendesign-tv --ref "$(git branch --show-current)" \
+gh workflow run desktop-candidate.yml -R github.com/nexu-io/opentv --ref "$(git branch --show-current)" \
   -f profile=test -f test_platform=windows -f api_env=test
 ```
 
@@ -197,11 +197,11 @@ latest.yml
 SHA256SUMS.txt
 ```
 
-GitHub Release 持续保留全套文件，供同步工作流下载和校验。**已安装原版 0.1.0 的用户仍从 GitHub 检查更新。0.1.1 发布时曾清理更新文件，原版 0.1.0 无法自动升级到该版本，请从 [Releases](https://github.com/nexu-io/opendesign-tv/releases/latest) 手动下载安装新版。** 从 0.1.1 起，客户端只从 R2 检查更新。
+GitHub Release 持续保留全套文件，供同步工作流下载和校验。**已安装原版 0.1.0 的用户仍从 GitHub 检查更新。0.1.1 发布时曾清理更新文件，原版 0.1.0 无法自动升级到该版本，请从 [Releases](https://github.com/nexu-io/opentv/releases/latest) 手动下载安装新版。** 从 0.1.1 起，客户端只从 R2 检查更新。
 
 ## 4. 确认发布和 R2 同步
 
-查看同一次运行的 `sync` 作业。手动公开已有草稿也会触发 [Sync desktop release](https://github.com/nexu-io/opendesign-tv/actions/workflows/release-sync.yml)。
+查看同一次运行的 `sync` 作业。手动公开已有草稿也会触发 [Sync desktop release](https://github.com/nexu-io/opentv/actions/workflows/release-sync.yml)。
 
 从 0.1.4 起，请保留 Release 正文中的 `<!-- opentv-upgrade … -->` 注释。它记录候选 run ID、构建次数、基线 release ID、提交和校验清单摘要。工作流会在发布前把这条记录的摘要和校验清单存入 GitHub Actions。请在工作流产物保留期内完成放量，记录过期或被删除会阻止推进。首次同步和后续灰度放量会在写入渠道指针前复核候选、标签、清单和当前 GitHub Latest 的升级结果。如果 Latest 在发布后切换或基线安装包被重新上传，用同一候选 run ID 从新基线重新演练，再重试该 tag 的同步。若只更新了 R2 的 latest.json，重试时仍会复核升级结果，直到 GitHub Latest 同步完成。无需重建候选或修改注释。首次补传非最新正式版时也要验证构建记录，但不要求从较新版本降级演练。已有不可覆盖的版本校验清单时，补齐缺失文件可按该清单核对。
 
@@ -232,7 +232,7 @@ CycloneDX 1.6 清单记录构建输入，包含根目录和 desktop 锁文件中
 先用以下命令预演，在运行摘要核对从 R2 补取的文件和两份更新清单。重跑最新正式版且不传比例时，同步沿用公网更新源当前的比例（已全量的仍全量，灰度中的保持原比例），不会退回 10%。要改比例时显式传 `staging_percentage`，或按第 8 节用 `feeds_only`。预演不会写入 R2、修改 Release 或发送通知。确认后将 `dry_run` 改为 `false` 重跑。
 
 ```sh
-gh workflow run release-sync.yml -R github.com/nexu-io/opendesign-tv --ref main \
+gh workflow run release-sync.yml -R github.com/nexu-io/opentv --ref main \
   -f tag=v0.1.1 -f dry_run=true -f notify=false
 ```
 
@@ -312,8 +312,8 @@ gh workflow run release-sync.yml --ref main -f pointer_channel=test \
 1. 正式版默认从 10% 开始推送：通过第 2 节的 tag 自动发布、在 GitHub 手动发布草稿，或手动同步最新正式版时，只要没有传比例，就按 10% 灰度首发。手动指定的比例照旧生效，例如首发就指定 `mac_percentage=10`、`windows_percentage=0`，或传 `staging_percentage=100` 直接全量。测试渠道、候选包、补写旧版本和 `feeds_only`、回滚不受默认值影响。在 GitHub 手动发布草稿时，取消勾选 “Set as the latest release”。如果误勾了，自动同步会在写入 R2 前失败（GitHub Latest 已指向新版本，不能灰度）。要恢复到 10% 灰度，先把 Latest 切回上一正式版，再不传比例重跑同步：
 
    ```sh
-   gh release edit v0.1.2 -R github.com/nexu-io/opendesign-tv --latest
-   gh workflow run release-sync.yml -R github.com/nexu-io/opendesign-tv --ref main \
+   gh release edit v0.1.2 -R github.com/nexu-io/opentv --latest
+   gh workflow run release-sync.yml -R github.com/nexu-io/opentv --ref main \
      -f tag=v0.1.3 -f dry_run=false -f notify=true
    ```
 
@@ -331,7 +331,7 @@ gh workflow run release-sync.yml --ref main -f pointer_channel=test \
 2. 先预演，核对摘要中的两份更新清单带有 `minVersion` 且没有 `stagingPercentage`：
 
    ```sh
-   gh workflow run release-sync.yml -R github.com/nexu-io/opendesign-tv --ref main \
+   gh workflow run release-sync.yml -R github.com/nexu-io/opentv --ref main \
      -f feeds_only=true -f pointer_channel=stable -f tag=v0.1.4 \
      -f staging_percentage=100 -f min_version=0.1.3 -f dry_run=true
    ```

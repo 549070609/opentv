@@ -1,3 +1,4 @@
+import { BRAND } from '../shared/brand.ts';
 import { installDesktopExtraCa } from './desktop-extra-ca.ts';
 import { cleanupLocalIntegrations } from './mcp/cleanup.ts';
 import { ChildProcessRegistry } from './child-processes.ts';
@@ -170,10 +171,7 @@ import {
   type OpenTvTrackerOptions,
 } from './tracking.ts';
 import { injectTrackingRuntimeConfigIntoHtml } from '../shared/tracking-config.ts';
-import {
-  injectUiPreferencesIntoHtml,
-  parseUiPreferenceSource,
-} from '../shared/ui-preferences.ts';
+import { injectUiPreferencesIntoHtml, parseUiPreferenceSource } from '../shared/ui-preferences.ts';
 import { lazyRemake, mountLazyRemake } from './remake/lazy.ts';
 import { lazyInteractive, mountLazyInteractive } from './interactive/lazy.ts';
 import { HttpJobs, archiveDisposition, operationFailure, type JobLimits } from './workflows/http-jobs.ts';
@@ -3713,7 +3711,7 @@ export async function createServer(
               const mime = STATIC_MIME_TYPES[ext] ?? 'application/octet-stream';
               if (hasPublicOrigin && (safeRel === 'robots.txt' || safeRel === 'sitemap.xml')) {
                 const text = (await readFile(candidate, 'utf8')).replaceAll(
-                  'https://opendesign.tv',
+                  BRAND.websiteUrl,
                   publicOrigin!,
                 );
                 return new Response(text, {
@@ -3762,7 +3760,7 @@ export async function createServer(
     const missingDistDetail = hasPublicOrigin
       ? 'Web UI build not found.'
       : `Web UI build not found at <code>${escapedDistDir}</code>. Run <code>npm run build</code> or <code>npm run dev</code>.`;
-    const missingDistHtml = `<!doctype html><html><body style="font-family:sans-serif;padding:32px;background:#0d0d0f;color:#eee"><h2>OpenDesign TV Server Running</h2><p>${missingDistDetail}</p></body></html>`;
+    const missingDistHtml = `<!doctype html><html><body style="font-family:sans-serif;padding:32px;background:#0d0d0f;color:#eee"><h2>${BRAND.displayName} Server Running</h2><p>${missingDistDetail}</p></body></html>`;
 
     if (!hasDist || !existsSync(indexPath)) {
       return new Response(missingDistHtml, {
@@ -3796,7 +3794,7 @@ export async function createServer(
       html, trackingConfig.tracert?.endpoint, dshEmbed, localStudio ? STREAMING_ASR_WS_URL : undefined,
     );
     if (hasPublicOrigin) {
-      html = html.replaceAll('https://opendesign.tv', publicOrigin!);
+      html = html.replaceAll(BRAND.websiteUrl, publicOrigin!);
     }
     const uiPreferencesBootstrap = await providers.getBootstrappedUiPreferences();
     // Bootstrap the same public snapshot before the first route or promo can mount.
