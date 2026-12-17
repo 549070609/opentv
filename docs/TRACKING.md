@@ -48,7 +48,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 | Studio 内置 / 托管 Agent | 继承发起轮次的 `web` / `desktop` | 继承提交轮次时内存缓存的 `trackingContext`（不落盘、不进 SSE） | 同上 | 同上 | 内存队列；`POST /mcp?turn=...` 通过 `TurnGuard.trackingContext` 复用 |
 | 外部 HTTP / Stdio MCP | `external_mcp` | HTTP 优先读请求头，否则回退 `installation_id`；Stdio 用 `installation_id` | HTTP 优先读请求头，否则进程会话 UUID | 同上 | 内存队列；退出时 `shutdown(3000)` 排空，零 `stdout` 输出 |
 
-- 桌面主进程与渲染端按 `context.custom.install_id` 关联安装，再按 `context.custom.tracert_session_id` 关联一次启动。两端保留各自的 SDK 身份。仅在渲染端设置加载成功并允许采集后，通过受信任的主窗口 IPC 获取这两个 UUID，主进程返回前复核授权。复用原有安装文件和进程会话，不新增持久化，不写入 HTML 或公共配置接口。旧壳或 IPC 不可用时省略安装键，回退到 SDK 会话。上次启动的补报使用原会话 ID。
+- 桌面主进程与渲染端按 `context.custom.install_id` 关联安装，再按 `context.custom.tracert_session_id` 关联一次启动。两端保留各自的 SDK 身份。仅在渲染端设置加载成功并允许采集后，通过受信任的主窗口 IPC 获取这两个 UUID，主进程返回前复核授权。复用原有安装文件和进程会话，不新增持久化，不写入 HTML 或公共配置接口。正式版沿用原有配置和安装身份。使用 Prod API 的测试更新渠道与 sidecar 共用隔离目录 `~/.opentv/desktop-candidate/prod/` 中的授权和安装身份，不迁入正式版标识。旧壳或 IPC 不可用时省略安装键，回退到 SDK 会话。上次启动的补报使用原会话 ID。
 - 浏览器端启用 `httpPropagation` 插件（`targets: [window.location.origin]`，排除当前 API 前缀下的 `/events` SSE 与 `/tracking/config`，独立运行用 `/api`，平台挂载用 `/api/opentv`），自动向同源 `/api/*` 注入 `X-Tracert-Session-Id` 与 `X-Tracert-Anonymous-Id`；同时 [`web/src/api/client.ts`](../web/src/api/client.ts) 在允许采集时附带 `X-OpenTV-Utm-*` / `X-OpenTV-Ref` 请求头，使前端 `page_view` / `element_viewed` / `element_clicked` / `draft_edited` 与后端 `work_created` / `generation_finished` / `workflow_run_finished` / `export_finished` / `turn_finished` / `feedback_submitted` / `account_sign_in_result` 共享同一会话与归因链路。
 
 ### 隐私开关、防污染门禁与标识符脱敏
