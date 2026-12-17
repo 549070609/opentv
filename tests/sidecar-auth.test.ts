@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { fork, execFile } from 'node:child_process';
+import { openStudioCanvas } from '../cli/open.ts';
+import { syncBuiltinESMExports } from 'node:module';
+import childProcess, { fork, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
@@ -107,4 +109,16 @@ test('an embedded Studio child announces the actual ephemeral port to its host',
   const response = await fetch(origin + '/api/health?media=0');
   assert.equal(response.headers.get('X-OpenTV-Auth'), null);
   assert.equal(response.ok, true);
+});
+
+test('does not invent a desktop URL when runtime publication is late', async t => {
+  const mock = t.mock.method(childProcess, 'spawn', () => ({ on() {}, unref() {} }));
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  const result = await openStudioCanvas({ mode: 'local' } as CliClient, {
+    waitMs: 0, env: { OPENTV_DESKTOP_APP_PATH: process.execPath },
+  });
+  assert.equal(result.mode, 'desktop-launch');
+  assert.equal(result.studioUrl, undefined);
+  assert.match(result.hint ?? '', /not yet available/i);
 });

@@ -372,7 +372,7 @@ async function recoveryFixture(t, prepareStorage) {
     showErrorBox() { trace.push('error'); },
   };
   const started = { appUrl, managed: true };
-  const manager = { async start() { return started; }, async stop() {}, isRunning: () => true };
+  const manager = { async start() { return started; }, async stop() {}, async healthy() { return true; }, isRunning: () => true };
   const recovery = desktopRecovery({
     diagnostics, Window, dialogs, manager, locale: () => 'en-US', prepareStorage,
     shuttingDown: () => false, publish() {}, ready() {},

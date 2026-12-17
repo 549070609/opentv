@@ -1156,8 +1156,9 @@ export function voiceCompanionRoutes(providers?: ProviderService): Hono {
   const routes = new Hono();
 
   routes.get('/status', async (c) => {
+    const speechOnly = c.req.query('speech') === '1';
     const [streamingAsrReady, sensevoiceReady, whisperReady, livekitEouReady, dexterReady] = await Promise.all([
-      voice.streaming, voice.sensevoice, voice.whisper, voice.livekit, voice.dexter,
+      voice.streaming, voice.sensevoice, voice.whisper, ...(speechOnly ? [] : [voice.livekit, voice.dexter]),
     ].map(async endpoint => {
       if (!endpoint) return false;
       try {
@@ -1169,16 +1170,15 @@ export function voiceCompanionRoutes(providers?: ProviderService): Hono {
         return false;
       }
     }));
+    const speech = { streamingAsrReady, streamingAsrWsUrl: STREAMING_ASR_WS_URL, sensevoiceReady, whisperReady };
+    if (speechOnly) return c.json(speech);
     const locale = c.req.query('locale');
     const localMlxReady = await isLocalMlxAvailable();
     const amrReady = Boolean(resolveVoiceAmrConfig());
     const visionModels = await listAvailableVisionModels(amrReady, providers, locale);
     const defaultVisionModel = pickDefaultVisionModelSpec(visionModels);
     return c.json({
-      streamingAsrReady,
-      streamingAsrWsUrl: STREAMING_ASR_WS_URL,
-      sensevoiceReady,
-      whisperReady,
+      ...speech,
       livekitEouReady,
       dexterReady,
       localSttName: streamingAsrReady ? '流式Zipformer' : sensevoiceReady ? 'SenseVoice' : whisperReady ? 'Whisper' : 'none',

@@ -67,3 +67,9 @@ test('explicit transcription servers can omit GET / while still accepting audio'
   });
   assert.deepEqual(await once(child, 'exit'), [0, null]);
 });
+
+test('speech readiness does not wait on the vision inventory', async () => {
+  const routes = voiceCompanionRoutes();
+  const status = await (await routes.request('/status?speech=1')).json();
+  assert.deepEqual(Object.keys(status).sort(), ['sensevoiceReady', 'streamingAsrReady', 'whisperReady']);
+});

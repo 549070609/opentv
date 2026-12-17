@@ -26,7 +26,7 @@ export interface OpenStudioOptions {
 export interface OpenStudioResult {
   ok: true;
   mode: 'desktop-focus' | 'desktop-launch' | 'in-place-sse' | 'local-web' | 'dsh-panel' | 'url-only';
-  studioUrl: string;
+  studioUrl?: string;
   projectId?: string;
   canvasId?: string;
   view: OpenStudioView;
@@ -327,15 +327,12 @@ export async function openStudioCanvas(
           }
           await delay(250);
         }
-        const origin = liveOrigin || `http://127.0.0.1:${Number(env.PORT) || DEFAULT_OPENTV_PORT}`;
         return {
           ok: true,
           mode: 'desktop-launch',
-          studioUrl: buildStudioUrl(origin, {
-            projectId: options.projectId,
-            canvasId: options.canvasId,
-            view,
-          }),
+          ...(liveOrigin
+            ? { studioUrl: buildStudioUrl(liveOrigin, { projectId: options.projectId, canvasId: options.canvasId, view }) }
+            : { hint: 'Studio is starting. Its URL is not yet available. Retry after the window opens.' }),
           ...(options.projectId ? { projectId: options.projectId } : {}),
           ...(options.canvasId ? { canvasId: options.canvasId } : {}),
           view,

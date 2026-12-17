@@ -812,9 +812,6 @@ export async function startLocalVlmServer(): Promise<{ ok: boolean; running?: bo
   if (!existsSync(scriptPath)) {
     return { ok: false, error: '未找到内置 mlx_vlm_server.py 启动脚本' };
   }
-  if (localVlmState.proc && localVlmState.starting) {
-    return { ok: true, starting: true };
-  }
   if (!existsSync(BUILTIN_LOCAL_VLM_VENV_PY)) {
     const provisioned = await ensureLocalVlmRuntime();
     if (!provisioned.ok) {
@@ -822,6 +819,8 @@ export async function startLocalVlmServer(): Promise<{ ok: boolean; running?: bo
     }
   }
 
+  // Concurrent requests may have awaited the same provisioning promise.
+  if (localVlmState.proc) return { ok: true, starting: true };
   localVlmState.starting = true;
   localVlmState.lastError = undefined;
 

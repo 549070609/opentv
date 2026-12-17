@@ -101,7 +101,7 @@ for (const hosted of [true, false]) {
     await page.click('.otv-sk-circle-btn.is-mic');
     if (hosted) {
       await page.waitForFunction(() => document.body.dataset.capture || document.body.innerText.includes('OPENTV_VOICE_WHISPER_URL'));
-      assert.match(await page.evaluate(() => document.body.dataset.route ?? ''), /^\/api\/opentv\/voice-companion\/status/);
+      assert.match(await page.evaluate(() => document.body.dataset.route ?? ''), /^\/api\/opentv\/voice-companion\/status\?.*speech=1/);
     } else {
       await page.click('.otv-sk-circle-btn.is-mic');
       const state = await page.evaluate(async () => {

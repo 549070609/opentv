@@ -2728,7 +2728,7 @@ export function VoiceCompanion() {
     pendingMic.current = controller;
     const { signal } = controller;
     try {
-      const status = await getVoiceStatus(locale, AbortSignal.any([signal, AbortSignal.timeout(3000)]));
+      const status = await getVoiceStatus(locale, AbortSignal.any([signal, AbortSignal.timeout(3000)]), true);
       if (signal.aborted) return;
       if (sttEngine === 'stream' && status?.streamingAsrWsUrl) await startStreamingAsr(status.streamingAsrWsUrl, status, signal);
       else await startWhisperStt(status, signal);

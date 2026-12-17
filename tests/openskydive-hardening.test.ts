@@ -268,3 +268,34 @@ test('the built-in local vision server is reaped with its process group', {
   await stopLocalModelProcesses();
   await assertReaped(pids);
 });
+
+test('concurrent MLX starts share a single listener after first-use provisioning', posix, async t => {
+  const dir = path.join(home, 'mlx-vlm');
+  const python = path.join(dir, '.venv', 'bin', 'python');
+  const uv = path.join(home, '.local', 'bin', 'uv');
+  const weights = path.join(dir, 'qwen2.5-vl-7b-4bit');
+  const launches = path.join(home, 'launches');
+  await rm(python, { force: true });
+  await mkdir(path.dirname(uv), { recursive: true });
+  await mkdir(weights, { recursive: true });
+  const size = 21 * 1024 * 1024;
+  await writeFile(path.join(weights, '.opendive-manifest.json'), JSON.stringify({ totalBytes: size }));
+  await writeFile(path.join(weights, 'model.safetensors'), '');
+  await truncate(path.join(weights, 'model.safetensors'), size);
+  await writeFile(uv, `#!/bin/sh
+if [ "$1" = venv ]; then
+  sleep 0.25
+  mkdir -p "$2/bin"
+  cat > "$2/bin/python" <<'SCRIPT'
+#!/bin/sh
+echo started >> '${launches}'
+sleep 0.2
+SCRIPT
+  chmod +x "$2/bin/python"
+fi
+`, { mode: 0o700 });
+  t.mock.method(os, 'homedir', () => home);
+  t.mock.property(process, 'platform', 'darwin');
+  await Promise.all([startLocalVlmServer(), startLocalVlmServer()]);
+  assert.equal(await readFile(launches, 'utf8'), 'started\n');
+});
