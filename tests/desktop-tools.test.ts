@@ -129,3 +129,13 @@ test('Windows registry changes expire cached snapshots even when no new binary l
   assert.equal(env.PATH, 'C:\\Tools;D:\\Agent');
   assert.notEqual(await discoverLocalAgents(), before);
 });
+
+test('registry variables expand once against the original PATH across install and uninstall', () => {
+  const env = { ...desktop, PATH: 'C:\\Tools', LOCALAPPDATA: 'D:\\User Data' };
+  let registry = '%Path%;%LOCALAPPDATA%\\CLI;C:\\New';
+  startDesktopTools(env, 'win32', () => () => registry);
+  assert.equal(env.PATH, 'C:\\Tools;D:\\User Data\\CLI;C:\\New');
+  registry = '%PATH%';
+  searchDirs(env, 'win32');
+  assert.equal(env.PATH, 'C:\\Tools');
+});

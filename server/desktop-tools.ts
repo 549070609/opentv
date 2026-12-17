@@ -65,7 +65,12 @@ export function startDesktopTools(env: NodeJS.ProcessEnv, platform: NodeJS.Platf
       if (!base) return;
       const refresh = () => {
         const registry = read();
-        if (typeof registry === 'string') void applyPath(env, supplement(base, registry, platform));
+        if (typeof registry !== 'string') return;
+        // RegGetValueW's default expansion would feed the previous result
+        // back into %PATH%, retaining directories after uninstall.
+        const expanded = registry.replace(/%([^%;]+)%/g, (token, name: string) =>
+          name.toUpperCase() === 'PATH' ? base : Object.hasOwn(env, name) ? env[name] ?? token : token);
+        void applyPath(env, supplement(base, expanded, platform));
       };
       refresh();
       onToolLookup(env, refresh);

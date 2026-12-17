@@ -14,8 +14,8 @@ static create_str createString;
 
 static size_t readPath(HKEY hive, const WCHAR *key, WCHAR *out) {
     DWORD bytes = 32768 * sizeof(WCHAR);
-    // Expand REG_EXPAND_SZ with the current user's environment, not a shell.
-    if (RegGetValueW(hive, key, L"Path", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
+    // JS expands references against the inherited PATH, before supplementation.
+    if (RegGetValueW(hive, key, L"Path", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
                      NULL, out, &bytes) != ERROR_SUCCESS || !bytes) return 0;
     return wcsnlen(out, bytes / sizeof(WCHAR));
 }
