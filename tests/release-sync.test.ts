@@ -924,6 +924,31 @@ test('release API calls follow the current repository name from Actions', () => 
   }
 });
 
+test('new releases and staged promotion recheck the baseline before changing any channel pointer', async t => {
+  const { manifest, store, root, objects, events, prefix } = existingChannel();
+  const dir = temp(t);
+  const files = join(dir, 'files');
+  mkdirSync(files);
+  for (const file of manifest.files) writeFileSync(join(files, file.name), objects.get(prefix + file.name)!);
+  objects.set(root + 'latest.json', JSON.stringify({ ...manifest, tag: 'v0.0.9', version: '0.0.9' }));
+  const stale = () => { throw new Error('stale baseline'); };
+  for (const percentage of [10, 100]) {
+    await assert.rejects(publish(manifest, dir, store, true, percentage, undefined, stale), /stale baseline/);
+  }
+  assert.ok(!events.some(e => /^(put|copy) /.test(e)));
+  await publish(manifest, dir, store, true, 10);
+  events.length = 0;
+  const options = { channel: 'stable', feedsOnly: true, tag: manifest.tag };
+  await assert.rejects(updatePointers(dir, { ...options, preflight(_, promoting) {
+    if (promoting) stale();
+  } }, store), /stale baseline/);
+  assert.ok(!events.some(e => /^(put|copy) /.test(e)));
+  await updatePointers(dir, options, store);
+  // An interrupted copy may need repair after the channel was already promoted.
+  await publish(manifest, dir, store, true, undefined, undefined, stale);
+  await updatePointers(dir, { ...options, preflight(_, promoting) { assert.equal(promoting, false); } }, store);
+});
+
 test('independent OS staging preserves both public download pointers until full promotion', async t => {
   const { manifest, store, root, objects, events, prefix } = existingChannel();
   const dir = temp(t);

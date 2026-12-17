@@ -78,7 +78,8 @@ export function installScriptKey(manifest: Manifest) {
   return `opentv/desktop/${manifest.channel}/install.sh`;
 }
 
-export async function publish(manifest: Manifest, dir: string, store: Store, latestRelease = true, percentage?: Rollout, minVersion?: string) {
+export async function publish(manifest: Manifest, dir: string, store: Store, latestRelease = true, percentage?: Rollout,
+  minVersion?: string, beforePromotion?: () => void) {
   // Check the pin before writing even the first versioned object.
   const installer = latestRelease && manifest.channel === 'test' ? renderTestInstaller(process.env.APPLE_TEAM_ID) : undefined;
   const previous = join(dir, 'previous');
@@ -114,6 +115,7 @@ export async function publish(manifest: Manifest, dir: string, store: Store, lat
   if (!latestRelease) return { pointersUpdated: false, status: 'Kept newer GitHub release pointers' };
   if (newerVersion) return { pointersUpdated: false, status: 'Kept newer latest.json' };
   const objects = channelObjects(manifest, join(dir, 'files'), percentage);
+  if (currentVersion !== manifest.version) beforePromotion?.();
   if (partial(percentage)) {
     if (!etag) throw new Error('Staging requires an existing full release');
     const staged = 'opentv/desktop/' + manifest.channel + '/rollout.json';

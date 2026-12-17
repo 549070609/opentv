@@ -110,7 +110,7 @@ jobs:
             fi
           done
           notes=()
-          if [[ -n "$NOTES_PATH" ]]; then notes=(--notes-file "$RUNNER_TEMP/notes.md"); fi
+          if [[ -n "$NOTES_PATH" || "$PRERELEASE" == false ]]; then notes=(--notes-file "$RUNNER_TEMP/notes.md"); fi
           # With assets, gh creates a draft, uploads, then publishes by ID unless --draft is set.
           draft=(--draft)
           if [[ "$PUBLISH_AND_SYNC" == true ]]; then draft=(); fi

@@ -93,13 +93,13 @@ esac
   }
 });
 
-test('publication checks main CI and the latest two-platform upgrade for the exact candidate before downloading', t => {
+test('publication checks main CI and the latest two-platform upgrade for the exact candidate before downloading', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'opentv-evidence-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const candidate = {
     id: 123, path: '.github/workflows/desktop-candidate.yml', event: 'workflow_dispatch', head_branch: 'main',
     head_sha: 'a'.repeat(40), status: 'completed', conclusion: 'success', head_repository: { full_name: repo },
-    updated_at: '2026-12-16T09:00:00Z',
+    updated_at: '2026-12-16T09:00:00Z', run_attempt: 1,
   };
   const ci = { ...candidate, id: 124, path: '.github/workflows/ci.yml', event: 'push' };
   const upgrade = { ...candidate, id: 125, path: '.github/workflows/desktop-install-check.yml',
@@ -118,6 +118,7 @@ test('publication checks main CI and the latest two-platform upgrade for the exa
   const checks = job('OpenTV checks');
   const sha = candidate.head_sha;
   writeFileSync(join(dir, 'gh'), `#!/bin/sh
+if [ "$1" = run ] && [ "$2" = download ]; then exit 0; fi
 case "$2" in
   */runs/123) echo '${JSON.stringify(candidate)}' ;;
   */runs/123/jobs*) echo '${JSON.stringify({ jobs: [mac, mac, win] })}' ;;
@@ -128,14 +129,14 @@ case "$2" in
   */desktop-install-check.yml/runs*event=workflow_dispatch*branch=main*) echo "$INSTALL_RUNS" ;;
   */runs/125/jobs*) echo "$INSTALL_JOBS" ;;
   */releases/latest) echo "$LATEST_RELEASE" ;;
-  */contents/desktop/package.json*) echo '{"content":"e30="}' ;;
+  */contents/desktop/package.json*) echo "$PACKAGE_JSON" ;;
   *) exit 42 ;;
 esac
 `, { mode: 0o755 });
-  const verify = (changes: Record<string, string> = {}) => {
+  const verify = (changes: Record<string, string> = {}, success = false) => {
     const result = spawnSync(process.execPath, [join(process.cwd(), 'scripts/release/prepare-draft.ts')], {
       cwd: dir, encoding: 'utf8', env: {
-        PATH: dir, CANDIDATE_RUN_ID: '123', GITHUB_REPOSITORY: repo, GITHUB_REF: 'refs/heads/main',
+        PATH: dir, RUNNER_TEMP: dir, PACKAGE_JSON: '{"content":"e30="}', CANDIDATE_RUN_ID: '123', GITHUB_REPOSITORY: repo, GITHUB_REF: 'refs/heads/main',
         RELEASE_TAG: 'v0.1.0', PRERELEASE: 'false', PUBLISH_AND_SYNC: 'false', DRY_RUN: 'false',
         CI_RUNS: JSON.stringify({ workflow_runs: [ci] }), CI_JOBS: JSON.stringify({ jobs: [checks] }),
         LATEST_RELEASE: JSON.stringify({ id: 456 }),
@@ -143,7 +144,8 @@ esac
         ...changes,
       },
     });
-    assert.notEqual(result.status, 0);
+    if (success) assert.equal(result.status, 0, result.stderr);
+    else assert.notEqual(result.status, 0);
     return result.stderr;
   };
   // The intentionally wrong package version marks the first call after all gates.
@@ -194,6 +196,40 @@ esac
   assert.match(verify({ INSTALL_RUNS: JSON.stringify({ workflow_runs: [publicOnly, upgrade] }) }), /Desktop version/);
   assert.match(verify({ PRERELEASE: 'true', PUBLISH_AND_SYNC: 'true', INSTALL_RUNS: '' }), /Desktop version/);
   assert.match(verify({ DRY_RUN: 'true', CI_RUNS: '', INSTALL_RUNS: '' }), /Desktop version/);
+  // Publish the draft later, after another release has become Latest.
+  const { source } = fixture(t, false, '0.1.4');
+  renameSync(source, join(dir, 'candidates'));
+  verify({ RELEASE_TAG: 'v0.1.4', PACKAGE_JSON: JSON.stringify({
+    content: Buffer.from('{"version":"0.1.4"}').toString('base64'),
+  }) }, true);
+  const body = readFileSync(join(dir, 'notes.md'), 'utf8');
+  assert.match(body, /<!-- opentv-upgrade candidate=123 attempt=1 baseline=456 /);
+  const manifest = {
+    tag: 'v0.1.4', channel: 'stable', version: '0.1.4',
+    files: [{ name: sums, sha256: await sha256(join(dir, 'assets', sums)) }],
+  };
+  const { checkPromotion } = await import('../scripts/release/prepare-draft.ts');
+  let latest = 456;
+  let jobs = [windows, apple];
+  const api = (path: string) => {
+    if (path === 'actions/runs/123') return JSON.stringify(candidate);
+    if (path === 'git/ref/tags/v0.1.4') return JSON.stringify({ object: { sha } });
+    if (path.startsWith('actions/workflows/desktop-install-check.yml/')) return JSON.stringify({ workflow_runs: [laterMain] });
+    if (path === 'actions/runs/125/jobs?per_page=100') return JSON.stringify({ jobs });
+    if (path === 'releases/latest') return JSON.stringify({ id: latest });
+    throw new Error(path);
+  };
+  const promote = (notes: string | null = body) => checkPromotion(manifest, notes, repo, api);
+  promote();
+  latest = 457;
+  assert.throws(() => promote(), /upgrade.*release 457/);
+  jobs = jobs.map(job => ({ ...job, name: job.name.replace('456', '457') }));
+  promote();
+  for (const notes of [null, body + body, body.replace('attempt=1', 'attempt=2'), body.replace(sha, 'b'.repeat(40)),
+    body.replace(manifest.files[0].sha256, '0'.repeat(64))]) assert.throws(() => promote(notes), /evidence/);
+  for (const change of [{ version: '0.1.3' }, { channel: 'test' }]) {
+    checkPromotion({ ...manifest, ...change }, null, repo, api);
+  }
 });
 
 test('install evidence distinguishes the requested candidate from public installer checks', () => {
@@ -414,6 +450,9 @@ test('workflow only creates new tags and waits for full promotion to set Latest'
   const draft = steps.find((step: { run?: string }) => step.run?.includes('gh release create'));
   assert.equal(draft.if, 'inputs.dry_run == false');
   assert.match(draft.run, /--latest=false/);
+  assert.match(draft.run, /\|\| "\$PRERELEASE" == false .*--notes-file/);
+  const syncFile = new URL('../.github/workflows/release-sync.yml', import.meta.url);
+  assert.equal(parse(readFileSync(syncFile, 'utf8')).permissions.actions, 'read');
   assert.match(draft.run, /draft=\(--draft\)/);
   assert.match(draft.run, /if \[\[ "\$PUBLISH_AND_SYNC" == true \]\]; then draft=\(\)/);
   assert.match(draft.run, /"\$\{draft\[@\]\}" --target "\$CANDIDATE_SHA"/);

@@ -78,6 +78,7 @@ on:
         type: boolean
 
 permissions:
+  actions: read
   contents: write
 
 # CopyObject cannot conditionally replace a destination. Serialize all writers,

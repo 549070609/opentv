@@ -3,11 +3,12 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { partial, rollout } from './channel.ts';
 import { assemble } from './assemble.ts';
-import { sums, versionOf } from './manifest.ts';
+import { sha256, sums, versionOf } from './manifest.ts';
+import { compareVersions } from '../../shared/desktop-version.ts';
 import { driverError, driverStep, requireUpgradeDriver } from './check-upgrade-driver.ts';
 
 type Run = {
-  id: number; path: string; event: string; status: string; conclusion: string;
+  id: number; run_attempt?: number; path: string; event: string; status: string; conclusion: string;
   head_branch?: string; display_title?: string; updated_at?: string; head_sha: string; head_repository: { full_name: string };
 };
 
@@ -49,7 +50,13 @@ export function checkPublication(run: Run, jobs: Job[], workflowRef: string, dry
   }
 }
 
-function checkReleaseEvidence(candidate: Run, prerelease: boolean, api: (path: string) => string) {
+type Api = (path: string) => string;
+
+function releaseApi(repo: string): Api {
+  return path => execFileSync('gh', ['api', `repos/${repo}/${path}`], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+}
+
+function checkReleaseEvidence(candidate: Run, stage: 'prerelease' | 'stable' | 'promotion', api: Api) {
   const sha = candidate.head_sha;
   const requireJobs = (workflow: string, event: 'push' | 'workflow_dispatch', label: string, title?: string) => {
     // A dispatch runs at the current main tip. Its validated candidate run ID
@@ -73,17 +80,18 @@ function checkReleaseEvidence(candidate: Run, prerelease: boolean, api: (path: s
     console.log(`Checking ${label} in run ${latest.id} at ${latest.head_sha} for candidate commit ${sha}`);
     return jobs;
   };
-  const ci = requireJobs('ci.yml', 'push', 'OpenTV checks');
-  if (!ci.some(job => job.name === 'OpenTV checks' && job.conclusion === 'success')) {
-    throw new Error(`OpenTV checks must pass on ${sha}`);
+  if (stage !== 'promotion') {
+    const ci = requireJobs('ci.yml', 'push', 'OpenTV checks');
+    if (!ci.some(job => job.name === 'OpenTV checks' && job.conclusion === 'success')) {
+      throw new Error(`OpenTV checks must pass on ${sha}`);
+    }
+    if (stage === 'prerelease') return;
+    requireUpgradeDriver();
   }
-  if (prerelease) return;
-
-  requireUpgradeDriver();
   const label = `Desktop upgrade for candidate ${candidate.id}`;
   const upgrades = requireJobs('desktop-install-check.yml', 'workflow_dispatch', label,
     `Desktop install check · ${candidate.id}`);
-  const baseline = JSON.parse(api('releases/latest')).id;
+  const baseline: number = JSON.parse(api('releases/latest')).id;
   if (!Number.isSafeInteger(baseline) || baseline < 1) throw new Error('Invalid latest stable release ID');
   // A rebuilt candidate keeps its run ID. Both platforms must have tested the new build.
   // An Intel rehearsal can supplement, but cannot replace, the arm64 check.
@@ -96,8 +104,32 @@ function checkReleaseEvidence(candidate: Run, prerelease: boolean, api: (path: s
       !checks.every(job => job.name.endsWith(` from release ${baseline}`) && job.conclusion === 'success' &&
         Date.parse(job.started_at) >= Date.parse(candidate.updated_at ?? '') &&
         job.steps.some(step => step.name === 'Check installation or real upgrade' && step.conclusion === 'success'))) {
-    throw new Error(`${label} must pass on Windows and macOS from release ${baseline} after the latest build at ${sha}`);
+    throw new Error(`${label} must pass on Windows and macOS from release ${baseline} after the latest build at ${sha}. Rerun Desktop install check.`);
   }
+  return baseline;
+}
+
+// The release body survives manual publication and staged promotion without
+// adding an asset to the installed updater's checksummed file set.
+const marker = '<!-- opentv-upgrade ';
+type Promotion = { channel: string; version: string; tag: string; files: { name: string; sha256: string }[] };
+
+export function checkPromotion(manifest: Promotion, body: string | null, repo: string, api = releaseApi(repo)) {
+  if (manifest.channel !== 'stable' || compareVersions(manifest.version, '0.1.4') < 0) return;
+  const parts = body?.split(marker);
+  const match = parts?.length === 2 &&
+    /^candidate=([1-9]\d*) attempt=([1-9]\d*) baseline=([1-9]\d*) sha=([a-f0-9]{40}) sums=([a-f0-9]{64}) -->/.exec(parts[1]);
+  if (!match) throw new Error('Missing or invalid stable upgrade evidence in release notes');
+  const [, id, attempt, baseline, sha, digest] = match;
+  const run: Run = JSON.parse(api(`actions/runs/${id}`));
+  if (candidateCommit(run, repo, id) !== sha || run.head_branch !== 'main' || String(run.run_attempt) !== attempt ||
+      manifest.files.find(file => file.name === sums)?.sha256 !== digest ||
+      JSON.parse(api(`git/ref/tags/${manifest.tag}`)).object.sha !== sha) {
+    throw new Error('Upgrade evidence does not match the candidate build, tag or checksums');
+  }
+  // A new successful rehearsal against the new Latest can unblock an existing draft.
+  console.log(`Rechecking candidate ${id} from draft baseline ${baseline} against GitHub Latest`);
+  checkReleaseEvidence(run, 'promotion', api);
 }
 
 if (import.meta.main) {
@@ -109,7 +141,8 @@ if (import.meta.main) {
   const tag = env.RELEASE_TAG!;
   const version = versionOf(tag);
   if (!/^[1-9]\d*$/.test(id)) throw new Error('Invalid candidate run ID');
-  const api = (path: string) => execFileSync('gh', ['api', `repos/${repo}/${path}`], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+  const api = releaseApi(repo);
+  let baseline: number | undefined;
   const run: Run = JSON.parse(api(`actions/runs/${id}`));
   const sha = candidateCommit(run, repo, id);
   if (env.PRERELEASE !== 'true' || env.PUBLISH_AND_SYNC === 'true') {
@@ -117,7 +150,7 @@ if (import.meta.main) {
     const dryRun = env.DRY_RUN === 'true';
     const prerelease = env.PRERELEASE === 'true';
     checkPublication(run, jobs, env.GITHUB_REF!, dryRun, prerelease);
-    if (!dryRun) checkReleaseEvidence(run, prerelease, api);
+    if (!dryRun) baseline = checkReleaseEvidence(run, prerelease ? 'prerelease' : 'stable', api);
   }
   const pkg = JSON.parse(api(`contents/desktop/package.json?ref=${sha}`));
   if (JSON.parse(Buffer.from(pkg.content, 'base64').toString()).version !== version) {
@@ -130,11 +163,18 @@ if (import.meta.main) {
   if (env.NOTES_PATH) {
     // Read only a blob from the checked-out revision, never a runner file or a symlink target.
     const notes = execFileSync('git', ['cat-file', 'blob', `HEAD:${env.NOTES_PATH}`]);
+    if (baseline && notes.includes(marker)) throw new Error('Reserved upgrade evidence marker in notes');
     writeFileSync(join(temp, 'notes.md'), notes);
   }
   execFileSync('gh', ['run', 'download', id, '--repo', repo, '--dir', source], { stdio: 'inherit' });
   await assemble(source, output, { tag, prerelease: env.PRERELEASE === 'true', dryRun: env.DRY_RUN === 'true' });
   const checksums = readFileSync(join(output, sums), 'utf8');
+  if (baseline) {
+    if (!run.run_attempt || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) throw new Error('Invalid candidate attempt');
+    const digest = await sha256(join(output, sums));
+    appendFileSync(join(temp, 'notes.md'),
+      `\n\n${marker}candidate=${id} attempt=${run.run_attempt} baseline=${baseline} sha=${sha} sums=${digest} -->\n`);
+  }
   const summary = [`### ${tag} from candidate ${id} at ${sha}`, '', '```', checksums.trim(), '```', '',
     'Keep all GitHub assets for installed clients.', ''].join('\n');
   console.log(summary);

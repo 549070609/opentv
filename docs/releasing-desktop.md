@@ -103,6 +103,8 @@ gh run list -R github.com/nexu-io/opendesign-tv --workflow desktop-candidate.yml
 gh workflow run desktop-install-check.yml --ref main -f candidate_run="$RUN_ID" -f mode=restart
 ```
 
+升级演练依赖 [#485](https://github.com/nexu-io/opentv/pull/485) 的 Chromium CDP 驱动。正式包禁用了 Node Inspector。若预检失败，先检查并恢复驱动，再重新演练，不要修改正式包的安全配置。
+
 两个平台从同一个 GitHub Latest 正式版升级。若发布前 Latest 已切换，需使用新正式版重新演练。只测公网安装、同一提交的其他候选和重打包前的结果都无效。即使 `main` 已前移，仍可用原候选的 run ID 演练。工作流按该 ID 下载候选包，发版时按原候选 SHA 核对主干 CI。历史包仍可用 `dry_run=true` 预演组装，预演不会核对这些新增证据。
 
 ## 3. 从候选包发布或创建草稿
@@ -177,6 +179,8 @@ GitHub Release 持续保留全套文件，供同步工作流下载和校验。**
 ## 4. 确认发布和 R2 同步
 
 使用 CI 自动发布时直接查看同一次运行的 `sync` 作业。若选择保留草稿，在草稿中取消勾选「Set as the latest release」，确认未勾选预发布，再点「Publish release」。发布会自动触发 [Sync desktop release](https://github.com/nexu-io/opendesign-tv/actions/workflows/release-sync.yml)。
+
+从 0.1.4 起，请保留草稿正文中的 `<!-- opentv-upgrade … -->` 注释。它记录候选 run ID、构建次数、基线 release ID、提交和校验清单摘要。首次同步和后续灰度放量会在写入渠道指针前复核候选、标签、清单和当前 GitHub Latest 的升级结果。如果 Latest 在草稿创建后切换，用同一候选 run ID 从新基线重新演练，再重试该 tag 的同步。无需重建候选或修改注释。
 
 确认对应 tag 的运行成功，并在摘要中核对 R2 已更新。正式版文件位于 `stable/0.1.1/`。全量同步还会更新 `stable/latest.json`、两个更新源 `stable/latest-mac.yml` 和 `stable/latest.yml`，以及 `stable/latest/` 下的三个固定下载地址。
 
