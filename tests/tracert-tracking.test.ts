@@ -1535,6 +1535,8 @@ exit ${code}`);
       const event = collector.events.find(e => e.event === 'account_sign_in_result')!;
       assert.equal(event.properties?.outcome, outcome);
       assert.equal(event.properties?.error_category, category);
+      assert.equal(event.properties?.build_channel, 'source');
+      assert.equal(event.properties?.is_packaged, false);
       assert.equal(event.properties?.auth_stage, stage && stage !== 'private-stage' ? stage : undefined);
       assert.equal(event.properties?.exit_code, code);
       assert.doesNotMatch(JSON.stringify(collector.events), /private-|OPEN_DESIGN_AMR/);
@@ -1998,8 +2000,7 @@ exec sleep 30`);
           };
         };
 
-        const localStorage = makeStorage();
-        const sessionStorage = makeStorage();
+        const localStorage = makeStorage(), sessionStorage = makeStorage();
         const runtimeCfg = {
           enabled: true,
           locked: false,
@@ -2007,6 +2008,7 @@ exec sleep 30`);
           tracert: {
             spmA: 9,
             endpoint: 'http://127.0.0.1:9/t/events',
+            buildChannel: 'candidate',
             environment: ${automatedProd ? "'prod'" : "'test'"},
             appVersion: '0.1.0',
           },
@@ -2053,7 +2055,7 @@ exec sleep 30`);
           assert.equal(localStorage.getItem(mod.FIRST_TOUCH_STORAGE_KEY), null);
           assert.equal(sessionStorage.getItem(mod.SESSION_UTM_STORAGE_KEY), null);
           assert.deepEqual(mod.getTrackingAttributionHeaders(), {});
-          console.log('{}');
+          process.stdout.write('{}');
           process.exit(0);
         }
         const afterRecovery = {
@@ -2081,9 +2083,7 @@ exec sleep 30`);
           : null;
         // Calling initWebTracking({ telemetryEnabled: false }) on an active lensClient must revoke consent.
         await mod.initWebTracking({ telemetryEnabled: false });
-        const blockedDraft = typeof beforeSend === 'function'
-          ? beforeSend({ context: {}, properties: { area: 'test' } })
-          : 'missing';
+        const blockedDraft = beforeSend({ context: {}, properties: { area: 'test' } });
 
         console.log(JSON.stringify({
           ...afterRecovery,
@@ -2171,6 +2171,8 @@ exec sleep 30`);
     assert.equal(transient.lensGuard.spmPre, false);
     assert.equal(transient.lensGuard.resources, false);
     assert.deepEqual(transient.consentCalls, ['denied']);
+    assert.equal(transient.stampedDraft?.properties?.build_channel, 'candidate');
+    assert.equal(transient.stampedDraft?.properties?.is_packaged, true);
     assert.equal(transient.stampedDraft?.properties?.utm_source, 'reddit');
     assert.equal(transient.stampedDraft?.properties?.first_utm_source, 'transient_ph');
     assert.equal(transient.stampedDraft?.properties?.prompt, undefined);
