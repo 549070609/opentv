@@ -16,7 +16,7 @@ export function testTrackingProfile(desktopFixture) {
     await mkdir(isolated, { recursive: true });
     const consent = (dir, enabled) => writeFile(join(dir, 'config.json'),
       JSON.stringify({ settings: { telemetryEnabled: enabled } }));
-    const ids = { stable: randomUUID(), test: randomUUID() };
+    const ids = { stable: randomUUID().toUpperCase(), test: randomUUID() };
     for (const [dir, installation_id] of [[stable, ids.stable], [isolated, ids.test]]) {
       await writeFile(join(dir, 'tracking-identity.json'), JSON.stringify({ installation_id }));
     }

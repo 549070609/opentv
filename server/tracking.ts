@@ -47,6 +47,7 @@ import {
   toTrackingWorkId,
   TRACERT_ANON_HEADER,
   TRACERT_SESSION_HEADER,
+  TRACKING_UUID_RE,
   UTM_PARAM_KEYS,
   type BrowserTrackingRuntimeConfig,
   type OpenTvHookId,
@@ -77,7 +78,6 @@ function runtimePlatform(arch: string = process.arch) {
 const DEFAULT_TRACKING_CONFIG: TrackingConfigFile = defaultTrackingConfig;
 const MAX_HEADER_ID_LENGTH = 256;
 const MAX_APP_VERSION_LENGTH = 128;
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface TrackingIdentity {
   readonly installation_id: string;
@@ -169,7 +169,7 @@ function defaultTrackingConfigDir(
 function normalizeStoredIdentity(raw: unknown): TrackingIdentity | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const record = raw as Record<string, unknown>;
-  if (typeof record.installation_id !== 'string' || !UUID_RE.test(record.installation_id)) {
+  if (typeof record.installation_id !== 'string' || !TRACKING_UUID_RE.test(record.installation_id)) {
     return null;
   }
   const utmSource =
@@ -819,7 +819,7 @@ export class OpenTvTrackingClient {
         context: {
           custom: ctx?.surface === 'desktop'
             ? { ...platform, install_id: identity.installation_id,
-                ...(joinSession && UUID_RE.test(joinSession) ? { tracert_session_id: joinSession } : {}) }
+                ...(joinSession && TRACKING_UUID_RE.test(joinSession) ? { tracert_session_id: joinSession } : {}) }
             : platform,
           device: { os: platform.platform, os_version: platform.os_version },
           ...(utmContext ? { attribution: sanitizeTrackingProperties(utmContext) } : {}),
