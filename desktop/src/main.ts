@@ -1119,7 +1119,6 @@ void app.whenReady().then(async () => {
   if (performanceTracker) {
     app.on('will-quit', startMemorySampler(performanceTracker, () => app.getAppMetrics(), () => sidecar.readRss()));
   }
-  // Only cross-version confirmations need tracking before the first check.
   const pendingUpdate = ['pending-update.json', 'pending-update-results.json'].some(file => existsSync(path.join(profile, file)));
   await Promise.all([openMainWindow(startupPreferences, true), pendingUpdate && initializeUpdates()]);
   if (startupFailed || shutdown.active) return;
@@ -1135,6 +1134,7 @@ void app.whenReady().then(async () => {
   app.on('browser-window-focus', refresh);
   powerMonitor.on('resume', refresh);
   const proxyTimer = setInterval(() => sidecar.refreshProxy(), 60_000).unref();
+  if (env.QA_TOAST) return (await import('./probe.ts')).probe(env.QA_TOAST, profileName);
   const stopUpdates = updates.start(powerMonitor);
   app.on('will-quit', () => { clearInterval(proxyTimer); stopUpdates(); });
 }).catch(failStartup);

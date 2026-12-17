@@ -80,6 +80,9 @@ export async function verifyProject({ project, canvas }, config, origin, apiToke
 async function smoke(installer) {
   const isPublic = process.argv.includes('--public');
   const target = await installation(installer);
+  if (win) {
+    return (await import('./toast-pair.mjs')).checkPair(installer, target);
+  }
   const { work, install, remove } = target;
   const { config, ...options } = launchOptions(target.executable, join(work, 'profile'));
   const { env } = options;
