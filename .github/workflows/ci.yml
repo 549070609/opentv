@@ -130,7 +130,7 @@ jobs:
               esac
 
               case "$file" in
-                web/*|shared/*|packages/opentv/*|server/index.ts|server/providers/*|server/projects/*|server/tracking/*|server/agents/*|server/workflows/*|package.json|package-lock.json|tsconfig*.json|scripts/test-*.mjs|.github/workflows/ci.yml|.github/actions/setup-test-browser/*)
+                desktop/visual/*|desktop/package*.json|web/*|shared/*|packages/opentv/*|server/index.ts|server/providers/*|server/projects/*|server/tracking/*|server/agents/*|server/workflows/*|package.json|package-lock.json|tsconfig*.json|scripts/test-*.mjs|.github/workflows/ci.yml|.github/actions/setup-test-browser/*)
                   run_browser=true
                   ;;
                 tests/*)
@@ -563,6 +563,33 @@ jobs:
         uses: ./.github/actions/offline-history
         with:
           suite: browser-${{ matrix.shard }}
+      # Keep the visual suite off the shard running the long 3D recording test.
+      - name: Install visual test dependencies
+        if: matrix.shard == 2
+        id: visual_deps
+        working-directory: desktop
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          version=$(node -p "require('playwright-core/package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # setup-test-browser caches full Chromium without its headless shell.
+      - name: Cache Chromium headless shell
+        if: matrix.shard == 2
+        id: visual_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/visual-browsers
+          key: chromium-headless-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.visual_deps.outputs.version }}
+      - name: Compare renderer screenshots with Linux baselines
+        if: matrix.shard == 2
+        working-directory: desktop
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/visual-browsers
+        run: |
+          if [[ "${{ steps.visual_cache.outputs.cache-hit }}" != "true" ]]; then
+            node_modules/.bin/playwright install --only-shell chromium
+          fi
+          node_modules/.bin/playwright test -c visual/playwright.config.mjs --output="$RUNNER_TEMP/test-results/visual"
       - name: Upload browser diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
