@@ -8,6 +8,7 @@ import { updateChannel } from './update-channel.mjs';
 import { createPublicKey } from 'node:crypto';
 import roots from '../config/runtime-config-roots.json' with { type: 'json' };
 import { build } from 'esbuild';
+import { mainBrand } from './main-brand.mjs';
 import { access, chmod, copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { vela } from './check-vela.mjs';
@@ -47,6 +48,7 @@ const desktopDefines = {
 };
 const mainBuild = await build({
   ...common,
+  plugins: [mainBrand],
   minifyIdentifiers: true,
   keepNames: true,
   metafile: true,
@@ -62,6 +64,8 @@ const mainBuild = await build({
   banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
   external: ['electron', 'electron-updater'],
 });
+assert.ok(!Object.hasOwn(mainBuild.metafile.inputs, '../shared/brand.json'),
+  'Main must use the projected brand constants, including through shared modules');
 // Execute the emitted module. Source tests alone miss CommonJS interop errors
 // in split ESM chunks that would break NSIS update checks at runtime.
 const publisher = Object.entries(mainBuild.metafile.outputs)

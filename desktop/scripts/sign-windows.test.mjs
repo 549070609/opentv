@@ -1,3 +1,4 @@
+import { BRAND } from '../../shared/brand.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -102,7 +103,7 @@ test('the signed config extends the desktop config and passes credentials only t
     const { tool, args, options } = ssign;
     assert.equal(tool, env.SSIGN_PATH);
     const out = args[5];
-    assert.deepEqual(args, ['--timestamp-url', 'http://time.certum.pl', '--name', win.appInfo.productName,
+    assert.deepEqual(args, ['--timestamp-url', 'http://time.certum.pl', '--name', BRAND.displayName,
       '--output-dir', out, path]);
     assert.equal(dirname(out), env.RUNNER_TEMP);
     assert.ok(options.env.CERTUM_EMAIL && options.env.CERTUM_OTP);

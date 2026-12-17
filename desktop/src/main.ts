@@ -1,3 +1,4 @@
+import { BRAND } from '../../shared/brand.ts';
 import { resolveRuntimeStatePath } from '../../server/mcp/runtime-path.ts';
 import { formatStorage, storageGroups, storageText, type StorageCommand, type StorageGroup } from '../../shared/storage.ts';
 import { createInventory } from './storage.ts';
@@ -287,7 +288,7 @@ async function drainActivations(): Promise<void> {
       } catch (err) {
         const t = strings();
         const message = err instanceof Error ? err.message : String(err);
-        dialog.showErrorBox('OpenDesign TV', 'route' in activation ? t.openFailed(message) : t.importFailed(message));
+        dialog.showErrorBox(BRAND.displayName, 'route' in activation ? t.openFailed(message) : t.importFailed(message));
       }
     }
   } finally {
@@ -340,7 +341,7 @@ shutdown = createShutdown(
     const t = strings();
     const detail = reason === 'withdrawn' ? t.withdrawn : reason === 'offline' ? t.offline :
       reason === 'failed' ? t.verificationFailed : t.installFailed;
-    dialog.showErrorBox('OpenDesign TV', detail);
+    dialog.showErrorBox(BRAND.displayName, detail);
   },
   {
     report: event => updateTracking?.report(event),
@@ -369,7 +370,7 @@ async function requestRelaunch(win: BrowserWindow | null, beforeRelaunch?: () =>
 async function confirmDiscard(win: BrowserWindow) {
   const t = strings();
   const result = await dialog.showMessageBox(win, {
-    title: 'OpenDesign TV',
+    title: BRAND.displayName,
     type: 'info',
     message: t.saveFailed,
     detail: t.leaveWarning,
@@ -397,7 +398,7 @@ function buildWindowOptions(preloadPath: string): BrowserWindowConstructorOption
     minWidth: 960,
     minHeight: 620,
     show: true,
-    title: 'OpenDesign TV',
+    title: BRAND.displayName,
     ...(iconPath ? { icon: iconPath } : {}),
     backgroundColor,
     webPreferences: {
@@ -516,7 +517,7 @@ function registerIpc(): void {
       const t = storageText[locale];
       const action = group === 'models' ? t.remove : t.clean;
       const result = await dialog.showMessageBox(win, {
-        title: 'OpenDesign TV', type: 'info',
+        title: BRAND.displayName, type: 'info',
         message: `${action} · ${t[group]} (${formatStorage(bytes, locale)})`,
         detail: group === 'models' ? t.modelWarning : t.warning,
         buttons: [t.cancel, action], defaultId: 0, cancelId: 0,
@@ -548,7 +549,8 @@ function registerIpc(): void {
       if ((next !== 'prod' && next !== 'test') || next === API_ENV || shutdown.active) return;
       const t = strings();
       const { response } = await dialog.showMessageBox(win, {
-        title: 'OpenDesign TV', type: 'info',
+        title: BRAND.displayName,
+        type: 'info',
         message: t.switchTo(next.toUpperCase()),
         detail: (next === 'prod' ? t.charges : '') + t.tasksStop,
         buttons: t.switchButtons,
@@ -676,7 +678,7 @@ function installMenu(): void {
   const template: Array<Record<string, unknown>> = [
     ...(platform === 'darwin'
       ? [{
-          label: 'OpenDesign TV',
+          label: BRAND.displayName,
           submenu: [
             { role: 'about', label: t.about },
             checkItem,
@@ -948,7 +950,7 @@ app.on('before-quit', event => {
 const restartAndInstall: typeof shutdown.restartAndInstall = async (updater, version) => {
   if (updates.staged?.target !== version) return;
   if (await updateReadiness(sidecar.origin) !== 'idle') {
-    if (!updates.mandatory) dialog.showErrorBox('OpenDesign TV', strings().waitForTasks);
+    if (!updates.mandatory) dialog.showErrorBox(BRAND.displayName, strings().waitForTasks);
     return;
   }
   const win = mainWindow;
@@ -969,7 +971,7 @@ function createUpdates() {
   let waitingForJobs: string | undefined;
   // The macOS application menu remains available after closing the last window.
   function show(options: MessageBoxOptions) {
-    options.title = 'OpenDesign TV';
+    options.title = BRAND.displayName;
     return mainWindow && !mainWindow.isDestroyed()
       ? dialog.showMessageBox(mainWindow, options)
       : dialog.showMessageBox(options);
@@ -1023,7 +1025,7 @@ function createUpdates() {
       if (shutdown.active) return;
       if (response === 0) return install ? 'restart' : 'retry';
       if (response === 1) {
-        await shell.openExternal(url).catch(() => dialog.showErrorBox('OpenDesign TV', url));
+        await shell.openExternal(url).catch(() => dialog.showErrorBox(BRAND.displayName, url));
       } else {
         // Escape also reaches this path. Never exit or launch a browser implicitly.
         const confirm = await show({
@@ -1143,7 +1145,7 @@ void app.whenReady().then(async () => {
   timing.mark('electron_ready');
   health?.electronReady();
   if (platform !== 'win32') powerMonitor.on('shutdown', () => health?.end());
-  app.setName('OpenDesign TV');
+  app.setName(BRAND.displayName);
 
   updates = createUpdates();
   diagnostics.ready();
