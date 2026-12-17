@@ -98,3 +98,38 @@ for (const stage of ['preflight', 'persistence', 'download']) {
     if (stage === 'persistence') assert.ok(Number(result.t5_ms) >= 10);
   });
 }
+
+test('reported BYOK text charges override placeholder estimates only in telemetry', async t => {
+  const { trace, result } = fixture(t, 'text');
+  const service = new ProviderService();
+  t.mock.method(service, 'generateText', async () => {
+    currentGeneration()?.resolved('test-model', 'custom-compat');
+    return { modelId: 'test-model', providerId: 'custom-compat', content: 'test', estimatedCostUsd: 0, usage: { costUsd: 0.14 } };
+  });
+  const output = await trace.run(() => createWorkflowProviderAdapter(service).generateText({ prompt: 'test' }));
+  assert.equal(output.costUsd, 0);
+  trace.finish({ outcome: 'success', estimatedCostUsd: output.costUsd });
+  assert.equal(result().estimated_cost_usd, 0.14);
+});
+
+test('agent export fails if the stitched asset could not be registered', async t => {
+  const { AgentRuntime } = await import('../server/agents/runtime.ts');
+  const { ffmpegMedia } = await import('../server/media/ffmpeg.ts');
+  const { VALID_PNG_BUFFER } = await import('./fixtures/media.ts');
+  const dir = await mkdtemp(path.join(tmpdir(), 'tracking-export-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const tracker = new OpenTvTracker({ spmA: null });
+  const capture = t.mock.method(tracker, 'capture');
+  const store = new ProjectStore(dir);
+  const { project, canvas } = await store.createProject({ name: 'export' });
+  const clip = await store.saveAssetBuffer(project.id, { filename: 'frame.png', buffer: VALID_PNG_BUFFER, kind: 'image' });
+  const runtime = new AgentRuntime({ projectStore: store, tracker });
+  const session = await runtime.createSession(project.id, { canvasId: canvas.id, mode: 'auto' });
+  t.mock.method(ffmpegMedia, 'stitchClips', async ({ outputPath }: { outputPath: string }) => ({ outputPath }));
+  t.mock.method(store, 'registerExistingAsset', async () => { throw new Error('registration failed'); });
+  await assert.rejects(runtime.executeNativeTool(session, 'stitch_video', { clipPaths: [clip.relativePath] }), /registration failed/);
+  const events = capture.mock.calls.filter(c => c.arguments[0].startsWith('export_'));
+  assert.deepEqual(events.map(c => c.arguments[0]), ['export_started', 'export_finished']);
+  assert.equal(events[0].arguments[1]?.export_id, events[1].arguments[1]?.export_id);
+  assert.equal(events[1].arguments[1]?.outcome, 'failure');
+});

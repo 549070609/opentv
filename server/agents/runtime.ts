@@ -3308,7 +3308,7 @@ ${choiceHint}
         const finishExport = this.tracker?.startExport({
           workId: projectId, exportKind: 'video_stitch', caller: 'agent', ctx: guard?.trackingContext,
         });
-        let stitched;
+        let stitched, saved;
         try {
           stitched = await ffmpegMedia.stitchClips({
             clips: resolvedClips,
@@ -3317,21 +3317,21 @@ ${choiceHint}
             width: dims.width,
             height: dims.height,
           });
+          saved = await this.projectStore.registerExistingAsset(projectId, path.relative(root, stitched.outputPath), {
+            kind: 'video',
+            category: 'final',
+            role: 'final',
+            width: stitched.width,
+            height: stitched.height,
+            durationSec: stitched.durationSec,
+            source: 'generated',
+          });
           finishExport?.({ outcome: 'success', clipCount: resolvedClips.length, hasSubtitles: false });
         } catch (error) {
           const aborted = Boolean(this.activeRuns.get(runKey(projectId, session.id))?.abortController.signal.aborted);
           finishExport?.({ outcome: aborted ? 'cancelled' : 'failure', clipCount: resolvedClips.length, hasSubtitles: false, error });
           throw error;
         }
-        const saved = await this.projectStore.registerExistingAsset(projectId, path.relative(root, stitched.outputPath), {
-          kind: 'video',
-          category: 'final',
-          role: 'final',
-          width: stitched.width,
-          height: stitched.height,
-          durationSec: stitched.durationSec,
-          source: 'generated',
-        });
         emitEvent({ type: 'assets:updated', projectId, payload: { asset: saved } });
         return {
           result: { asset: storedAsset(saved, projectId), durationSec: stitched.durationSec, width: stitched.width, height: stitched.height },

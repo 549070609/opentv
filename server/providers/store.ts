@@ -3616,7 +3616,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
         signal: input.signal,
         ...(input.responseFormatJson ? { responseFormat: { type: 'json_object' } } : {}),
       });
-      if (res.providerId === 'opendesign-account') currentGeneration()?.recordCharge(res.usage?.costUsd);
+      currentGeneration()?.recordCharge(res.usage?.costUsd);
       return {
         text: res.content,
         model: res.modelId,

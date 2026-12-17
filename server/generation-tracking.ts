@@ -93,8 +93,9 @@ export class GenerationTrace {
       (model?.startsWith('opendesign:') ? 'opendesign-account' : undefined);
     const details = result.error as { status?: number; statusCode?: number } | undefined;
     const status = details?.status ?? details?.statusCode;
-    const laterCharges = this.includedCharges === undefined ? 0 : (this.actualCost ?? 0) - this.includedCharges;
-    const cost = result.estimatedCostUsd === undefined ? this.actualCost : result.estimatedCostUsd + laterCharges;
+    const cost = this.includedCharges !== undefined && result.estimatedCostUsd !== undefined
+      ? result.estimatedCostUsd + ((this.actualCost ?? 0) - this.includedCharges)
+      : this.actualCost ?? result.estimatedCostUsd;
     const billingRoute = modelProvider ? resolveTrackingBillingRoute(modelProvider) : undefined;
     // A catalog miss also returns 0. Only count zero for known free/local work or an explicit charge.
     const unpriced = cost === 0 && model && this.actualCost === undefined &&
