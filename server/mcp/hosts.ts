@@ -1259,10 +1259,10 @@ async function uninstallMcpHostUnlocked(
     if (!otherEntry.present) continue;
     if (entryReferencesPath(otherEntry.raw, launcherPath)) {
       otherDiskHostUsesLauncher = true;
-      // Registered hosts below share only their actual skill directories.
-      // Infer the default only for unrecorded launchers, such as deep links.
-      if (targetSkillsDir && !otherSaved) {
-        const otherSkillsDir = path.resolve(defaultHostSkillsDir(otherHost, env));
+      if (targetSkillsDir) {
+        const otherSkillsDir = path.resolve(
+          otherSaved?.skillsDirectory ?? defaultHostSkillsDir(otherHost, env),
+        );
         if (normalizeForMatch(otherSkillsDir) === normalizeForMatch(targetSkillsDir)) {
           otherDiskHostUsesSameSkillsDir = true;
         }
@@ -1385,7 +1385,10 @@ async function cleanupQueuedHosts(env: NodeJS.ProcessEnv) {
     const failed: string[] = [];
     const registered = new Set([...Object.keys(state.hosts), ...normalizeHostList(state.preparedHosts)]);
     await tx.apply([{ file: tx.installState, before, after: jsonText({ ...state, autoConnectDisabled: true }) }]);
-    for (const host of registered) {
+    // During full cleanup, disconnect MCP-only hosts first. Otherwise their
+    // launcher references can keep the last skill owner's shared directory alive.
+    const ownsSkills = (host: string) => Boolean(state.hosts[host]?.skillsDirectory);
+    for (const host of [...registered].sort((a, b) => Number(ownsSkills(a)) - Number(ownsSkills(b)))) {
       try {
         await uninstallMcpHostUnlocked({ host, home, env }, true);
       } catch {

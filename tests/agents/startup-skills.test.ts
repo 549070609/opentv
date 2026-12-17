@@ -135,3 +135,13 @@ test('cleanup removes old managed skills when another auto-connected host declin
   assert.deepEqual(await cleanupLocalIntegrations(options.env), { ok: true, failedHosts: [] });
   assert.ok(!existsSync(skill));
 });
+
+test('disconnecting one host preserves skills installed separately for an MCP-only sibling', async t => {
+  const { options, skills } = await fixture(t);
+  await mcp.setupMcpHost({ ...options, host: 'codex', installSkills: true });
+  await mcp.setupMcpHost({ ...options, host: 'cursor', installSkills: false });
+  await mcp.installBundledSkillsToDirectory({ ...options, host: 'cursor' });
+  const result = await mcp.uninstallMcpHost({ ...options, host: 'codex' });
+  assert.equal(result.keptSharedSkills, true);
+  assert.ok(existsSync(path.join(skills, 'opentv-director', 'SKILL.md')));
+});
