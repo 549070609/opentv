@@ -125,7 +125,7 @@ function fixture(t: TestContext, prerelease = false, version = prerelease ? '0.1
   const expected: string[] = [sums, 'latest-mac.yml'];
 
   function artifact(runner: string, metadata: string, suffix: string) {
-    const path = join(source, 'OpenDesign-TV-' + runner);
+    const path = join(source, 'desktop-' + runner);
     mkdirSync(path, { recursive: true });
     const marker = join(path, 'candidate-api-env.txt');
     writeFileSync(marker, prerelease ? 'test' : 'prod');
@@ -177,7 +177,8 @@ for (const prerelease of [false, true]) {
 }
 
 test('skips screenshots, private symbols and desktop E2E reports alongside OpenTV and OpenDesign-TV candidates', async t => {
-  const { source, output, win, expected, build } = fixture(t);
+  const { source, output, win, arm, expected, build } = fixture(t);
+  renameSync(arm.path, join(source, 'OpenDesign-TV-macos-26-arm64'));
   renameSync(win.path, join(source, 'OpenTV-windows-2025-x64'));
   for (const name of ['ui-smoke-screenshots-stage-Windows-x64', 'ui-smoke-screenshots-combined', 'desktop-symbols-Windows-x64']) {
     const dir = join(source, name);

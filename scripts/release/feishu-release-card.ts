@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import { resolveGitHubRepository } from '../../shared/brand.ts';
 import { platforms, type Manifest } from './manifest.ts';
 
 // Reject the whole item before editing identifiers or shortening the text. A
@@ -114,10 +115,7 @@ export function buildCard(
   const { version, tag, channel, files } = manifest;
   const test = channel === 'test';
   const title = rollbackFrom ? 'OpenDesign TV ' + channel + ' 已回滚 ' + rollbackFrom + ' → ' + version : `OpenDesign TV v${version}${test ? ' 测试版' : ''} 已发布`;
-  const slug = env.GITHUB_REPOSITORY;
-  const repo = slug && /^[\w.-]+\/[\w.-]+$/.test(slug) && !slug.split('/').some(part => part === '.' || part === '..')
-    ? slug : 'nexu-io/opentv';
-  const releases = `https://github.com/${repo}/releases`;
+  const releases = `https://github.com/${resolveGitHubRepository(env)}/releases`;
   const releaseUrl = `${releases}/tag/${tag}`;
   const base = mirrorBase?.trim();
   const mirror = base && /^https:\/\/[\w.-]+(?:\/[\w.-]+)*\/?$/.test(base)
