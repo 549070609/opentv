@@ -68,6 +68,9 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npm --prefix desktop ci --ignore-scripts
+      - name: Verify upgrade driver for hardened Electron
+        if: inputs.candidate_run != ''
+        run: node scripts/release/check-upgrade-driver.ts
       - name: Select latest stable release and optional main candidate
         shell: bash
         env:

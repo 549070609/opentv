@@ -111,9 +111,10 @@ test('publication checks main CI and the latest two-platform upgrade for the exa
   const mac = job('mac', 'Sign and notarize macOS app and DMG', 'Smoke test the packaged macOS UI', ...attest);
   const win = job('win', 'Verify NSIS installer and every installed Windows executable and DLL',
     'Smoke test the installed Windows UI', ...attest);
+  const driver = 'Verify upgrade driver for hardened Electron';
   const step = 'Check installation or real upgrade';
-  const windows = job('Verify windows-2025 from release 456', step);
-  const apple = job('Verify macos-15 from release 456', step);
+  const windows = job('Verify windows-2025 from release 456', driver, step);
+  const apple = job('Verify macos-15 from release 456', driver, step);
   const checks = job('OpenTV checks');
   const sha = candidate.head_sha;
   writeFileSync(join(dir, 'gh'), `#!/bin/sh
@@ -132,8 +133,8 @@ case "$2" in
 esac
 `, { mode: 0o755 });
   const verify = (changes: Record<string, string> = {}) => {
-    const result = spawnSync(process.execPath, ['scripts/release/prepare-draft.ts'], {
-      encoding: 'utf8', env: {
+    const result = spawnSync(process.execPath, [join(process.cwd(), 'scripts/release/prepare-draft.ts')], {
+      cwd: dir, encoding: 'utf8', env: {
         PATH: dir, CANDIDATE_RUN_ID: '123', GITHUB_REPOSITORY: repo, GITHUB_REF: 'refs/heads/main',
         RELEASE_TAG: 'v0.1.0', PRERELEASE: 'false', PUBLISH_AND_SYNC: 'false', DRY_RUN: 'false',
         CI_RUNS: JSON.stringify({ workflow_runs: [ci] }), CI_JOBS: JSON.stringify({ jobs: [checks] }),
@@ -152,6 +153,20 @@ esac
     { conclusion: 'failure' }, { status: 'in_progress' }, { head_repository: { full_name: 'other/fork' } }]) {
     assert.match(verify({ CI_RUNS: JSON.stringify({ workflow_runs: [{ ...ci, ...change }, ci] }) }), /OpenTV checks/);
   }
+  const e2e = join(dir, 'desktop', 'e2e');
+  mkdirSync(e2e, { recursive: true });
+  assert.match(verify({ INSTALL_RUNS: '{"workflow_runs":[]}' }), /#485.*Node Inspector/);
+  writeFileSync(join(e2e, 'upgrade-driver.mjs'), 'export function stageUpdate() {}');
+  writeFileSync(join(e2e, 'launch.mjs'), 'chromium.connectOverCDP(endpoint)');
+  const entry = join(e2e, 'upgrade.mjs');
+  const launch = "import { stageUpdate } from './upgrade-driver.mjs'; await launchPackaged({ args: feed.args });";
+  writeFileSync(entry, launch + 'await _electron.launch(options);');
+  assert.match(verify(), /#485.*Node Inspector/);
+  writeFileSync(entry, launch);
+  for (const steps of [[{ name: step, conclusion: 'success' }],
+    [{ name: driver, conclusion: 'skipped' }, { name: step, conclusion: 'success' }]]) {
+    assert.match(verify({ INSTALL_JOBS: JSON.stringify({ jobs: [{ ...windows, steps }, apple] }) }), /#485.*Node Inspector/);
+  }
   const publicOnly = { ...upgrade, display_title: 'Desktop install check · public' };
   const laterMain = { ...upgrade, head_sha: 'b'.repeat(40) };
   assert.match(verify({ INSTALL_RUNS: JSON.stringify({ workflow_runs: [laterMain] }) }), /Desktop version/);
@@ -167,7 +182,7 @@ esac
   }
   assert.match(verify({ LATEST_RELEASE: JSON.stringify({ id: 457 }) }), /upgrade/);
   assert.match(verify({ LATEST_RELEASE: '{}' }), /stable release/);
-  const intel = job('Verify macos-15-intel from release 456', step);
+  const intel = job('Verify macos-15-intel from release 456', driver, step);
   assert.match(verify({ INSTALL_JOBS: JSON.stringify({ jobs: [windows, apple, intel] }) }), /Desktop version/);
   for (const jobs of [[windows], [apple, apple], [windows, intel], [windows, apple, { ...intel, steps: [] }],
     [windows, { ...apple, name: 'Verify macos-15 from release 455' }],
@@ -200,6 +215,10 @@ test('install evidence distinguishes the requested candidate from public install
   assert.ok(runners.some(os => os.startsWith('macos-') && !os.endsWith('-intel')));
   assert.equal(new Set(runners).size, runners.length);
   assert.equal(verify.env.CANDIDATE_RUN, '${{ inputs.candidate_run }}');
+  const driver = verify.steps.find(({ name }: { name: string }) => name === 'Verify upgrade driver for hardened Electron');
+  assert.equal(driver?.if, "inputs.candidate_run != ''");
+  assert.match(driver.run, /node scripts\/release\/check-upgrade-driver\.ts/);
+  assert.ok(verify.steps.indexOf(driver) < verify.steps.indexOf(select));
   const step = verify.steps.find(({ name }: { name: string }) => name === 'Check installation or real upgrade');
   assert.match(step.run, /if \[\[ -z "\$CANDIDATE_RUN" \]\][\s\S]*else[\s\S]*node desktop\/e2e\/upgrade\.mjs/);
 });

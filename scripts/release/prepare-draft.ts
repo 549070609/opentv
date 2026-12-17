@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { partial, rollout } from './channel.ts';
 import { assemble } from './assemble.ts';
 import { sums, versionOf } from './manifest.ts';
+import { driverError, driverStep, requireUpgradeDriver } from './check-upgrade-driver.ts';
 
 type Run = {
   id: number; path: string; event: string; status: string; conclusion: string;
@@ -78,6 +79,7 @@ function checkReleaseEvidence(candidate: Run, prerelease: boolean, api: (path: s
   }
   if (prerelease) return;
 
+  requireUpgradeDriver();
   const label = `Desktop upgrade for candidate ${candidate.id}`;
   const upgrades = requireJobs('desktop-install-check.yml', 'workflow_dispatch', label,
     `Desktop install check · ${candidate.id}`);
@@ -86,6 +88,9 @@ function checkReleaseEvidence(candidate: Run, prerelease: boolean, api: (path: s
   // A rebuilt candidate keeps its run ID. Both platforms must have tested the new build.
   // An Intel rehearsal can supplement, but cannot replace, the arm64 check.
   const checks = upgrades.filter(job => job.name.startsWith('Verify '));
+  if (checks.some(job => !job.steps.some(step => step.name === driverStep && step.conclusion === 'success'))) {
+    throw new Error(driverError);
+  }
   if (!checks.some(job => job.name.startsWith('Verify windows-')) ||
       !checks.some(job => job.name.startsWith('Verify macos-') && !job.name.includes('-intel ')) ||
       !checks.every(job => job.name.endsWith(` from release ${baseline}`) && job.conclusion === 'success' &&
