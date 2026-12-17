@@ -8,7 +8,8 @@ import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { createServer as createStudio } from './fixtures/server.ts';
 import { computeStructuralCanvasRevision, TurnGuard } from '../server/agents/turn-guard.ts';
-import { clearOpenDesignCaches, OpenDesignMediaError } from '../server/providers/opendesign.ts';
+import { GenerationTrace } from '../server/generation-tracking.ts';
+import { clearOpenDesignCaches, generateOpenDesignImage, generateOpenDesignAudio, OpenDesignMediaError } from '../server/providers/opendesign.ts';
 import { getOpenDesignVideoQueue } from '../server/providers/opendesign-video-queue.ts';
 import { CanvasRevisionConflictError } from '../server/projects/store.ts';
 import { ExecutionReceipt } from '../server/workflows/execution-guard.ts';
@@ -29,6 +30,7 @@ interface MockVideoAttempt {
 
 interface QuotaFixtureOptions {
   videoQuota?: number;
+  missingAssets?: boolean;
 }
 
 async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptions = {}) {
@@ -188,6 +190,8 @@ async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptions = {}
       return json({ ok: true });
     }
 
+    if (opts.missingAssets && url === '/api/v1/media/audio/sound-effects') return json({ task_id: 'sound-1' });
+    if (opts.missingAssets && url === '/api/v1/media/audio/tasks/sound-1') return json({ status: 'succeeded', actual_cost_usd: 0.03 });
     if (req.method === 'POST' && url === '/api/v1/media/images/generations') {
       if (auth !== `Bearer ${controlKey}`) return json({ error: 'unauthorized' }, 401);
       for await (const _chunk of req) { /* drain */ }
@@ -203,7 +207,7 @@ async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptions = {}
       return json({
         status: 'succeeded',
         actual_cost_usd: 0.02,
-        assets: [{ url: `${apiUrl}/image-content.png` }],
+        assets: opts.missingAssets ? [] : [{ url: `${apiUrl}/image-content.png` }],
       });
     }
 
@@ -1230,4 +1234,18 @@ test('OPEND-7395 review: batchCount > 1 clears videoTask/runningStartedAt when q
     idempotencyKey: 'batch-guarded-2',
   });
   assert.equal(followUp.job.status, 'completed');
+});
+
+test('paid image and audio tasks retain charges when assets are missing', async t => {
+  const { studio } = await createQuotaFixture(t, { missingAssets: true });
+  const capture = t.mock.method(studio.tracker, 'capture');
+  for (const nodeType of ['image', 'audio']) {
+    const trace = new GenerationTrace(studio.tracker, { nodeType });
+    const model = nodeType === 'image' ? 'nano-banana-3' : 'elevenlabs-sound-v3';
+    const generate = nodeType === 'image' ? generateOpenDesignImage : generateOpenDesignAudio;
+    await assert.rejects(trace.run(() => generate({ model, prompt: 'rain' })), /succeeded without assets/);
+    trace.finish({ model, outcome: 'failure' });
+  }
+  const costs = capture.mock.calls.filter(c => c.arguments[0] === 'generation_finished').map(c => c.arguments[1]?.estimated_cost_usd);
+  assert.deepEqual(costs, [0.02, 0.03]);
 });

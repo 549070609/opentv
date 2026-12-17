@@ -3016,14 +3016,14 @@ export async function generateOpenDesignImage(opts: {
     undefined,
     opts.onProgress,
   );
+  const actualCostUsd = extractUpstreamCostUsd(task);
+  currentGeneration()?.recordCharge(actualCostUsd);
   opts.onProgress?.(92, '图片已生成，正在下载...');
   const urls = Array.isArray(task.assets)
     ? task.assets.map((a: any) => a?.url).filter((u: unknown): u is string => typeof u === 'string')
     : [];
   if (!urls.length) throw new Error('OpenDesign image task succeeded without assets');
   invalidateOpenDesignStatusCache(auth.workspaceId);
-  const actualCostUsd = extractUpstreamCostUsd(task);
-  currentGeneration()?.recordCharge(actualCostUsd);
   return {
     urls,
     taskId: imageTaskId,
@@ -3708,13 +3708,13 @@ export async function generateOpenDesignAudio(opts: {
     auth.workspaceId,
     'audio',
   );
+  const actualCostUsd = extractUpstreamCostUsd(task);
+  currentGeneration()?.recordCharge(actualCostUsd);
   const urls = Array.isArray(task.assets)
     ? task.assets.map((a: any) => a?.url).filter((u: unknown): u is string => typeof u === 'string')
     : [];
   if (!urls.length) throw new Error('OpenDesign audio task succeeded without assets');
   invalidateOpenDesignStatusCache(auth.workspaceId);
-  const actualCostUsd = extractUpstreamCostUsd(task);
-  currentGeneration()?.recordCharge(actualCostUsd);
   return {
     urls,
     ...(voice ? { voiceId: voice } : {}),

@@ -4,6 +4,9 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { callOpenTvMcpTool, createDefaultMcpDeps } from '../server/mcp/tools.ts';
+import { OpenTvTracker } from '../server/tracking.ts';
 import { eventBus } from '../server/events.ts';
 import {
   buildScultaAsset,
@@ -81,6 +84,27 @@ describe('Sculta 3D Subprocess Integration', () => {
         }),
       /Project not found/i,
     );
+  });
+
+  it('Sculta MCP build and render attribute asset registration to T5', async t => {
+    if (!(await getScultaStatus()).available) return t.skip('Sculta unavailable');
+    const { store, projectId } = await makeTempStore();
+    const tracker = new OpenTvTracker({ spmA: null });
+    const capture = t.mock.method(tracker, 'capture');
+    const deps = createDefaultMcpDeps({ projectsRoot: store.projectsRoot, tracker, transport: 'stdio' });
+    const register = deps.projectStore.registerExistingAsset.bind(deps.projectStore);
+    t.mock.method(deps.projectStore, 'registerExistingAsset', async (...args: Parameters<typeof register>) => {
+      await delay(20);
+      return register(...args);
+    });
+    const built = await callOpenTvMcpTool('opentv_build_3d_sculta', { projectId, presetId: SCULTA_PRESETS[0].id }, deps);
+    assert.ok(!built.isError);
+    const glb = built.structuredContent!.glbAsset as { relativePath: string };
+    const rendered = await callOpenTvMcpTool('opentv_render_3d_views', { projectId, glbRelativePath: glb.relativePath }, deps);
+    assert.ok(!rendered.isError);
+    const saved = capture.mock.calls.filter(c => c.arguments[0] === 'generation_finished').map(c => Number(c.arguments[1]?.t5_ms));
+    assert.equal(saved.length, 2);
+    assert.ok(saved.every(ms => ms >= 10), JSON.stringify(saved));
   });
 
   it('fails cleanly on invalid Sculta-Pipe syntax and builds real GLB + PNG + SVG on valid preset', async (t) => {

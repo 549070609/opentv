@@ -3091,6 +3091,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       });
       try {
         const result = await buildScultaAsset(deps.projectStore, projectId, {
+          onPersist: () => trace.move('save'),
           signal: deps.signal,
           name: args.name || preset?.id || 'sculta-model',
           code,
@@ -3151,6 +3152,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       });
       try {
         const result = await renderScultaGlbView(deps.projectStore, projectId, {
+          onPersist: () => trace.move('save'),
           signal: deps.signal,
           glbRelativePath: args.glbRelativePath,
           views: args.views ?? 'iso',
