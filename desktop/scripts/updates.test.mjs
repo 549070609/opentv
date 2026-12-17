@@ -1159,10 +1159,10 @@ describe('desktop update entry points', () => {
         url: 'https://recovery.invalid/export', preventDefault() {},
       });
     }
-    assert.equal(saves, 1);
     for (let i = 0; i < 100; i++) {
       const bytes = await readFile(filePath).catch(() => undefined);
       if (bytes?.length) {
+        assert.equal(saves, 1);
         const zip = await JSZip.loadAsync(bytes);
         const manifest = JSON.parse(await zip.file('manifest.json').async('string'));
         assert.equal(manifest.incidentId, marker.incidentId);
