@@ -4,7 +4,10 @@ import type { Locale } from './locale';
 export type { Locale } from './locale';
 export type TranslationDict = typeof zh;
 
-const ja = { ...en, app: { ...en.app,
+const ja = { ...en,
+  connection: { offline: 'オフラインです。クラウド機能は利用できません。', slow: '通信速度が低下しています。アップロードや生成に時間がかかる場合があります。', service: 'ローカルサービスがオフラインです。{shortcut} で再試行してください。' },
+  desktopControls: { projects: '開いているプロジェクト', model: 'モデル名', script: 'モデリングスクリプト' },
+  app: { ...en.app,
   cloudBalanceLabel: 'クラウド残高', apiBalanceLabel: 'API 残高',
   home: 'ホーム', projects: 'プロジェクト', assets: '素材', plugins: 'プラグイン',
   community: 'コミュニティ', academy: 'アカデミー', featured: 'おすすめ', challenge: 'クリエイターチャレンジ',
@@ -12,7 +15,10 @@ const ja = { ...en, app: { ...en.app,
   signOut: 'ログアウト', byokMode: 'ローカル API キー', help: 'ヘルプ', shortcuts: 'ショートカット',
   darkMode: 'ダークモード', lightMode: 'ライトモード', newProject: '新規プロジェクト', projectSwitcher: 'プロジェクトを切り替える',
 } };
-const ko = { ...en, app: { ...en.app,
+const ko = { ...en,
+  connection: { offline: '오프라인입니다. 클라우드 기능을 사용할 수 없습니다.', slow: '연결이 느립니다. 업로드와 생성에 시간이 더 걸릴 수 있습니다.', service: '로컬 서비스가 오프라인입니다. {shortcut} 키로 다시 시도하세요.' },
+  desktopControls: { projects: '열린 프로젝트', model: '모델 이름', script: '모델링 스크립트' },
+  app: { ...en.app,
   cloudBalanceLabel: '클라우드 잔액', apiBalanceLabel: 'API 잔액',
   home: '홈', projects: '프로젝트', assets: '에셋', plugins: '플러그인',
   community: '커뮤니티', academy: '아카데미', featured: '추천', challenge: '크리에이터 챌린지',

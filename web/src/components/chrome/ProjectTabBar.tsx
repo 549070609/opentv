@@ -1,7 +1,7 @@
 import { API_ENV } from '@shared/api-environment';
 import { Badge } from 'open-design-ui/badge';
 import { PortalContainer } from "../../productRoot";
-import { getHost, titleBar } from '../../host';
+import { useWindowInsets } from './useWindowInsets';
 import { use, useEffect, useState } from 'react';
 import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
 import RiArrowRightLine from 'open-design-ui/icons/arrow-right-line';
@@ -121,8 +121,7 @@ export function ProjectTabBar() {
   const hasPricingPage = pricing && !inPortal && canOpenPricingPage(standalone);
 
   const parsedWorkspace = parseWorkspacePath(location.pathname);
-  const host = getHost();
-  const windowInsets = host.available(titleBar) ? host.insets : undefined;
+  const windowInsets = useWindowInsets();
   useElementViewed(
     showAnnouncement,
     showAnnouncement ? 'home_banner:promo' : null,
@@ -192,7 +191,7 @@ export function ProjectTabBar() {
           {locale === 'zh-CN' ? 'TEST 环境' : 'TEST'}
         </Badge>}
 
-        <div className="otv-row1-tabs" role="tablist" aria-label="Open projects">
+        <div className="otv-row1-tabs" role="tablist" aria-label={t.desktopControls.projects}>
           {openProjectIds.map((pid) => {
             const proj = projects.find((p) => p.id === pid);
             if (!proj) return null;
@@ -202,6 +201,16 @@ export function ProjectTabBar() {
                 key={pid}
                 role="tab"
                 aria-selected={isActive}
+                aria-label={proj.name}
+                tabIndex={0}
+                onKeyDown={event => {
+                  if (event.currentTarget !== event.target) return;
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    event.currentTarget.click();
+                  }
+                }}
                 className={`otv-tab-pill ${isActive ? 'active' : ''}`}
                 onClick={() => {
                   trackUiClick('project_tab_bar', 'switch_project_tab', {

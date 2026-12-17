@@ -1,6 +1,12 @@
 import { openskydiveEn } from './openskydive.ts';
 
 export const en = {
+  connection: {
+    offline: 'Offline. Cloud features are unavailable.',
+    slow: 'Slow connection. Uploads and generation may take longer.',
+    service: 'Local service offline. Press {shortcut} to retry.',
+  },
+  desktopControls: { projects: 'Open projects', model: 'Model name', script: 'Model script' },
   agentFeedback: {
     destinationChanged: 'The canvas or session changed. Return to the original conversation to continue.',
     modelsFailed: 'Failed to load models.',

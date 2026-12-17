@@ -27,7 +27,7 @@ import type {
   EditorTrackKind,
 } from '@shared/types';
 import { api } from '@/api/client';
-import { getHost, titleBar } from '@/host';
+import { useWindowInsets } from '@/components/chrome/useWindowInsets';
 import { useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
 import { displayNodeLabel, openMediaLightbox } from '@/utils/nodeVisuals';
@@ -151,8 +151,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
   const pushToast = useAppStore((s) => s.pushToast);
 
   const isZh = locale === 'zh-CN';
-  const host = getHost();
-  const windowInsets = host.available(titleBar) ? host.insets : undefined;
+  const windowInsets = useWindowInsets();
   const headerInsetStyle: React.CSSProperties | undefined = windowInsets
     ? {
         ...(windowInsets.paddingLeft ? { paddingLeft: windowInsets.paddingLeft + 8 } : {}),
