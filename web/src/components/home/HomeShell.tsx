@@ -41,7 +41,7 @@ import { formatUsd, formatWorkspaceScope } from '../../utils/accountBilling';
 import { OpenTvMark } from '../common/OpenTvMark';
 import { LazyStyle } from '../common/LazyStyle';
 import { LazyBoundary } from '../common/RouteBoundary';
-import './home-motion.css';
+import homeMotionCss from './home-motion.css?inline';
 import featuredTemplateWallCss from './featured-template-wall.css?inline';
 
 function sidebarPlanLabel(plan: string | undefined, isZh: boolean) {
@@ -159,6 +159,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
 
   return (
     <div className="otv-home-shell" data-testid="home-shell">
+      <LazyStyle id="home-motion" css={homeMotionCss} />
       <LazyStyle id="featured-template-wall" css={featuredTemplateWallCss} />
       {!hostChrome && (
       <aside className="otv-home-sidebar">
