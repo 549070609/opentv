@@ -15,7 +15,7 @@ export function sessionProfile(session: McpSession | undefined, env: NodeJS.Proc
   if (desktopEnvironment?.candidate || desktopEnvironment?.testChannel) {
     return desktopEnvironment.environment === 'test' ? 'candidate-test' : 'candidate-prod';
   }
-  return env.OPENTV_DEV_MODE === '1' ? 'development' : 'stable';
+  return env.OPENTV_DESKTOP_PACKAGED === '0' || env.OPENTV_DEV_MODE === '1' ? 'development' : 'stable';
 }
 
 export function runtimeSession(runtime: OpenTvRuntimeState | null): McpSession | undefined {

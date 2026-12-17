@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { lookup, parseConfig } from '../server/agent-models/engine/patch.ts';
-import { bootstrapDetectedMcpHosts, setupMcpHost, SUPPORTED_MCP_HOSTS, syncInstalledMcpHosts, uninstallMcpHost } from '../server/mcp/hosts.ts';
+import { bootstrapDetectedMcpHosts, shouldAutoConnectMcpOnStartup, setupMcpHost, SUPPORTED_MCP_HOSTS, syncInstalledMcpHosts, uninstallMcpHost } from '../server/mcp/hosts.ts';
 
 test('sync rotates owned 0.1.2 and 0.1.3 HTTP hosts transactionally, leaving foreign entries and stdio alone', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'Studio 配置 '));
@@ -142,5 +142,36 @@ test('a candidate leaves unrecorded default HTTP entries for stable to adopt', a
   assert.ok((await adopt('candidate-test')).skippedConflictHosts.includes('codex'));
   assert.equal(await readFile(config, 'utf8'), original);
   assert.ok((await adopt('stable')).connectedHosts.includes('codex'));
+  assert.ok((await readFile(config, 'utf8')).includes('Bearer fixture'));
+});
+
+test('an unpackaged desktop with a tracking override cannot adopt stable HTTP hosts', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'studio-dev-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const configFile = path.join(home, 'cursor.json');
+  const options = { home, projectsDir: home, env: { HOME: home, USERPROFILE: home } };
+  const session = { endpoint: 'http://127.0.0.1:44221/mcp', token: 'fixture' };
+  await setupMcpHost({ ...options, configFile, host: 'cursor', transport: 'http', session });
+  const before = await readFile(configFile, 'utf8');
+  const env = { ...options.env, OPENTV_DESKTOP_APP: '1', OPENTV_DESKTOP_PACKAGED: '0', OPENTV_TRACERT_ENV: 'test' };
+  const sync = await syncInstalledMcpHosts({ ...options, env, session: { ...session, endpoint: 'http://127.0.0.1:44222/mcp' } });
+  assert.deepEqual(sync.updatedHosts, []);
+  assert.equal(await readFile(configFile, 'utf8'), before);
+  assert.equal(shouldAutoConnectMcpOnStartup(env), false);
+});
+
+test('offline auto setup preserves the migration path for a legacy HTTP registration', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'studio-offline-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const home = path.join(root, '.opentv');
+  await mkdir(path.join(root, '.codex'));
+  const config = path.join(root, '.codex', 'config.toml');
+  await writeFile(config, '[mcp_servers.opentv]\nurl = "http://127.0.0.1:41730/mcp"\n');
+  const env = { HOME: root, USERPROFILE: root, PATH: '' };
+  const setup = await bootstrapDetectedMcpHosts({ home, env, installSkills: false, applicationsDirs: [] });
+  assert.ok(setup.connectedHosts.includes('codex'));
+  const session = { endpoint: 'http://127.0.0.1:44222/mcp', token: 'fixture' };
+  const sync = await syncInstalledMcpHosts({ home, env, session });
+  assert.ok(sync.updatedHosts.includes('codex'));
   assert.ok((await readFile(config, 'utf8')).includes('Bearer fixture'));
 });

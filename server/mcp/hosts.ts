@@ -1889,7 +1889,7 @@ export function shouldAutoConnectMcpOnStartup(
     return false;
   }
   if (env.OPENTV_AUTO_CONNECT_MCP === '1') return true;
-  if (env.OPENTV_DEV_MODE === '1') return false;
+  if (env.OPENTV_DEV_MODE === '1' || env.OPENTV_DESKTOP_PACKAGED === '0') return false;
   const isCandidate = options.isCandidate ?? Boolean(desktopEnvironment?.candidate || desktopEnvironment?.testChannel);
   if (isCandidate) return false;
   return env.OPENTV_DESKTOP_APP === '1';
@@ -1970,7 +1970,7 @@ async function bootstrapDetectedMcpHostsUnlocked(
     options.projectsDir ?? env.OPENTV_PROJECTS_DIR ?? path.join(os.homedir(), 'OpenTVProjects'),
   );
   const endpoint = (
-    options.endpoint?.trim() || `http://127.0.0.1:${DEFAULT_OPENTV_PORT}/mcp`
+    options.endpoint?.trim() || options.session?.endpoint || `http://127.0.0.1:${DEFAULT_OPENTV_PORT}/mcp`
   ).replace(/\/+$/, '');
   const appVersion = options.appVersion ?? OPENTV_INSTALLER_APP_VERSION;
   const installSkills = options.installSkills !== false;
@@ -2042,8 +2042,8 @@ async function bootstrapDetectedMcpHostsUnlocked(
 
     const hostTransport: 'stdio' | 'http' =
       existing.present && existing.transport === 'http' ? 'http' : 'stdio';
-    const hostEndpoint =
-      !options.session && hostTransport === 'http' && existing.url ? existing.url.replace(/\/+$/, '') : endpoint;
+    const hostEndpoint = options.session ? endpoint : legacy ? undefined :
+      hostTransport === 'http' && existing.url ? existing.url.replace(/\/+$/, '') : endpoint;
     const skillsDirectory = installSkills
       ? path.resolve(defaultHostSkillsDir(host, env))
       : undefined;
