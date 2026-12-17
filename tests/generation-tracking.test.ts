@@ -56,7 +56,7 @@ test('compatible text failures report only the response status', async t => {
   assert.doesNotMatch(JSON.stringify(result()), /PRIVATE_ERROR/);
 });
 
-for (const stage of ['preflight', 'persistence']) {
+for (const stage of ['preflight', 'persistence', 'download']) {
   test('workflow failure retains timing and known costs during ' + stage, async t => {
     const dir = await mkdtemp(path.join(tmpdir(), 'tracking-failure-'));
     t.after(() => rm(dir, { recursive: true, force: true }));
@@ -66,10 +66,13 @@ for (const stage of ['preflight', 'persistence']) {
     const { project, canvas } = await store.createProject({ name: 'tracking' });
     await store.updateCanvas(project.id, canvas.id, {
       nodes: [{ id: 'img', type: 'image', position: { x: 0, y: 0 },
-        data: { nodeType: 'image', label: 'frame', prompt: 'test', model: 'test-image', status: 'idle' } }],
+        data: { nodeType: 'image', batchCount: stage === 'download' ? 2 : 1, label: 'frame', prompt: 'test', model: 'test-image', status: 'idle' } }],
       edges: [],
     });
-    t.mock.method(store, 'saveAssetBuffer', async () => { await delay(20); throw new Error('persistence'); });
+    if (stage === 'persistence') {
+      t.mock.method(store, 'saveAssetBuffer', async () => { await delay(20); throw new Error('persistence'); });
+    }
+    let batch = 0;
     const unexpected = async (): Promise<never> => { throw new Error('unexpected provider'); };
     const executor = new WorkflowExecutor(store, {
       validateMediaBindings: async () => {
@@ -77,14 +80,20 @@ for (const stage of ['preflight', 'persistence']) {
         if (stage === 'preflight') throw new Error('preflight');
       },
       generateText: unexpected, generateVideo: unexpected, generateAudio: unexpected,
-      generateImage: async () => ({ model: 'test-image', costUsd: 0.3, outputs: [{ buffer: Buffer.from('img'), mimeType: 'image/png' }] }),
+      generateImage: async () => {
+        if (stage === 'download') {
+          currentGeneration()?.recordCharge(batch === 0 ? 0.3 : 0.2);
+          if (++batch === 2) throw new Error('download');
+        }
+        return { model: 'test-image', costUsd: 0.3, outputs: [{ buffer: Buffer.from('img'), mimeType: 'image/png' }] };
+      },
     }, {}, tracker);
     await assert.rejects(executor.runNode(project.id, canvas.id, 'img'), new RegExp(stage));
     const events = capture.mock.calls.filter(c => c.arguments[0].startsWith('generation_'));
     assert.deepEqual(events.map(e => e.arguments[0]), ['generation_started', 'generation_finished']);
     const result = events[1].arguments[1]!;
     assert.equal(result.outcome, 'failure');
-    assert.equal(result.estimated_cost_usd, stage === 'preflight' ? 'unknown' : 0.3);
+    assert.equal(result.estimated_cost_usd, stage === 'preflight' ? 'unknown' : stage === 'download' ? 0.5 : 0.3);
     assert.ok(Number(result.t1_ms) >= 10);
     if (stage === 'persistence') assert.ok(Number(result.t5_ms) >= 10);
   });

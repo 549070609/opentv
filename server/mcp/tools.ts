@@ -3789,6 +3789,7 @@ async function invokeMcpTool(name: string, rawArgs: unknown, deps: McpDeps): Pro
 }
 
 export function createOpenTvMcpServer(deps: McpDeps, beforeTool?: () => Promise<void>): McpServer {
+  deps.state ??= {};
   const server = new McpServer(
     mcpServerInfo(),
     {

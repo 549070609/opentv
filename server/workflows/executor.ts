@@ -2735,6 +2735,7 @@ export class WorkflowExecutor {
 
           costUsd = hasProviderCost ? totalImageCost : usedModel
             ? computeEstimatedCostUsd(usedModel, { count: Math.max(1, savedRefs.length + res.outputs.length) }) : 0;
+          trace.batchCompleted();
           trace.move('save');
           const batchRefs: AssetRef[] = [];
           for (let i = 0; i < res.outputs.length; i++) {
@@ -2971,6 +2972,7 @@ export class WorkflowExecutor {
 
           costUsd = hasVideoProviderCost ? totalVideoCost : usedModel
             ? computeEstimatedCostUsd(usedModel, { durationSec }) * (batchIdx + 1) : 0;
+          trace.batchCompleted();
           trace.move('save');
           // Retain the gateway duration for asset indexing if probing fails, but never label it as measured.
           const savedVideo = await this.saveVideoOutputs(
