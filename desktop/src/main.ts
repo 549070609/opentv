@@ -3,7 +3,6 @@ import { formatStorage, storageGroups, storageText, type StorageCommand, type St
 import { createInventory } from './storage.ts';
 import { findActivation, parseLink, type Activation } from './activation.ts';
 import { nativeStrings, resolveNativeLocale } from './i18n.ts';
-import { uploadBundle } from './import-bundle.ts';
 import { API_ENV, desktopEnvironment } from '../../shared/api-environment.ts';
 import { isUiUrl, secureWindow } from './window-security.ts';
 import { app, session, safeStorage, autoUpdater, BrowserWindow, Notification, dialog, ipcMain, Menu, nativeTheme, powerMonitor, shell, type BrowserWindowConstructorOptions, type MessageBoxOptions } from 'electron';
@@ -274,9 +273,10 @@ async function drainActivations(): Promise<void> {
           await navigateTo(mainWindow, activation.route);
           continue;
         }
+        const { uploadBundle } = await import('./import-bundle.ts');
+        if (!sidecarAppUrl || shutdown.active) throw new Error('Local service unavailable');
         const payload = await uploadBundle(sidecarAppUrl, activation.file, sidecar.apiToken) as {
-          project?: { id?: string; activeCanvasId?: string };
-          canvas?: { id?: string };
+          project?: { id?: string; activeCanvasId?: string }; canvas?: { id?: string };
         };
         const projectId = payload.project?.id;
         if (projectId && mainWindow && !mainWindow.isDestroyed()) {

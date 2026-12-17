@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, writeFileSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -469,4 +470,33 @@ test('H3 packaging checks the native architecture and macOS 15 target on fresh b
   assert.ok(calls.includes('/usr/bin/make'));
   assert.ok(!calls.includes('/usr/bin/curl'));
   assert.ok(!calls.includes('./h3'));
+});
+
+test('preferred ports, project upload and authenticated update probes load outside desktop startup', async () => {
+  const { metafile } = await build({
+    absWorkingDir: path.resolve(import.meta.dirname, '..'),
+    entryPoints: ['src/main.ts'], outdir: 'dist', write: false, metafile: true,
+    platform: 'node', format: 'esm', bundle: true, splitting: true, packages: 'external',
+  });
+  const outputs = Object.values(metafile.outputs);
+  for (const file of ['src/import-bundle.ts', '../server/loopback-fetch.ts', 'src/sidecar-ports.ts']) {
+    assert.ok(outputs.some(output => output.entryPoint === file), file + ' must be a lazy entry');
+  }
+});
+
+test('a missing authenticated update chunk cannot fall back to an anonymous probe', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'desktop update '));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { outputFiles } = await build({
+    entryPoints: [path.resolve(import.meta.dirname, '../src/updatePolicy.ts')],
+    outdir: dir, outExtension: { '.js': '.mjs' }, platform: 'node', format: 'esm',
+    bundle: true, splitting: true, write: false,
+  });
+  const entry = outputFiles.find(file => file.path.endsWith('updatePolicy.mjs'));
+  assert.ok(outputFiles.length > 1 && entry);
+  await writeFile(entry.path, entry.contents);
+  const { updateReadiness } = await import(pathToFileURL(entry.path).href);
+  const probe = t.mock.method(globalThis, 'fetch', async () => Response.json({ idle: true }));
+  assert.equal(await updateReadiness('http://127.0.0.1:1', 'fixture'), 'unavailable');
+  assert.equal(probe.mock.callCount(), 0);
 });
