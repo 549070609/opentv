@@ -201,7 +201,7 @@ esac
   renameSync(source, join(dir, 'candidates'));
   verify({ RELEASE_TAG: 'v0.1.4', PACKAGE_JSON: JSON.stringify({
     content: Buffer.from('{"version":"0.1.4"}').toString('base64'),
-  }) }, true);
+  }), GITHUB_RUN_ID: '999', GITHUB_OUTPUT: join(dir, 'output') }, true);
   const body = readFileSync(join(dir, 'notes.md'), 'utf8');
   assert.match(body, /<!-- opentv-upgrade candidate=123 attempt=1 baseline=456 /);
   const manifest = {
@@ -209,10 +209,16 @@ esac
     files: [{ name: sums, sha256: await sha256(join(dir, 'assets', sums)) }],
   };
   const { checkPromotion } = await import('../scripts/release/prepare-draft.ts');
+  const evidence = createHash('sha256').update(body.trim()).digest('hex');
+  assert.ok(readFileSync(join(dir, 'output'), 'utf8').includes('evidence=' + evidence));
+  const draft = { ...candidate, id: 999, path: '.github/workflows/desktop-release.yml', status: 'in_progress' };
+  const proof = { name: 'upgrade-' + evidence + '-1', expired: false };
   let latest = 456;
   let jobs = [windows, apple];
   const api = (path: string) => {
     if (path === 'actions/runs/123') return JSON.stringify(candidate);
+    if (path === 'actions/runs/999') return JSON.stringify(draft);
+    if (path === 'actions/runs/999/artifacts?per_page=100') return JSON.stringify({ artifacts: [proof] });
     if (path === 'git/ref/tags/v0.1.4') return JSON.stringify({ object: { sha } });
     if (path.startsWith('actions/workflows/desktop-install-check.yml/')) return JSON.stringify({ workflow_runs: [laterMain] });
     if (path === 'actions/runs/125/jobs?per_page=100') return JSON.stringify({ jobs });
@@ -221,6 +227,17 @@ esac
   };
   const promote = (notes: string | null = body) => checkPromotion(manifest, notes, repo, api);
   promote();
+  // Editing both the release assets and the hidden comment cannot change the Actions record.
+  const original = manifest.files[0].sha256;
+  manifest.files[0].sha256 = 'c'.repeat(64);
+  assert.throws(() => promote(body.replace(original, manifest.files[0].sha256)), /evidence/);
+  manifest.files[0].sha256 = original;
+  proof.expired = true;
+  assert.throws(() => promote(), /evidence/);
+  proof.expired = false;
+  draft.head_branch = 'other';
+  assert.throws(() => promote(), /evidence/);
+  draft.head_branch = 'main';
   latest = 457;
   assert.throws(() => promote(), /upgrade.*release 457/);
   jobs = jobs.map(job => ({ ...job, name: job.name.replace('456', '457') }));
@@ -448,6 +465,11 @@ test('workflow only creates new tags and waits for full promotion to set Latest'
   assert.equal(inputs.dry_run.default, true);
   const steps = workflow.jobs.release.steps;
   const draft = steps.find((step: { run?: string }) => step.run?.includes('gh release create'));
+  const record = steps.find((step: { name?: string }) => step.name === 'Record stable upgrade evidence');
+  assert.equal(record?.if, 'inputs.dry_run == false && inputs.prerelease == false');
+  assert.ok(steps.indexOf(record) < steps.indexOf(draft));
+  assert.equal(record.with.name, 'upgrade-${{ steps.prepare.outputs.evidence }}-${{ github.run_attempt }}');
+  assert.equal(record.with['if-no-files-found'], 'error');
   assert.equal(draft.if, 'inputs.dry_run == false');
   assert.match(draft.run, /--latest=false/);
   assert.match(draft.run, /\|\| "\$PRERELEASE" == false .*--notes-file/);

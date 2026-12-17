@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { partial, rollout } from './channel.ts';
@@ -112,15 +113,27 @@ function checkReleaseEvidence(candidate: Run, stage: 'prerelease' | 'stable' | '
 // The release body survives manual publication and staged promotion without
 // adding an asset to the installed updater's checksummed file set.
 const marker = '<!-- opentv-upgrade ';
+const evidenceHash = (record: string) => createHash('sha256').update(record).digest('hex');
 type Promotion = { channel: string; version: string; tag: string; files: { name: string; sha256: string }[] };
 
 export function checkPromotion(manifest: Promotion, body: string | null, repo: string, api = releaseApi(repo)) {
   if (manifest.channel !== 'stable' || compareVersions(manifest.version, '0.1.4') < 0) return;
   const parts = body?.split(marker);
   const match = parts?.length === 2 &&
-    /^candidate=([1-9]\d*) attempt=([1-9]\d*) baseline=([1-9]\d*) sha=([a-f0-9]{40}) sums=([a-f0-9]{64}) -->/.exec(parts[1]);
+    /^candidate=([1-9]\d*) attempt=([1-9]\d*) baseline=([1-9]\d*) sha=([a-f0-9]{40}) sums=([a-f0-9]{64}) draft=([1-9]\d*) -->/.exec(parts[1]);
   if (!match) throw new Error('Missing or invalid stable upgrade evidence in release notes');
-  const [, id, attempt, baseline, sha, digest] = match;
+  const [record, id, attempt, baseline, sha, digest, draftId] = match;
+  // Release notes and assets are editable. Only trust a matching record from
+  // the main draft workflow, which can still be running its reusable sync job.
+  const draft: Run = JSON.parse(api(`actions/runs/${draftId}`));
+  const proof = 'upgrade-' + evidenceHash(marker + record) + '-';
+  const { artifacts }: { artifacts: { name: string; expired: boolean }[] } =
+    JSON.parse(api(`actions/runs/${draftId}/artifacts?per_page=100`));
+  if (String(draft.id) !== draftId || draft.head_repository.full_name !== repo || draft.head_branch !== 'main' ||
+      draft.event !== 'workflow_dispatch' || draft.path !== '.github/workflows/desktop-release.yml' ||
+      !artifacts.some(file => !file.expired && file.name.startsWith(proof))) {
+    throw new Error('Missing, expired or mismatched upgrade evidence from the main draft workflow');
+  }
   const run: Run = JSON.parse(api(`actions/runs/${id}`));
   if (candidateCommit(run, repo, id) !== sha || run.head_branch !== 'main' || String(run.run_attempt) !== attempt ||
       manifest.files.find(file => file.name === sums)?.sha256 !== digest ||
@@ -172,8 +185,10 @@ if (import.meta.main) {
   if (baseline) {
     if (!run.run_attempt || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) throw new Error('Invalid candidate attempt');
     const digest = await sha256(join(output, sums));
-    appendFileSync(join(temp, 'notes.md'),
-      `\n\n${marker}candidate=${id} attempt=${run.run_attempt} baseline=${baseline} sha=${sha} sums=${digest} -->\n`);
+    if (!/^[1-9]\d*$/.test(env.GITHUB_RUN_ID ?? '')) throw new Error('Invalid draft run ID');
+    const record = `${marker}candidate=${id} attempt=${run.run_attempt} baseline=${baseline} sha=${sha} sums=${digest} draft=${env.GITHUB_RUN_ID} -->`;
+    appendFileSync(join(temp, 'notes.md'), `\n\n${record}\n`);
+    if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `evidence=${evidenceHash(record)}\n`);
   }
   const summary = [`### ${tag} from candidate ${id} at ${sha}`, '', '```', checksums.trim(), '```', '',
     'Keep all GitHub assets for installed clients.', ''].join('\n');
