@@ -162,3 +162,12 @@ test('catalog resolution before dispatch is preparation even when the lookup fai
   assert.ok(Number(result().t1_ms) >= 20);
   assert.ok(Number(result().t4_ms) < Number(result().t1_ms));
 });
+
+test('local previous-frame extraction ignores the unused cloud binding', t => {
+  const { trace, result } = fixture(t, 'image');
+  trace.finish({ model: 'local:previous-frame', modelProvider: 'opendesign-account', estimatedCostUsd: 0, outcome: 'success' });
+  assert.equal(result().billing_route, 'local');
+  assert.equal(result().estimated_cost_usd, 0);
+  assert.equal(result().model_provider, 'unknown');
+  assert.equal(result().model_provider_unknown_reason, 'no_model_required');
+});

@@ -934,7 +934,7 @@ export class OpenTvTracker extends OpenTvTrackingClient {
     const provider = normalizeTrackingProvider(input.modelProvider);
     const model = normalizeTrackingModelId(input.model, input.billingRoute, input.modelProvider);
     const reason = input.outcome !== 'success' ? input.outcome :
-      !input.model && !input.modelProvider ? 'no_model_required' : 'not_reported';
+      !input.modelProvider && (!input.model || input.model === 'local:previous-frame') ? 'no_model_required' : 'not_reported';
     this.capture(
       'generation_finished',
       {

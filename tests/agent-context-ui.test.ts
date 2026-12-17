@@ -1255,3 +1255,15 @@ test('home tracking retains only the edited draft ID for each account and worksp
   tracking.edit(second, '  ');
   assert.notEqual(tracking.edit(second, 'new'), next);
 });
+
+test('attachment and restored home submissions keep their ID through retries and the first edit', async t => {
+  const vite = await createTestViteModuleLoader(t);
+  const { createHomeDraftTracking } = await vite.ssrLoadModule('/src/tracking/homeDraft.ts');
+  const tracking = createHomeDraftTracking();
+  const submitted = tracking.id('local');
+  assert.equal(tracking.id('local'), submitted);
+  assert.equal(tracking.edit('local', 'first edit'), submitted);
+  assert.equal(tracking.edit('local', 'more'), undefined);
+  tracking.reset('local');
+  assert.notEqual(tracking.id('local'), submitted);
+});

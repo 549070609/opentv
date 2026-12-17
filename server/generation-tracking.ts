@@ -91,14 +91,15 @@ export class GenerationTrace {
     const { prepare, queue, submit, generate, save } = this.elapsed;
     const stages = [prepare, queue, submit, generate, save].map(Math.round);
     const model = this.model || result.model;
-    const modelProvider = this.provider || result.modelProvider ||
+    const localFrame = !this.provider && model === 'local:previous-frame';
+    const modelProvider = localFrame ? undefined : this.provider || result.modelProvider ||
       (model?.startsWith('opendesign:') ? 'opendesign-account' : undefined);
     const details = result.error as { status?: number; statusCode?: number } | undefined;
     const status = details?.status ?? details?.statusCode;
     const cost = this.includedCharges !== undefined && result.estimatedCostUsd !== undefined
       ? result.estimatedCostUsd + ((this.actualCost ?? 0) - this.includedCharges)
       : this.actualCost ?? result.estimatedCostUsd;
-    const billingRoute = modelProvider ? resolveTrackingBillingRoute(modelProvider, this.providerKind) : undefined;
+    const billingRoute = localFrame ? 'local' : modelProvider ? resolveTrackingBillingRoute(modelProvider, this.providerKind) : undefined;
     // A catalog miss also returns 0. Only count zero for known free/local work or an explicit charge.
     const unpriced = cost === 0 && model && this.actualCost === undefined &&
       billingRoute !== 'local' && !model.startsWith('local:');
