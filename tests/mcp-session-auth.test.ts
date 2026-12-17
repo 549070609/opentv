@@ -46,3 +46,31 @@ test('sync rotates owned 0.1.2 and 0.1.3 HTTP hosts transactionally, leaving for
   await uninstallMcpHost({ ...options, host: 'cursor' });
   assert.deepEqual(JSON.parse(await readFile(file('cursor'), 'utf8')), { other: cursor.other, mcpServers: {} });
 });
+
+test('Agent bearers work only on their active turn and stay out of argv', async () => {
+  const { Hono } = await import('hono');
+  const { mcpSession, registerTurn } = await import('../server/local-auth.ts');
+  const { buildLocalCliInvocation, buildAcpMcpServers } = await import('../server/agents/runtime.ts');
+  const app = new Hono();
+  app.use('/mcp', mcpSession('global'));
+  app.get('/mcp', c => c.text('OK'));
+  const root = 'http://127.0.0.1:43010/mcp';
+  const mcpUrl = root + '?turn=00000000-0000-0000-0000-000000000001';
+  const revoke = registerTurn(mcpUrl);
+  const opts = { mcpUrl, mode: 'auto' as const, instructions: '', latestUserMsg: '', projectRootDir: '.' };
+  const codex = buildLocalCliInvocation({ ...opts, agentId: 'codex' });
+  const claude = buildLocalCliInvocation({ ...opts, agentId: 'claude' });
+  const token = codex.env.OPENTV_MCP_TOKEN;
+  assert.ok(token && token.length >= 43);
+  assert.ok(codex.args.some(a => a.includes('bearer_token_env_var')));
+  assert.ok(![...codex.args, ...claude.args].join(' ').includes(token));
+  assert.ok(claude.args.some(a => a.includes('Bearer ${OPENTV_MCP_TOKEN}')));
+  const [acp] = buildAcpMcpServers({ mcpUrl, repoRoot: '.', projectsDir: '.' });
+  assert.ok(acp.env.some(e => e.name === 'OPENTV_MCP_TOKEN' && e.value === token));
+  const headers = { Authorization: 'Bearer ' + token };
+  assert.equal((await app.request(mcpUrl, { headers })).status, 200);
+  assert.equal((await app.request(root, { headers })).status, 401);
+  assert.equal((await app.request(mcpUrl + '2', { headers })).status, 401);
+  revoke();
+  assert.equal((await app.request(mcpUrl, { headers })).status, 401);
+});

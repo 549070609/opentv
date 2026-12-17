@@ -23,11 +23,34 @@ export function apiSession(token: string): MiddlewareHandler {
 export function mcpSession(token: string): MiddlewareHandler {
   return async (c, next) => {
     if (c.req.method === 'OPTIONS') return next();
-    if (!matchesToken(c.req.raw.headers.get('Authorization'), 'Bearer ' + token)) {
+    if (!matchesToken(c.req.raw.headers.get('Authorization'), 'Bearer ' + (turns.get(c.req.url) ?? token))) {
       return c.json({ error: 'Authentication required' }, 401, {
         'WWW-Authenticate': 'Bearer', 'Cache-Control': 'no-store',
       });
     }
     return next();
   };
+}
+
+// External CLIs never need the unrestricted server bearer. The turn guard
+// still enforces project, revision, permissions and cancellation on every tool.
+const turns = new Map<string, string>();
+
+export function registerTurn(url: string) {
+  turns.set(url, sessionToken());
+  return () => turns.delete(url);
+}
+
+export function turnEnvironment(url?: string): Record<string, string> {
+  const token = url && turns.get(url);
+  return token ? { OPENTV_MCP_TOKEN: token } : {};
+}
+
+export function turnHeaders(url?: string, expandEnv = false) {
+  const token = url && turns.get(url);
+  return token ? { headers: { Authorization: 'Bearer ' + (expandEnv ? '${OPENTV_MCP_TOKEN}' : token) } } : {};
+}
+
+export function codexBearer(url?: string) {
+  return url && turns.has(url) ? ['-c', 'mcp_servers.opentv_session.bearer_token_env_var="OPENTV_MCP_TOKEN"'] : [];
 }
