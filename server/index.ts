@@ -394,6 +394,9 @@ export async function createServer(
     ? { profile: desktopProfileId(providers.configPath), instance: randomUUID() } : undefined;
   const instance = desktop?.instance ?? (desktopApp ? randomUUID() : undefined);
   const runtimeStatePath = options.runtimeStatePath ?? resolveRuntimeStatePath();
+  const mcpHostOptions = () => ({
+    repoRoot: REPO_ROOT, projectsDir: store.projectsRoot, appVersion: OPENTV_INSTALLER_APP_VERSION, session: session(),
+  });
   let startupMcpReady: Promise<void> = Promise.resolve();
   let failedMcpHosts: string[] = [];
   let newMcpHosts: string[] = [];
@@ -3458,7 +3461,7 @@ export async function createServer(
   });
 
   api.get('/mcp/config', async (c) => {
-    await waitForStartupMcpReady();
+    await (mcpToken ? startupMcpReady : waitForStartupMcpReady());
     const origin = mcpToken ? currentBaseUrl : resolveRequestOrigin(c.req.raw, currentBaseUrl);
     const { listMcpResourceCatalogAsync } = await import('./mcp/tools.ts');
     const { getClientConfigs } = await import('./mcp/http.ts');
@@ -3466,10 +3469,8 @@ export async function createServer(
     const baseConfig = getClientConfigs(origin, REPO_ROOT, resources, session());
     if (mcpToken) c.header('Cache-Control', 'no-store');
     const statusReport = await inspectMcpHostStatuses({
-      repoRoot: REPO_ROOT,
-      projectsDir: store.projectsRoot,
+      ...mcpHostOptions(),
       endpoint: baseConfig.endpoint,
-      appVersion: OPENTV_INSTALLER_APP_VERSION,
     });
     return c.json({
       ...baseConfig,
@@ -3562,6 +3563,7 @@ export async function createServer(
     if (body.transport !== undefined && body.transport !== 'stdio' && body.transport !== 'http') {
       return c.json({ error: 'Invalid transport; expected "stdio" or "http"' }, 400);
     }
+    await startupMcpReady;
     const result = await setupMcpHost({
       session: session(),
       host: body.host,
@@ -3580,6 +3582,9 @@ export async function createServer(
         result.transport === 'http'
           ? await checkHttpMcpEndpoint(result.endpoint, { session: session() })
           : await probeStdio(result.transportConfig as any);
+    }
+    if (!result.dryRun && !body.launcherOnly && verification?.ok !== false) {
+      failedMcpHosts = failedMcpHosts.filter(host => host !== result.host);
     }
     return c.json({ setup: result, verification });
   });
@@ -3617,12 +3622,8 @@ export async function createServer(
   });
 
   api.post('/mcp/sync', async (c) => {
-    const sync = await syncInstalledMcpHosts({
-      session: session(),
-      repoRoot: REPO_ROOT,
-      projectsDir: store.projectsRoot,
-      appVersion: OPENTV_INSTALLER_APP_VERSION,
-    });
+    await startupMcpReady;
+    const sync = await syncInstalledMcpHosts(mcpHostOptions());
     failedMcpHosts = sync.failedHosts ?? [];
     return c.json({ ok: true, sync });
   });
@@ -3863,12 +3864,7 @@ export async function createServer(
         },
         runtimeStatePath,
       ).catch(() => console.warn('Cannot publish private Studio runtime state'));
-      const mcpStartupOptions = {
-        session: session(),
-        repoRoot: REPO_ROOT,
-        projectsDir: store.projectsRoot,
-        appVersion: OPENTV_INSTALLER_APP_VERSION,
-      };
+      const mcpStartupOptions = mcpHostOptions();
       startupMcpReady = (async () => {
         if (shouldAutoConnectMcpOnStartup()) {
           await bootstrapDetectedMcpHosts({

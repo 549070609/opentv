@@ -69,6 +69,15 @@ test('desktop binds separate REST and MCP credentials to each launch and support
     const installed = JSON.parse(await readFile(configFile, 'utf8')).mcpServers.opentv;
     assert.equal(installed.url, url + '/mcp');
     assert.ok(installed.headers.Authorization === 'Bearer ' + mcpToken);
+    if (i === 0) {
+      const session = { endpoint: url + '/mcp', token: 'expired' };
+      await setupMcpHost({ home: env.OPENTV_HOME, projectsDir: env.OPENTV_PROJECTS_DIR, env,
+        host: 'cursor', transport: 'http', configFile, session });
+      const status = async () => (await (await request('/api/mcp/config', api)).json()).hostStatuses.cursor.status;
+      assert.equal(await status(), 'outdated');
+      assert.equal((await request('/api/mcp/sync', { ...api, 'Content-Type': 'application/json' }, 'POST')).status, 200);
+      assert.equal(await status(), 'connected');
+    }
     const cli = await CliClient.connect({ env });
     assert.equal(cli.mode, 'http');
     assert.equal((await cli.getAccountDetails()).signedIn, false);

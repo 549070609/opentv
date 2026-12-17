@@ -310,6 +310,8 @@ export const en = {
     title: 'Plugins & Built-In Skills',
     subtitle: 'Built-in creative skills and local workspace extensions.',
     mcpEndpoint: 'HTTP Streamable MCP Endpoint',
+    syncRetry: 'Sync failed. Check the host configuration and try again.',
+    staleSession: 'HTTP session authorization or address is stale.',
     httpSession: 'Copied HTTP settings expire when OpenDesign TV restarts. Copy them again or use Managed Stdio to reconnect automatically.',
     httpAvailability: 'Keep OpenDesign TV open to use HTTP.',
     stdioCommand: 'Stdio MCP Command',

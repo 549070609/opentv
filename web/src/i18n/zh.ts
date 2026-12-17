@@ -310,6 +310,8 @@ export const zh = {
     title: '插件与内置技能',
     subtitle: '管理内置创作技能与本地工作区扩展。',
     mcpEndpoint: 'HTTP Streamable MCP 地址',
+    syncRetry: '同步失败。请检查宿主配置后重新同步。',
+    staleSession: 'HTTP 会话授权或地址已失效',
     httpSession: '重启 OpenDesign TV 后，手动复制的 HTTP 配置会失效。请重新复制配置，或使用受管 Stdio 自动重连。',
     httpAvailability: '使用 HTTP 时请保持 OpenDesign TV 运行。',
     stdioCommand: 'Stdio MCP 启动命令',

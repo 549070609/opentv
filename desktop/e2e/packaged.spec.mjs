@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { checkLoopbackConnections, sampleMemory } from './startup.mjs';
@@ -126,5 +126,30 @@ test('manual HTTP setup explains session lifetime and the persistent transport',
     gate.resolve();
   }
   await expect(ui('mcp-session-note')).toContainText(/restart.*Stdio/);
+  await stop();
+});
+
+test('startup MCP failures identify the host and allow a sync retry with no connected clients', async ({ desktop }) => {
+  const home = desktop.env.OPENTV_HOME;
+  const configFile = path.join(desktop.home, 'cursor.json');
+  const desktopEndpoint = candidate ? 'candidate-test' : desktop.env.OPENTV_UPDATE_CHANNEL === 'test' ? 'candidate-prod' : 'stable';
+  desktop.env.OPENTV_AUTO_CONNECT_MCP = '0';
+  mkdirSync(home, { recursive: true });
+  writeFileSync(configFile, '{');
+  writeFileSync(path.join(home, 'install-state.json'), JSON.stringify({
+    managedBy: '@opentv/installer', hosts: { cursor: { transport: 'http', configFile, desktopEndpoint } },
+  }));
+  const { page, origin, ui, stop, runtime } = await desktop.start();
+  await page.goto(origin + '/mcp-hub');
+  await expect(ui('mcp-sync-failures')).toContainText('Cursor');
+  await page.route(/\/mcp\/sync$/, route => route.fulfill({ status: 500, json: { error: 'Retry unavailable' } }), { times: 1 });
+  await ui('mcp-sync-all-btn').click();
+  await expect(ui('mcp-sync-failures')).toContainText('Retry unavailable');
+  writeFileSync(configFile, JSON.stringify({ mcpServers: { opentv: { url: 'http://127.0.0.1:41730/mcp' } } }));
+  await ui('mcp-sync-all-btn').click();
+  await expect(ui('mcp-sync-failures')).toHaveCount(0);
+  const entry = JSON.parse(readFileSync(configFile, 'utf8')).mcpServers.opentv;
+  expect(entry.url).toBe(origin + '/mcp');
+  expect(entry.headers?.Authorization === 'Bearer ' + runtime.mcpToken).toBe(true);
   await stop();
 });

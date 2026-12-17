@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { lookup, parseConfig } from '../server/agent-models/engine/patch.ts';
-import { bootstrapDetectedMcpHosts, shouldAutoConnectMcpOnStartup, setupMcpHost, SUPPORTED_MCP_HOSTS, syncInstalledMcpHosts, uninstallMcpHost } from '../server/mcp/hosts.ts';
+import { bootstrapDetectedMcpHosts, inspectMcpHostStatuses, shouldAutoConnectMcpOnStartup, setupMcpHost, SUPPORTED_MCP_HOSTS, syncInstalledMcpHosts, uninstallMcpHost } from '../server/mcp/hosts.ts';
 
 test('sync rotates owned 0.1.2 and 0.1.3 HTTP hosts transactionally, leaving foreign entries and stdio alone', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'Studio 配置 '));
@@ -174,4 +174,33 @@ test('offline auto setup preserves the migration path for a legacy HTTP registra
   const sync = await syncInstalledMcpHosts({ home, env, session });
   assert.ok(sync.updatedHosts.includes('codex'));
   assert.ok((await readFile(config, 'utf8')).includes('Bearer fixture'));
+});
+
+test('HTTP host status checks the active profile, including legacy ports and same-port bearer rotation', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'studio-status-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const options = { home, projectsDir: home, env: { HOME: home, USERPROFILE: home } };
+  const session = { endpoint: 'http://127.0.0.1:49123/mcp', token: 'fixture-first' };
+  const hosts = ['cursor', 'codex', 'claude', 'hermes', 'opencode'];
+  for (const host of hosts) {
+    await setupMcpHost({ ...options, host, configFile: path.join(home, host + '.config'), transport: 'http' });
+  }
+  const file = path.join(home, 'install-state.json');
+  const state = JSON.parse(await readFile(file, 'utf8'));
+  for (const host of hosts) delete state.hosts[host].desktopEndpoint;
+  await writeFile(file, JSON.stringify(state));
+  const inspect = async (token: string) => (await inspectMcpHostStatuses({
+    ...options, endpoint: session.endpoint, session: { ...session, token },
+  })).hosts;
+  const legacy = await inspect(session.token);
+  await syncInstalledMcpHosts({ ...options, session });
+  const current = await inspect(session.token);
+  const rotated = await inspect('fixture-second');
+  for (const host of hosts) {
+    assert.equal(legacy[host].status, 'outdated', host);
+    assert.equal(current[host].status, 'connected', host);
+    assert.equal(rotated[host].status, 'outdated', host);
+    assert.match(rotated[host].reason ?? '', /authorization/i);
+    assert.ok(!JSON.stringify(rotated[host]).includes('fixture-'));
+  }
 });

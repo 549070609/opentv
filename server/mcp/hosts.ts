@@ -35,6 +35,7 @@ function readDefaultAppVersion(): string {
 
 export const MCP_SERVER_NAME = 'opentv';
 export const DEFAULT_MCP_TOOL_TIMEOUT_SEC = 1200;
+const defaultHttpEndpoint = `http://127.0.0.1:${DEFAULT_OPENTV_PORT}/mcp`;
 export const OPENTV_INSTALLER_OWNER = '@opentv/installer';
 export const OPENTV_INSTALLER_APP_VERSION = readDefaultAppVersion();
 export const SUPPORTED_MCP_HOSTS = [
@@ -500,7 +501,7 @@ export function isOwnedEntry(
   if (!existing || typeof existing !== 'object' || Array.isArray(existing)) return false;
   const { command, url } = existing as { command?: unknown; url?: unknown };
   if (typeof url === 'string') {
-    return !command && [saved?.endpoint ?? endpoint, `http://127.0.0.1:${DEFAULT_OPENTV_PORT}/mcp`].includes(url);
+    return !command && [saved?.endpoint ?? endpoint, defaultHttpEndpoint].includes(url);
   }
   if (!command) return false;
   const args = entryArguments(existing);
@@ -744,9 +745,7 @@ async function setupMcpHostUnlocked(
   const projectsDir = path.resolve(
     options.projectsDir ?? env.OPENTV_PROJECTS_DIR ?? path.join(os.homedir(), 'OpenTVProjects'),
   );
-  const endpoint = (
-    options.endpoint?.trim() || options.session?.endpoint || `http://127.0.0.1:${DEFAULT_OPENTV_PORT}/mcp`
-  ).replace(/\/+$/, '');
+  const endpoint = (options.endpoint?.trim() || options.session?.endpoint || defaultHttpEndpoint).replace(/\/+$/, '');
   const launcherPath = path.join(home, 'run-mcp.mjs');
   const statePath = path.join(home, 'install-state.json');
   const dryRun = Boolean(options.dryRun);
@@ -996,11 +995,17 @@ async function inspectManagedSkillsInDir(options: {
   return { installedSkills, upToDate };
 }
 
+// Older installs had no ownership flag. Only the default URL is unambiguous.
+function httpOwner(record?: HostInstallRecord) {
+  return record?.desktopEndpoint ?? ((record?.endpoint ?? defaultHttpEndpoint) === defaultHttpEndpoint ? 'stable' : 'custom');
+}
+
 export async function inspectMcpHostStatuses(options: {
   repoRoot?: string;
   home?: string;
   projectsDir?: string;
   endpoint?: string;
+  session?: McpSession;
   appVersion?: string;
   platform?: NodeJS.Platform;
   execPath?: string;
@@ -1014,9 +1019,8 @@ export async function inspectMcpHostStatuses(options: {
   const projectsDir = path.resolve(
     options.projectsDir ?? env.OPENTV_PROJECTS_DIR ?? path.join(os.homedir(), 'OpenTVProjects'),
   );
-  const endpoint = (
-    options.endpoint?.trim() || `http://127.0.0.1:${DEFAULT_OPENTV_PORT}/mcp`
-  ).replace(/\/+$/, '');
+  const { session } = options;
+  const endpoint = (options.endpoint?.trim() || session?.endpoint || defaultHttpEndpoint).replace(/\/+$/, '');
   const appVersion = options.appVersion ?? OPENTV_INSTALLER_APP_VERSION;
   const launcherPath = path.join(home, 'run-mcp.mjs');
   const statePath = path.join(home, 'install-state.json');
@@ -1039,7 +1043,6 @@ export async function inspectMcpHostStatuses(options: {
   const dismissedSet = new Set(dismissedHosts);
 
   const hosts: Record<string, McpHostStatusSummary> = {};
-  const defaultHttpEndpoint = `http://127.0.0.1:${DEFAULT_OPENTV_PORT}/mcp`;
 
   for (const host of SUPPORTED_MCP_HOSTS) {
     const saved = Object.hasOwn(savedHosts, host) ? savedHosts[host] : undefined;
@@ -1117,7 +1120,10 @@ export async function inspectMcpHostStatuses(options: {
       }
     } else if (entry.transport === 'http') {
       const normalizedUrl = (entry.url ?? '').replace(/\/+$/, '');
-      if (normalizedUrl && normalizedUrl !== endpoint && normalizedUrl !== defaultHttpEndpoint) {
+      if (session && httpOwner(saved) === sessionProfile(session, env)) {
+        const expected = hostEntry(host, { type: 'http', url: session.endpoint }, session);
+        if (fingerprint(entry.raw) !== fingerprint(expected)) reasons.push('HTTP session authorization or address is stale.');
+      } else if (normalizedUrl && normalizedUrl !== endpoint && normalizedUrl !== defaultHttpEndpoint) {
         reasons.push(`Configured HTTP endpoint (${normalizedUrl}) differs from ${endpoint}.`);
       }
     }
@@ -1229,7 +1235,7 @@ async function uninstallMcpHostUnlocked(
   const statePath = path.join(home, 'install-state.json');
   const force = Boolean(options.force);
   const removeSkills = options.removeSkills !== false;
-  const endpoint = `http://127.0.0.1:${DEFAULT_OPENTV_PORT}/mcp`;
+  const endpoint = defaultHttpEndpoint;
 
   const tx = new InstallTransaction(home);
   const changes: Change[] = [];
@@ -1597,7 +1603,6 @@ async function syncInstalledMcpHostsUnlocked(options: SyncOptions): Promise<Sync
   });
   const updatedHosts: string[] = [];
   const failedHosts: string[] = [];
-  const defaultEndpoint = `http://127.0.0.1:${DEFAULT_OPENTV_PORT}/mcp`;
 
   for (const [host, record] of hostEntries) {
     if (!isSupportedMcpHost(host)) continue;
@@ -1615,9 +1620,7 @@ async function syncInstalledMcpHostsUnlocked(options: SyncOptions): Promise<Sync
     }
     if (record.transport === 'http') {
       const session = options.session;
-      // Older installs had no ownership flag. Only the default URL is unambiguous.
-      const owner = record.desktopEndpoint ?? ((record.endpoint ?? defaultEndpoint) === defaultEndpoint ? 'stable' : 'custom');
-      if (!session || !existing.present || owner !== sessionProfile(session, env)) continue;
+      if (!session || !existing.present || httpOwner(record) !== sessionProfile(session, env)) continue;
       if (existing.transport !== 'http' || !isStudioEndpoint(existing.url)) { failedHosts.push(host); continue; }
       const next = hostEntry(host, { type: 'http', url: session.endpoint }, session);
       if (fingerprint(existing.raw) === fingerprint(next)) continue;
@@ -1644,7 +1647,7 @@ async function syncInstalledMcpHostsUnlocked(options: SyncOptions): Promise<Sync
 
     try {
       await setupMcpHostUnlocked(
-        { ...options, host, transport: 'stdio', endpoint: record.endpoint ?? defaultEndpoint,
+        { ...options, host, transport: 'stdio', endpoint: record.endpoint ?? defaultHttpEndpoint,
           repoRoot, home, projectsDir, configFile, skillsDirectory: record.skillsDirectory, installSkills: false },
         { repair: true },
       );
@@ -1969,9 +1972,7 @@ async function bootstrapDetectedMcpHostsUnlocked(
   const projectsDir = path.resolve(
     options.projectsDir ?? env.OPENTV_PROJECTS_DIR ?? path.join(os.homedir(), 'OpenTVProjects'),
   );
-  const endpoint = (
-    options.endpoint?.trim() || options.session?.endpoint || `http://127.0.0.1:${DEFAULT_OPENTV_PORT}/mcp`
-  ).replace(/\/+$/, '');
+  const endpoint = (options.endpoint?.trim() || options.session?.endpoint || defaultHttpEndpoint).replace(/\/+$/, '');
   const appVersion = options.appVersion ?? OPENTV_INSTALLER_APP_VERSION;
   const installSkills = options.installSkills !== false;
   const dryRun = Boolean(options.dryRun);
@@ -2033,7 +2034,7 @@ async function bootstrapDetectedMcpHostsUnlocked(
       continue;
     }
     const existing = await readExistingHostEntry(host, configFile);
-    const legacy = existing.transport === 'http' && existing.url === `http://127.0.0.1:${DEFAULT_OPENTV_PORT}/mcp`;
+    const legacy = existing.transport === 'http' && existing.url === defaultHttpEndpoint;
     if (existing.present && ((legacy && sessionProfile(options.session, env) !== 'stable') ||
         !isOwnedEntry(existing.raw, undefined, launcherPath, endpoint, repoRoot))) {
       skippedConflictHosts.push(host);
