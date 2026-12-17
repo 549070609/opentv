@@ -28,8 +28,8 @@ import { startMemorySampler } from './memory-sampler.ts';
 import { cacheDirectory, pruneOldCaches } from './compile-cache.ts';
 import type { createUpdateTracking } from './updateTracking.ts';
 import type { UpdateBanner } from './updateBanner.ts';
-import { draftHandler } from './canvasDraftIpc.ts';
-import { guardCanvasLeave } from './canvasLeave.ts';
+import { draftHandler } from './canvasDraftFrame.ts';
+import type { guardCanvasLeave } from './canvasLeave.ts';
 import { startDiagnostics } from './observability.ts';
 import { resolveIsolatedDesktopHome } from '../../server/config-path.ts';
 import { desktopLocaleFallback, pinFirstLocale, resolveDesktopConfigPath, readPersistedDesktopPreferences, resolveDesktopStartupTheme } from './preferences.ts';
@@ -337,20 +337,6 @@ async function requestRelaunch(win: BrowserWindow | null, beforeRelaunch?: () =>
   return Boolean(relaunchAfterStop);
 }
 
-async function confirmDiscard(win: BrowserWindow) {
-  const t = strings();
-  const result = await dialog.showMessageBox(win, {
-    title: BRAND.displayName,
-    type: 'info',
-    message: t.saveFailed,
-    detail: t.leaveWarning,
-    buttons: t.leaveButtons,
-    defaultId: 0,
-    cancelId: 0,
-  });
-  return result.response === 1;
-}
-
 function resolveDesktopIconPath(): string | undefined {
   const candidates = [
     path.resolve(srcDir, '..', 'build', 'icon.png'),
@@ -423,7 +409,7 @@ function registerIpc(): void {
   }
   handle('opentv:tracking-context', () => tracker?.getDesktopTrackingContext());
   ipcMain.handle('opentv:canvas-drafts', draftHandler(() => mainWindow,
-    async () => (await import('./canvasDrafts.ts')).desktopDrafts(profile, API_ENV)));
+    async () => (await import('./canvasDraftIpc.ts')).createDraftHandler(profile, API_ENV, app)));
   handle('opentv:storage', async (win, command: StorageCommand, group: StorageGroup) => {
     const frame = win.webContents.mainFrame;
     // Recheck after asynchronous scans and the native confirmation dialog.
@@ -700,6 +686,8 @@ function openMainWindow(preferences = readPersistedDesktopPreferences({ configPa
 }
 
 async function createMainWindow(preferences: typeof startupPreferences, initial: boolean): Promise<void> {
+  const { guardCanvasLeave, confirmDiscard } = await import('./canvasLeave.ts');
+  if (startupFailed || shutdown.active) return;
   const native = await import('./nativeWindow.ts').catch(failStartup);
   if (!native || startupFailed || shutdown.active) return;
   const { win, theme } = native.createNativeWindow({
@@ -753,7 +741,7 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
   });
 
   // A cancelled close must leave startup untouched, including on macOS.
-  afterCanvasSave = guardCanvasLeave(win, () => startupFailed || shutdown.active, () => confirmDiscard(win), {
+  afterCanvasSave = guardCanvasLeave(win, () => startupFailed || shutdown.active, () => confirmDiscard(win, dialog, strings()), {
     canFlush: recovery.canFlush,
     onCloseApproved() {
       closing = true;

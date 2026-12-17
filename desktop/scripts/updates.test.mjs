@@ -1050,7 +1050,7 @@ describe('desktop update entry points', () => {
         const module = {};
         runInNewContext(code, {
           window: startup.dom, Event, setInterval, clearInterval, clearTimeout,
-          module, require: id => startup.loadModule?.(id, electron) ?? startup.mocks?.[id] ?? startup.modules?.[id] ?? mocks[id] ?? require(id), process: runtime, URL, setTimeout, performance: startup.clock ?? performance,
+          module, require: id => (startup.onImport?.(id), startup.loadModule?.(id, electron) ?? startup.mocks?.[id] ?? startup.modules?.[id] ?? mocks[id] ?? require(id)), process: runtime, URL, setTimeout, performance: startup.clock ?? performance,
           console: startup.console ?? console,
           setImmediate: entry === 'observability' ? callback => rethrows.push(callback) : setImmediate,
           ...entry === 'permissionGuide' && { setInterval, clearInterval, clearTimeout },
@@ -1785,6 +1785,39 @@ describe('desktop update entry points', () => {
       assert.equal(f.dialogs.length, fail ? 2 : 1);
       if (fail) assert.equal(f.dialogs[1].message, `Unable to start ${BRAND.displayName}`);
     }
+  });
+
+  test('draft IPC loads on demand, reports import failure and never reloads during approved quit', async t => {
+    let imports = 0;
+    const f = await desktopFixture(t, 'linux', false, 'silent', {}, 'system', {
+      onImport(id) {
+        if (id === './canvasDraftIpc.ts' && ++imports === 1) throw new Error('draft chunk unavailable');
+      },
+    });
+    assert.equal(imports, 0);
+    f.event.sender.emit('did-navigate', {}, f.event.senderFrame.url);
+    const list = () => f.bridge.canvasDrafts({ action: 'list', scope: 'local' });
+    await assert.rejects(list(), /draft chunk unavailable/);
+    assert.deepEqual((await list()).keys, []);
+    const beforeQuit = imports;
+    assert.ok(beforeQuit > 0);
+    f.app.quit();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(imports, beforeQuit);
+    assert.ok(f.actions.includes('stop'));
+    // This fixture mocks quit. Deliver the final event before profile cleanup
+    // so Windows can unlink the real SQLite file.
+    f.app.emit('quit');
+    await assert.rejects(list(), { code: 'ERR_INVALID_STATE' });
+  });
+
+  test('a draft request cannot migrate to a new document while the handler loads', async t => {
+    const f = await desktopFixture(t, 'linux', false);
+    const navigate = () => f.event.sender.emit('did-navigate', {}, f.event.senderFrame.url);
+    navigate();
+    const first = f.bridge.canvasDrafts({ action: 'list', scope: 'local' });
+    navigate();
+    await assert.rejects(first, /Canvas editor changed/);
   });
 
   test('Settings shares localized checks with the Mac and Linux menus and is the sole Windows entry', async t => {
