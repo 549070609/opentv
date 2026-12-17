@@ -1,4 +1,5 @@
 import { BRAND } from '../../shared/brand.ts';
+import type { UpdateStatus } from '../../shared/update-status.ts';
 import { resolveRuntimeStatePath } from '../../server/mcp/runtime-path.ts';
 import { formatStorage, storageGroups, storageText, type StorageCommand, type StorageGroup } from '../../shared/storage.ts';
 import { createInventory } from './storage.ts';
@@ -16,8 +17,9 @@ import type { DesktopAppInfo, DesktopMenuAction, DesktopPlatform } from './prelo
 import { parseUiLocale, type UiLocale } from '../../shared/ui-preferences.ts';
 import { isAllowedExternalUrl } from '../../shared/external-urls.ts';
 import { updateReadiness, type UpdateChannel } from './updatePolicy.ts';
-import { createDesktopUpdates, createShutdown } from './updates.ts';
 import { prepareInstallUnlessRelaunching, stopThenRelaunch, type PendingRelaunch } from './relaunch.ts';
+import { desktopTargetRoute, parseOpenTargetArgs, type DesktopOpenTarget } from './relaunchRoute.ts';
+import { createDesktopUpdates, createShutdown, updateErrorCategory } from './updates.ts';
 import { ownsUpdateProtocol, toastRequest, updateProtocolFor } from './windowsUpdateToast.ts';
 import { createDesktopTracker } from './desktopTracking.ts';
 import { createSessionHealth } from './sessionHealth.ts';
@@ -114,6 +116,8 @@ const inventory = createInventory({
   runtime: resolveRuntimeStatePath(),
 });
 
+let relaunchRoute: string | undefined;
+let relaunch: typeof import('./updateRelaunch.ts') | undefined;
 let pendingOpenTarget: DesktopOpenTarget | null = parseOpenTargetArgs(initialArgs);
 
 const timing = startupTiming();
@@ -147,15 +151,13 @@ const sidecar: DesktopSidecarManager = new DesktopSidecarManager({
   appVersion: app.getVersion(),
   isPackaged: app.isPackaged,
   onFocusStudio: (payload) => {
-    if (shutdown.active) return;
-    const target: DesktopOpenTarget | null =
-      payload.projectId || payload.view
-        ? {
-            ...(payload.projectId ? { projectId: payload.projectId } : {}),
-            ...(payload.canvasId ? { canvasId: payload.canvasId } : {}),
-            ...(payload.view ? { view: payload.view } : {}),
-          }
-        : null;
+    const { projectId, canvasId, view } = payload;
+    const target = projectId || view ? { projectId, canvasId, view } : null;
+    if (shutdown.active) {
+      reopenRequested = true;
+      if (target) enqueue({ route: desktopTargetRoute(target) });
+      return;
+    }
     if (mainWindow && !mainWindow.isDestroyed()) {
       focusMainWindow(mainWindow);
       // If SSE was paused/disconnected (e.g. hidden tab), navigate directly.
@@ -163,9 +165,7 @@ const sidecar: DesktopSidecarManager = new DesktopSidecarManager({
         enqueue({ route: desktopTargetRoute(target) });
       }
     } else if (app.isReady()) {
-      if (target) {
-        pendingOpenTarget = target;
-      }
+      if (target) pendingOpenTarget = target;
       void openMainWindow();
     }
   },
@@ -256,10 +256,15 @@ app.on('quit', () => health?.end());
 // Launch health and performance share a tracker independent of the lazy updater.
 const performanceTracker = !candidate && updateChannel === 'stable' ? tracker : undefined;
 let updateTracking: ReturnType<typeof createUpdateTracking> | undefined;
-async function initializeUpdates() {
-  if (!performanceTracker) return;
-  const { createUpdateTracking } = await import('./updateTracking.ts');
-  updateTracking = createUpdateTracking(appRoot, profile, app.getVersion(), performanceTracker);
+let loadingTracking: Promise<void> | undefined;
+function initializeUpdates() {
+  if (!tracker || updateChannel === 'none' || API_ENV === 'test' || updateTracking) return;
+  return loadingTracking ??= import('./updateTracking.ts').then(({ createUpdateTracking }) => {
+    updateTracking = createUpdateTracking(appRoot, profile, app.getVersion(), tracker, updateChannel);
+  }).catch(() => {
+    loadingTracking = undefined;
+    diagnostics.logger.log('updater', 'warn', 'tracking_load_failed');
+  });
 }
 
 // Protocol links can replace the initial document immediately after loadURL.
@@ -284,19 +289,28 @@ shutdown = createShutdown(
     await stopThenRelaunch(() => recovery.stop(), () => relaunchAfterStop,
       () => diagnostics.logger.log('main', 'warn', 'relaunch_after_failed_sidecar_stop'));
   },
-  () => app.quit(),
+  automatic => {
+    if (automatic !== undefined && relaunch && (reopenRequested || pending.length)) {
+      return relaunch.afterCommit(profile, app, automatic, pending);
+    }
+    app.quit();
+  },
   reason => {
     const t = strings();
-    const detail = reason === 'withdrawn' ? t.withdrawn : reason === 'offline' ? t.offline :
+    const detail = reason === 'move' ? updates.installMessages![currentLocale()].detail : reason === 'withdrawn' ? t.withdrawn : reason === 'offline' ? t.offline :
       reason === 'failed' ? t.verificationFailed : t.installFailed;
     dialog.showErrorBox(BRAND.displayName, detail);
   },
   {
     report: event => updateTracking?.report(event),
+    beforeRestart: target => relaunch?.saveRestart(profile, target, pending, mainWindow, sidecarAppUrl),
     flush: () => updateTracking ? updateTracking.flush() : health?.flushLaunch(),
     staged: () => relaunchAfterStop ? undefined : updates?.staged,
   },
-  prepareInstallUnlessRelaunching(() => Boolean(relaunchAfterStop), () => updates),
+  async (mode, beforeNative) => {
+    if (!relaunchAfterStop && updates?.staged) relaunch ??= await import('./updateRelaunch.ts');
+    return prepareInstallUnlessRelaunching(() => Boolean(relaunchAfterStop), () => updates)(mode, beforeNative);
+  },
 );
 
 // open() joins this supervised launch and handles any failure with the window.
@@ -397,10 +411,11 @@ function dispatchMenuAction(action: DesktopMenuAction): void {
 }
 
 let updates: ReturnType<typeof createDesktopUpdates>;
-
+let updateStatus: UpdateStatus = null;
 function sendUpdateStatus() {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('opentv:update-checking', updates.manual);
+    mainWindow.webContents.send('opentv:update-status', updateStatus);
   }
 }
 
@@ -621,7 +636,7 @@ function installMenu(): void {
   const checkItem = {
     label: t.check,
     enabled: app.isPackaged && updateChannel !== 'none',
-    click: () => { void checkForUpdates()?.catch(() => {}); },
+    click: () => { void checkForUpdates()?.catch(() => diagnostics.logger.log('updater', 'warn', 'check_failed')); },
   };
   const template: Array<Record<string, unknown>> = [
     ...(platform === 'darwin'
@@ -752,6 +767,7 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
       void loadPermissionGuide().then(mod => mod.pickDisplaySource(callback), () => callback({})),
   });
   mainWindow = win;
+  reopenRequested = false;
   win.webContents.on('did-finish-load', sendUpdateStatus);
   void win.webContents.setVisualZoomLevelLimits(1, 1);
 
@@ -811,7 +827,9 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
     initialUrl(origin) {
       const target = pendingOpenTarget;
       pendingOpenTarget = null;
-      return target ? new URL(desktopTargetRoute(target), origin).href : origin;
+      const route = target ? desktopTargetRoute(target) : !pending.length && relaunchRoute;
+      relaunchRoute = undefined;
+      return route ? new URL(route, origin).href : origin;
     },
     loaded() {
       loaded = true;
@@ -889,17 +907,32 @@ app.on('second-instance', (_event, argv, cwd, data) => {
   const activation = target ? { route: desktopTargetRoute(target) } : findActivation(args, isolated, cwd);
   if (activation) enqueue(activation);
   else if (mainWindow && !mainWindow.isDestroyed()) focusMainWindow(mainWindow);
-  else if (app.isReady() && !shutdown.active) void openMainWindow();
+  else if (shutdown.active) reopenRequested = true;
+  else if (app.isReady()) void openMainWindow();
 });
 
+let reopenRequested = false;
 app.on('window-all-closed', () => {
   if (platform !== 'darwin') {
     app.quit();
+  } else if (updates?.staged && !shutdown.active && !startupFailed) {
+    const target = updates.staged.target;
+    void updateReadiness(sidecar.origin).then(async state => {
+      if (state !== 'idle' || shutdown.active || mainWindow || draining || pending.length || updates.staged?.target !== target) return;
+      reopenRequested = false;
+      const result = await shutdown.quit(async () => await updateReadiness(sidecar.origin) === 'idle' &&
+        !reopenRequested && !mainWindow && !draining && !pending.length);
+      if (!shutdown.active && (reopenRequested || pending.length)) void openMainWindow();
+      if (result === 'withdrawn' && !shutdown.active && !updates.staged) void updates.check('scheduled').catch(() => diagnostics.logger.log('updater', 'warn', 'check_failed'));
+    });
   }
 });
 
 app.on('activate', () => {
-  if (shutdown.active) return;
+  if (shutdown.active) {
+    reopenRequested = true;
+    return;
+  }
   if (!mainWindow && app.isReady()) {
     void openMainWindow();
   } else if (mainWindow && !mainWindow.isDestroyed()) {
@@ -927,13 +960,16 @@ app.on('before-quit', event => {
 });
 
 const restartAndInstall: typeof shutdown.restartAndInstall = async (updater, version) => {
-  if (updates.staged?.target !== version) return;
+  if (shutdown.active || updates.staged?.target !== version) return;
+  reopenRequested = false;
   if (await updateReadiness(sidecar.origin) !== 'idle') {
     if (!updates.mandatory) dialog.showErrorBox(BRAND.displayName, strings().waitForTasks);
     return;
   }
   const win = mainWindow;
-  if (!win || win.isDestroyed()) return shutdown.restartAndInstall(updater, version);
+  if (!win || win.isDestroyed()) return shutdown.restartAndInstall(updater, version).finally(() => {
+    if (!shutdown.active && (reopenRequested || pending.length)) void openMainWindow();
+  });
   await afterCanvasSave('quit', async () => {
     // Never hide the window or stop the service until the final check succeeds.
     win.setEnabled(false);
@@ -944,6 +980,7 @@ const restartAndInstall: typeof shutdown.restartAndInstall = async (updater, ver
       if (!shutdown.active && !win.isDestroyed()) win.setEnabled(true);
     }
   });
+  if (!shutdown.active && pending.length) void drainActivations();
 };
 
 function createUpdates() {
@@ -957,7 +994,9 @@ function createUpdates() {
   }
 
   return createDesktopUpdates({
+    initialize: initializeUpdates,
     logger: diagnostics.logger.updater,
+    macLocation: async () => (await import('./macInstall.ts')).macInstallEligibility(process.execPath, () => (app as typeof app & { isInApplicationsFolder(): boolean }).isInApplicationsFolder()),
     report(event) {
       diagnostics.logger.log('updater', 'error_category' in event ? 'warn' : 'info', event.type, {
         outcome: 'outcome' in event ? event.outcome : undefined,
@@ -969,6 +1008,10 @@ function createUpdates() {
     channel: updateChannel,
     currentVersion: app.getVersion(),
     changed: syncUpdateBanner,
+    status(value) {
+      updateStatus = value;
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('opentv:update-status', value);
+    },
     invalidated() {
       windowsUpdateToast = undefined;
       if (menuUpdateVersion) {
@@ -976,7 +1019,7 @@ function createUpdates() {
         installMenu();
       }
     },
-    async required(version, ready, url) {
+    async required(version, ready, url, move) {
       const t = strings();
       const state = await updateReadiness(sidecar.origin);
       if (shutdown.active) return;
@@ -997,7 +1040,7 @@ function createUpdates() {
       const install = state === 'idle' && ready;
       const { response } = await show({
         type: 'warning', message,
-        detail: state === 'unavailable' ? t.paused : install ? t.unsupportedVersion : t.retryRequired,
+        detail: move ? updates.installMessages![currentLocale()].detail : state === 'unavailable' ? t.paused : install ? t.unsupportedVersion : t.retryRequired,
         buttons: [install ? t.saveRestart : t.recheck, t.downloadManually, t.quit + '…'],
         defaultId: 0, cancelId: 2,
       });
@@ -1019,6 +1062,7 @@ function createUpdates() {
       if (shutdown.active) return;
       const t = strings();
       const details = {
+        move: updates.installMessages?.[currentLocale()].detail,
         current: t.current(app.getVersion()),
         development: t.development,
         unsupported: t.unsupported,
@@ -1028,9 +1072,8 @@ function createUpdates() {
       };
       await show({
         type: 'info',
-        message: notice === 'current'
-          ? t.upToDate
-          : t.checkFailed,
+        message: notice === 'move' ? updates.installMessages![currentLocale()].title :
+          notice === 'current' ? t.upToDate : t.checkFailed,
         detail: details[notice],
         buttons: [t.ok],
         defaultId: 0,
@@ -1126,6 +1169,13 @@ void app.whenReady().then(async () => {
   if (platform !== 'win32') powerMonitor.on('shutdown', () => { health?.end(); diagnostics.endSession(); });
   app.setName(BRAND.displayName);
 
+  if (platform === 'darwin') autoUpdater.on('error', error => {
+    diagnostics.logger.log('updater', 'warn', 'native_error', { category: updateErrorCategory(error) });
+  });
+  if (existsSync(path.join(profile, 'relaunch-route.json'))) {
+    relaunch = await import('./updateRelaunch.ts');
+    relaunchRoute = relaunch.consume(profile, app.getVersion(), isolated, pending, Boolean(pendingOpenTarget));
+  }
   updates = createUpdates();
   diagnostics.ready();
   registerIpc();
@@ -1133,7 +1183,9 @@ void app.whenReady().then(async () => {
   if (performanceTracker) {
     app.on('will-quit', startMemorySampler(performanceTracker, () => app.getAppMetrics(), () => sidecar.readRss()));
   }
-  await Promise.all([openMainWindow(startupPreferences, true), initializeUpdates()]);
+  // Only cross-version confirmations need tracking before the first check.
+  const pendingUpdate = ['pending-update.json', 'pending-update-results.json'].some(file => existsSync(path.join(profile, file)));
+  await Promise.all([openMainWindow(startupPreferences, true), pendingUpdate && initializeUpdates()]);
   if (startupFailed || shutdown.active) return;
   if (cacheDir) {
     flushCompileCache();

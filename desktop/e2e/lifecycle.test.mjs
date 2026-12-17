@@ -480,3 +480,13 @@ test('DMG installs copy the mounted app and retain the installed path across a r
   await assert.rejects(installMacBundle(mount, parent, {}, copy), /Expected one app bundle/);
   assert.deepEqual(copies, []);
 });
+
+test('Mac lifecycle installs use unique directories in the disposable user Applications folder', async t => {
+  const { installationDirectory } = await import('./lifecycle.mjs');
+  const home = await workspace(t);
+  const first = await installationDirectory('darwin', home);
+  const second = await installationDirectory('darwin', home);
+  assert.notEqual(first, second);
+  assert.ok(first.startsWith(join(home, 'Applications', 'otv-')));
+  assert.ok(second.startsWith(join(home, 'Applications', 'otv-')));
+});

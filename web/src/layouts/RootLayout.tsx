@@ -522,9 +522,9 @@ export function RootLayout() {
         />
       )}
       {!mountedBuild && !hosted && <LoginNotice />}
-      {!hosted && updateReady && !updateReady.dismissed && (
+      {!hosted && updateReady && (!updateReady.dismissed || updateReady.exhausted) && (
         <Suspense fallback={null}>
-          <LazyUpdateReadyNotice update={updateReady} />
+          <LazyUpdateReadyNotice key={updateReady.version} update={updateReady} />
         </Suspense>
       )}
       {!hosted && (

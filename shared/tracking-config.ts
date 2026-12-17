@@ -1176,7 +1176,6 @@ export function isBillingDashboard(url: URL): boolean {
 }
 
 // Let mounted builds discard the entire standalone attribution writer.
-declare const __OPENTV_MOUNTED__: boolean;
 export function buildOpenDesignOutboundUrl(input: OutboundAttributionInput): BuiltOutboundLink {
   let cleanUrl = cleanOpenDesignOutboundUrl(input.target, input.locale);
   if (input.target === 'billing_plan' || input.target === 'billing_recharge') {

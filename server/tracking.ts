@@ -783,7 +783,7 @@ export class OpenTvTrackingClient {
   capture(
     event: string,
     properties?: Record<string, unknown>,
-    ctx?: RequestTrackingContext,
+    ctx?: RequestTrackingContext & { eventUuid?: string },
   ): void {
     if (ctx?.dnt) return;
     try {
@@ -815,7 +815,7 @@ export class OpenTvTrackingClient {
         is_packaged: this.buildChannel !== 'source',
       });
       client.capture({
-        event,
+        event, uuid: ctx?.eventUuid,
         identity: { anonymousId, deviceId: anonymousId, sessionId, userId: userId || null },
         context: {
           custom: ctx?.surface === 'desktop'
