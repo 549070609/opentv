@@ -1,7 +1,16 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 
-export const repo = 'nexu-io/opentv';
+function resolveRepository(env: NodeJS.ProcessEnv = process.env) {
+  const slug = env.GITHUB_REPOSITORY;
+  return slug && /^[\w.-]+\/[\w.-]+$/.test(slug) ? slug : 'nexu-io/opentv';
+}
+
+function expectedRepository(env: NodeJS.ProcessEnv) {
+  return env.GITHUB_REPOSITORY_ID === '1496612577';
+}
+
+export const repo = resolveRepository();
 export const github = `https://github.com/${repo}`;
 export function api(path: string, ...args: string[]) {
   return JSON.parse(execFileSync('gh', ['api', `repos/${repo}/${path}`, ...args], {
@@ -24,8 +33,8 @@ type Event = {
   comment?: { body: string; created_at: string; user: { login: string } };
 };
 
-export function trusted(pr: Pull, sha: string) {
-  return pr.state === 'open' && pr.base.ref === 'main' && pr.head.repo?.full_name === repo &&
+export function trusted(pr: Pull, sha: string, targetRepo = repo) {
+  return pr.state === 'open' && pr.base.ref === 'main' && pr.head.repo?.full_name === targetRepo &&
     /^[0-9a-f]{40}$/.test(sha) && pr.head.sha === sha;
 }
 
@@ -81,7 +90,8 @@ function matchesComment(pr: Pull, created: string, prefix: string | undefined, g
 }
 
 export function plan(event: Event, env: NodeJS.ProcessEnv, get = api) {
-  if (env.GITHUB_REPOSITORY !== repo) return skip('Unexpected repository.');
+  if (!expectedRepository(env)) return skip('Unexpected repository.');
+  const targetRepo = resolveRepository(env);
   if (env.GITHUB_EVENT_NAME === 'schedule') {
     if (env.GITHUB_REF !== 'refs/heads/main') return skip('Nightlies require main.');
     return { id: 'nightly', sha: env.GITHUB_SHA, platforms: Object.keys(platforms) };
@@ -92,7 +102,7 @@ export function plan(event: Event, env: NodeJS.ProcessEnv, get = api) {
   if (env.GITHUB_EVENT_NAME === 'workflow_run') {
     const run = event.workflow_run;
     if (run?.event !== 'pull_request' || run.conclusion !== 'success' ||
-        run.path !== '.github/workflows/desktop-preview-label.yml' || run.head_repository?.full_name !== repo) {
+        run.path !== '.github/workflows/desktop-preview-label.yml' || run.head_repository?.full_name !== targetRepo) {
       return skip('Expected a successful same-repository label signal.');
     }
     // The PR controls the run title. Treat it only as a hint, never as authorization.
@@ -100,7 +110,7 @@ export function plan(event: Event, env: NodeJS.ProcessEnv, get = api) {
     if (!label) return skip('Expected a desktop preview label and PR number.');
     target = label[1];
     pr = get(`pulls/${label[2]}`);
-    if (!trusted(pr, run.head_sha) || pr.head.ref !== run.head_branch ||
+    if (!trusted(pr, run.head_sha, targetRepo) || pr.head.ref !== run.head_branch ||
         !pr.labels.some(l => l.name === 'preview:' + target)) {
       return skip('The preview label or PR head changed. Reapply the label.');
     }
@@ -115,7 +125,7 @@ export function plan(event: Event, env: NodeJS.ProcessEnv, get = api) {
     if (!command) return skip('Expected /pack mac|win|all [SHA] [test].');
     target = command[1];
     pr = get(`pulls/${event.issue.number}`);
-    if (!trusted(pr, pr.head.sha)) return skip('Only open, same-repository PRs targeting main are eligible.');
+    if (!trusted(pr, pr.head.sha, targetRepo)) return skip('Only open, same-repository PRs targeting main are eligible.');
     if (!matchesComment(pr, event.comment.created_at, command[2], get)) {
       return skip('Cannot confirm this comment targets the current head. Review it and retry with its SHA or a preview label.');
     }
@@ -187,7 +197,7 @@ if (import.meta.main) {
     const request = plan(JSON.parse(readFileSync(env.GITHUB_EVENT_PATH!, 'utf8')), env);
     if (request) appendFileSync(env.GITHUB_OUTPUT!,
       `id=${request.id}\nsha=${request.sha}\nplatforms=${JSON.stringify(request.platforms)}\n`);
-  } else if (process.argv[2] === 'comment') {
+  } else if (process.argv[2] === 'comment' && expectedRepository(env)) {
     comment(Number(env.PREVIEW_ID!.slice(3)), env.PREVIEW_SHA!, env.GITHUB_RUN_ID!, JSON.parse(env.PLATFORMS!));
   }
 }

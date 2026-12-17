@@ -15,7 +15,7 @@ const pr = {
   base: { ref: 'main' }, head: { repo: { full_name: repo }, ref: 'feature/preview', sha },
 };
 const env = {
-  GITHUB_REPOSITORY: repo, GITHUB_EVENT_NAME: 'issue_comment',
+  GITHUB_REPOSITORY: repo, GITHUB_REPOSITORY_ID: '1496612577', GITHUB_EVENT_NAME: 'issue_comment',
   GITHUB_ACTOR: 'developer', GITHUB_TRIGGERING_ACTOR: 'developer',
 };
 const request = {
@@ -67,6 +67,21 @@ test('label relay requires the expected successful same-repository run, current 
   assert.equal(plan(label, target, path => path === 'pulls/32' ? { ...pr, head: { ...pr.head, repo: null } } : grant(path)), undefined);
 });
 
+test('preview requires the canonical repository ID and follows a rename for PR and run heads', () => {
+  for (const GITHUB_REPOSITORY_ID of [undefined, '123']) {
+    assert.equal(plan(request, { ...env, GITHUB_REPOSITORY_ID }, () => assert.fail('unexpected API call')), undefined);
+    execFileSync(process.execPath, ['.github/scripts/desktop-preview.ts', 'comment'], {
+      env: { GITHUB_REPOSITORY: repo, GITHUB_REPOSITORY_ID },
+    });
+  }
+  const renamed = { full_name: 'nexu-io/renamed' };
+  const lookup = (path: string) => path === 'pulls/32' ? { ...pr, head: { ...pr.head, repo: renamed } } : grant(path);
+  assert.equal(plan(request, { ...env, GITHUB_REPOSITORY: renamed.full_name }, lookup)?.sha, sha);
+  const run = { workflow_run: { ...signal, head_repository: renamed } };
+  assert.equal(plan(run, { ...target, GITHUB_REPOSITORY: renamed.full_name }, lookup)?.sha, sha);
+  assert.equal(plan(label, { ...target, GITHUB_REPOSITORY: renamed.full_name }, lookup), undefined);
+});
+
 test('reject forks, stale approvals, issue comments outside PRs and unauthorized actors including reruns', () => {
   for (const headRepo of [null, { full_name: 'fork/repo' }]) {
     assert.equal(plan(request, env, () => ({ ...pr, head: { ...pr.head, repo: headRepo } })), undefined);
@@ -111,6 +126,9 @@ test('preview workflow isolates signing, comment permissions and optional test-c
   assert.match(jobs.build.secrets.APPLE_TEAM_ID, /matrix.platform == 'mac-arm64'/);
   assert.equal(jobs.build.secrets.OPENTV_TEST_ENDPOINTS, '${{ secrets.OPENTV_TEST_ENDPOINTS }}');
   assert.match(jobs.build.secrets.APPLE_SIGNING_CERTIFICATE_BASE64, /matrix.platform == 'mac-arm64'/);
+  for (const job of [jobs.request, jobs.comment]) {
+    assert.equal(job.steps.at(-1).env.GITHUB_REPOSITORY_ID, '${{ github.repository_id }}');
+  }
   assert.equal(jobs.comment.permissions['pull-requests'], 'write');
   assert.equal(jobs.request.permissions['pull-requests'], 'read');
   assert.equal(jobs.request.permissions.actions, 'read');

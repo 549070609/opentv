@@ -162,16 +162,17 @@ test('NSIS rejects a matching digest with the wrong signer before staging or reg
   assert.equal(fixture.quit, undefined);
 });
 
-test('NSIS treats a rollback to the original OpenTV feed as current without accepting other legacy names', async t => {
+test('NSIS accepts OpenTV installers while treating a rollback to 0.1.0 as current', async t => {
   const { publish, sha512, updates, calls, updater } = await nsisFixture(t);
   updater.allowDowngrade = true; // Setting an updater channel can enable this.
   publish({ url: '0.1.0/OpenTV-0.1.0-win-x64-setup.exe', sha512 }, '0.1.0');
   await updates.check('manual');
   assert.equal(updater.allowDowngrade, false);
   assert.deepEqual(calls.splice(0), ['current']);
-  publish({ url: '1.2.3/OpenTV-1.2.3-win-x64-setup.exe', sha512 });
+  const url = '1.2.3/OpenTV-1.2.3-win-x64-setup.exe';
+  publish({ url, sha512 });
   await updates.check('manual');
-  assert.deepEqual(calls, ['failed']);
+  assert.deepEqual(calls, [stable + url, 'confirm 1.2.3']);
 });
 
 test('NSIS disarms a downloaded installer and stale click on rollback, including rollback at quit', async t => {
