@@ -10,6 +10,7 @@ import JSZip from 'jszip';
 import { VALID_MP4_BUFFER } from './fixtures/media.ts';
 import { exportProjectZip, importCanvasFromZip, importProjectZip } from '../server/projects/archive.ts';
 import { createServer } from './fixtures/server.ts';
+import { classifyDiagnosticError } from '../server/diagnostics.ts';
 import type { AssetRef, CanvasNode, ProjectMetadata } from '../shared/types.ts';
 
 async function fixture(t: TestContext) {
@@ -294,6 +295,23 @@ test('hand-packed Windows bundles skip Explorer metadata and unrelated files', a
   }
 });
 
+test('a ZIP with several project folders is a 400 validation error on synchronous import', async t => {
+  const { app, store } = await fixture(t);
+  const { project, canvas } = await store.createProject({ name: 'Two folders' });
+  const zip = new JSZip();
+  for (const folder of ['first', 'second']) {
+    zip.file(folder + '/project.json', JSON.stringify(project));
+    zip.file(folder + '/' + project.canvases[0].file, JSON.stringify(canvas));
+  }
+  const response = await app.request('/api/projects/import?wait=1', {
+    method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: await zip.generateAsync({ type: 'arraybuffer' }),
+  });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, 'Invalid archive: contains 2 project folders. Import one project at a time.');
+  assert.equal(classifyDiagnosticError('Invalid archive: contains 2 project folders. Import one project at a time.').category,
+    'validation_error');
+});
+
 test('official example directories import with their canvases and media', async t => {
   const { store } = await fixture(t);
   for (const name of ['short-drama-neon-rain', 'comic-drama-cyber-changan']) {
@@ -386,4 +404,49 @@ test('lazy desktop archive upload forwards the captured session header and resol
   assert.ok(address && typeof address === 'object');
   const { uploadBundle, importedCanvasRoute } = await import('../desktop/src/import-bundle.ts');
   assert.equal(importedCanvasRoute(await uploadBundle('http://127.0.0.1:' + address.port, file, 'fixture')), '/projects/a%20b/canvas/c');
+});
+
+test('a project folder imports beside loose files at the archive root', async t => {
+  const { store } = await fixture(t);
+  const { project, canvas } = await store.createProject({ name: 'Loose root files' });
+  const zip = new JSZip();
+  zip.file('README-from-user.txt', 'notes');
+  zip.file('说明 文件.md', 'notes');
+  zip.file('__MACOSX/._README-from-user.txt', 'fork');
+  zip.file('.DS_Store', 'finder');
+  zip.file('我的 项目/project.json', JSON.stringify(project));
+  zip.file('我的 项目/' + project.canvases[0].file, JSON.stringify(canvas));
+  zip.file('我的 项目/assets/draft', 'kept');
+  const copy = await importProjectZip(store, await zip.generateAsync({ type: 'nodebuffer' }));
+  assert.equal(copy.canvas.id, canvas.id);
+  assert.equal(await fs.readFile(path.join(copy.project.rootDir, 'assets/draft'), 'utf8'), 'kept');
+  for (const name of ['README-from-user.txt', '说明 文件.md']) {
+    await assert.rejects(fs.stat(path.join(copy.project.rootDir, name)), { code: 'ENOENT' });
+  }
+
+  // A loose file may share a name with a project file in either entry order.
+  for (const order of [['我的 项目/README.md', 'README.md'], ['README.md', '我的 项目/README.md']]) {
+    const named = new JSZip();
+    named.file('我的 项目/project.json', JSON.stringify(project));
+    named.file('我的 项目/' + project.canvases[0].file, JSON.stringify(canvas));
+    for (const name of order) named.file(name, 'notes');
+    assert.equal((await importProjectZip(store, await named.generateAsync({ type: 'nodebuffer' }))).canvas.id, canvas.id);
+  }
+
+  zip.file('README-from-user.txt:stream', 'invalid', { createFolders: false });
+  await assert.rejects(importProjectZip(store, await zip.generateAsync({ type: 'nodebuffer' })), /Unsafe path/);
+  zip.remove('README-from-user.txt:stream');
+  zip.file('../escape', 'invalid', { createFolders: false });
+  await assert.rejects(importProjectZip(store, await zip.generateAsync({ type: 'nodebuffer' })),
+    /Unsafe path|invalid relative path/);
+  zip.remove('../escape');
+  zip.file('other/notes.txt', 'unrelated folder');
+  await assert.rejects(importProjectZip(store, await zip.generateAsync({ type: 'nodebuffer' })), /missing project\.json/);
+  zip.remove('other');
+  zip.file('second/project.json', JSON.stringify(project));
+  // The message is bounded and carries no folder names, which could be huge or
+  // match unrelated error rules in the UI.
+  for (let i = 0; i < 50; i++) zip.file(`Timeout ${'x'.repeat(200)} ${i}/project.json`, JSON.stringify(project));
+  await assert.rejects(importProjectZip(store, await zip.generateAsync({ type: 'nodebuffer' })),
+    { message: 'Invalid archive: contains 52 project folders. Import one project at a time.' });
 });
