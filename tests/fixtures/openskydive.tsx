@@ -1,3 +1,4 @@
+import { mountApi } from '@/api/transport';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
@@ -40,3 +41,14 @@ function setPlatform(platform: string) {
 }
 render();
 Object.assign(window, { stops, statusRequests, render, setPlatform, readOpenSkydivePrefs, writeOpenSkydivePrefs });
+
+function hostVoice() {
+  mountApi({ manifest: { name: 'opentv' }, sdk: {
+    fetch: async (input: string) => {
+      document.body.dataset.route = input;
+      return Response.json({ whisperReady: true });
+    },
+    session: { on: () => () => {} },
+  } as unknown as Parameters<typeof mountApi>[0]['sdk'] });
+}
+Object.assign(window, { hostVoice, unmountVoice: () => root.unmount() });

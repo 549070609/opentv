@@ -50,9 +50,9 @@ test('managed sidecar receives the PAC result before Node starts and bypasses lo
     const { OPENTV_EXTRA_CA_CERTS, HOST, PORT, NODE_USE_SYSTEM_CA, HTTPS_PROXY, NO_PROXY } = process.env;
     (await import('${module.href}')).installDesktopNetwork(process);
     const { NODE_USE_ENV_PROXY } = process.env;
-    http.createServer((req, res) => res.end(JSON.stringify({
+    const server = http.createServer((req, res) => res.end(JSON.stringify({
       ok: true, pid: process.pid, OPENTV_EXTRA_CA_CERTS, NODE_USE_ENV_PROXY, NODE_USE_SYSTEM_CA, HTTPS_PROXY, NO_PROXY, flags: process.execArgv,
-    }))).listen(+PORT, HOST, () => process.send({ type: 'opentv:ready', url: 'http://' + HOST + ':' + PORT }));
+    }))).listen(+PORT, HOST, () => process.send({ type: 'opentv:ready', url: 'http://' + HOST + ':' + server.address().port }));
     process.on('message', msg => {
       if (msg === 'opentv:shutdown') process.exit(0);
       if (msg === 'opentv:rss') process.send({ type: 'opentv:rss', rss: 321 });

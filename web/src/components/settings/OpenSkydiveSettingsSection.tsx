@@ -12,6 +12,7 @@ import RiStopLine from 'open-design-ui/icons/stop-line';
 import { Button } from 'open-design-ui/button';
 import { storageText } from '@shared/storage';
 import { getHost, nativePermissions, relaunchAndReturn, type NativePermissionSnapshot } from '../../host';
+import { useI18n } from '../../store/useI18n';
 import { useAppStore } from '../../store/useAppStore';
 import { LazyStyle } from '../common/LazyStyle';
 import voiceCss from '@/components/voice/voiceStyles';
@@ -57,6 +58,7 @@ function formatSize(mb: number | null): string {
 }
 
 export function OpenSkydiveSettingsSection() {
+  const t = useI18n();
   const locale = useAppStore((s) => s.locale);
   const isZh = locale === 'zh-CN';
   const accountStatus = useAppStore((s) => s.accountStatus);
@@ -229,8 +231,7 @@ export function OpenSkydiveSettingsSection() {
         pushToast(data.error || (isZh ? '启动内置本地视觉模型失败' : 'Failed to start local VLM'), 'error');
       } else {
         pushToast(
-          data.running
-            ? (isZh ? '内置本地视觉模型已就绪 (127.0.0.1:8086)' : 'Local VLM is ready on 127.0.0.1:8086')
+          data.running ? t.agentFeedback.providerReady
             : (isZh ? '正在加载 Qwen2.5-VL-7B 到本机 Apple Silicon...' : 'Loading Qwen2.5-VL-7B on Apple Silicon...'),
           'info',
         );
@@ -240,7 +241,6 @@ export function OpenSkydiveSettingsSection() {
       setVlmStarting(false);
     }
   };
-
   const handleStopLocalVlm = async () => {
     setBusyId('qwen2.5-vl-7b');
     try {

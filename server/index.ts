@@ -2,6 +2,9 @@ import { BRAND } from '../shared/brand.ts';
 import { withTraceSampling } from './providers/amr-request.ts';
 import { GenerationTrace } from './generation-tracking.ts';
 import { deferDesktopNetwork, installDesktopNetwork } from './desktop-proxy.ts';
+import { sessionProfile } from './mcp/session.ts';
+import { validateLoopbackMcpEndpoint } from './mcp/endpoint.ts';
+import { apiSession, listenerOrigin, matchesToken, mcpSession, sessionToken } from './local-auth.ts';
 import { cleanupLocalIntegrations } from './mcp/cleanup.ts';
 import { ChildProcessRegistry } from './child-processes.ts';
 import { ArchiveTooLarge, receiveArchive } from './projects/archive-upload.ts';
@@ -95,7 +98,7 @@ import {
   syncInstalledMcpHosts,
   uninstallMcpHost,
 } from './mcp/hosts.ts';
-import { startupMaintenance, announceDesktopReady } from './desktop-startup.ts';
+import { startupMaintenance, announceDesktopReady, announceEmbeddedReady } from './desktop-startup.ts';
 import {
   clearRuntimeStateIfOwned,
   DEFAULT_OPENTV_PORT,
@@ -234,6 +237,7 @@ export interface ServerOptions {
 }
 
 export interface OpenTvServerHandle {
+  apiToken?: string;
   app: Hono;
   server: ReturnType<typeof createAdaptorServer>;
   port: number;
@@ -258,30 +262,6 @@ function resolveRequestOrigin(req: Request, fallbackUrl: string): string {
     return `${proto}://${host}`;
   }
   return fallbackUrl;
-}
-
-function validateLoopbackMcpEndpoint(rawUrl: string): string {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    throw new McpSetupError('MCP_ENDPOINT_INVALID', `Invalid MCP endpoint URL: ${rawUrl}`, 400);
-  }
-  const allowedHosts = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
-  if (
-    parsed.protocol !== 'http:' ||
-    !allowedHosts.has(parsed.hostname.toLowerCase()) ||
-    parsed.pathname !== '/mcp' ||
-    parsed.search ||
-    parsed.hash
-  ) {
-    throw new McpSetupError(
-      'MCP_ENDPOINT_INVALID',
-      'Only loopback http://127.0.0.1:<port>/mcp or http://localhost:<port>/mcp endpoints are allowed.',
-      400,
-    );
-  }
-  return parsed.toString();
 }
 
 // The new asynchronous composer, queued follow-ups and the blocking API
@@ -345,7 +325,10 @@ export async function createServer(
   );
 
   const store = new ProjectStore(options.projectsDir, { hosted: !!options.canAccessProject });
-  const desktopApp = process.env.OPENTV_DESKTOP_APP === '1';
+  const env = process.env;
+  const desktopApp = env.OPENTV_DESKTOP_APP === '1';
+  const apiToken = desktopApp ? sessionToken() : undefined;
+  const mcpToken = desktopApp ? sessionToken() : undefined;
   const templateStore = new TemplateStore(options.templatesPath, options.prismCatalog);
   const runtime = options.canAccessProject ? undefined : options.runtimeConfig ?? desktopRuntimeConfig();
   const config = () => runtime?.current() ?? defaultRuntimeConfig;
@@ -399,18 +382,23 @@ export async function createServer(
   );
 
   const jobs = new HttpJobs(executor, options.jobLimits);
-  let currentBaseUrl = `http://${host}:${configuredPort || DEFAULT_OPENTV_PORT}`;
+  let currentBaseUrl = listenerOrigin(host, configuredPort || DEFAULT_OPENTV_PORT);
   // The Studio CLI runs on the same machine as this server. Hosted clients
   // can arrive through a different site, protocol and port.
   const localMcpUrl = (address: string, port: number) => {
     const loopback = address === 'localhost' ? 'localhost' : address.includes(':') ? '[::1]' : '127.0.0.1';
     return `http://${loopback}:${port}/mcp`;
   };
+  const session = () => mcpToken ? { endpoint: currentBaseUrl + '/mcp', token: mcpToken } : undefined;
   const shouldWriteRuntimeState =
     options.writeRuntimeState ?? process.env.OPENTV_WRITE_RUNTIME_STATE === '1';
   const desktop = desktopSecrets && desktopApp
     ? { profile: desktopProfileId(providers.configPath), instance: randomUUID() } : undefined;
+  const instance = desktop?.instance ?? (desktopApp ? randomUUID() : undefined);
   const runtimeStatePath = options.runtimeStatePath ?? resolveRuntimeStatePath();
+  const mcpHostOptions = () => ({
+    repoRoot: REPO_ROOT, projectsDir: store.projectsRoot, appVersion: OPENTV_INSTALLER_APP_VERSION, session: session(),
+  });
   let startupMcpReady: Promise<void> = Promise.resolve();
   let failedMcpHosts: string[] = [];
   let newMcpHosts: string[] = [];
@@ -441,6 +429,8 @@ export async function createServer(
   const children = new ChildProcessRegistry();
   app.use('*', (c, next) => children.run(() => withTraceSampling(c.req.raw.headers.get('traceparent'),
     () => !extractRequestTrackingContext(c.req.raw).dnt && tracker.isActive(), next)));
+  if (apiToken) app.use(standaloneApiPrefix + '/*', apiSession(apiToken));
+  if (mcpToken) app.use('/mcp', mcpSession(mcpToken));
   // Also covers /api/opentv and the independently mounted billing and remake routes.
   app.use(standaloneApiPrefix + '/*', guardApiRequests(!!options.canAccessProject, options.trustedOrigins));
   const { afterProxy, markPending } = deferDesktopNetwork(app, options.initialProxy);
@@ -557,7 +547,11 @@ export async function createServer(
   }, 200, { 'Cache-Control': 'no-store' }));
 
   api.get('/health', async (c) => {
-    if (desktop) c.header('X-OpenTV-Instance', desktop.instance);
+    if (instance) c.header('X-OpenTV-Instance', instance);
+    if (apiToken && !matchesToken(c.req.raw.headers.get('X-OpenTV-Token'), apiToken)) {
+      c.header('X-OpenTV-Auth', 'required');
+      return c.json({ ok: true, version: healthVersion(), pid: process.pid });
+    }
     const media = c.req.query('media') === '0' ? {} : await getMediaToolStatus();
     return c.json({
       ok: true,
@@ -3409,17 +3403,16 @@ export async function createServer(
   });
 
   api.get('/mcp/config', async (c) => {
-    await waitForStartupMcpReady();
-    const origin = resolveRequestOrigin(c.req.raw, currentBaseUrl);
+    await (mcpToken ? startupMcpReady : waitForStartupMcpReady());
+    const origin = mcpToken ? currentBaseUrl : resolveRequestOrigin(c.req.raw, currentBaseUrl);
     const { listMcpResourceCatalogAsync } = await import('./mcp/tools.ts');
     const { getClientConfigs } = await import('./mcp/http.ts');
     const resources = await listMcpResourceCatalogAsync(skillStore);
-    const baseConfig = getClientConfigs(origin, REPO_ROOT, resources);
+    const baseConfig = getClientConfigs(origin, REPO_ROOT, resources, session());
+    if (mcpToken) c.header('Cache-Control', 'no-store');
     const statusReport = await inspectMcpHostStatuses({
-      repoRoot: REPO_ROOT,
-      projectsDir: store.projectsRoot,
+      ...mcpHostOptions(),
       endpoint: baseConfig.endpoint,
-      appVersion: OPENTV_INSTALLER_APP_VERSION,
     });
     return c.json({
       ...baseConfig,
@@ -3455,7 +3448,7 @@ export async function createServer(
   };
 
   api.post('/mcp/check', async (c) => {
-    const origin = resolveRequestOrigin(c.req.raw, currentBaseUrl);
+    const origin = mcpToken ? currentBaseUrl : resolveRequestOrigin(c.req.raw, currentBaseUrl);
     const body = (await c.req.json().catch(() => ({}))) as {
       mode?: 'both' | 'http' | 'stdio';
       endpoint?: string;
@@ -3470,7 +3463,7 @@ export async function createServer(
       : defaultEndpoint;
     const nodeRuntime = resolveExternalNodeRuntime();
     const [httpCheck, stdioCheck] = await observeConnection(tracker, c.req.raw, 'mcp_check', () => Promise.all([
-      mode === 'stdio' ? Promise.resolve(null) : checkHttpMcpEndpoint(endpoint),
+      mode === 'stdio' ? Promise.resolve(null) : checkHttpMcpEndpoint(endpoint, { session: session() }),
       mode === 'http'
         ? Promise.resolve(null)
         : probeStdio({
@@ -3490,7 +3483,7 @@ export async function createServer(
   });
 
   api.post('/mcp/setup', async (c) => {
-    const origin = resolveRequestOrigin(c.req.raw, currentBaseUrl);
+    const origin = mcpToken ? currentBaseUrl : resolveRequestOrigin(c.req.raw, currentBaseUrl);
     const body = (await c.req.json().catch(() => ({}))) as {
       host?: string;
       transport?: 'stdio' | 'http';
@@ -3506,10 +3499,11 @@ export async function createServer(
     if (body.transport !== undefined && body.transport !== 'stdio' && body.transport !== 'http') {
       return c.json({ error: 'Invalid transport; expected "stdio" or "http"' }, 400);
     }
+    await startupMcpReady;
     const host = body.host;
     const setup = async () => {
       const result = await setupMcpHost({
-        host,
+        session: session(), host,
         transport: body.transport ?? 'stdio',
         endpoint: `${origin.replace(/\/+$/, '')}/mcp`,
         repoRoot: REPO_ROOT,
@@ -3523,8 +3517,11 @@ export async function createServer(
       if (body.verify !== false && !result.dryRun) {
         verification =
           result.transport === 'http'
-            ? await checkHttpMcpEndpoint(result.endpoint)
+            ? await checkHttpMcpEndpoint(result.endpoint, { session: session() })
             : await probeStdio(result.transportConfig as any);
+      }
+      if (!result.dryRun && !body.launcherOnly && verification?.ok !== false) {
+        failedMcpHosts = failedMcpHosts.filter(host => host !== result.host);
       }
       return { setup: result, verification };
     };
@@ -3565,9 +3562,9 @@ export async function createServer(
   });
 
   api.post('/mcp/sync', async (c) => {
-    const sync = await observeConnection(tracker, c.req.raw, 'mcp_sync', () => syncInstalledMcpHosts({
-      repoRoot: REPO_ROOT, projectsDir: store.projectsRoot, appVersion: OPENTV_INSTALLER_APP_VERSION,
-    }), result => result.failedHosts?.length ? false : result.synced || undefined);
+    await startupMcpReady;
+    const sync = await observeConnection(tracker, c.req.raw, 'mcp_sync', () => syncInstalledMcpHosts(mcpHostOptions()),
+      result => result.failedHosts?.length ? false : result.synced || undefined);
     failedMcpHosts = sync.failedHosts ?? [];
     return c.json({ ok: true, sync });
   });
@@ -3607,8 +3604,8 @@ export async function createServer(
     const { handleMcpHttp } = await import('./mcp/http.ts');
     const { adaptService } = await remake();
     return handleMcpHttp(c.req.raw, {
-      onFailure: failure('mcp'),
-      peer: peerSocket(c),
+      onFailure: failure('mcp'), peer: peerSocket(c),
+      studioOrigin: currentBaseUrl,
       canAccessProject: options.canAccessProject ? id => canReadProject(c, id) : undefined,
       eventsShutdown: eventsShutdown.signal,
       store, executor, providers, templateStore, adaptService,
@@ -3776,7 +3773,7 @@ export async function createServer(
         if (addr && typeof addr.port === 'number') {
           actualPort = addr.port;
         }
-        currentBaseUrl = `http://${targetHost}:${actualPort}`;
+        currentBaseUrl = listenerOrigin(targetHost, actualPort);
         agentRuntime.setMcpUrl(localMcpUrl(targetHost, actualPort));
         resolve();
       };
@@ -3797,17 +3794,13 @@ export async function createServer(
           projectsDir: store.projectsRoot,
           version: OPENTV_INSTALLER_APP_VERSION,
           startedAt: new Date().toISOString(),
-          desktop,
-          managedBy: process.env.OPENTV_DESKTOP_APP === '1' ? 'desktop-sidecar' : 'server',
+          desktop, instance, apiToken, mcpToken, mcpProfile: mcpToken ? sessionProfile(undefined, env) : undefined,
+          managedBy: desktopApp ? 'desktop-sidecar' : 'server',
           ...(desktopAppPath ? { desktopAppPath } : {}),
         },
         runtimeStatePath,
-      ).catch(() => undefined);
-      const mcpStartupOptions = {
-        repoRoot: REPO_ROOT,
-        projectsDir: store.projectsRoot,
-        appVersion: OPENTV_INSTALLER_APP_VERSION,
-      };
+      ).catch(() => console.warn('Cannot publish private Studio runtime state'));
+      const mcpStartupOptions = mcpHostOptions();
       startupMcpReady = (async () => {
         if (shouldAutoConnectMcpOnStartup()) {
           await observeConnection(tracker, undefined, 'auto_connect', () => bootstrapDetectedMcpHosts({
@@ -3869,6 +3862,7 @@ export async function createServer(
   return {
     app,
     server,
+    apiToken,
     get port() {
       return actualPort;
     },
@@ -3904,8 +3898,11 @@ const entryArg = process.argv[1];
 if (entryArg && path.resolve(entryArg) === path.resolve(__filename)) {
   const initialProxy = installDesktopNetwork(process);
   monitorDesktopFaults();
-  const starting = startServer({ initialProxy });
-  const desktopShutdown = process.env.OPENTV_DESKTOP_APP === '1'
+  const env = process.env;
+  const embedded = env.OPENTV_HOST === 'dsh' && env.OPENTV_DESKTOP_APP !== '1';
+  // A DSH panel does not own the desktop's discovery file or installed hosts.
+  const starting = startServer({ initialProxy, writeRuntimeState: !embedded });
+  const desktopShutdown = env.OPENTV_DESKTOP_APP === '1'
     ? watchDesktopParent(async () => (await starting).close(), () => {
       void starting.then(handle => handle.watcher.refresh(), () => {});
     }) : undefined;
@@ -3920,9 +3917,10 @@ if (entryArg && path.resolve(entryArg) === path.resolve(__filename)) {
         process.exit(0);
       });
       if (desktopShutdown && process.connected) {
-        process.on('message', message => { void desktopRequest(handle.port, message); });
+        process.on('message', message => { void desktopRequest(handle.port, message, handle.apiToken); });
       }
-      if (desktopShutdown) announceDesktopReady(handle.url, desktopShutdown);
+      if (desktopShutdown) announceDesktopReady(handle.url, desktopShutdown, handle.apiToken);
+      else if (embedded) announceEmbeddedReady(env, handle.url);
       process.once('SIGINT', shutdown);
       process.once('SIGTERM', shutdown);
     })

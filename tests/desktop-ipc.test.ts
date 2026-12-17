@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -90,4 +91,22 @@ test('only watchdog diagnostics forward a bounded stall measurement to the shell
     { type: 'diagnostic', scope: 'server_error', category: 'timeout', stallMs: 2501, stallSince: 12345 },
     { type: 'diagnostic', scope: 'server_error', category: 'timeout' },
   ]);
+});
+
+test('authenticated desktop diagnostics bypass the environment proxy', async t => {
+  const { createServer } = await import('node:http');
+  let authorized = false;
+  const server = createServer((req, res) => {
+    authorized = req.headers['x-opentv-token'] === 'fixture' && req.url === '/api/diagnostics/export';
+    res.end('fixture');
+  });
+  server.listen(0, '127.0.0.1');
+  t.after(() => { server.close(); });
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const proxy = t.mock.method(globalThis, 'fetch', async () => { throw new Error('unexpected global fetch'); });
+  await desktopRequest(address.port, { type: 'diagnostics', id: 'auth' }, 'fixture');
+  assert.equal(proxy.mock.callCount(), 0);
+  assert.equal(authorized, true);
 });

@@ -220,21 +220,12 @@ async function drainActivations(): Promise<void> {
           await navigateTo(mainWindow, activation.route);
           continue;
         }
-        const { uploadBundle } = await import('./import-bundle.ts');
-        if (!sidecarAppUrl || !mainWindow || shutdown.active) {
-          pending.unshift(activation);
-          break;
-        }
-        const payload = await uploadBundle(sidecarAppUrl, activation.file) as {
-          project?: { id?: string; activeCanvasId?: string };
-          canvas?: { id?: string };
-        };
-        const projectId = payload.project?.id;
-        if (projectId && mainWindow && !mainWindow.isDestroyed()) {
-          const canvasId = payload.canvas?.id || payload.project?.activeCanvasId;
-          const route = `/projects/${encodeURIComponent(projectId)}/canvas`;
-          await navigateTo(mainWindow, canvasId ? `${route}/${encodeURIComponent(canvasId)}` : route);
-        }
+        const origin = sidecarAppUrl;
+        const token = sidecar.apiToken;
+        const { uploadBundle, importedCanvasRoute } = await import('./import-bundle.ts');
+        if (shutdown.active || sidecarAppUrl !== origin || sidecar.apiToken !== token) throw new Error('Local service unavailable');
+        const route = importedCanvasRoute(await uploadBundle(origin, activation.file, token));
+        if (route && mainWindow && !mainWindow.isDestroyed()) await navigateTo(mainWindow, route);
       } catch (err) {
         const t = strings();
         const message = err instanceof Error ? err.message : String(err);
@@ -271,6 +262,7 @@ const recovery = desktopRecovery({
   tracker, diagnostics, Window: BrowserWindow, dialogs: dialog, manager: sidecar,
   locale: currentLocale, shuttingDown: () => startupFailed || shutdown.active,
   rendererGone: reason => { health?.rendererGone(reason); },
+  prepareStorage: async (url, ses) => sidecar.apiToken ? (await import('./renderer-storage.ts')).migrateRendererStorage(ses, url, warmProfile) : undefined,
   publish: url => { sidecarAppUrl = url; },
   ready() {
     diagnostics.logger.log('main', 'info', 'window_loaded');
@@ -741,10 +733,10 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
   );
   currentTheme = startupTheme.resolved;
   nativeTheme.themeSource = startupTheme.themeSource;
-
   const win = new BrowserWindow(buildWindowOptions(preloadPath));
   timing.mark('window_shown');
   secureWindow(win, () => sidecarAppUrl, session.defaultSession, url => shell.openExternal(url), {
+    apiToken: () => sidecar.apiToken,
     onPermissionRequest: (permission, callback) =>
       void loadPermissionGuide().then(mod => mod.answerMediaPermission(permission, callback), () => callback(false)),
     onDisplayMediaRequest: (_request, callback) =>
@@ -781,7 +773,7 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
       try {
         win.setWindowButtonPosition({ x: 16, y: 14 });
       } catch {
-        // Ignore on unsupported Electron states.
+        // fail-open: Unsupported window states keep the default controls.
       }
     }
   });
@@ -901,10 +893,10 @@ app.on('window-all-closed', () => {
     app.quit();
   } else if (updates?.staged && !shutdown.active && !startupFailed) {
     const target = updates.staged.target;
-    void updateReadiness(sidecar.origin).then(async state => {
+    void updateReadiness(sidecar.origin, sidecar.apiToken).then(async state => {
       if (state !== 'idle' || shutdown.active || mainWindow || draining || pending.length || updates.staged?.target !== target) return;
       reopenRequested = false;
-      const result = await shutdown.quit(async () => await updateReadiness(sidecar.origin) === 'idle' &&
+      const result = await shutdown.quit(async () => await updateReadiness(sidecar.origin, sidecar.apiToken) === 'idle' &&
         !reopenRequested && !mainWindow && !draining && !pending.length);
       if (!shutdown.active && (reopenRequested || pending.length)) void openMainWindow();
       if (result === 'withdrawn' && !shutdown.active && !updates.staged) void updates.check('scheduled').catch(() => diagnostics.logger.log('updater', 'warn', 'check_failed'));
@@ -929,7 +921,7 @@ app.on('before-quit', event => {
   event.preventDefault();
   const win = mainWindow;
   void afterCanvasSave('quit', async () => {
-    if (updates?.mandatory && await updateReadiness(sidecar.origin) === 'busy') {
+    if (updates?.mandatory && await updateReadiness(sidecar.origin, sidecar.apiToken) === 'busy') {
       const t = strings();
       const { response } = await dialog.showMessageBox(win, {
         type: 'warning', message: t.stopTasks,
@@ -946,7 +938,7 @@ app.on('before-quit', event => {
 const restartAndInstall: typeof shutdown.restartAndInstall = async (updater, version) => {
   if (shutdown.active || updates.staged?.target !== version) return;
   reopenRequested = false;
-  if (await updateReadiness(sidecar.origin) !== 'idle') {
+  if (await updateReadiness(sidecar.origin, sidecar.apiToken) !== 'idle') {
     if (!updates.mandatory) dialog.showErrorBox(BRAND.displayName, strings().waitForTasks);
     return;
   }
@@ -1005,7 +997,7 @@ function createUpdates() {
     },
     async required(version, ready, url, move) {
       const t = strings();
-      const state = await updateReadiness(sidecar.origin);
+      const state = await updateReadiness(sidecar.origin, sidecar.apiToken);
       if (shutdown.active) return;
       const message = t.required(version);
       if (state === 'busy') {

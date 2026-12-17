@@ -7,11 +7,14 @@ import { launchBrowser } from './helpers/browser.ts';
 declare global {
   interface Window {
     stops: string[][];
+    hostVoice(): void;
+    unmountVoice(): void;
+    releaseVoice(): void;
     statusRequests: AbortSignal[];
     render(settings: boolean): void;
     setPlatform(platform: string): void;
     readOpenSkydivePrefs(): { collapsed: boolean };
-    writeOpenSkydivePrefs(prefs: { hidden: boolean; collapsed?: boolean }): void;
+    writeOpenSkydivePrefs(prefs: { hidden: boolean; collapsed?: boolean } | { sttEngine: 'stream' }): void;
   }
 }
 
@@ -66,6 +69,75 @@ async function openCompanion(t: TestContext, delayEngine?: () => Promise<void | 
   await page.waitForSelector('.otv-sk-mini-orb');
   assert.deepEqual(engineRequests, [], 'idle orb must not fetch the voice engine');
   return { page, errors, engineRequests };
+}
+
+const skipBrowser = !process.env.CHROME_PATH;
+test('voice only requests microphone access when a transcription service is available', {
+  skip: skipBrowser, timeout: 60_000,
+}, async t => {
+  const { page } = await openCompanion(t);
+  await page.evaluate(() => {
+    window.writeOpenSkydivePrefs({ sttEngine: 'stream' });
+    navigator.mediaDevices.getUserMedia = async () => {
+      document.body.dataset.capture = 'requested';
+      throw new Error('No microphone in this fixture');
+    };
+  });
+  await page.evaluate(() => document.querySelector<HTMLElement>('.otv-sk-mini-orb')!.click());
+  await page.waitForSelector('.otv-sk-circle-btn.is-mic');
+  const start = () => page.click('.otv-sk-circle-btn.is-mic');
+  await start();
+  await page.waitForFunction(() => document.body.dataset.capture || document.body.innerText.includes('OPENTV_VOICE_WHISPER_URL'));
+  assert.equal(await page.evaluate(() => document.body.dataset.capture), undefined);
+  await page.evaluate(() => {
+    window.fetch = async () => Response.json({ whisperReady: true });
+  });
+  await start();
+  await page.waitForFunction(() => document.body.dataset.capture === 'requested');
+  await page.click('.otv-sk-pill-main');
+  await page.waitForSelector('.otv-sk-toggle');
+  assert.match(await page.evaluate(() => document.body.innerText), /Local|本地语音/);
+});
+
+for (const hosted of [true, false]) {
+  test(hosted ? 'voice checks transcription with the hosted transport' : 'pending microphone startup is single and cancellable', {
+    skip: skipBrowser, timeout: 60_000,
+  }, async t => {
+    const { page } = await openCompanion(t);
+    await page.evaluate(hosted => {
+      window.writeOpenSkydivePrefs({ sttEngine: 'stream' });
+      navigator.mediaDevices.getUserMedia = async () => {
+        document.body.dataset.capture = 'requested';
+        throw new Error('No microphone in this fixture');
+      };
+      if (hosted) window.hostVoice();
+      else window.fetch = async (_url, init) => new Promise(resolve => {
+        init?.signal?.addEventListener('abort', () => { document.body.dataset.cancelled = 'yes'; });
+        document.body.dataset.attempts = (document.body.dataset.attempts ?? '') + '1';
+        window.releaseVoice = () => resolve(Response.json({ whisperReady: true }));
+      });
+      document.querySelector<HTMLElement>('.otv-sk-mini-orb')!.click();
+    }, hosted);
+    await page.waitForSelector('.otv-sk-circle-btn.is-mic');
+    await page.click('.otv-sk-circle-btn.is-mic');
+    if (hosted) {
+      await page.waitForFunction(() => document.body.dataset.capture || document.body.innerText.includes('OPENTV_VOICE_WHISPER_URL'));
+      assert.match(await page.evaluate(() => document.body.dataset.route ?? ''), /^\/api\/opentv\/voice-companion\/status\?.*speech=1/);
+    } else {
+      await page.click('.otv-sk-circle-btn.is-mic');
+      const state = await page.evaluate(async () => {
+        const cancelledBeforeUnmount = document.body.dataset.cancelled;
+        window.unmountVoice();
+        window.releaseVoice();
+        await new Promise(resolve => setTimeout(resolve, 50));
+        const { capture, attempts } = document.body.dataset;
+        return { capture, attempts, cancelledBeforeUnmount };
+      });
+      assert.equal(state.capture, undefined);
+      assert.equal(state.attempts, '1');
+      assert.equal(state.cancelledBeforeUnmount, 'yes');
+    }
+  });
 }
 
 const browserOptions = { skip: !process.env.CHROME_PATH, timeout: 60_000 };

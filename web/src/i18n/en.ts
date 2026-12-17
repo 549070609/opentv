@@ -15,6 +15,7 @@ export const en = {
     locked: 'Telemetry is disabled in this environment.',
     dnt: 'Your browser’s privacy settings have paused usage statistics.',
   },
+  transcriptionUnavailable: 'Speech recognition unavailable. Set OPENTV_VOICE_WHISPER_URL and restart, or use text input.',
   agentFeedback: {
     destinationChanged: 'The canvas or session changed. Return to the original conversation to continue.',
     modelsFailed: 'Failed to load models.',
@@ -334,6 +335,10 @@ export const en = {
     title: 'Plugins & Built-In Skills',
     subtitle: 'Built-in creative skills and local workspace extensions.',
     mcpEndpoint: 'HTTP Streamable MCP Endpoint',
+    syncRetry: 'Sync failed. Check the host configuration and try again.',
+    staleSession: 'HTTP session authorization or address is stale.',
+    httpSession: 'Copied HTTP settings expire when OpenDesign TV restarts. Copy them again or use Managed Stdio to reconnect automatically.',
+    httpAvailability: 'Keep OpenDesign TV open to use HTTP.',
     stdioCommand: 'Stdio MCP Command',
     builtInSkills: 'Built-In Skills',
     localAgents: 'Detected Local Agent CLIs',

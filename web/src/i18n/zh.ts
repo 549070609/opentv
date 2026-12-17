@@ -15,6 +15,7 @@ export const zh = {
     locked: '当前环境已禁用遥测。',
     dnt: '浏览器隐私设置已暂停使用统计。',
   },
+  transcriptionUnavailable: '语音识别不可用。请设置 OPENTV_VOICE_WHISPER_URL 后重启，或使用文字输入。',
   agentFeedback: {
     destinationChanged: '画布或会话已变更，请返回原对话后继续。',
     modelsFailed: '模型列表加载失败。',
@@ -334,6 +335,10 @@ export const zh = {
     title: '插件与内置技能',
     subtitle: '管理内置创作技能与本地工作区扩展。',
     mcpEndpoint: 'HTTP Streamable MCP 地址',
+    syncRetry: '同步失败。请检查宿主配置后重新同步。',
+    staleSession: 'HTTP 会话授权或地址已失效',
+    httpSession: '重启 OpenDesign TV 后，手动复制的 HTTP 配置会失效。请重新复制配置，或使用受管 Stdio 自动重连。',
+    httpAvailability: '使用 HTTP 时请保持 OpenDesign TV 运行。',
     stdioCommand: 'Stdio MCP 启动命令',
     builtInSkills: '内置创作技能',
     localAgents: '已检测本地 Agent CLI',
