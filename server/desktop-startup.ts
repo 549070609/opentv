@@ -34,3 +34,8 @@ export function announceDesktopReady(url: string, shutdown: () => void, apiToken
   process.send({ type: 'opentv:ready', url, apiToken }, error => { if (error) shutdown(); });
   setImmediate(() => flushCompileCache());
 }
+
+export function announceEmbeddedReady(env: NodeJS.ProcessEnv, origin: string) {
+  env.OPENTV_SERVER_URL = origin;
+  if (process.connected) process.send?.({ origin });
+}

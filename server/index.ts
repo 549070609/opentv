@@ -95,7 +95,7 @@ import {
   syncInstalledMcpHosts,
   uninstallMcpHost,
 } from './mcp/hosts.ts';
-import { startupMaintenance, announceDesktopReady } from './desktop-startup.ts';
+import { startupMaintenance, announceDesktopReady, announceEmbeddedReady } from './desktop-startup.ts';
 import {
   clearRuntimeStateIfOwned,
   DEFAULT_OPENTV_PORT,
@@ -3967,8 +3967,10 @@ const entryArg = process.argv[1];
 if (entryArg && path.resolve(entryArg) === path.resolve(__filename)) {
   installDesktopExtraCa();
   monitorDesktopFaults();
-  const starting = startServer();
   const env = process.env;
+  const embedded = env.OPENTV_HOST === 'dsh' && env.OPENTV_DESKTOP_APP !== '1';
+  // A DSH panel does not own the desktop's discovery file or installed hosts.
+  const starting = startServer({ writeRuntimeState: !embedded });
   const desktopShutdown = env.OPENTV_DESKTOP_APP === '1'
     ? watchDesktopParent(async () => (await starting).close(), () => {
       void starting.then(handle => handle.watcher.refresh(), () => {});
@@ -3987,7 +3989,7 @@ if (entryArg && path.resolve(entryArg) === path.resolve(__filename)) {
         process.on('message', message => { void desktopRequest(handle.port, message, handle.apiToken); });
       }
       if (desktopShutdown) announceDesktopReady(handle.url, desktopShutdown, handle.apiToken);
-      else if (env.OPENTV_HOST === 'dsh' && process.connected) process.send?.({ origin: handle.url });
+      else if (embedded) announceEmbeddedReady(env, handle.url);
       process.once('SIGINT', shutdown);
       process.once('SIGTERM', shutdown);
     })

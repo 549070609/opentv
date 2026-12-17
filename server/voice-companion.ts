@@ -1167,9 +1167,9 @@ export function voiceCompanionRoutes(providers?: ProviderService): Hono {
         const res = await fetch(speech ? endpoint : new URL('/', endpoint), {
           ...options, method: speech ? 'HEAD' : 'GET',
         });
-        // Some local POST-only servers return 404 for every other method.
+        // Some POST-only servers return 404 for every other method.
         // Confirm that route without any audio before requesting microphone access.
-        if (speech && res.status === 404 && new URL(endpoint).protocol === 'http:') {
+        if (speech && res.status === 404) {
           const probe = await fetch(endpoint, { ...options, method: 'POST' });
           await probe.body?.cancel();
           return probe.ok || [400, 415, 422].includes(probe.status);

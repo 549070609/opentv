@@ -68,10 +68,12 @@ test('explicit transcription servers can omit GET / while still accepting audio'
     globalThis.fetch = async () => new Response(null, { status: 404 });
     if ((await (await routes.request('/status?speech=1')).json()).whisperReady) process.exitCode = 1;
   `;
-  const child = spawn(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', script], {
-    env: { OPENTV_VOICE_WHISPER_URL: 'http://localhost:9012/v1/audio/transcriptions' }, stdio: 'inherit',
-  });
-  assert.deepEqual(await once(child, 'exit'), [0, null]);
+  for (const origin of ['http://localhost:9012', 'https://speech.example.org']) {
+    const child = spawn(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', script], {
+      env: { OPENTV_VOICE_WHISPER_URL: origin + '/v1/audio/transcriptions' }, stdio: 'inherit',
+    });
+    assert.deepEqual(await once(child, 'exit'), [0, null], origin);
+  }
 });
 
 test('speech readiness does not wait on the vision inventory', async () => {

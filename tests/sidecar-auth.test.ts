@@ -113,6 +113,48 @@ test('an embedded Studio child announces the actual ephemeral port to its host',
   assert.equal(response.ok, true);
 });
 
+test('DSH stdio preview and panel use the embedded process alongside an authenticated desktop', async t => {
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
+  const dir = await mkdtemp(path.join(tmpdir(), 'studio shared '));
+  const env = {
+    HOME: dir, USERPROFILE: dir, OPENTV_HOME: path.join(dir, '.opentv'), OPENTV_PROJECTS_DIR: path.join(dir, 'projects'),
+    OPENTV_CONFIG_PATH: path.join(dir, 'config.json'), OPENTV_TELEMETRY: '0', OPENTV_PRISM_ENV: 'off',
+    OPENTV_AUTO_CONNECT_MCP: '0', OPENTV_PORT: '0',
+  };
+  const launch = (entry: string, flags: Record<string, string>) => {
+    const child = fork(new URL(entry, import.meta.url), [], { env: { ...env, ...flags }, timeout: 30000 });
+    t.after(async () => {
+      if (child.exitCode === null && !child.signalCode) {
+        child.kill();
+        await once(child, 'exit');
+      }
+    });
+    return child;
+  };
+  const desktop = launch('./fixtures/desktop-sidecar.ts', { OPENTV_DESKTOP_APP: '1', OPENTV_SAFE_STORAGE: '1' });
+  const [{ url }] = await once(desktop, 'message');
+  const embedded = launch('../server/index.ts', { OPENTV_HOST: 'dsh' });
+  const origin = await embeddedOrigin(embedded, 12000);
+  assert.notEqual(origin, url);
+  const client = new Client({ name: 'dsh-embedded', version: '1' });
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: ['--experimental-strip-types', 'mcp/index.ts'],
+    env: { ...env, OPENTV_HOST: 'dsh', OPENTV_SERVER_URL: origin },
+  }));
+  t.after(() => client.close());
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const events = await fetch(origin + '/api/events', { signal: AbortSignal.timeout(5000) });
+  const stream = events.body!.getReader();
+  await stream.read();
+  const preview = await client.callTool({ name: 'opentv_open_preview', arguments: { openBrowser: false } });
+  assert.equal(preview.structuredContent?.studioUrl, origin + '/');
+  assert.equal(preview.structuredContent?.mode, 'in-place-sse');
+  assert.match(new TextDecoder().decode((await stream.read()).value), /event: studio:open/);
+  await stream.cancel();
+  assert.match(String(preview.structuredContent?.hint), /opentv_dsh_open_panel/);
+});
+
 test('does not invent a desktop URL when runtime publication is late', async t => {
   const mock = t.mock.method(childProcess, 'spawn', () => ({ on() {}, unref() {} }));
   syncBuiltinESMExports();

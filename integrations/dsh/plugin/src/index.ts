@@ -615,7 +615,7 @@ export async function apply(ctx: DshContextLike, config: OpenTvPluginConfig): Pr
       env: {
         ...collectPassthroughEnv(process.env),
         HOST: host,
-        ...(!port && { OPENTV_HOST: 'dsh' }),
+        OPENTV_HOST: 'dsh',
         OPENTV_PORT: String(port),
         PORT: String(port),
         OPENTV_PROJECTS_DIR: projectsDir,
