@@ -775,6 +775,7 @@ describe('desktop update entry points', () => {
       session: defaultSession,
       mainFrame: { url: 'http://localhost/projects/one' },
       getURL() { return this.mainFrame.url; },
+      isDestroyed: () => false,
       async executeJavaScript(code) {
         if (code.includes('home-view')) return true;
         actions.push('save');
@@ -967,6 +968,7 @@ describe('desktop update entry points', () => {
         : { createUpdateTracking: () => ({ report() {}, flush() {} }) },
       './sidecar.ts': { DesktopSidecarManager: class {
         constructor(options) {
+          startup.onSpawn?.(options.onSpawn);
           sidecarDir = options.projectsDir;
           sidecarDiagnostics = options.diagnostics;
           this.resolveProxy = options.resolveProxy;
@@ -1000,7 +1002,7 @@ describe('desktop update entry points', () => {
       exit(code) { assert.equal(code, 0); throw exited; },
     });
     const rethrows = [];
-    for (const entry of ['preload', 'observability', 'permissionGuide', 'main']) {
+    for (const entry of ['preload', 'observability', 'permissionGuide', 'nativeWindow', 'main']) {
       const url = new URL('../src/' + entry + '.ts', import.meta.url);
       const require = createRequire(url);
       const { code } = transformSync(await readFile(url, 'utf8'), {
@@ -1010,7 +1012,8 @@ describe('desktop update entry points', () => {
       try {
         const module = {};
         runInNewContext(code, {
-          module, require: id => mocks[id] ?? require(id), process: runtime, URL, setTimeout,
+          module, require: id => startup.loadModule?.(id, electron) ?? mocks[id] ?? require(id), process: runtime, URL, setTimeout,
+          console: startup.console ?? console,
           setImmediate: entry === 'observability' ? callback => rethrows.push(callback) : setImmediate,
           ...entry === 'permissionGuide' && { setInterval, clearInterval, clearTimeout },
         });
@@ -1035,6 +1038,7 @@ describe('desktop update entry points', () => {
     electronReady.resolve();
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(proxyCalls, ['https://example.invalid/']);
+    if (startup.missingWindowModule) return { actions, dialogs, healthEvents, window, splashes };
     assert.equal(splashes.length, 1);
     if (platform === 'win32') assert.equal(await readFile(path.join(profile, 'Preferences'), 'utf8'), 'existing');
     assert.deepEqual(names, platform === 'win32' ? ['OpenDesign TV'] : [profileName, 'OpenDesign TV']);

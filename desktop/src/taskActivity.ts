@@ -8,6 +8,7 @@ import notices from './task-notices.json' with { type: 'json' };
 export function watchTasks(
   child: ChildProcess, power: typeof powerSaveBlocker, Notice: typeof Notification,
   window: () => BrowserWindow | null, focus: () => void, locale: () => NativeLocale,
+  pending: unknown[] = [],
 ) {
   let stopped = false;
   let blocker: number | undefined;
@@ -84,6 +85,8 @@ export function watchTasks(
     active.clear();
     update();
   }
+  // Drain the first burst synchronously before handing off to live IPC.
+  for (const message of pending) receive(message);
   child.on('message', receive);
   child.once('exit', stop);
   child.once('disconnect', stop);

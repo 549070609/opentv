@@ -1,9 +1,97 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 
 export function nativeWindowTests(desktopFixture) {
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+
+  test('first window import coalesces activation and text menu loading ignores blank or stale targets', async t => {
+    const loads = [];
+    const warnings = [];
+    const f = await desktopFixture(t, 'linux', false, 'silent', {}, 'system', {
+      console: { warn: message => warnings.push(message) },
+      loadModule(id, electron) {
+        if (id === './nativeWindow.ts') electron.app.emit('activate');
+        if (id === './textMenu.ts' && loads.includes(id)) throw new Error('missing chunk');
+        if (id === './nativeWindow.ts' || id === './textMenu.ts') loads.push(id);
+      },
+    });
+    assert.deepEqual(loads, ['./nativeWindow.ts']);
+    assert.equal(f.splashes.length, 1);
+    const sender = f.event.sender;
+    sender.emit('context-menu', {}, {});
+    await tick();
+    assert.equal(loads.length, 1);
+    sender.emit('context-menu', {}, { selectionText: 'text', editFlags: { canCopy: true } });
+    sender.mainFrame.url = 'https://example.invalid/';
+    await tick();
+    assert.equal(sender.popup, undefined);
+    assert.deepEqual(loads, ['./nativeWindow.ts', './textMenu.ts']);
+    sender.mainFrame.url = 'http://localhost/projects/one';
+    sender.emit('context-menu', {}, { selectionText: 'text', editFlags: { canCopy: true } });
+    await tick();
+    assert.deepEqual(warnings, ['Desktop text menu unavailable']);
+    assert.equal(sender.popup, undefined);
+  });
+
+  test('a missing window module reaches the normal bounded startup failure handler', async t => {
+    const f = await desktopFixture(t, 'linux', false, 'silent', {}, 'system', {
+      missingWindowModule: true,
+      loadModule(id) { if (id === './nativeWindow.ts') throw new Error('missing chunk'); },
+    });
+    assert.equal(f.window, undefined);
+    assert.equal(f.splashes.length, 0);
+    assert.deepEqual(f.healthEvents.map(event => event.outcome), ['failure']);
+    assert.deepEqual(f.actions, ['flush:1000', 'stop', 'quit']);
+    assert.equal(f.dialogs.length, 1);
+    assert.match(f.dialogs[0].detail, /Incident ID/);
+  });
+
+  test('a newer canvas click supersedes the pending text menu', async t => {
+    const { event: { sender } } = await desktopFixture(t, 'linux', false, 'silent');
+    sender.emit('context-menu', {}, { selectionText: 'text', editFlags: { canCopy: true } });
+    sender.emit('context-menu', {}, {});
+    await tick();
+    assert.equal(sender.popup, undefined);
+  });
+
+  test('activity loads on first job, replays a burst in order and handles a failed import', async t => {
+    let spawn;
+    let loads = 0;
+    const warnings = [];
+    const f = await desktopFixture(t, 'linux', false, 'silent', {}, 'system', {
+      onSpawn: callback => { spawn = callback; },
+      console: { warn: message => warnings.push(message) },
+      loadModule(id, electron) {
+        if (id !== './taskActivity.ts') return;
+        if (++loads > 1) throw new Error('missing chunk');
+        electron.powerSaveBlocker = { start: () => 1, stop() {} };
+      },
+    });
+    const child = Object.assign(new EventEmitter(), { connected: true });
+    const send = (status, progress) => child.emit('message', { type: 'opentv:activity', id: 'one', status, progress });
+    spawn(child);
+    child.emit('message', { type: 'opentv:ready' });
+    await tick();
+    assert.equal(loads, 0);
+    const bars = [];
+    f.window.setProgressBar = value => bars.push(value);
+    send('running', 20);
+    send('running', 60);
+    send('cancelled', 60);
+    await tick();
+    assert.equal(loads, 1);
+    assert.deepEqual(bars, [0.2, 0.6, -1]);
+    child.emit('disconnect');
+    spawn(child);
+    send('running', 10);
+    await tick();
+    assert.deepEqual(warnings, ['Desktop task monitoring unavailable']);
+    assert.equal(child.listenerCount('message'), 0);
+  });
+
   test('native window restores normal bounds and maximization across display changes and upgrades', async t => {
     const launch = opts => desktopFixture(t, 'win32', false, 'silent', {}, 'system', opts);
     const { window, home } = await launch({});
@@ -41,13 +129,16 @@ export function nativeWindowTests(desktopFixture) {
   test('native text menu leaves blank canvas alone and respects selection and edit flags', async t => {
     const { window, event: { sender } } = await desktopFixture(t, 'linux', false, 'silent');
     assert.equal(window.options.webPreferences.spellcheck, true);
-    const show = props => sender.emit('context-menu', {}, { editFlags: { canCopy: true, canPaste: false }, ...props });
-    show({});
+    const show = async props => {
+      sender.emit('context-menu', {}, { editFlags: { canCopy: true, canPaste: false }, ...props });
+      await tick();
+    };
+    await show({});
     assert.equal(sender.popup, undefined);
-    show({ selectionText: 'text' });
+    await show({ selectionText: 'text' });
     assert.equal(sender.popup.length, 1);
     assert.equal(sender.popup[0].role, 'copy');
-    show({ isEditable: true, misspelledWord: 'helo', dictionarySuggestions: ['hello'] });
+    await show({ isEditable: true, misspelledWord: 'helo', dictionarySuggestions: ['hello'] });
     assert.equal(sender.popup.find(item => item.role === 'paste').enabled, false);
     sender.popup.find(item => item.label === 'hello').click();
     assert.equal(sender.replacement, 'hello');

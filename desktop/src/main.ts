@@ -5,9 +5,8 @@ import { findActivation, parseLink, type Activation } from './activation.ts';
 import { nativeStrings, resolveNativeLocale } from './i18n.ts';
 import { uploadBundle } from './import-bundle.ts';
 import { API_ENV, desktopEnvironment } from '../../shared/api-environment.ts';
-import { buildWindowOptions, rememberWindow, restoreWindow } from './windowState.ts';
 import { isUiUrl, secureWindow } from './window-security.ts';
-import { app, screen, session, safeStorage, autoUpdater, BrowserWindow, Notification, dialog, ipcMain, Menu, nativeTheme, powerMonitor, powerSaveBlocker, shell, type MessageBoxOptions } from 'electron';
+import { app, session, safeStorage, autoUpdater, BrowserWindow, Notification, dialog, ipcMain, Menu, nativeTheme, powerMonitor, powerSaveBlocker, shell, type MessageBoxOptions } from 'electron';
 import { existsSync, mkdirSync } from 'node:fs';
 import { flushCompileCache } from 'node:module';
 import os from 'node:os';
@@ -190,14 +189,26 @@ const sidecar: DesktopSidecarManager = new DesktopSidecarManager({
   cacheDir,
   onSpawn: child => {
     timing.mark('sidecar_spawn');
-    void import('./taskActivity.ts').then(({ watchTasks }) => {
-      if (!child.connected) return;
-      refreshTaskProgress = watchTasks(child, powerSaveBlocker, Notification, () => mainWindow, () => {
-        if (shutdown.active) return;
-        if (mainWindow) focusMainWindow(mainWindow);
-        else void openMainWindow();
-      }, currentLocale);
-    }).catch(() => console.warn('Desktop task monitoring unavailable'));
+    const pending: unknown[] = [];
+    const start = (message: { type?: string }) => {
+      if (message?.type !== 'opentv:activity') return;
+      // Keep the first burst in order until the watcher takes over the IPC channel.
+      pending.push(message);
+      if (pending.length > 1) return;
+      void import('./taskActivity.ts').then(({ watchTasks }) => {
+        child.off('message', start);
+        if (!child.connected) return;
+        refreshTaskProgress = watchTasks(child, powerSaveBlocker, Notification, () => mainWindow, () => {
+          if (shutdown.active) return;
+          if (mainWindow) focusMainWindow(mainWindow);
+          else void openMainWindow();
+        }, currentLocale, pending);
+      }).catch(() => {
+        child.off('message', start);
+        console.warn('Desktop task monitoring unavailable');
+      });
+    };
+    child.on('message', start);
   },
   resolveProxy: async url => {
     // Port selection and OS proxy reads can start before Electron's session exists.
@@ -736,7 +747,7 @@ function installMenu(): void {
 
 function openMainWindow(preferences = readDesktopPreferences(), initial = false): Promise<void> {
   if (startupFailed || shutdown.active) return Promise.resolve();
-  if (mainWindow) return opening ?? Promise.resolve();
+  if (mainWindow || opening) return opening ?? Promise.resolve();
   // A Mac window can close before its service is ready. Its pending launch
   // must neither block a reopen nor drain activations for the replacement.
   const task = createMainWindow(preferences, initial).finally(() => {
@@ -748,27 +759,14 @@ function openMainWindow(preferences = readDesktopPreferences(), initial = false)
 }
 
 async function createMainWindow(preferences: typeof startupPreferences, initial: boolean): Promise<void> {
-  const preloadPath = path.join(srcDir, 'preload.cjs');
-
-  const savedTheme = preferences.theme;
-  if (savedTheme === 'system' || savedTheme === undefined) {
-    // Set themeSource to 'system' before sampling shouldUseDarkColors so reopened windows reflect live OS theme.
-    nativeTheme.themeSource = 'system';
-  }
-  const startupTheme = resolveDesktopStartupTheme(
-    savedTheme,
-    Boolean(nativeTheme.shouldUseDarkColors),
-  );
-  currentTheme = startupTheme.resolved;
-  nativeTheme.themeSource = startupTheme.themeSource;
-
-  const stateFile = path.join(profile, 'window-state.json');
-  const { bounds, maximized } = restoreWindow(stateFile, screen);
-  const partition = candidate ? 'persist:opentv-candidate-' + API_ENV : undefined;
-  const options = buildWindowOptions(preloadPath, platform, currentTheme, resolveDesktopIconPath(), partition);
-  const win = new BrowserWindow({ ...options, ...bounds });
-  rememberWindow(stateFile, win);
-  if (maximized) win.maximize();
+  const native = await import('./nativeWindow.ts').catch(failStartup);
+  if (!native || startupFailed || shutdown.active) return;
+  const { win, theme } = native.createNativeWindow({
+    srcDir, profile, platform, savedTheme: preferences.theme, iconPath: resolveDesktopIconPath(),
+    partition: candidate ? 'persist:opentv-candidate-' + API_ENV : undefined,
+    isTrusted: url => isUiUrl(url, sidecarAppUrl), strings, resolveTheme: resolveDesktopStartupTheme,
+  });
+  currentTheme = theme;
   timing.mark('window_shown');
   secureWindow(win, () => sidecarAppUrl, session.defaultSession, url => shell.openExternal(url), {
     onPermissionRequest: (permission, callback) =>
@@ -779,30 +777,6 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
   mainWindow = win;
   refreshTaskProgress?.();
   win.webContents.on('did-finish-load', sendUpdateStatus);
-  void win.webContents.setVisualZoomLevelLimits(1, 3);
-  win.webContents.on('context-menu', (_event, params) => {
-    if (!isUiUrl(win.webContents.getURL(), sidecarAppUrl)) return;
-    const { isEditable, selectionText, editFlags, misspelledWord, dictionarySuggestions } = params;
-    if (!isEditable && !selectionText) return;
-    const t = strings();
-    const items: Electron.MenuItemConstructorOptions[] = [];
-    if (isEditable) {
-      if (misspelledWord && dictionarySuggestions.length) {
-        for (const label of dictionarySuggestions) {
-          items.push({ label, click: () => win.webContents.replaceMisspelling(label) });
-        }
-        items.push({ type: 'separator' });
-      }
-      items.push({ role: 'cut', label: t.cut, enabled: editFlags.canCut });
-    }
-    items.push({ role: 'copy', label: t.copy, enabled: editFlags.canCopy });
-    if (isEditable) items.push(
-      { role: 'paste', label: t.paste, enabled: editFlags.canPaste },
-      { role: 'selectAll', label: t.selectAll, enabled: editFlags.canSelectAll },
-    );
-    Menu.buildFromTemplate(items).popup({ window: win });
-  });
-
   let closing = false;
   win.on('session-end', () => health?.end());
   win.once('ready-to-show', () => {
