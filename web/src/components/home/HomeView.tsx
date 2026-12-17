@@ -137,10 +137,7 @@ export function HomeView() {
     }
     if (draftTrackedRef.current) return;
     draftTrackedRef.current = true;
-    trackDraftEdited('home_composer', 'text', {
-      page: 'home',
-      draft_id: draftIdRef.current,
-    });
+    trackDraftEdited('home_composer', 'text', { page: 'home', draft_id: draftIdRef.current });
   };
   const [files, updateFiles] = useState<Record<string, StagedLocalFile[]>>({});
   const stagedFiles = files[scope] ?? [];
@@ -566,6 +563,7 @@ export function HomeView() {
           kind: 'provider-setup',
           pendingAction: {
             kind: 'home-launch',
+            draftId: draftIdRef.current,
             draft: {
               content: effectivePrompt,
               mode: executionMode,
@@ -611,6 +609,7 @@ export function HomeView() {
         aspectRatio,
         description: effectivePrompt,
         initialPrompt: effectivePrompt,
+        draftId: draftIdRef.current,
         initialFiles: filesToUpload.length ? filesToUpload : undefined,
         launchAgent: true,
         agentId: selectedAgentId,

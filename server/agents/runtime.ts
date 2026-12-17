@@ -128,29 +128,14 @@ import {
 } from '../../shared/tracking-config.ts';
 import type { OpenTvTracker, RequestTrackingContext } from '../tracking.ts';
 
-function parseAgentModelTracking(rawModelId?: string): {
-  modelId?: string;
-  modelProvider?: string;
-  billingRoute?: TrackingBillingRoute;
-} {
+function parseAgentModelTracking(rawModelId?: string) {
   const trimmed = rawModelId?.trim();
   if (!trimmed || trimmed === 'default') return {};
   if (trimmed.startsWith('opendesign:')) {
-    return {
-      modelId: trimmed.slice('opendesign:'.length),
-      modelProvider: 'opendesign-account',
-      billingRoute: 'platform',
-    };
+    return { modelId: trimmed.slice('opendesign:'.length), modelProvider: 'opendesign-account' };
   }
   const parsed = agentModelRequest(trimmed);
-  if (parsed.providerId) {
-    return {
-      modelId: parsed.model,
-      modelProvider: parsed.providerId,
-      billingRoute: resolveTrackingBillingRoute(parsed.providerId),
-    };
-  }
-  return { modelId: trimmed };
+  return { modelId: parsed.model, modelProvider: parsed.providerId };
 }
 
 export class TurnInProgressError extends Error {}
@@ -247,6 +232,7 @@ export class StaleAgentSelectionError extends Error {}
 export class AgentTurnNotSavedError extends Error {}
 
 type TurnReporter = (result: {
+  executionTurnId: string;
   workId: string;
   chatId: string;
   turnId: string;
@@ -5469,6 +5455,7 @@ ${choiceHint}
             ? 'success'
             : 'failure';
         const parsedModel = parseAgentModelTracking(lastAssistantMessage?.modelId ?? turn.modelId);
+        const provider = (native && session.textTarget?.providerId) || parsedModel.modelProvider;
         const toolFailureCount = turnToolCalls.filter((item) => item.status === 'error').length;
         const isWorkModified =
           turnChangedFilesMap.size > 0 ||
@@ -5477,11 +5464,12 @@ ${choiceHint}
           workId: projectId,
           chatId: sessionId,
           turnId: lastAssistantMessage?.id ?? messageId,
+          executionTurnId: messageId,
           agentId: agentId === NATIVE_AGENT_ID ? agentId : getBuiltinAgentDef(agentId)?.id ?? 'custom',
           mode: mode === 'plan' || mode === 'canvas-only' ? mode : 'auto',
           modelId: parsedModel.modelId,
-          modelProvider: parsedModel.modelProvider,
-          billingRoute: parsedModel.billingRoute,
+          modelProvider: provider,
+          billingRoute: provider ? resolveTrackingBillingRoute(provider) : undefined,
           toolCallCount: turnToolCalls.length,
           toolFailureCount,
           attachmentCount: input.attachments?.length ?? 0,

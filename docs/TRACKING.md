@@ -155,6 +155,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 | `area` | `string` | `'home_composer'` |
 | `input_kind` | `string` | `'text'` |
 | `draft_id` | `string` | 单次输入草稿会话 UUID，与 `home_composer.launch_prompt` 串联 |
+| `work_id` | `string` | 首页动笔时项目尚未创建，取 `toTrackingWorkId(draft_id)`。用 `draft_id` 连接 `work_created` 获取正式项目 ID，项目数统计排除草稿临时键 |
 | `page` | `string` | 自动注入 `'home'` |
 
 - 触发规则：仅在非输入法合成态（`!isComposing`）下从空白首次输入非空内容时触发一次，清空或提交后重置状态；**严禁上报输入正文与字数细节以外的敏感文本**。
@@ -217,6 +218,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
   - 其他失败类别为 `network_error`、`browser_open_error`、`credential_persist_error`、`vela_binary_missing`、`invalid_authorization_url`、`invalid_state`、`runtime`（无法识别）。旧版连接器按已知诊断和退出码归类。
   - 可选 `exit_code` 为已知的进程退出码（整数）。可选 `auth_stage` 只取匹配本次尝试的 jsonl-v1 阶段 `attempt_started | device_auth_create_result | activation_ready | browser_open_result | device_authorization_result | token_exchange_result | credential_persist_result`。不上传授权 URL、设备码、原始输出、错误文本或凭据。
 - **`work_created`**
+  - 首页提交（含配置供应商后继续）可附带经 UUID 校验的 `draft_id`，不写入项目文件。
   - `work_id`: 匿名化项目 ID（必填）
   - `source`: `'blank' | 'home_prompt' | 'template' | 'link_folder' | 'import_zip' | 'remake' | 'adapt'`（必填；含项目模板、画布模板 `/canvases/from-template`、翻拍 Remake 与短剧改编 Adapt）
   - `caller`: `'ui' | 'agent' | 'external_mcp'`（必填）
@@ -242,7 +244,8 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
   - 异步 `/turn`、阻塞式 `/messages` 与队列排空使用同一计数规则；预检拒绝、入队与 `steer` 追加不另计。
   - 仅在内存中保留提交时已校验的 `trackingContext` 与账号归因，不落盘、不进 SSE；服务重启后失去归因的队列任务不补报。
   - `work_id` / `chat_id` / `turn_id`: 关联键；`agent_id`（内建 ID 或 `'custom'`）；`agent_mode`: `'auto' | 'plan' | 'canvas-only'`
-  - `model_id` / `billing_route`: 归一化 Agent 模型与计费通道
+  - `model_id` / `billing_route`: 归一化 Agent 模型与计费通道。原生轮次优先使用实际绑定的文本供应商，其次用模型前缀，取 `platform | byok | local`，外部 CLI 等无法判断时取 `unknown`。
+  - `execution_turn_id` 关联执行中的工具及生成事件的 `turn_id`。原 `turn_id` 仍可用末条助手消息 ID 关联反馈。
   - `tool_call_count` / `tool_failure_count` / `attachment_count`: 轮次工具与附件统计
   - `is_work_modified` / `had_choice_card` / `had_approval_card`: 是否实际修改画布/文件、是否产出选择卡或审批卡
   - `duration_ms`: 轮次实际执行耗时（不含排队等待）；`outcome`: `'success' | 'failure' | 'cancelled'`（用户主动停止记 `outcome: 'cancelled'` 且 `error_category: 'cancelled'`）；`error_category`: 仅非 `success` 时上报
@@ -252,6 +255,8 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
   - `reason_tags`: 白名单枚举数组（`accurate | good_workflow | off_target | too_slow | wrong_workflow | other`）；`has_note`: `boolean`（绝不上报备注正文）
   - `work_id` / `chat_id` / `turn_id`: 关联键
 - **`tool_call_finished`**
+  - `work_id` 优先取绑定项目，其次取工具参数、当前项目或创建结果，按项目规则匿名化。`chat_id` 和 `turn_id` 只读 Studio TurnGuard。无对应上下文时三者各自取 `none`，不参与关联。
+  - `client_app` 取 HTTP 会话或 stdio 连接初始化的 `clientInfo.name`。仅允许 `claude-code | claude-desktop | claude | codex | cursor | opencode | antigravity | workbuddy | windsurf | vscode | trae | kiro | dsh | hermes`，含 `codex-mcp-client`、`claude-ai`、`Visual Studio Code` 别名。未知名称记 `other`，缺省记 `none`。无效工具名记 `unknown`。
   - `tool_name`: `opentv_*` MCP 工具名；`transport`: `'http' | 'stdio'`；`duration_ms`: 整数毫秒；`outcome`: `'success' | 'failure'`；`error_category`: 仅失败时上报。
   - Studio 托管 CLI Agent 通过 `POST /mcp?turn=...` 调用时复用发起轮次 `surface`；进程内 Pi Agent 调用通过 `skipToolCallTracking` 跳过，不与 `turn_finished` 混计。
 

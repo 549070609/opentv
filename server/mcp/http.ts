@@ -30,6 +30,7 @@ import {
   listMcpResourceCatalogAsync,
   listMcpToolCatalog,
   listMcpToolSchemas,
+  mcpClientApp,
   mcpServerInfo,
   OPENTV_MCP_INSTRUCTIONS,
   readMcpResourceByUri,
@@ -572,6 +573,7 @@ interface HttpSessionRecord {
   id: string;
   lastActiveAt: number;
   turnKey?: string;
+  clientApp?: string;
   state: McpSessionState;
 }
 
@@ -922,20 +924,14 @@ export async function handleMcpHttp(
   }
 
   let session: HttpSessionRecord | undefined;
-  if (sessionHeader) {
-    session = sessions.get(sessionHeader);
-    if (session) {
-      session.lastActiveAt = Date.now();
-    }
-  }
-  if (
-    !session &&
-    messages.some(
-      (m: unknown) => m && typeof m === 'object' && (m as any).method === 'initialize',
-    )
-  ) {
+  if (sessionHeader) session = sessions.get(sessionHeader);
+  if (session) session.lastActiveAt = Date.now();
+  const init = messages.find((m): m is { params?: { clientInfo?: { name?: unknown } } } =>
+    !!m && typeof m === 'object' && 'method' in m && m.method === 'initialize');
+  if (!session && init) {
     session = createSession();
     session.turnKey = turnKey;
+    session.clientApp = mcpClientApp(init.params?.clientInfo?.name);
   }
 
   const mcpDeps: McpDeps = {
@@ -953,6 +949,7 @@ export async function handleMcpHttp(
     state: session?.state ?? (turn || serverDeps.canAccessProject ? {} : fallbackState),
     ...(serverDeps.tracker ? { tracker: serverDeps.tracker } : {}),
     transport: 'http',
+    clientApp: session?.clientApp,
     locale: req.headers.get('accept-language')?.split(',')[0]?.trim(),
     trackingContext: turn?.trackingContext ?? extractRequestTrackingContext(req, 'external_mcp'),
   };

@@ -697,6 +697,7 @@ export async function createServer(
       description?: string;
       rootDir?: string;
       initialPrompt?: string;
+      draftId?: string;
       tags?: string[];
     };
 
@@ -740,11 +741,8 @@ export async function createServer(
 
     tracker.trackWorkCreated({
       workId: result.project.id,
-      source: body.rootDir?.trim()
-        ? 'link_folder'
-        : body.initialPrompt?.trim()
-          ? 'home_prompt'
-          : 'blank',
+      draftId: body.draftId,
+      source: body.rootDir?.trim() ? 'link_folder' : body.initialPrompt?.trim() ? 'home_prompt' : 'blank',
       kind: result.project.kind,
       aspectRatio: result.project.aspectRatio,
       caller: 'ui',

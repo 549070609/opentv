@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { createServer as createHttpServer, type Server } from 'node:http';
+import { startMockCollector } from './helpers/tracking-collector.ts';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
-import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -16,7 +15,9 @@ import { startMemorySampler } from '../desktop/src/memory-sampler.ts';
 import { createSessionHealth } from '../desktop/src/sessionHealth.ts';
 import { createUpdateTracking } from '../desktop/src/updateTracking.ts';
 import { createServer } from '../server/index.ts';
-import { callOpenTvMcpTool, createDefaultMcpDeps } from '../server/mcp/tools.ts';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { callOpenTvMcpTool, createOpenTvMcpServer, createDefaultMcpDeps } from '../server/mcp/tools.ts';
 import { RUNTIME_SESSIONS } from '../server/projects/session-files.ts';
 import { cancelPendingLogin, clearOpenDesignCaches, isLoginPending, startLogin } from '../server/providers/opendesign.ts';
 import { NodeValidationError, WorkflowExecutor } from '../server/workflows/executor.ts';
@@ -72,116 +73,6 @@ const WEB_DIST_DIR = path.join(REPO_ROOT, 'web', 'dist');
 const CHROME_PATH =
   process.env.CHROME_PATH ||
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-
-interface MockCollectorBatch {
-  schema_version: number;
-  spmA: string | number;
-  batch: Array<{
-    id: string;
-    type: string;
-    event?: string;
-    identity?: {
-      anonymous_id?: string | null;
-      user_id?: string | null;
-      session_id?: string | null;
-      device_id?: string | null;
-    };
-    context?: {
-      environment?: string;
-      app_version?: string;
-      sdk?: { name?: string; version?: string };
-      page?: { path?: string; url?: string };
-      attribution?: Record<string, unknown>;
-    };
-    properties?: Record<string, unknown>;
-  }>;
-}
-
-interface MockCollectorHandle {
-  url: string;
-  batches: MockCollectorBatch[];
-  events: MockCollectorBatch['batch'];
-  reset: () => void;
-  close: () => Promise<void>;
-}
-
-async function startMockCollector(): Promise<MockCollectorHandle> {
-  const batches: MockCollectorBatch[] = [];
-  const events: MockCollectorBatch['batch'] = [];
-
-  const server: Server = createHttpServer((req, res) => {
-    const origin = req.headers.origin;
-    const corsHeaders: Record<string, string> = origin
-      ? {
-          'Access-Control-Allow-Origin': origin,
-          'Access-Control-Allow-Methods': 'POST, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-          Vary: 'Origin',
-        }
-      : {};
-
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204, corsHeaders);
-      res.end();
-      return;
-    }
-
-    if (req.method !== 'POST' || req.url !== '/t/events') {
-      res.writeHead(404, { 'Content-Type': 'application/json', ...corsHeaders });
-      res.end(JSON.stringify({ error: 'Not found' }));
-      return;
-    }
-
-    const chunks: Buffer[] = [];
-    req.on('data', (chunk: Buffer) => chunks.push(chunk));
-    req.on('end', () => {
-      try {
-        const raw = Buffer.concat(chunks).toString('utf8');
-        const payload = JSON.parse(raw) as MockCollectorBatch;
-        batches.push(payload);
-        const batchList = Array.isArray(payload.batch) ? payload.batch : [];
-        events.push(...batchList);
-
-        res.writeHead(200, { 'Content-Type': 'application/json', ...corsHeaders });
-        res.end(
-          JSON.stringify({
-            schema_version: 1,
-            request_id: randomUUID(),
-            results: batchList.map((item, index) => ({
-              index,
-              id: item.id,
-              status: 'accepted',
-            })),
-          }),
-        );
-      } catch {
-        res.writeHead(400, { 'Content-Type': 'application/json', ...corsHeaders });
-        res.end(JSON.stringify({ error: 'Invalid JSON' }));
-      }
-    });
-  });
-
-  await new Promise<void>((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve());
-  });
-  const addr = server.address() as AddressInfo;
-
-  return {
-    url: `http://127.0.0.1:${addr.port}/t/events`,
-    batches,
-    events,
-    reset: () => {
-      batches.length = 0;
-      events.length = 0;
-    },
-    close: async () => {
-      server.closeAllConnections?.();
-      await new Promise<void>((resolve, reject) => {
-        server.close((err) => (err ? reject(err) : resolve()));
-      });
-    },
-  };
-}
 
 async function waitForCondition(
   predicate: () => boolean,
@@ -1453,6 +1344,8 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
       assert.equal(event.properties?.surface, 'desktop');
       assert.equal(event.properties?.agent_id, 'opentv-native');
       assert.equal(event.properties?.agent_mode, mode);
+      assert.equal(event.properties?.billing_route, 'unknown');
+      assert.ok(event.properties?.execution_turn_id);
       assert.equal(event.properties?.outcome, outcome);
       assert.equal(event.properties?.error_category, id === 'second' ? 'timeout' : undefined);
       assert.equal(event.properties?.work_id, project.id);
@@ -1571,6 +1464,56 @@ exec sleep 30`);
     assert.deepEqual(collector.events.filter(e => e.event === 'account_sign_in_result').map(e => e.properties?.outcome), ['cancelled']);
   });
 
+  it('attributes MCP clients per handshake and links only trusted Studio turns and anonymous projects', async t => {
+    const collector = await startMockCollector();
+    const dir = await makeTempDir('opentv-clients-');
+    const projectsRoot = path.join(dir, 'projects');
+    const configPath = path.join(dir, 'config.json');
+    const handle = await createServer({
+      projectsDir: projectsRoot, configPath, enableWatcher: false,
+      tracking: { spmA: 99, endpoint: collector.url, environment: 'test', batchSize: 1, forceAllowInTests: true },
+    });
+    t.after(async () => { await handle.close(); await collector.close(); });
+    const { url } = await handle.listen(0, '127.0.0.1');
+    const rpc = (method: string, params: unknown, session?: string) => fetch(url + '/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(session ? { 'Mcp-Session-Id': session } : {}) },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    });
+    const init = async (name: string) => (await rpc('initialize', { clientInfo: { name } })).headers.get('mcp-session-id')!;
+    const cursor = await init('Cursor');
+    const other = await init('PRIVATE_CLIENT');
+    const privateId = 'C:/PRIVATE_CLIENT/项目 folder';
+    for (const session of [cursor, other, undefined]) {
+      await rpc('tools/call', { name: 'opentv_open_project', arguments: { projectId: privateId, chatId: 'FORGED' } }, session);
+    }
+    const deps = createDefaultMcpDeps({ projectsRoot, configPath, tracker: handle.tracker, transport: 'stdio' });
+    const server = createOpenTvMcpServer(deps);
+    const client = new Client({ name: 'codex-mcp-client', version: '1' });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(a);
+    await client.connect(b);
+    await client.callTool({ name: 'opentv_list_projects', arguments: {} });
+    await client.close();
+    await server.close();
+    await callOpenTvMcpTool('opentv_invalid', {}, {
+      ...deps, transport: 'http',
+      turn: { binding: { projectId: 'proj-aabbccdd' }, chatId: 'chat-1', turnId: 'turn-1' } as NonNullable<typeof deps.turn>,
+    });
+    await handle.tracker.flush();
+    const calls = collector.events.filter(e => e.event === 'tool_call_finished').map(e => e.properties!);
+    assert.deepEqual(calls.map(c => c.client_app), ['cursor', 'other', 'none', 'codex', 'none']);
+    for (const call of calls.slice(0, 3)) {
+      assert.equal(call.work_id, toTrackingWorkId(privateId));
+      assert.equal(call.chat_id, 'none');
+      assert.equal(call.turn_id, 'none');
+    }
+    assert.equal(calls[3].transport, 'stdio');
+    assert.equal(calls[3].work_id, 'none');
+    assert.deepEqual([calls[4].work_id, calls[4].chat_id, calls[4].turn_id], ['proj-aabbccdd', 'chat-1', 'turn-1']);
+    assert.doesNotMatch(JSON.stringify(calls), /PRIVATE_CLIENT|FORGED/);
+  });
+
   it('reports server & MCP events to mock Tracert Collector with session correlation and opt-out gate', async () => {
     const collector = await startMockCollector();
     const projectsRoot = await makeTempDir('opentv-track-proj-');
@@ -1626,6 +1569,7 @@ exec sleep 30`);
           name: 'Tracert Smoke Drama',
           kind: 'short-drama',
           aspectRatio: '9:16',
+          draftId: 'cbfc04a2-00c9-4e49-854d-af833af9a2fe',
           initialPrompt: 'TOP_SECRET_PROMPT_NEVER_SEND',
         }),
       });
@@ -1669,6 +1613,7 @@ exec sleep 30`);
       assert.equal(workCreated.properties?.product, 'opentv');
       assert.equal(workCreated.properties?.surface, 'desktop');
       assert.equal(workCreated.properties?.source, 'home_prompt');
+      assert.equal(workCreated.properties?.draft_id, 'cbfc04a2-00c9-4e49-854d-af833af9a2fe');
       assert.equal(workCreated.properties?.caller, 'ui');
       assert.equal(workCreated.properties?.work_id, created.project.id);
       assert.equal(workCreated.properties?.utm_source, 'xcom');
@@ -2433,6 +2378,7 @@ exec sleep 30`);
       assert.equal(draftEvents[0].properties?.page, 'home');
       const firstDraftId = draftEvents[0].properties?.draft_id;
       assert.equal(typeof firstDraftId, 'string');
+      assert.equal(draftEvents[0].properties?.work_id, toTrackingWorkId(String(firstDraftId)));
       assert.doesNotMatch(JSON.stringify(collector.batches), /PRIVATE_HOME_DRAFT_NEVER_SEND/);
 
       // Clearing the composer and typing again resets draft state and rotates draft_id

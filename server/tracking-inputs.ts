@@ -1,0 +1,68 @@
+import type { TrackingBillingRoute, TrackingCaller, TrackingRunScope } from '../shared/tracking-config.ts';
+import type { RequestTrackingContext } from './tracking.ts';
+
+export interface TurnFinished {
+  executionTurnId?: string;
+  workId?: string;
+  chatId?: string;
+  turnId?: string;
+  agentId?: string;
+  mode?: string;
+  modelId?: string;
+  modelProvider?: string;
+  billingRoute?: TrackingBillingRoute;
+  toolCallCount?: number;
+  toolFailureCount?: number;
+  attachmentCount?: number;
+  isWorkModified?: boolean;
+  hadChoiceCard?: boolean;
+  hadApprovalCard?: boolean;
+  durationMs: number;
+  outcome: 'success' | 'failure' | 'cancelled';
+  error?: unknown;
+  ctx?: RequestTrackingContext;
+}
+
+export interface ToolCallFinished {
+  clientApp?: string;
+  workId?: string;
+  chatId?: string;
+  turnId?: string;
+  toolName: string;
+  transport: 'http' | 'stdio';
+  durationMs: number;
+  outcome: 'success' | 'failure';
+  error?: unknown;
+  ctx?: RequestTrackingContext;
+}
+
+export interface GenerationFinished {
+  workId?: string;
+  chatId?: string;
+  turnId?: string;
+  nodeType?: string;
+  model?: string;
+  modelProvider?: string;
+  billingRoute?: TrackingBillingRoute;
+  attemptNo?: number;
+  caller?: TrackingCaller;
+  runScope?: TrackingRunScope;
+  durationMs: number;
+  estimatedCostUsd?: number;
+  outcome: 'success' | 'failure' | 'cancelled';
+  error?: unknown;
+  ctx?: RequestTrackingContext;
+}
+
+export interface ExportFinished {
+  workId?: string;
+  exportKind: 'video_stitch' | 'project_zip';
+  format?: 'mp4' | 'zip';
+  caller?: TrackingCaller;
+  durationMs: number;
+  outcome: 'success' | 'failure' | 'cancelled';
+  clipCount?: number;
+  hasSubtitles?: boolean;
+  error?: unknown;
+  ctx?: RequestTrackingContext;
+}

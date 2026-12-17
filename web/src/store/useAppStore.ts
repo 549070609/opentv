@@ -883,7 +883,7 @@ export interface AppState {
     kind?: ProjectMetadata['kind'];
     aspectRatio?: AspectRatio;
     description?: string;
-    initialPrompt?: string;
+    initialPrompt?: string; draftId?: string;
     initialFiles?: File[];
     launchAgent?: boolean;
     agentId?: string;
@@ -2182,7 +2182,7 @@ function createAppStore(
       kind: input.kind ?? 'short-drama',
       aspectRatio: input.aspectRatio ?? get().defaultAspectRatio,
       description: input.description,
-      initialPrompt: input.initialPrompt,
+      initialPrompt: input.initialPrompt, draftId: input.draftId,
     });
 
     const targetCanvasId = canvas?.id ?? project.activeCanvasId ?? project.canvases?.[0]?.id ?? 'canvas-1';

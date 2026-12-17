@@ -83,6 +83,7 @@ import {
   ProviderService,
 } from '../providers/store.ts';
 import { NodeValidationError, WorkflowExecutor } from '../workflows/executor.ts';
+import { normalizeTrackingHostId } from '../../shared/tracking-config.ts';
 import type { OpenTvTracker, RequestTrackingContext } from '../tracking.ts';
 import { MissingProviderCredentialsError } from '../providers/errors.ts';
 import { accountHint, accountResult, accountSummary, needsLogin } from './account.ts';
@@ -152,6 +153,16 @@ export function mcpServerInfo() {
 export const OPENTV_MCP_INSTRUCTIONS =
   'OpenDesign TV Headless MCP server for local-first AI short dramas, motion comics, reference-drama adaptation, and infinite-canvas video workflows. Call opentv_doctor to inspect local readiness, read opentv://skills/director for canvas orchestration or opentv://skills/drama-adaptation when breaking down a reference video/URL for adaptation, use opentv_adapt_analyze / opentv_adapt_list_sources / opentv_adapt_get_source / opentv_adapt_draft_script / opentv_adapt_build_workflow for reusable 1-to-N short-drama adaptation shared with the /remake UI, import local files in one step with opentv_import_asset, track jobs with opentv_get_job/opentv_list_jobs, and verify outputs with opentv_inspect_media.';
 
+export function mcpClientApp(name: unknown): string {
+  if (typeof name !== 'string' || !name.trim()) return 'none';
+  switch (name.trim().toLowerCase()) {
+    case 'codex-mcp-client': return 'codex';
+    case 'claude-ai': return 'claude';
+    case 'visual studio code': return 'vscode';
+    default: return normalizeTrackingHostId(name);
+  }
+}
+
 export interface McpSessionState {
   currentProjectId?: string;
   currentCanvasId?: string;
@@ -178,6 +189,7 @@ export interface McpDeps {
   state?: McpSessionState;
   turn?: TurnGuard;
   tracker?: OpenTvTracker;
+  clientApp?: string;
   transport?: 'http' | 'stdio';
   trackingContext?: RequestTrackingContext;
   skipToolCallTracking?: boolean;
@@ -3737,18 +3749,18 @@ async function invokeMcpTool(name: string, rawArgs: unknown, deps: McpDeps): Pro
   const startedAt = Date.now();
   const transport = deps.transport ?? 'stdio';
   const tool = deps.turn && name === readTurnResult.name ? readTurnResult : OPENTV_MCP_TOOL_MAP.get(name);
+  let workId = deps.turn?.binding.projectId ?? deps.projectScope?.id;
+  const report = (outcome: 'success' | 'failure', error?: unknown) => {
+    if (deps.skipToolCallTracking) return;
+    deps.tracker?.trackToolCallFinished({
+      toolName: tool?.name ?? 'unknown', transport, clientApp: deps.clientApp,
+      workId, chatId: deps.turn?.chatId, turnId: deps.turn?.turnId,
+      durationMs: Date.now() - startedAt, outcome, error, ctx: deps.trackingContext,
+    });
+  };
   if (!tool) {
     deps.onFailure?.('Invalid tool');
-    if (!deps.skipToolCallTracking) {
-      deps.tracker?.trackToolCallFinished({
-        toolName: name,
-        transport,
-        durationMs: Date.now() - startedAt,
-        outcome: 'failure',
-        error: 'Unknown MCP tool',
-        ctx: deps.trackingContext,
-      });
-    }
+    report('failure', 'Unknown MCP tool');
     return {
       isError: true,
       content: [{ type: 'text', text: `Unknown MCP tool: ${name}` }],
@@ -3768,6 +3780,7 @@ async function invokeMcpTool(name: string, rawArgs: unknown, deps: McpDeps): Pro
     const { turn } = deps;
     // Outside Studio, the last active tab is not a turn binding. A single canvas is unambiguous.
     const projectId = parsed.projectId || deps.state?.currentProjectId;
+    if (tool.inputShape.projectId && !parsed.rootDir) workId ??= projectId;
     if (!turn && canvasWrites.has(name.slice('opentv_'.length)) && !parsed.canvasId && projectId) {
       const project = await deps.projectStore.getProject(String(projectId));
       if (project.canvases.length !== 1) throw new Error('Specify canvasId before changing a project with multiple canvases.');
@@ -3781,15 +3794,9 @@ async function invokeMcpTool(name: string, rawArgs: unknown, deps: McpDeps): Pro
       ? await turn.invoke(deps.projectStore, name.slice('opentv_'.length), parsed, run, id => deps.executor.getJob(id))
       : await run();
     const result = turn && tool !== readTurnResult ? turn.progress.onToolResult(name, output, randomUUID()) : output;
-    if (!deps.skipToolCallTracking) {
-      deps.tracker?.trackToolCallFinished({
-        toolName: name,
-        transport,
-        durationMs: Date.now() - startedAt,
-        outcome: 'success',
-        ctx: deps.trackingContext,
-      });
-    }
+    const project = output.project as { id?: string } | undefined;
+    workId ??= project?.id;
+    report('success');
     return {
       content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
       structuredContent: result,
@@ -3801,16 +3808,7 @@ async function invokeMcpTool(name: string, rawArgs: unknown, deps: McpDeps): Pro
       : redactSecrets(rawMessage) + (error instanceof MissingProviderCredentialsError ? ' ' + accountHint(deps) : '');
     deps.onFailure?.(error);
     deps.turn?.progress.recordToolFailure(name, message);
-    if (!deps.skipToolCallTracking) {
-      deps.tracker?.trackToolCallFinished({
-        toolName: name,
-        transport,
-        durationMs: Date.now() - startedAt,
-        outcome: 'failure',
-        error,
-        ctx: deps.trackingContext,
-      });
-    }
+    report('failure', error);
     if (error instanceof NodeValidationError) {
       const payload = {
         error: message,
@@ -3873,7 +3871,9 @@ export function createOpenTvMcpServer(deps: McpDeps, beforeTool?: () => Promise<
       },
       async (args) => {
         await beforeTool?.();
-        const res = await callOpenTvMcpTool(tool.name, args, deps);
+        const res = await callOpenTvMcpTool(tool.name, args, {
+          ...deps, clientApp: mcpClientApp(server.server.getClientVersion()?.name),
+        });
         return res;
       },
     );

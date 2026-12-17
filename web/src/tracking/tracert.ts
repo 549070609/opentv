@@ -796,7 +796,7 @@ export function trackDraftEdited(
     area,
     draft_id: properties.draft_id,
     input_kind: inputKind,
-    ...(properties.work_id ? { work_id: properties.work_id } : {}),
+    work_id: properties.work_id ?? properties.draft_id,
   });
 }
 
