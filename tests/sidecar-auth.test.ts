@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { fork } from 'node:child_process';
+import { fork, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -63,6 +64,18 @@ test('desktop binds separate REST and MCP credentials to each launch and support
     assert.equal((await cli.getAccountDetails()).signedIn, false);
     await cli.callTool('opentv_account_status');
     await cli.close();
+    if (!i) await promisify(execFile)(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', `
+      import { CliClient } from './cli/client.ts';
+      import { checkHttpMcpEndpoint } from './server/mcp/doctor.ts';
+      import { runtimeSession } from './server/mcp/session.ts';
+      const client = await CliClient.connect();
+      if (client.mode !== 'http') throw new Error('CLI discovery used the proxy');
+      await client.getAccountDetails();
+      await client.callTool('opentv_account_status');
+      const session = runtimeSession(client.runtime);
+      if (!(await checkHttpMcpEndpoint(session.endpoint, { session })).ok) throw new Error('MCP probe used the proxy');
+      await client.close();
+    `], { env: { ...env, NODE_USE_ENV_PROXY: '1', HTTP_PROXY: 'http://127.0.0.1:1', NO_PROXY: '' }, timeout: 15000 });
     previous = apiToken;
     child.send('close');
     await once(child, 'exit');

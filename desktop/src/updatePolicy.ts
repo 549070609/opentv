@@ -1,3 +1,4 @@
+import { loopbackFetch } from '../../server/loopback-fetch.ts';
 import { compareVersions, releaseTag } from '../../shared/desktop-version.ts';
 
 export type UpdateChannel = 'stable' | 'test' | 'none';
@@ -55,7 +56,7 @@ export function manualInstaller(channel: UpdateChannel, platform: NodeJS.Platfor
 
 export async function updateReadiness(origin: string, token?: string) {
   try {
-    const response = await fetch(origin + '/api/update-readiness', {
+    const response = await (token ? loopbackFetch : fetch)(origin + '/api/update-readiness', {
       headers: token ? { 'X-OpenTV-Token': token } : {},
       signal: AbortSignal.timeout(3000), redirect: 'error', cache: 'no-store',
     });

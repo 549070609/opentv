@@ -1,3 +1,4 @@
+import { loopbackFetch } from '../server/loopback-fetch.ts';
 import { standaloneApiPrefix } from '../shared/api-prefix.ts';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -40,7 +41,8 @@ export interface HealthProbeResult {
 
 async function probeOriginHealth(origin: string, timeoutMs = 1_500): Promise<boolean> {
   try {
-    const res = await fetch(`${origin.replace(/\/+$/, '')}/api/health`, {
+    const send = /^http:\/\/127\.0\.0\.1:\d+$/.test(origin) ? loopbackFetch : fetch;
+    const res = await send(`${origin.replace(/\/+$/, '')}/api/health`, {
       signal: AbortSignal.timeout(timeoutMs),
     });
     return res.ok;
@@ -147,6 +149,7 @@ export class CliClient {
     if (runtime && runtime.origin === this.origin && runtime.origin === 'http://127.0.0.1:' + runtime.port) {
       if (url === runtime.origin + '/mcp' && runtime.mcpToken) headers.set('Authorization', 'Bearer ' + runtime.mcpToken);
       if (url.startsWith(runtime.origin + standaloneApiPrefix + '/') && runtime.apiToken) headers.set('X-OpenTV-Token', runtime.apiToken);
+      return loopbackFetch(url, { ...init, headers });
     }
     return fetch(url, { ...init, headers, redirect: 'error' });
   }

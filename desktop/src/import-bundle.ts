@@ -15,7 +15,7 @@ export async function uploadBundle(origin: string, file: string, token?: string)
   const url = new URL('/api/projects/import?wait=1', origin);
   const response = Promise.withResolvers<IncomingMessage>();
   const upload = (url.protocol === 'https:' ? secureRequest : request)(url, {
-    method: 'POST',
+    method: 'POST', agent: false,
     headers: { ...(token && { 'X-OpenTV-Token': token }), 'Content-Type': 'application/zip', 'Content-Length': size },
   }, response.resolve);
   const input = createReadStream(file, { end: size - 1 });
