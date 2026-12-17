@@ -122,5 +122,11 @@
     "puppeteer-core": "^26.1.0",
     "typescript": "^5.9.3",
     "vite": "^6.4.5"
+  },
+  "overrides": {
+    "@earendil-works/pi-coding-agent@1.10.0": {
+      "minimatch": "11.0.12",
+      "semver": "7.8.6"
+    }
   }
 }
