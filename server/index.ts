@@ -3663,8 +3663,8 @@ export async function createServer(
     const { handleMcpHttp } = await import('./mcp/http.ts');
     const { adaptService } = await remake();
     return handleMcpHttp(c.req.raw, {
-      onFailure: failure('mcp'),
-      peer: peerSocket(c),
+      onFailure: failure('mcp'), peer: peerSocket(c),
+      studioOrigin: currentBaseUrl,
       canAccessProject: options.canAccessProject ? id => canReadProject(c, id) : undefined,
       eventsShutdown: eventsShutdown.signal,
       store,

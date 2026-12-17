@@ -90,8 +90,8 @@ import { redactSecrets } from './doctor.ts';
 import { DEFAULT_MCP_TOOL_TIMEOUT_SEC } from './hosts.ts';
 import { readRuntimeState, resolveOpenTvHome } from './runtime-state.ts';
 
-function buildStudioPreviewUrl(opts: Parameters<typeof studioPreview>[1]) {
-  return studioPreview(process.env, opts);
+function buildStudioPreviewUrl(deps: McpDeps, opts: Parameters<typeof studioPreview>[1]) {
+  return studioPreview(process.env, opts, deps.dshOrigin);
 }
 
 function openExternalBrowserDetached(url: string): boolean {
@@ -131,7 +131,7 @@ export interface McpSessionState {
 }
 
 export interface McpDeps {
-  dshPanel?: boolean;
+  dshOrigin?: string;
   onFailure?: (error: unknown) => void;
   canAccessProject?: (id: string) => boolean;
   /** Host-owned scope for calls originating in an embedded agent turn. */
@@ -1171,7 +1171,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         caller: deps.turn ? 'agent' : 'external_mcp',
         ctx: deps.trackingContext,
       });
-      const studioUrl = await buildStudioPreviewUrl({
+      const studioUrl = await buildStudioPreviewUrl(deps, {
         projectId: result.project.id,
         canvasId: result.canvas.id, activeCanvasId: result.project.activeCanvasId,
       });
@@ -1195,7 +1195,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
           ? await deps.projectStore.getCanvas(result.project.id, String(args.canvasId))
           : result.canvas;
         rememberCurrent(deps, result.project.id, canvas.id);
-        const studioUrl = await buildStudioPreviewUrl({
+        const studioUrl = await buildStudioPreviewUrl(deps, {
           projectId: result.project.id,
           canvasId: canvas.id, activeCanvasId: result.project.activeCanvasId,
         });
@@ -1207,7 +1207,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       const project = await deps.projectStore.getProject(String(args.projectId));
       const canvas = await deps.projectStore.getCanvas(project.id, args.canvasId);
       rememberCurrent(deps, project.id, canvas.id);
-      const studioUrl = await buildStudioPreviewUrl({
+      const studioUrl = await buildStudioPreviewUrl(deps, {
         projectId: project.id,
         canvasId: canvas.id, activeCanvasId: project.activeCanvasId,
       });
@@ -2217,7 +2217,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         },
       );
       rememberCurrent(deps, result.canvas.projectId, result.canvas.id);
-      const studioUrl = await buildStudioPreviewUrl({
+      const studioUrl = await buildStudioPreviewUrl(deps, {
         projectId: result.canvas.projectId,
         canvasId: result.canvas.id,
       });
@@ -2272,7 +2272,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         },
       );
       rememberCurrent(deps, result.canvas.projectId, result.canvas.id);
-      const studioUrl = await buildStudioPreviewUrl({
+      const studioUrl = await buildStudioPreviewUrl(deps, {
         projectId: result.canvas.projectId,
         canvasId: result.canvas.id,
       });
@@ -3217,7 +3217,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
       const projectId = args.projectId?.trim() || undefined;
       const canvasId = args.canvasId?.trim() || undefined;
       const view = args.view ?? (projectId ? 'canvas' : 'home');
-      const studioUrl = await buildStudioPreviewUrl({
+      const studioUrl = await buildStudioPreviewUrl(deps, {
         projectId,
         canvasId,
         view,
@@ -3248,7 +3248,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         }
       }
 
-      const isDshHost = deps.dshPanel || process.env.OPENTV_HOST === 'dsh';
+      const isDshHost = deps.dshOrigin || process.env.OPENTV_HOST === 'dsh';
       const isHeadlessTest = Boolean(process.env.CI || process.env.NODE_TEST_CONTEXT);
       const shouldOpenOsBrowser =
         activeClients === 0 && !desktopIpcSent && args.openBrowser !== false && !isDshHost && !isHeadlessTest;

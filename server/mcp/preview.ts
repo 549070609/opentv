@@ -16,9 +16,10 @@ export function desktopLink(profile: string | undefined, { projectId, canvasId, 
 export async function studioPreview(
   env: NodeJS.ProcessEnv,
   opts: PreviewTarget,
+  dshOrigin?: string,
 ): Promise<string | undefined> {
   if (env.OPENTV_DESKTOP_APP === '1') return desktopLink(sessionProfile(undefined, env), opts);
-  const explicit = env.OPENTV_SERVER_URL?.trim();
+  const explicit = dshOrigin || env.OPENTV_SERVER_URL?.trim();
   const runtime = explicit ? null : await readRuntimeState(resolveRuntimeStatePath(env));
   if (runtime?.apiToken) return desktopLink(runtime.mcpProfile, opts);
   const origin = (explicit || runtime?.origin)?.replace(/\/+$/, '') ||

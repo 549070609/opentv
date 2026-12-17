@@ -76,6 +76,11 @@ test('desktop binds separate REST and MCP credentials to each launch and support
     const opened = await openStudioCanvas(cli, { env, projectId: 'test-project', openBrowser: false });
     assert.equal(opened.mode, 'desktop-focus');
     assert.equal(opened.studioUrl, 'opendesign-tv://open?project=test-project');
+    const offline = await openStudioCanvas({ mode: 'local' } as CliClient, { env, launch: false, projectId: 'test-project' });
+    assert.equal(offline.studioUrl, opened.studioUrl);
+    const noTarget = await openStudioCanvas({ mode: 'local' } as CliClient, { env, launch: false });
+    assert.equal(noTarget.studioUrl, undefined);
+    assert.match(noTarget.hint ?? '', /desktop/i);
     const preview = await cli.callTool('opentv_open_preview', { projectId: 'test-project', openBrowser: false });
     assert.equal(preview.studioUrl, opened.studioUrl);
     const specific = { projectId: 'test-project', canvasId: 'another', openBrowser: false };
@@ -202,6 +207,9 @@ test('DSH uses panel previews when reusing a standalone Studio listener', async 
     await rm(dir, { recursive: true, force: true });
   });
   const [{ url }] = await once(studio, 'message');
+  const file = path.join(env.OPENTV_HOME, 'runtime.json');
+  const unrelated = { origin: 'http://127.0.0.1:1', mcpUrl: 'http://127.0.0.1:1/mcp', port: 1, apiToken: 'fixture' };
+  await writeFile(file, JSON.stringify(unrelated));
   await client.connect(new StdioClientTransport({
     command: process.execPath, args: ['--experimental-strip-types', 'mcp/index.ts'],
     env: { ...env, OPENTV_HOST: 'dsh', OPENTV_SERVER_URL: url },
@@ -210,6 +218,7 @@ test('DSH uses panel previews when reusing a standalone Studio listener', async 
   assert.ok(structuredContent && typeof structuredContent === 'object' && 'hint' in structuredContent);
   assert.match(String(structuredContent.hint), /opentv_dsh_open_panel/);
   assert.ok('mode' in structuredContent && structuredContent.mode === 'url-only');
+  assert.ok('studioUrl' in structuredContent && structuredContent.studioUrl === url + '/');
 });
 
 test('does not invent a desktop URL when runtime publication is late', async t => {

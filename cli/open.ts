@@ -363,14 +363,12 @@ export async function openStudioCanvas(
   // 5. Headless / --no-launch: return canonical URL only.
   const runtime = await readRuntimeState(resolveRuntimeStatePath(env)).catch(() => null);
   const origin = runtime?.origin || `http://127.0.0.1:${Number(env.OPENTV_PORT || env.PORT) || DEFAULT_OPENTV_PORT}`;
+  const studioUrl = runtime?.apiToken ? desktopLink(runtime.mcpProfile, options)
+    : buildStudioUrl(origin, { projectId: options.projectId, canvasId: options.canvasId, view });
   return {
     ok: true,
     mode: 'url-only',
-    studioUrl: buildStudioUrl(origin, {
-      projectId: options.projectId,
-      canvasId: options.canvasId,
-      view,
-    }),
+    ...(studioUrl ? { studioUrl } : { hint: 'Open the desktop app to view this target.' }),
     ...(options.projectId ? { projectId: options.projectId } : {}),
     ...(options.canvasId ? { canvasId: options.canvasId } : {}),
     view,

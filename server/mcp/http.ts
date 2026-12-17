@@ -754,6 +754,7 @@ async function handleJsonRpcMessage(
 export async function handleMcpHttp(
   req: Request,
   serverDeps: {
+    studioOrigin?: string;
     onFailure?: McpDeps['onFailure'];
     peer?: Peer;
     eventsShutdown?: AbortSignal;
@@ -951,7 +952,7 @@ export async function handleMcpHttp(
     state: session?.state ?? (turn || serverDeps.canAccessProject ? {} : fallbackState),
     ...(serverDeps.tracker ? { tracker: serverDeps.tracker } : {}),
     transport: 'http',
-    dshPanel: req.headers.get('X-OpenTV-Host') === 'dsh',
+    dshOrigin: req.headers.get('X-OpenTV-Host') === 'dsh' ? serverDeps.studioOrigin : undefined,
     locale: req.headers.get('accept-language')?.split(',')[0]?.trim(),
     trackingContext: turn?.trackingContext ?? extractRequestTrackingContext(req, 'external_mcp'),
   };
