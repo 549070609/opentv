@@ -97,7 +97,7 @@ export function createShutdown(
         }
         if (canQuit && !committed && !quitRequested) {
           state = 'running';
-          return;
+          return result.status;
         }
       }
       if (!committed) await stop();
@@ -141,7 +141,7 @@ export function createShutdown(
       if (state === 'stopping') quitRequested = true;
       void shutdown();
     },
-    restartAndInstall: (updater: Updater, version: string) => shutdown(updater, version),
+    async restartAndInstall(updater: Updater, version: string) { await shutdown(updater, version); },
   };
 }
 
@@ -266,6 +266,7 @@ export function createDesktopUpdates(options: UpdateOptions, loadEngine = () => 
       stopped = true;
       engine?.prepareRelaunch();
     },
+    get installMessages() { return engine?.installMessages; },
     get mandatory() { return engine?.mandatory ?? false; },
     get manual() { return manual; },
     get staged() { return engine?.staged; },

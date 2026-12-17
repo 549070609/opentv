@@ -296,7 +296,7 @@ shutdown = createShutdown(
   },
   reason => {
     const t = strings();
-    const detail = reason === 'move' ? t.move : reason === 'withdrawn' ? t.withdrawn : reason === 'offline' ? t.offline :
+    const detail = reason === 'move' ? updates.installMessages![currentLocale()].detail : reason === 'withdrawn' ? t.withdrawn : reason === 'offline' ? t.offline :
       reason === 'failed' ? t.verificationFailed : t.installFailed;
     dialog.showErrorBox('OpenDesign TV', detail);
   },
@@ -765,6 +765,7 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
       void loadPermissionGuide().then(mod => mod.pickDisplaySource(callback), () => callback({})),
   });
   mainWindow = win;
+  reopenRequested = false;
   win.webContents.on('did-finish-load', sendUpdateStatus);
   void win.webContents.setVisualZoomLevelLimits(1, 1);
 
@@ -886,10 +887,10 @@ app.on('window-all-closed', () => {
     void updateReadiness(sidecar.origin).then(async state => {
       if (state !== 'idle' || shutdown.active || mainWindow || draining || pending.length || updates.staged?.target !== target) return;
       reopenRequested = false;
-      await shutdown.quit(async () => await updateReadiness(sidecar.origin) === 'idle' &&
+      const result = await shutdown.quit(async () => await updateReadiness(sidecar.origin) === 'idle' &&
         !reopenRequested && !mainWindow && !draining && !pending.length);
       if (!shutdown.active && (reopenRequested || pending.length)) void openMainWindow();
-      if (!shutdown.active && !updates.staged) void updates.check('scheduled').catch(() => diagnostics.logger.log('updater', 'warn', 'check_failed'));
+      if (result === 'withdrawn' && !shutdown.active && !updates.staged) void updates.check('scheduled').catch(() => diagnostics.logger.log('updater', 'warn', 'check_failed'));
     });
   }
 });
@@ -926,7 +927,8 @@ app.on('before-quit', event => {
 });
 
 const restartAndInstall: typeof shutdown.restartAndInstall = async (updater, version) => {
-  if (updates.staged?.target !== version) return;
+  if (shutdown.active || updates.staged?.target !== version) return;
+  reopenRequested = false;
   if (await updateReadiness(sidecar.origin) !== 'idle') {
     if (!updates.mandatory) dialog.showErrorBox('OpenDesign TV', strings().waitForTasks);
     return;
@@ -1005,7 +1007,7 @@ function createUpdates() {
       const install = state === 'idle' && ready;
       const { response } = await show({
         type: 'warning', message,
-        detail: move ? t.move : state === 'unavailable' ? t.paused : install ? t.unsupportedVersion : t.retryRequired,
+        detail: move ? updates.installMessages![currentLocale()].detail : state === 'unavailable' ? t.paused : install ? t.unsupportedVersion : t.retryRequired,
         buttons: [install ? t.saveRestart : t.recheck, t.downloadManually, t.quit + '…'],
         defaultId: 0, cancelId: 2,
       });
@@ -1027,7 +1029,7 @@ function createUpdates() {
       if (shutdown.active) return;
       const t = strings();
       const details = {
-        move: t.move,
+        move: updates.installMessages?.[currentLocale()].detail,
         current: t.current(app.getVersion()),
         development: t.development,
         unsupported: t.unsupported,
@@ -1037,9 +1039,8 @@ function createUpdates() {
       };
       await show({
         type: 'info',
-        message: notice === 'current'
-          ? t.upToDate
-          : t.checkFailed,
+        message: notice === 'move' ? updates.installMessages![currentLocale()].title :
+          notice === 'current' ? t.upToDate : t.checkFailed,
         detail: details[notice],
         buttons: [t.ok],
         defaultId: 0,

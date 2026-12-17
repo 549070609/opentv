@@ -1,3 +1,4 @@
+import installMessages from './install-messages.json' with { type: 'json' };
 import type { MacLocation } from './macInstall.ts';
 import type { UpdateTrigger } from './updateTracking.ts';
 import { manualInstaller, requiresUpdate } from './updateFeed.ts';
@@ -46,8 +47,9 @@ export function createUpdateEngine({
   let checking: Promise<void> | undefined;
   function readFeed(client: Updater) {
     const request = client.checkForUpdates();
-    const clear = () => { checking = undefined; };
-    checking = request.then(clear, clear);
+    const clear = () => { if (checking === next) checking = undefined; };
+    const next = request.then(clear, clear);
+    checking = next;
     return request;
   }
 
@@ -191,7 +193,7 @@ export function createUpdateEngine({
       result = await readFeed(updater);
     } catch (error) {
       if (updater && !downloaded) updater.autoInstallOnAppQuit = false;
-      status?.({ failure: updateErrorCategory(error) });
+      if (!downloaded || manual()) status?.({ failure: updateErrorCategory(error) });
       report?.({ type: 'check_finished', ...check, ...failure(error) });
       if (mandatoryTarget) return enforce(mandatoryTarget, blocked);
       return 'failed';
@@ -264,7 +266,7 @@ export function createUpdateEngine({
   }
 
   return {
-    run, prepareInstall, prepareRelaunch,
+    run, prepareInstall, prepareRelaunch, installMessages,
     get mandatory() { return Boolean(mandatoryTarget); },
     get staged() {
       return downloaded && updater ? { target: downloaded, updater } : undefined;

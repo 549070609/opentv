@@ -594,6 +594,67 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
     stop();
   });
 
+  test('a cancelled close and Dock reopen cannot relaunch a later failed manual restart', async t => {
+    const f = await readyFixture(t, 'darwin', 'unsupported');
+    f.app.relaunch = () => f.actions.push('relaunch');
+    f.result.resolve(readyOffer);
+    await f.updates.check('startup');
+    const fresh = Promise.withResolvers();
+    f.updater.checkForUpdates = () => fresh.promise;
+    const closed = once(f.window, 'closed');
+    f.window.close();
+    await closed;
+    f.app.emit('window-all-closed');
+    await tick();
+    f.app.emit('activate');
+    fresh.resolve(readyOffer);
+    await tick();
+    await tick();
+    assert.equal(f.splashes.length, 2);
+    f.native.checkForUpdates = () => f.native.emit('update-downloaded');
+    f.updater.quitAndInstall = () => { throw new Error('install failed'); };
+    await f.bridge.updateReadyAction('restart', '0.1.1', 'settings');
+    await tick();
+    assert.ok(f.actions.includes('error'));
+    assert.ok(f.actions.includes('quit'));
+    assert.ok(!f.actions.includes('relaunch'));
+  });
+
+  test('move notices name the Applications folder in the native title for all locales', async t => {
+    const { nativeStrings } = await import('../src/i18n.ts');
+    for (const [locale, word] of Object.entries({
+      'en-US': 'Applications', 'zh-CN': '应用程序', 'ja-JP': 'アプリケーション', 'ko-KR': '응용 프로그램',
+    })) {
+      const f = await desktopFixture(t, 'darwin', false, 'unsupported', {}, locale, { location: 'volume' });
+      f.result.resolve(readyOffer);
+      await f.updates.check('startup');
+      const notice = f.dialogs.at(-1);
+      assert.ok(notice.detail.includes(word));
+      assert.ok(notice.message.includes(word), notice.message);
+      assert.notEqual(notice.message, nativeStrings[locale].checkFailed);
+      assert.equal(f.updates.staged, undefined);
+    }
+  });
+
+  test('automatic quit records one location skip if the app becomes read-only after download', async t => {
+    const reports = [];
+    const tracking = { promise: Promise.resolve({ createUpdateTracking: () => ({ report: e => reports.push(e) }) }) };
+    const startup = { tracking, location: 'applications' };
+    const f = await desktopFixture(t, 'darwin', false, 'unsupported', {}, 'system', startup);
+    f.result.resolve(readyOffer);
+    await f.updates.check('startup');
+    startup.location = 'read_only';
+    const closed = once(f.window, 'closed');
+    f.window.close();
+    await closed;
+    f.app.emit('window-all-closed');
+    await tick();
+    await tick();
+    assert.equal(reports.filter(e => e.type === 'install_skipped' && e.reason === 'location').length, 1);
+    assert.equal(f.checks, 2);
+    assert.ok(!f.actions.includes('stop'));
+  });
+
   test('a mandatory update explains how to leave the disk image and keeps manual download available', async t => {
     const f = await readyFixture(t, 'darwin', 'unsupported', { location: 'volume', responses: [1] });
     f.result.resolve({ isUpdateAvailable: true, updateInfo: { version: '0.1.4', minVersion: '0.1.3' } });
@@ -873,4 +934,57 @@ test('shutdown during the first import cannot start a late download', async () =
     await first;
     assert.equal(loads, 0);
   }
+});
+
+test('a late response must not clear a newer feed check before installation', async t => {
+  const first = Promise.withResolvers();
+  const next = Promise.withResolvers();
+  let count = 0;
+  const offer = { isUpdateAvailable: true, updateInfo: { version: '1.2.3' }, downloadPromise: Promise.resolve() };
+  const updater = Object.assign(new EventEmitter(), {
+    async checkForUpdates() { return [offer, first.promise, next.promise, offer][count++]; },
+  });
+  const updates = createDesktopUpdates({
+    packaged: true, platform: 'win32', env: {}, load: async () => updater, showReady() {}, confirmRestart: async () => false,
+  });
+  await updates.check('startup');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const timed = updates.prepareInstall();
+  t.mock.timers.tick(3000);
+  assert.equal((await timed).status, 'offline');
+  const manual = updates.check('manual');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(count, 3);
+  first.resolve(offer);
+  await new Promise(resolve => setImmediate(resolve));
+  const retry = updates.prepareInstall();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(count, 3);
+  next.resolve(offer);
+  await manual;
+  assert.equal((await retry).status, 'ready');
+  assert.equal(count, 4);
+});
+
+test('scheduled offline metadata checks keep the staged UI clear while manual failures remain visible', async () => {
+  const states = [];
+  const notices = [];
+  const events = [];
+  const updater = Object.assign(new EventEmitter(), {
+    async checkForUpdates() { return { isUpdateAvailable: true, updateInfo: { version: '1.2.3' }, downloadPromise: Promise.resolve() }; },
+  });
+  const updates = createDesktopUpdates({
+    packaged: true, platform: 'win32', env: {}, load: async () => updater, showReady() {},
+    status: state => states.push(state), notify: async notice => notices.push(notice), report: event => events.push(event),
+  });
+  await updates.check('startup');
+  updater.checkForUpdates = async () => { throw new Error('offline'); };
+  await updates.check('scheduled');
+  assert.equal(updates.staged.target, '1.2.3');
+  assert.equal(events.at(-1).error_category, 'network');
+  assert.equal(states.at(-1), null);
+  assert.deepEqual(notices, []);
+  await updates.check('manual');
+  assert.deepEqual(states.at(-1), { failure: 'network' });
+  assert.deepEqual(notices, ['failed']);
 });
