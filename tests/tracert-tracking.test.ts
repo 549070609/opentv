@@ -246,14 +246,22 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     report({ type: 'install_finished', mode: 'quit', target, outcome: 'failure', error_category: 'disk' });
     await flush();
     assert.deepEqual(events.map(e => e.event), ['desktop_update_install_started']);
-    launch('0.1.0');
-    launch('0.1.0');
+    const nextTracker = new OpenTvTracker({
+      configFilePath, endpoint: collector.url, environment: 'test', forceAllowInTests: true, env: {},
+    });
+    t.after(() => nextTracker.shutdown());
+    const replay = () => createUpdateTracking(dir, dir, '0.1.0', nextTracker).flush();
+    await replay();
+    await replay();
     await writeFile(marker, JSON.stringify({ target, mode: 'quit', error_category: '/Users/alice' }));
     launch(target);
     await flush();
     assert.deepEqual(events.map(e => e.event), ['desktop_update_install_started', 'desktop_update_install_finished']);
     assert.equal(events[1].properties?.error_category, 'disk');
     assert.equal(events[1].properties?.install_mode, 'quit');
+    assert.notEqual(nextTracker.processSessionId, tracker.processSessionId);
+    assert.equal(events[1].identity?.session_id, tracker.processSessionId);
+    assert.equal(events[1].context?.custom?.tracert_session_id, events[0].identity?.session_id);
 
     report(install);
     await flush();
@@ -264,6 +272,15 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     launch(target);
     await flush();
     assert.equal(events.length, 3);
+
+    for (const sessionId of [undefined, '/Users/alice']) {
+      await writeFile(marker, JSON.stringify({ target, mode: 'quit', error_category: 'disk', sessionId }));
+      await replay();
+      assert.equal(events.at(-1)?.properties?.error_category, 'disk');
+      assert.equal(events.at(-1)?.identity?.session_id, null);
+      assert.equal(events.at(-1)?.context?.custom?.tracert_session_id, undefined);
+    }
+    assert.equal(events.length, 5);
 
     // The in-app ready card and the Settings restart share the prompt events.
     collector.reset();

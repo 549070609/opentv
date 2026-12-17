@@ -1,6 +1,7 @@
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createDesktopTracker, releaseVersion } from './desktopTracking.ts';
+import { parseTrackingUuid } from '../../shared/tracking-config.ts';
 import { getUiClickSpec, getUiViewSpec } from '../../shared/tracking-registry.ts';
 
 export type UpdateTrigger = 'startup' | 'scheduled' | 'manual';
@@ -31,13 +32,13 @@ export function createUpdateTracking(
   const marker = path.join(userData, 'pending-update.json');
   const current = releaseVersion(version);
 
-  function capture(event: UpdateEvent) {
+  function capture(event: UpdateEvent, sessionId?: string | null) {
     const target = releaseVersion('target' in event ? event.target : undefined);
     const common = {
       current_version: current ?? 'unknown', target_version: target ?? 'unknown',
       platform: process.platform, arch: process.arch, update_source: 'stable', release_channel: 'stable',
     };
-    const ctx = { surface: 'desktop' } as const;
+    const ctx = { surface: 'desktop', sessionId } as const;
     if (event.type === 'prompt_shown' || event.type === 'prompt_choice') {
       const area = 'desktop_update';
       const element = 'prompt';
@@ -70,13 +71,14 @@ export function createUpdateTracking(
   function report(event: UpdateEvent) {
     if (event.type === 'install_started' || event.type === 'install_finished') {
       // A normal quit can emit an installer error inside the synchronous OS
-      // quit hook. Save only its category for the next launch in that case.
+      // quit hook. Keep the original launch UUID with the bounded failure category.
       const lateFailure = event.type === 'install_finished' && event.outcome === 'failure' && event.mode === 'quit';
       const target = releaseVersion(event.target);
       try {
         if (target && tracker.isActive() && (event.type === 'install_started' || lateFailure)) {
           writeFileSync(marker, JSON.stringify({
-            target, mode: event.mode, ...(lateFailure && { error_category: event.error_category }),
+            target, mode: event.mode,
+            ...(lateFailure && { error_category: event.error_category, sessionId: tracker.processSessionId }),
           }), { mode: 0o600 });
         } else {
           unlinkSync(marker);
@@ -98,7 +100,9 @@ export function createUpdateTracking(
     if (target && (mode === 'restart' || mode === 'quit')) {
       const category = categories.find(value => value === pending.error_category);
       if (category) {
-        capture({ type: 'install_finished', mode, target, outcome: 'failure', error_category: category });
+        // Older markers lack a session. Keep the outcome without crediting this launch.
+        capture({ type: 'install_finished', mode, target, outcome: 'failure', error_category: category },
+          parseTrackingUuid(pending.sessionId));
       } else if (pending.error_category === undefined && current) {
         capture(target === current
           ? { type: 'install_finished', mode, target, outcome: 'success' }

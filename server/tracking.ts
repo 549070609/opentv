@@ -99,7 +99,7 @@ export interface SaveInstallationAttributionOptions {
 
 export interface RequestTrackingContext {
   readonly sessionArch?: string;
-  readonly sessionId?: string;
+  readonly sessionId?: string | null; // null means an unattributed replay, undefined uses this process.
   readonly anonymousId?: string;
   readonly userId?: string | null;
   readonly surface?: TrackingSurface;
@@ -790,7 +790,7 @@ export class OpenTvTrackingClient {
       if (!client) return;
       const identity = this.getTrackingIdentity();
       const anonymousId = ctx?.anonymousId || identity.installation_id;
-      const sessionId = ctx?.sessionId || this.processSessionId;
+      const sessionId = ctx?.sessionId === null ? null : ctx?.sessionId || this.processSessionId;
       const userId = ctx?.userId !== undefined ? ctx.userId : (this.getUserId?.() ?? null);
       const localFirstTouch = identityToUtmTouch(identity);
       const requestFirstTouch = sanitizeUtmTouch(ctx?.firstTouch ?? null);
@@ -820,7 +820,7 @@ export class OpenTvTrackingClient {
         context: {
           custom: ctx?.surface === 'desktop'
             ? { ...platform, install_id: identity.installation_id,
-                ...(UUID_RE.test(sessionId) ? { tracert_session_id: sessionId } : {}) }
+                ...(sessionId && UUID_RE.test(sessionId) ? { tracert_session_id: sessionId } : {}) }
             : platform,
           device: { os: platform.platform, os_version: platform.os_version },
           ...(utmContext ? { attribution: sanitizeTrackingProperties(utmContext) } : {}),
