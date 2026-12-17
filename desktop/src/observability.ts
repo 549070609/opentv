@@ -1,10 +1,9 @@
-import { app, crashReporter, dialog, powerMonitor, shell, type BrowserWindow, type MessageBoxOptions, type SaveDialogOptions } from 'electron';
-import { writeFile } from 'node:fs/promises';
+import { app, crashReporter, dialog, powerMonitor, shell, type BrowserWindow, type MessageBoxOptions } from 'electron';
 import { mkdirSync, watchFile, unwatchFile } from 'node:fs';
 import path from 'node:path';
 import type { OpenTvTracker } from '../../server/tracking.ts';
 import { faultSummary, rendererFaults, sidecarFaults, validatedFault } from '../../shared/desktop-fault.ts';
-import { consumeSoftwareRendering, createDesktopArchive, dumps, gpuSnapshot, incidentId } from './diagnostics.ts';
+import { consumeSoftwareRendering, dumps, gpuSnapshot, incidentId } from './diagnostics.ts';
 import { nativeStrings, type NativeLocale } from './i18n.ts';
 import { DesktopLogger } from './logger.ts';
 import { createReporter, endpoints, type Role } from './sentry.ts';
@@ -110,36 +109,25 @@ export function startDiagnostics(options: {
     return win && !win.isDestroyed() && win.isVisible() ? dialog.showMessageBox(win, message) : dialog.showMessageBox(message);
   }
 
-  function showSaveDialog(save: SaveDialogOptions, win = options.window()) {
-    return win && !win.isDestroyed() && win.isVisible() ? dialog.showSaveDialog(win, save) : dialog.showSaveDialog(save);
-  }
-
   async function exportArchive(client?: unknown, parent?: BrowserWindow) {
     if (exporting) return;
     exporting = true;
-    const t = nativeStrings[locale()];
+    const language = locale();
+    const t = nativeStrings[language];
     try {
       const snapshot = marker;
-      const incident = snapshot?.incidentId ?? id;
-      let includeMemory = false;
-      if (dumps(crashDumps).length) {
-        const choice = await showMessage({
-          type: 'info', message: t.includeDumps,
-          detail: t.dumpWarning,
-          buttons: [t.redactedOnly, t.withDumps, t.cancel],
-          defaultId: 0, cancelId: 2,
-        }, parent);
-        if (parent?.isDestroyed() || choice.response === 2) return;
-        includeMemory = choice.response === 1;
-      }
-      const result = await showSaveDialog({
-        defaultPath: 'OpenDesign-TV-' + incident + (includeMemory ? '-private' : '') + '.zip',
-        filters: [{ name: 'ZIP', extensions: ['zip'] }],
-      }, parent);
-      if (result.canceled || !result.filePath) return;
-      const sidecar = await options.archive(client).catch(() => undefined);
-      const data = await createDesktopArchive({ logs, crashDumps, includeMemory, incidentId: incident, version, channel, gpu, marker: snapshot, sidecar });
-      await writeFile(result.filePath, data, { mode: 0o600 });
+      const { saveDiagnostics } = await import('./diagnostic-archive.ts');
+      await saveDiagnostics({
+        logs, crashDumps, incidentId: snapshot?.incidentId ?? id, version, channel, gpu, marker: snapshot,
+      }, {
+        locale: language, cancel: t.cancel, destroyed: () => parent?.isDestroyed() ?? false,
+        confirm: message => showMessage(message, parent),
+        save: save => {
+          const win = parent ?? options.window();
+          return win && !win.isDestroyed() && win.isVisible() ? dialog.showSaveDialog(win, save) : dialog.showSaveDialog(save);
+        },
+        archive: () => options.archive(client),
+      });
     } catch {
       if (!parent?.isDestroyed()) dialog.showErrorBox('OpenDesign TV', t.saveDiagnosticsFailed);
     } finally { exporting = false; }

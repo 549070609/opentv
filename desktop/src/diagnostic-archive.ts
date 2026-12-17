@@ -1,8 +1,36 @@
+import { randomUUID } from 'node:crypto';
+import type { ChildProcess } from 'node:child_process';
+import type { NativeLocale } from './i18n.ts';
+import exportText from './i18n/diagnostic-export.json' with { type: 'json' };
 import { lstatSync } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { open, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { dumps, type gpuSnapshot } from './diagnostics.ts';
 import { logFiles, maxBytes, redactDesktopText } from './logger.ts';
+
+export function sidecarArchive(child: ChildProcess | null, client?: unknown): Promise<Buffer | undefined> {
+  if (!child?.connected) return Promise.resolve(undefined);
+  return new Promise(resolve => {
+    const id = randomUUID();
+    const timer = setTimeout(done, 3500);
+    function done(data?: Buffer) {
+      clearTimeout(timer);
+      child!.off('message', receive);
+      child!.off('exit', exited);
+      resolve(data);
+    }
+    function exited() { done(); }
+    function receive(value: unknown) {
+      const reply = value as { type?: string; id?: string; data?: string };
+      if (reply?.type !== 'archive' || reply.id !== id) return;
+      done(typeof reply.data === 'string' && reply.data.length < 3_000_000 ? Buffer.from(reply.data, 'base64') : undefined);
+    }
+    child.on('message', receive);
+    child.once('exit', exited);
+    try { child.send({ type: 'diagnostics', id, client }, error => { if (error) done(); }); }
+    catch { done(); }
+  });
+}
 
 async function tail(file: string, limit: number) {
   if (!lstatSync(file).isFile()) throw new Error();
@@ -72,4 +100,40 @@ export async function createDesktopArchive(options: ArchiveOptions) {
     includesMemory: inventory.some(dump => dump.included),
   }, null, 2));
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+}
+
+export async function saveDiagnostics(
+  options: Omit<ArchiveOptions, 'includeMemory' | 'sidecar'>,
+  ui: {
+    locale: NativeLocale; cancel: string;
+    destroyed: () => boolean;
+    confirm: (options: {
+      type: 'info'; message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number;
+    }) => Promise<{ response: number }>;
+    save: (options: {
+      defaultPath: string; filters: { name: string; extensions: string[] }[];
+    }) => Promise<{ canceled: boolean; filePath?: string }>;
+    archive: () => Promise<Buffer | undefined>;
+  },
+) {
+  if (ui.destroyed()) return;
+  let includeMemory = false;
+  if (dumps(options.crashDumps).length) {
+    const t = exportText[ui.locale];
+    const choice = await ui.confirm({
+      type: 'info', message: t.includeDumps, detail: t.dumpWarning,
+      buttons: [t.redactedOnly, t.withDumps, ui.cancel], defaultId: 0, cancelId: 2,
+    });
+    if (ui.destroyed() || choice.response === 2) return;
+    includeMemory = choice.response === 1;
+  }
+  const result = await ui.save({
+    defaultPath: 'OpenDesign-TV-' + options.incidentId + (includeMemory ? '-private' : '') + '.zip',
+    filters: [{ name: 'ZIP', extensions: ['zip'] }],
+  });
+  if (result.canceled || !result.filePath) return;
+  // fail-open: keep the local ZIP usable offline. Its manifest records sidecar_unavailable.
+  const sidecar = await ui.archive().catch(() => undefined);
+  const data = await createDesktopArchive({ ...options, includeMemory, sidecar });
+  await writeFile(result.filePath, data, { mode: 0o600 });
 }
