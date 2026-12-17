@@ -530,15 +530,15 @@ const MACOS_APP_ALIASES: Record<string, string[]> = {
 };
 
 async function executeMacOsAction(action: VoiceAction): Promise<{ ok: boolean; summary: string }> {
-  if (action.type === 'os.openApp' && action.appName) {
+  if (action.type === 'os.openApp' && typeof action.appName === 'string') {
     const key = action.appName.trim().toLowerCase();
-    const candidates = MACOS_APP_ALIASES[key] || MACOS_APP_ALIASES[action.appName.trim()] || [action.appName.trim()];
+    const candidates = Object.hasOwn(MACOS_APP_ALIASES, key) ? MACOS_APP_ALIASES[key] : [];
     for (const candidate of candidates) {
       try {
         await execFileAsync('open', ['-a', candidate], { timeout: 5000 });
         return { ok: true, summary: `已打开系统应用：${candidate}` };
       } catch {
-        // Try next alias.
+        // fail-open: A localized alias may be unavailable. Try the next allowed name.
       }
     }
     return { ok: false, summary: `未在本机找到应用：${action.appName}` };
@@ -575,7 +575,7 @@ async function runLiveKitEou(
     });
     if (!res.ok) return null;
     return (await res.json()) as { probability: number; threshold: number; complete: boolean; ms: number };
-  } catch {
+  } catch { // fail-open: Missing optional EOU service falls back to the local planner.
     return null;
   }
 }
@@ -1410,7 +1410,7 @@ export function voiceCompanionRoutes(providers?: ProviderService): Hono {
         return c.json({ text, ms: Math.round(performance.now() - t0), engine: 'sensevoice' });
       }
     } catch {
-      // Fall back to local Whisper server if SenseVoice is not running.
+      // fail-open: Fall back to local Whisper server if SenseVoice is not running.
     }
 
     const outbound = new FormData();
