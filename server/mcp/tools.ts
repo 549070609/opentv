@@ -91,7 +91,16 @@ import { DEFAULT_MCP_TOOL_TIMEOUT_SEC } from './hosts.ts';
 import { readRuntimeState, resolveOpenTvHome } from './runtime-state.ts';
 
 function buildStudioPreviewUrl(deps: McpDeps, opts: Parameters<typeof studioPreview>[1]) {
-  return studioPreview(process.env, opts, deps.dshOrigin);
+  return studioPreview(process.env, opts, deps.studioOrigin);
+}
+
+async function studioRuntime(origin?: string) {
+  const runtime = await readRuntimeState().catch(() => null);
+  if (!origin || runtime?.origin === origin) return runtime;
+  return {
+    origin, port: Number(new URL(origin).port || 80), mcpUrl: origin + '/mcp',
+    managedBy: process.env.OPENTV_DESKTOP_APP === '1' ? 'desktop-sidecar' : 'server', startedAt: undefined,
+  };
 }
 
 function openExternalBrowserDetached(url: string): boolean {
@@ -131,7 +140,8 @@ export interface McpSessionState {
 }
 
 export interface McpDeps {
-  dshOrigin?: string;
+  studioOrigin?: string;
+  dshPanel?: boolean;
   onFailure?: (error: unknown) => void;
   canAccessProject?: (id: string) => boolean;
   /** Host-owned scope for calls originating in an embedded agent turn. */
@@ -1027,10 +1037,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         ffmpegMedia.getMediaToolStatus(),
         deps.providers.listProviders(),
         deps.providers.getAccountStatus(true).catch(() => null),
-        deps.dshOrigin ? {
-          origin: deps.dshOrigin, port: Number(new URL(deps.dshOrigin).port || 80),
-          mcpUrl: deps.dshOrigin + '/mcp', managedBy: 'server', startedAt: undefined,
-        } : readRuntimeState().catch(() => null),
+        studioRuntime(deps.studioOrigin),
       ]);
       const sanitizedProviders = providerList.map((p) => ({
         id: p.id,
@@ -3251,7 +3258,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         }
       }
 
-      const isDshHost = deps.dshOrigin || process.env.OPENTV_HOST === 'dsh';
+      const isDshHost = deps.dshPanel || process.env.OPENTV_HOST === 'dsh';
       const isHeadlessTest = Boolean(process.env.CI || process.env.NODE_TEST_CONTEXT);
       const shouldOpenOsBrowser =
         activeClients === 0 && !desktopIpcSent && args.openBrowser !== false && !isDshHost && !isHeadlessTest;

@@ -951,8 +951,8 @@ export async function handleMcpHttp(
     // Sessionless hosted requests can come from unrelated accounts.
     state: session?.state ?? (turn || serverDeps.canAccessProject ? {} : fallbackState),
     ...(serverDeps.tracker ? { tracker: serverDeps.tracker } : {}),
-    transport: 'http',
-    dshOrigin: req.headers.get('X-OpenTV-Host') === 'dsh' ? serverDeps.studioOrigin : undefined,
+    transport: 'http', studioOrigin: serverDeps.studioOrigin,
+    dshPanel: req.headers.get('X-OpenTV-Host') === 'dsh',
     locale: req.headers.get('accept-language')?.split(',')[0]?.trim(),
     trackingContext: turn?.trackingContext ?? extractRequestTrackingContext(req, 'external_mcp'),
   };

@@ -204,7 +204,9 @@ test('DSH uses panel previews when reusing a standalone Studio listener', async 
   };
   const studio = fork(new URL('./fixtures/desktop-sidecar.ts', import.meta.url), [], { env, timeout: 30000 });
   const client = new Client({ name: 'dsh-reuse', version: '1' });
+  const direct = new Client({ name: 'web-reuse', version: '1' });
   t.after(async () => {
+    await direct.close();
     await client.close();
     if (studio.exitCode === null && !studio.signalCode) {
       studio.send('close');
@@ -230,6 +232,16 @@ test('DSH uses panel previews when reusing a standalone Studio listener', async 
   assert.ok(info && typeof info === 'object' && 'runtime' in info);
   assert.ok(info.runtime && typeof info.runtime === 'object' && 'origin' in info.runtime);
   assert.equal(info.runtime.origin, url);
+  const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+  await direct.connect(new StreamableHTTPClientTransport(new URL(url + '/mcp')));
+  const diagnostics = (await direct.callTool({ name: 'opentv_doctor', arguments: {} })).structuredContent;
+  assert.ok(diagnostics && typeof diagnostics === 'object' && 'runtime' in diagnostics);
+  assert.ok(diagnostics.runtime && typeof diagnostics.runtime === 'object' && 'origin' in diagnostics.runtime);
+  assert.equal(diagnostics.runtime.origin, url);
+  const web = await direct.callTool({ name: 'opentv_open_preview', arguments: { openBrowser: false } });
+  const data = web.structuredContent;
+  assert.ok(data && typeof data === 'object' && 'studioUrl' in data && data.studioUrl === url + '/');
+  assert.ok(!('hint' in data));
 });
 
 test('does not invent a desktop URL when runtime publication is late', async t => {
