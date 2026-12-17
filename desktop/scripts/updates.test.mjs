@@ -878,6 +878,7 @@ describe('desktop update entry points', () => {
         isVisible() { return this.visible; }
         isDestroyed() { return this.destroyed === true; }
         isMinimized() { return false; }
+        setProgressBar(value) { this.progress = value; }
         getNormalBounds() { return this.bounds; }
         isFullScreen() { return false; }
         maximize() { this.maximized = true; }

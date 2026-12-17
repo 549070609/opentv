@@ -87,3 +87,13 @@ test('a replacement window receives retained progress without starting another b
   refresh();
   assert.deepEqual(actions, ['prevent-app-suspension', 0.7, 'stop-0', -1]);
 });
+
+test('reopening after a windowless task finishes resets the Dock', async t => {
+  const { actions, win, send, refresh } = await fixture(t);
+  send('one', 'running', 70);
+  win.isDestroyed = () => true;
+  send('one', 'cancelled');
+  win.isDestroyed = () => false;
+  refresh();
+  assert.deepEqual(actions, ['prevent-app-suspension', 0.7, 'stop-0', -1]);
+});

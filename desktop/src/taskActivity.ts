@@ -9,6 +9,7 @@ export function watchTasks(
   child: ChildProcess, power: typeof powerSaveBlocker, Notice: typeof Notification,
   window: () => BrowserWindow | null, focus: () => void, locale: () => NativeLocale,
 ) {
+  let stopped = false;
   let blocker: number | undefined;
   const active = new Map<string, { progress: number; expiry: NodeJS.Timeout }>();
 
@@ -75,6 +76,7 @@ export function watchTasks(
     }
   }
   function stop() {
+    stopped = true;
     child.off('message', receive);
     child.off('exit', stop);
     child.off('disconnect', stop);
@@ -85,5 +87,5 @@ export function watchTasks(
   child.on('message', receive);
   child.once('exit', stop);
   child.once('disconnect', stop);
-  return () => { if (active.size) update(); };
+  return () => { if (!stopped) update(); };
 }

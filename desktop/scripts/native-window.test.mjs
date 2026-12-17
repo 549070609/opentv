@@ -22,6 +22,15 @@ export function nativeWindowTests(desktopFixture) {
     assert.equal((await launch({ previousHome: home })).window.options.width, 1440);
   });
 
+  test('an approved Mac close clears application-wide Dock progress before destruction', async t => {
+    const { window } = await desktopFixture(t, 'darwin', false, 'silent');
+    window.setProgressBar(0.7);
+    const closed = new Promise(resolve => window.once('closed', resolve));
+    window.close();
+    await closed;
+    assert.equal(window.progress, -1);
+  });
+
   test('a display reporting placeholder dimensions cannot collapse the window', async () => {
     const { restoreWindow } = await import('../src/windowState.ts');
     const { bounds } = restoreWindow('', { getPrimaryDisplay: () => ({ workArea: { width: 1, height: 1, x: 0, y: 0 } }) });

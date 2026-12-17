@@ -823,6 +823,8 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
     canFlush: recovery.canFlush,
     onCloseApproved() {
       closing = true;
+      // The Dock indicator outlives the last window on macOS.
+      if (platform === 'darwin' && !win.isDestroyed()) win.setProgressBar(-1);
       health?.cancelLaunch();
     },
   });
