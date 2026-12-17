@@ -957,7 +957,7 @@ describe('desktop update entry points', () => {
         constructor(options) {
           sidecarDir = options.projectsDir;
           sidecarDiagnostics = options.diagnostics;
-          this.resolveProxy = options.resolveProxy;
+          this.resolveProxy = url => options.proxyOptions.ready.then(() => options.resolveProxy(url));
         }
         async stop() {
           actions.push('stop');
