@@ -146,3 +146,11 @@ test('every documented emergency and recovery command uses inputs the workflow r
   // The recovery from a mistakenly checked "Set as the latest release" is spelled out.
   assert.match(recovery, /gh release edit v[\d.]+ [^\n]*--latest/);
 });
+
+test('with #491, the Feishu card for the default start shows the 10% rollout', t => {
+  const run = runSync(t, 'card', { DRY_RUN: 'false', SYNCED: 'true', POINTERS_UPDATED: 'true', RELEASE_ACTOR: 'heggria' }, 10);
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /推送范围：灰度 10%/);
+  // Without the stored start the same card reports a full rollout.
+  assert.match(runSync(t, 'card', { DRY_RUN: 'false', SYNCED: 'true', POINTERS_UPDATED: 'true', RELEASE_ACTOR: 'heggria' }).stdout, /推送范围：全量/);
+});
