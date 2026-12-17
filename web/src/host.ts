@@ -99,7 +99,7 @@ export interface ProductHost extends UniversalHostBridge {
   available: ShellSdk['available'];
   platform: ClientPlatform;
   surface: 'web' | 'desktop';
-  insets?: { paddingLeft?: number; paddingRight?: number };
+  insets?: { paddingLeft?: number; paddingRight?: number; minHeight?: number };
 }
 
 function clientPlatform(nav?: HostWindow['navigator']): ClientPlatform {
@@ -126,9 +126,12 @@ export function createStandaloneHost(win?: HostWindow): ProductHost {
   const getInsets = () => {
     if (!desktop) return;
     const zoom = desktop.pageZoom?.() || 1;
-    return desktop.platform === 'win32'
-      ? { paddingRight: Math.ceil(138 / zoom) }
-      : { paddingLeft: Math.ceil((desktop.insetLeft ?? 76) / zoom) };
+    const win = desktop.platform === 'win32';
+    const controls = desktop.pageZoom && (win || desktop.platform === 'darwin')
+      ? { minHeight: Math.ceil((win ? 40 : 36) / zoom) } : {};
+    return win
+      ? { ...controls, paddingRight: Math.ceil(138 / zoom) }
+      : { ...controls, paddingLeft: Math.ceil((desktop.insetLeft ?? 76) / zoom) };
   };
 
   const providers: Provider[] = [];

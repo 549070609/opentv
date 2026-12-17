@@ -284,6 +284,7 @@ export const Director3DWorkbench: React.FC<Director3DWorkbenchProps> = ({ nodeId
   const windowInsets = useWindowInsets();
   const headerInsetStyle: React.CSSProperties | undefined = windowInsets
     ? {
+        minHeight: windowInsets.minHeight,
         ...(windowInsets.paddingLeft ? { paddingLeft: windowInsets.paddingLeft + 8 } : {}),
         ...(windowInsets.paddingRight ? { paddingRight: windowInsets.paddingRight + 8 } : {}),
       }

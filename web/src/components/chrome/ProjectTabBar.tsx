@@ -149,7 +149,7 @@ export function ProjectTabBar() {
     <header
       className={homeTab ? 'otv-row1 otv-row1-with-sidebar' : 'otv-row1'}
       data-sidebar-only={(sidebarOnly && API_ENV !== 'test') || undefined}
-      style={hasBanner ? undefined : { paddingRight: windowInsets?.paddingRight }}
+      style={hasBanner ? undefined : { paddingRight: windowInsets?.paddingRight, minHeight: windowInsets?.minHeight }}
       data-testid="project-tab-bar"
     >
       <div className="otv-row1-left">

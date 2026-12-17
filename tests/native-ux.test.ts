@@ -29,8 +29,8 @@ test('desktop accessibility and connection feedback', async t => {
   await page.evaluateOnNewDocument(() => {
     const connection = Object.assign(new EventTarget(), { effectiveType: '4g' });
     const overlay = Object.assign(new EventTarget(), {
-      visible: true, inset: 176,
-      getTitlebarAreaRect() { return new DOMRect(0, 0, innerWidth - this.inset, 40); },
+      visible: true, inset: 176, height: 40,
+      getTitlebarAreaRect() { return new DOMRect(0, 0, innerWidth - this.inset, this.height); },
     });
     Object.defineProperty(navigator, 'connection', { value: connection });
     Object.defineProperty(navigator, 'windowControlsOverlay', { value: overlay });
@@ -53,9 +53,16 @@ test('desktop accessibility and connection feedback', async t => {
     await page.evaluate(() => {
       const overlay = Reflect.get(navigator, 'windowControlsOverlay');
       overlay.inset = 116;
+      overlay.height = 80;
       overlay.dispatchEvent(new Event('geometrychange'));
     });
     await page.waitForFunction(() => document.querySelector<HTMLElement>('.otv-announcement, .otv-row1')?.style.paddingRight === '116px', { timeout: 2000 });
+    assert.ok(await page.$eval('.otv-announcement, .otv-row1', el => el.getBoundingClientRect().height >= 80));
+    if (await page.$('[data-testid="dismiss-banner"]')) {
+      await page.click('[data-testid="dismiss-banner"]');
+      await page.waitForSelector('.otv-announcement', { hidden: true });
+      assert.ok(await page.$eval('.otv-row1', el => el.getBoundingClientRect().height >= 80));
+    }
   });
   await t.test('project tabs have a name and keyboard activation', async () => {
     assert.deepEqual(await page.$eval('.otv-tab-pill', el => [(el as HTMLElement).tabIndex, el.getAttribute('aria-label')]), [0, 'Project A']);
@@ -97,6 +104,9 @@ test('desktop accessibility and connection feedback', async t => {
     assert.deepEqual(await page.$$eval(modal + ' input', inputs => inputs.map(input => (input as HTMLInputElement).labels?.length)), [1, 1]);
     for (let i = 0; i < 7; i++) {
       await page.keyboard.press('Tab');
+      // Base UI passes through a focus guard before wrapping to the first control.
+      assert.equal(await page.$('#root :focus'), null);
+      await page.waitForSelector(modal + ' :focus', { timeout: 1500 });
       assert.ok(await page.$(modal + ' :focus'));
     }
     await page.keyboard.press('Escape');
