@@ -1,3 +1,4 @@
+import { registerIpcContracts } from './ipc-contract.test.mjs';
 import './recovery.test.mjs';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
@@ -723,6 +724,7 @@ test('later checks replace superseded Mac and NSIS downloads and announce new Ap
 
 // Execute both entry points against the same in-memory Electron channels.
 describe('desktop update entry points', () => {
+  registerIpcContracts(desktopFixture);
   async function desktopFixture(t, platform, zh, notification, env = {}, locale = 'system', startup = {}) {
     const { readiness = [], responses = [], channel = 'stable', testApi = false } = startup;
     const handlers = new Map();
@@ -906,10 +908,11 @@ describe('desktop update entry points', () => {
         },
         async showOpenDialog(_win, options) { dialogs.push(options); return { canceled: true }; },
       },
-      ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
+      ipcMain: Object.assign(new EventEmitter(), { handle: (channel, handler) => handlers.set(channel, handler) }),
       ipcRenderer,
       contextBridge: { exposeInMainWorld(name, value) { if (name === '__OPENTV_DESKTOP__') bridge = value; } },
     };
+    ipcRenderer.send = (channel, ...args) => { electron.ipcMain.emit(channel, event, ...args); };
     const result = Promise.withResolvers();
     let checks = 0;
     const updater = Object.assign(new EventEmitter(), {
@@ -962,20 +965,26 @@ describe('desktop update entry points', () => {
       },
     };
     const runtime = Object.assign(new EventEmitter(), {
-      platform, versions: {}, env, argv: startup.argv ?? [], execPath: 'C:\\Open TV\\OpenTV.exe',
+      platform, arch: 'x64', versions: {}, env, argv: startup.argv ?? [], execPath: 'C:\\Open TV\\OpenTV.exe',
       exit(code) { assert.equal(code, 0); throw exited; },
     });
     const rethrows = [];
-    for (const entry of ['preload', 'observability', 'main']) {
+    const entries = ['preload', 'observability', 'main'];
+    if (startup.dom) {
+      entries.unshift('permissionGuide');
+      mocks['node:os'] = { ...os, homedir: () => home, tmpdir: () => home };
+    }
+    for (const entry of entries) {
       const url = new URL('../src/' + entry + '.ts', import.meta.url);
       const require = createRequire(url);
       const { code } = transformSync(await readFile(url, 'utf8'), {
         loader: 'ts', format: 'cjs', platform: 'node', supported: { 'dynamic-import': false },
-        define: { 'import.meta.url': JSON.stringify(url.href), __OPENTV_TEST_BUILD__: 'false', __OPENTV_UPDATE_CHANNEL__: JSON.stringify(channel) },
+        define: { 'import.meta.url': JSON.stringify(url.href), __OPENTV_TEST_BUILD__: String(testApi), __OPENTV_UPDATE_CHANNEL__: JSON.stringify(channel) },
       });
       try {
         const module = {};
         runInNewContext(code, {
+          window: startup.dom, Event, setInterval, clearInterval, clearTimeout,
           module, require: id => mocks[id] ?? require(id), process: runtime, URL, setTimeout,
           setImmediate: entry === 'observability' ? callback => rethrows.push(callback) : setImmediate,
         });
@@ -1634,23 +1643,6 @@ describe('desktop update entry points', () => {
       assert.deepEqual(f.actions, fail ? ['flush:1000', 'stop', 'quit'] : []);
       assert.equal(f.dialogs.length, fail ? 2 : 1);
       if (fail) assert.equal(f.dialogs[1].message, 'Unable to start OpenDesign TV');
-    }
-  });
-
-  test('desktop IPC has no path opener and only accepts the app main frame', async t => {
-    const { handlers, event, bridge } = await desktopFixture(t, 'linux', false);
-    assert.equal(handlers.has('opentv:open-path'), false);
-    assert.equal(bridge.openPath, undefined);
-    for (const [channel, handler] of handlers) {
-      assert.equal(handler({ ...event, sender: {} }), undefined, channel);
-      assert.equal(handler({ ...event, senderFrame: { ...event.senderFrame } }), undefined, channel);
-      assert.equal(handler({ ...event, senderFrame: null }), undefined, channel);
-    }
-    const credentialed = new URL(event.senderFrame.url);
-    credentialed.username = 'untrusted';
-    for (const url of [credentialed.href, 'https://recovery.invalid/export', 'http://localhost:9999', 'https://other.example', 'about:blank', 'file:///etc/passwd', 'app://localhost']) {
-      event.senderFrame.url = url;
-      for (const [channel, handler] of handlers) assert.equal(handler(event), undefined, channel);
     }
   });
 
