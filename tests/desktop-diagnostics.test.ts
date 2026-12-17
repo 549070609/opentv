@@ -237,3 +237,49 @@ test('recovery never borrows the new incident or forwards untrusted duration and
     assert.equal(event.incident_id, undefined);
   }
 });
+
+test('unclean exit after a recovered renderer crash uses the last observed crash duration', async t => {
+  const dir = fixture(t);
+  let elapsed = 10;
+  const events: Record<string, unknown>[] = [];
+  const tracker = {
+    isActive: () => true, flush: async () => null,
+    capture: (event: string, props?: Record<string, unknown>) => {
+      if (event === 'desktop_session_ended' && props) events.push(props);
+    },
+  };
+  const launch = () => createSessionHealth(tracker, dir, '0.1.4', 'stable', () => elapsed);
+  const session = launch();
+  session.windowRevealed();
+  session.loaded();
+  session.rendererGone('crashed');
+  elapsed = 750;
+  session.rendererGone('oom');
+  elapsed = 900;
+  session.rendererGone('killed');
+  await launch().recovered;
+  assert.equal(events.length, 1);
+  assert.partialDeepStrictEqual(events[0], { status: 'crashed', process_role: 'renderer', session_duration_ms: 750 });
+});
+
+test('revocation while loading session recovery discards both sessions even after re-enabling', async t => {
+  const dir = fixture(t);
+  let enabled = true;
+  const events: string[] = [];
+  const tracker = {
+    isActive: () => enabled, flush: async () => null,
+    capture: (event: string) => events.push(event),
+  };
+  const launch = () => createSessionHealth(tracker, dir, '0.1.4', 'stable');
+  const first = launch();
+  first.windowRevealed();
+  first.loaded();
+  first.end();
+  const next = launch();
+  enabled = false;
+  next.electronReady();
+  enabled = true;
+  await next.recovered;
+  assert.deepEqual(events, ['desktop_launch_finished']);
+  assert.equal(existsSync(join(dir, 'desktop-session.json')), false);
+});

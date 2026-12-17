@@ -34,9 +34,15 @@ export function createSessionHealth(
   };
   let active = tracker.isActive();
 
+  function clearMarker() {
+    try { unlinkSync(marker); } catch { /* No record to remove. */ }
+  }
+
+  // Revocation also invalidates a previous session awaiting the lazy import.
+  // Cancelling the new launch only removes its own marker.
   function forget() {
     active = false;
-    try { unlinkSync(marker); } catch { /* No record to remove. */ }
+    clearMarker();
   }
 
   function persist(state: State) {
@@ -56,8 +62,7 @@ export function createSessionHealth(
   }
 
   function capture(session: Session, event: 'desktop_launch_finished' | 'desktop_session_ended', facts: Record<string, unknown>) {
-    // A cancelled new launch does not invalidate the previous session.
-    if (!active && session === current) return;
+    if (!active) return;
     if (!tracker.isActive()) return forget();
     tracker.capture(event, {
       current_version: session.current_version, release_channel: channel, arch: session.arch,
@@ -86,6 +91,7 @@ export function createSessionHealth(
         });
       } else if (['running', 'exited', 'crashed'].includes(previous.state)) {
         const { sessionEnd } = await import('./sessionEnd.ts');
+        if (!active || !tracker.isActive()) return forget();
         capture(previous, 'desktop_session_ended', sessionEnd(previous, userData, start));
       }
     } catch { /* First launch, invalid or unavailable record. */ }
@@ -109,7 +115,7 @@ export function createSessionHealth(
   function cancelLaunch() {
     if (finished) return;
     finished = true;
-    forget();
+    clearMarker();
   }
 
   function fail(error: unknown) {
@@ -119,7 +125,7 @@ export function createSessionHealth(
       outcome: 'failure', failure_stage: current.state, error_category: classifyTrackingError(error),
       duration_ms: elapsed(), ...timing,
     });
-    forget();
+    clearMarker();
   }
 
   return {
@@ -143,7 +149,7 @@ export function createSessionHealth(
     rendererGone(reason: string) {
       if (reason !== 'crashed' && reason !== 'oom') return;
       if (!finished) return new Error('Renderer crashed');
-      if (current.state === 'running') persist('crashed');
+      if (current.state === 'running' || current.state === 'crashed') persist('crashed');
     },
     cancelLaunch,
     end() {
