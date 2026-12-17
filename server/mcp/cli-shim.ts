@@ -412,7 +412,8 @@ export async function uninstallManagedCliShim(env: NodeJS.ProcessEnv) {
       try {
         if ((await lstat(link)).isSymbolicLink() && await readlink(link) === posix) await unlink(link);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
       }
     }
     for (const file of files) await rm(file, { force: true });

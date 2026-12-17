@@ -115,3 +115,18 @@ test('cleanup unlinks only installer-created PATH links that still target the ma
   assert.equal(await readFile(replacement.linkedPath!, 'utf8'), 'mine');
   assert.equal(await fs.readlink(ownLink), shimPath);
 });
+
+test('a former PATH directory replaced by a regular file does not block CLI cleanup', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const opts = await fixture(t);
+  const dir = path.join(opts.root, 'former bin');
+  const shim = await installManagedCliShim({ ...opts, linkToBinDir: dir });
+  await rm(shim.linkedPath!);
+  await fs.rmdir(dir);
+  await writeFile(dir, 'mine');
+  assert.deepEqual(await cleanupLocalIntegrations(opts.env), { ok: true, failedHosts: [] });
+  assert.equal(await readFile(dir, 'utf8'), 'mine');
+  assert.ok(!existsSync(shim.shimPath));
+  assert.ok(!existsSync(path.join(opts.home, 'cli-state.json')));
+});
