@@ -164,3 +164,14 @@ test('quit verifies the staged NSIS payload against the candidate, including pat
   await writeFile(info, JSON.stringify({ fileName: '../' + name, sha512 }));
   await assert.rejects(stagedInstaller(root, local, { name, sha512 }));
 });
+
+test('Windows upgrade dialogs cannot select a renderer Later button or stale UIA controls', async () => {
+  const script = await readFile(new URL('./upgrade-dialog.ps1', import.meta.url), 'utf8');
+  const owner = script.slice(script.indexOf('$owner ='), script.indexOf('$label ='));
+  const action = script.slice(script.indexOf('$action ='), script.indexOf('while ('));
+  assert.match(owner, /AndCondition[\s\S]*ProcessIdProperty, \$AppPid[\s\S]*ClassNameProperty, '#32770'/);
+  assert.match(action, /AndCondition[\s\S]*NameProperty, \$Button[\s\S]*ControlTypeProperty, .*::Button/);
+  assert.match(script, /FindAll\(\$scope::Children, \$owner\)[\s\S]*FindFirst\(\$scope::Descendants, \$action\)/);
+  assert.match(script, /while \(!\$app\.HasExited\)[\s\S]*catch \[System.Windows.Automation.ElementNotAvailableException\]/);
+  assert.match(script, /throw 'Upgrade process exited/);
+});
