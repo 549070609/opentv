@@ -194,7 +194,8 @@ export function createInventory(paths: Paths) {
       if (group === 'projects' || !ensureLayout(paths)) throw new Error('Read-only storage');
       const { row, files } = await inspect(paths, group, true);
       if (!row.reclaimable || !await confirm(row.reclaimable)) return;
-      const release = group === 'logs' || group === 'models' ? await reserveH3('clean', paths.home) : undefined;
+      const release = group === 'logs' || group === 'models'
+        ? await reserveH3(group === 'logs' ? 'logs' : 'clean', paths.home) : undefined;
       try {
         if (!ensureLayout(paths)) throw new Error('Read-only storage');
         // Check the same files again after the native prompt. Never recursively
