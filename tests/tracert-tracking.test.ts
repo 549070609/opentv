@@ -3417,6 +3417,7 @@ exec sleep 30`);
         ],
         edges: [],
       });
+      let lateRejection = false;
       let failValidationOnce = false;
       const videoExecutor = new WorkflowExecutor(
         handle.store,
@@ -3430,11 +3431,14 @@ exec sleep 30`);
           generateText: async () => ({ text: '', model: 'mock' }),
           generateImage: async () => ({ outputs: [], model: 'mock' }),
           generateAudio: async () => ({ outputs: [], model: 'mock' }),
-          generateVideo: async () => ({
-            model: 'seedance-2.0',
-            providerId: 'opendesign-account',
-            outputs: [{ buffer: Buffer.from('mock-mp4'), mimeType: 'video/mp4' }],
-          }),
+          generateVideo: async () => {
+            if (lateRejection) throw new NodeValidationError('spec changed before dispatch');
+            return {
+              model: 'seedance-2.0',
+              providerId: 'opendesign-account',
+              outputs: [{ buffer: Buffer.from('mock-mp4'), mimeType: 'video/mp4' }],
+            };
+          },
         },
         {},
         handle.tracker,
@@ -3482,6 +3486,14 @@ exec sleep 30`);
         [1, 2],
         'Video reuse and validation exits must not consume attempt_no',
       );
+      collector.reset();
+      lateRejection = true;
+      await assert.rejects(videoExecutor.runNode(reuseProject.project.id, reuseProject.canvas.id, reuseNodeId), /spec changed/);
+      await handle.tracker.flush();
+      const events = collector.events.filter(e => e.event?.startsWith('generation_'));
+      assert.deepEqual(events.map(e => e.event), ['generation_started', 'generation_finished']);
+      assert.equal(events[0].properties?.generation_id, events[1].properties?.generation_id);
+      assert.equal(events[1].properties?.outcome, 'failure');
     } finally {
       await handle.close();
       await collector.close();

@@ -1,3 +1,4 @@
+import { currentGeneration } from '../generation-tracking.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -315,6 +316,7 @@ export async function generateCompatibleText(opts: CompatibleTextOptions): Promi
     signal: opts.signal ?? AbortSignal.timeout(120_000),
   });
 
+  currentGeneration()?.response(response.status);
   if (!response.ok) {
     if (opts.httpError) throw opts.httpError(response.status, await readErrorBody(response));
     const errText = await response.text().catch(() => '');

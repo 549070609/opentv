@@ -3434,7 +3434,7 @@ export class WorkflowExecutor {
         message: msg,
         finishedAt: new Date().toISOString(),
       });
-      if (!(error instanceof NodeValidationError) && !(error instanceof CanvasRevisionConflictError)) {
+      if (trace.started || (!(error instanceof NodeValidationError) && !(error instanceof CanvasRevisionConflictError))) {
         emitGenerationFinished({
           model: usedModel ?? effectiveNode.data.model,
           modelProvider: usedProviderId ?? effectiveNode.data.providerId,

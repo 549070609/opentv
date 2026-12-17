@@ -3023,7 +3023,7 @@ export async function generateOpenDesignImage(opts: {
   if (!urls.length) throw new Error('OpenDesign image task succeeded without assets');
   invalidateOpenDesignStatusCache(auth.workspaceId);
   const actualCostUsd = extractUpstreamCostUsd(task);
-  currentGeneration()?.downloadedCost(actualCostUsd);
+  currentGeneration()?.recordCharge(actualCostUsd);
   return {
     urls,
     taskId: imageTaskId,
@@ -3570,7 +3570,7 @@ export async function generateOpenDesignVideo(opts: OpenDesignVideoOptions): Pro
 
   invalidateOpenDesignStatusCache(activeAuth.workspaceId);
   const actualCostUsd = videoCost(task);
-  currentGeneration()?.downloadedCost(actualCostUsd);
+  currentGeneration()?.recordCharge(actualCostUsd);
   await opts.onReceipt?.({ ...receipt, status: 'succeeded', actualCostUsd }, activeSpec!);
   opts.onProgress?.(92, '视频已生成，正在下载成片...');
   const buf = await downloadVideo(taskUrl, activeAuth, opts.signal,
@@ -3714,7 +3714,7 @@ export async function generateOpenDesignAudio(opts: {
   if (!urls.length) throw new Error('OpenDesign audio task succeeded without assets');
   invalidateOpenDesignStatusCache(auth.workspaceId);
   const actualCostUsd = extractUpstreamCostUsd(task);
-  currentGeneration()?.downloadedCost(actualCostUsd);
+  currentGeneration()?.recordCharge(actualCostUsd);
   return {
     urls,
     ...(voice ? { voiceId: voice } : {}),

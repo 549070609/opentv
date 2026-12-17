@@ -36,9 +36,12 @@ export class GenerationTrace {
     return active.run(this, callback);
   }
 
+  get started() { return this.input !== undefined; }
+
   start(input: Start) {
     if (this.input) return;
     this.input = input;
+    if (input.nodeType === 'stage3d') this.stage = 'generate';
     this.last = performance.now();
     this.tracker?.capture('generation_started', {
       generation_id: this.id, work_id: toTrackingWorkId(input.workId),
@@ -57,7 +60,8 @@ export class GenerationTrace {
   resolved(model: string, provider: string) {
     this.model = model;
     this.provider = provider;
-    this.move(provider === 'opendesign-account' ? 'prepare' : 'generate');
+    const media = ['image', 'video', 'audio'].includes(this.input?.nodeType ?? '');
+    this.move(media && provider === 'opendesign-account' ? 'prepare' : 'generate');
   }
 
   response(status: number) { this.status = status; }
@@ -69,7 +73,7 @@ export class GenerationTrace {
     this.move('generate');
   }
 
-  downloadedCost(cost?: number) {
+  recordCharge(cost?: number) {
     if (cost !== undefined && Number.isFinite(cost) && cost >= 0) this.actualCost = (this.actualCost ?? 0) + cost;
   }
 
@@ -84,15 +88,17 @@ export class GenerationTrace {
     const details = result.error as { status?: number; statusCode?: number } | undefined;
     const status = details?.status ?? details?.statusCode;
     const cost = result.estimatedCostUsd;
+    const billingRoute = modelProvider ? resolveTrackingBillingRoute(modelProvider) : undefined;
+    // A catalog miss also returns 0. Only count zero for known free/local work or an explicit charge.
+    const unpriced = cost === 0 && model && this.actualCost === undefined &&
+      billingRoute !== 'local' && !model.startsWith('local:');
     this.tracker.trackGenerationFinished({
       ...this.input, ...result, model, modelProvider, generationId: this.id,
       taskId: this.taskId, stages, requeues: this.requeues,
       httpStatus: status && Number.isInteger(status) && status >= 100 && status <= 599 ? status : this.status,
       durationMs: stages.reduce((sum, ms) => sum + ms, 0),
-      billingRoute: modelProvider ? resolveTrackingBillingRoute(modelProvider) : undefined,
-      // A catalog miss also returns 0. Only count zero for known free/local work or an explicit charge.
-      estimatedCostUsd: cost === 0 && model && this.actualCost !== 0 &&
-        resolveTrackingBillingRoute(modelProvider) !== 'local' && !model.startsWith('local:') ? undefined : cost ?? this.actualCost,
+      billingRoute,
+      estimatedCostUsd: unpriced ? undefined : cost ?? this.actualCost,
     });
   }
 }
