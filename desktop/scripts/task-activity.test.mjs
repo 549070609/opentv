@@ -114,11 +114,12 @@ test('reopening after a windowless task finishes resets the Dock', async t => {
   assert.deepEqual(actions, ['prevent-app-suspension', 0.7, 'stop-0', -1]);
 });
 
-for (const [name, good, bad, expected, stopOnError = false] of [
+for (const [name, good, bad, expected, stopOnError = false, cancel = 0] of [
   ['partial', 1, 2, 'Workflow partially failed (2 nodes failed)'],
   ['early stop', 1, 2, 'Workflow partially failed (1 node failed)', true],
   ['success', 2, 0, 'Task completed'],
   ['failure', 0, 2, 'Task failed'],
+  ['child cancellation', 0, 0, undefined, false, 2],
 ]) {
   test('background workflow notification preserves ' + name + ' across HTTP completion', { timeout: 30000 }, async t => {
     const root = await mkdtemp(join(tmpdir(), 'workflow notices '));
@@ -140,6 +141,7 @@ for (const [name, good, bad, expected, stopOnError = false] of [
       name: 'workflow', initialNodes: [
         ...Array.from({ length: good }, (_, i) => image('good' + i)),
         ...Array.from({ length: bad }, (_, i) => image('bad' + i)),
+        ...Array.from({ length: cancel }, (_, i) => image('cancel' + i)),
         ...(bad ? [image('skipped')] : []),
       ],
       initialEdges: bad ? [{ id: 'edge', source: 'bad0', target: 'skipped' }] : [],
@@ -155,7 +157,12 @@ for (const [name, good, bad, expected, stopOnError = false] of [
         publicOutcomes.push([outcome, event.payload.job.failedNodes, event.payload.job.succeededNodes]);
       }
     }));
+    let cancelled = 0;
     eventBus.onJobProgress = (event, outcome) => {
+      const job = event.payload.job;
+      if (cancel && job.workflowJobId && job.status === 'queued') {
+        queueMicrotask(() => { if (executor.cancelJob(job.id)) cancelled++; });
+      }
       const activity = startup.desktopActivity(event, outcome);
       if (!activity) return;
       child.emit('message', activity);
@@ -174,10 +181,11 @@ for (const [name, good, bad, expected, stopOnError = false] of [
       assert.equal(result.canvas.nodes.filter(node => node.data.status === 'completed').length, good);
       if (bad) assert.equal(result.canvas.nodes.find(node => node.id === 'skipped').data.status, 'error');
     }
-    assert.deepEqual(bodies, [expected]);
+    assert.equal(cancelled, cancel);
+    assert.deepEqual(bodies, cancel ? [] : [expected]);
     assert.deepEqual(publicOutcomes, [[undefined, undefined, undefined]]);
     assert.deepEqual(terminal, {
-      type: 'opentv:activity', id: queued.jobId, status: bad ? 'error' : 'completed', progress: job.progress,
+      type: 'opentv:activity', id: queued.jobId, status: cancel ? 'cancelled' : bad ? 'error' : 'completed', progress: job.progress,
       ...(good && bad ? { failedNodes: stopOnError ? 1 : bad } : {}),
     });
   });
@@ -188,7 +196,7 @@ test('cancelled and waiting workflows do not notify about earlier node failures'
   for (const status of ['cancelled', 'waiting']) {
     send('one', 'running');
     const job = { id: 'one', kind: 'workflow', status, progress: 50 };
-    const event = startup.desktopActivity({ type: 'job:progress', payload: { job } }, { failedNodes: 2, succeededNodes: 1 });
+    const event = startup.desktopActivity({ type: 'job:progress', payload: { job } }, { failedNodes: 2, succeededNodes: 1, cancelledNodes: 0 });
     child.emit('message', event);
   }
   assert.deepEqual(actions, Array(2).fill(['prevent-app-suspension', 2, 'stop-0', -1]).flat());

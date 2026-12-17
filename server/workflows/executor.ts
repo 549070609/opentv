@@ -4648,7 +4648,7 @@ export class WorkflowExecutor {
         message: error ?? `工作流执行完成 (${succeededNodes}/${totalNodes})`,
         totalCostUsd: Number(totalCostUsd.toFixed(5)),
         finishedAt: new Date().toISOString(),
-      }, { failedNodes: failures.length, succeededNodes });
+      }, { failedNodes: failures.length, succeededNodes, cancelledNodes });
       const wfOutcome: 'success' | 'failure' | 'cancelled' =
         failedNodes > 0
           ? 'failure'
@@ -4684,7 +4684,7 @@ export class WorkflowExecutor {
         progress: Math.round((succeededNodes / totalNodes) * 100),
         ...(isCancelled || error instanceof VideoPendingError ? {} : { error: msg }),
         message: msg, finishedAt: new Date().toISOString(),
-      }, { failedNodes: failedNodes + heldNodes, succeededNodes });
+      }, { failedNodes: failedNodes + heldNodes, succeededNodes, cancelledNodes });
       if (!(error instanceof NodeValidationError) && !(error instanceof CanvasRevisionConflictError)) {
         this.tracker?.trackWorkflowRunFinished({
           workId: project.id,

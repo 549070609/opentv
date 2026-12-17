@@ -1,7 +1,7 @@
 import type { AppEvent, AppEventType } from '../shared/types.ts';
 
 export type EventListener = (event: AppEvent) => void;
-export type WorkflowOutcome = { failedNodes: number; succeededNodes: number };
+export type WorkflowOutcome = { failedNodes: number; succeededNodes: number; cancelledNodes: number };
 
 export class EventBus {
   private listeners: Set<EventListener> = new Set();

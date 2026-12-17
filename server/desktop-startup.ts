@@ -54,6 +54,9 @@ export function desktopActivity(event: AppEvent, outcome?: WorkflowOutcome) {
       ...(outcome.succeededNodes > 0 && { failedNodes: outcome.failedNodes }),
     };
   }
+  if (job?.kind === 'workflow' && job.status === 'completed' && outcome?.cancelledNodes && !outcome.succeededNodes) {
+    return { type: 'opentv:activity', id: job.id, status: 'cancelled', progress };
+  }
   return { type: 'opentv:activity', id: task.id, status: task.status, progress };
 }
 
