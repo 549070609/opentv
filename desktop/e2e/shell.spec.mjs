@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { test, expect, candidate } from './fixture.mjs';
 
@@ -272,5 +272,33 @@ test('managed development sidecars retain the draft when the port changes', asyn
   const next = await desktop.start();
   expect(next.origin).not.toBe(first.origin);
   await expect(next.ui('home-composer-input')).toHaveValue('A development draft');
+  await next.stop();
+});
+
+test('first upgrade keeps existing storage on an explicit custom port', async ({ desktop }) => {
+  if (desktop.env.OPENTV_PORT === '41730') desktop.env.OPENTV_PORT = '41731';
+  const first = await desktop.start();
+  await first.ui('home-composer-input').fill('new custom');
+  const state = await first.page.context().storageState();
+  const key = state.origins.find(entry => entry.origin === first.origin).localStorage.find(entry => entry.value.includes('new custom')).name;
+  const profile = await first.app.evaluate(async ({ BrowserWindow, WebContentsView }, key) => {
+    const { session } = BrowserWindow.getAllWindows()[0].webContents;
+    const { webContents } = new WebContentsView({ webPreferences: { session, sandbox: true } });
+    try {
+      await webContents.loadURL('data:text/html,<html></html>', { baseURLForDataURL: 'http://127.0.0.1:41730/' });
+      await webContents.executeJavaScript(`localStorage.setItem(${JSON.stringify(key)}, 'old default')`);
+      session.flushStorageData();
+      return session.storagePath;
+    } finally {
+      webContents.close();
+    }
+  }, key);
+  await first.stop();
+  // Simulate the unmarked profile of a pre-upgrade release.
+  await rm(join(profile, 'renderer-port'));
+  desktop.env.OPENTV_PORT = new URL(first.origin).port;
+  const next = await desktop.start();
+  expect(next.origin).toBe(first.origin);
+  await expect(next.ui('home-composer-input')).toHaveValue('new custom');
   await next.stop();
 });

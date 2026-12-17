@@ -17,7 +17,8 @@ export async function migrateRendererStorage(session: Session, url: string, warm
     throw error;
   });
   if (old === target.port) return;
-  const previous = /^\d{1,5}$/.test(old) && Number(old) <= 65535 ? old : String(DEFAULT_OPENTV_PORT);
+  const known = /^[1-9]\d{0,4}$/.test(old) && Number(old) <= 65535;
+  const previous = known ? old : String(DEFAULT_OPENTV_PORT);
   const save = async () => {
     await writeFile(marker + '.tmp', target.port, { mode: 0o600 });
     await rename(marker + '.tmp', marker);
@@ -32,6 +33,12 @@ export async function migrateRendererStorage(session: Session, url: string, warm
     if (await page.executeJavaScript('origin') !== base) throw new Error('Unexpected storage origin');
   }
   try {
+    // An unmarked profile may already use a custom port. Its data takes
+    // precedence over the guessed legacy origin, which we leave untouched.
+    if (!known) {
+      await blank(target.origin);
+      if (await page.executeJavaScript('localStorage.length')) return save();
+    }
     await blank(origin);
     const entries = await page.executeJavaScript('Object.entries(localStorage)');
     if (entries.length) {
