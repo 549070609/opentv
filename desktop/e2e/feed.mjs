@@ -109,7 +109,7 @@ export async function serveUpdate(directory, previous, {
   await once(server, 'listening');
   const address = '127.0.0.1:' + server.address().port;
   return {
-    version, stats, url: (tls ? 'https://' : 'http://') + address + '/',
+    version, name: name(version), sha512, stats, url: (tls ? 'https://' : 'http://') + address + '/',
     get offlineChecks() { return offlineChecks; },
     ...(tls && { cert: tls.cert, args: [
       '--host-resolver-rules=MAP ' + host + ' ' + address + ', MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',

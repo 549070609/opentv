@@ -5,7 +5,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { launchPackaged } from './launch.mjs';
-import { _electron } from 'playwright';
+import { chooseDialog, stageUpdate, stagedInstaller } from './upgrade-driver.mjs';
 import { serveUpdate, versionParts } from './feed.mjs';
 import { alive } from './fixture.mjs';
 import { checkMacUser, json, readRuntime, until } from './lifecycle.mjs';
@@ -28,7 +28,7 @@ const config = join(state, 'config.json');
 const runtime = join(state, 'runtime.json');
 const projects = join(homedir(), 'OpenTVProjects');
 for (const path of [state, projects]) assert.ok(!existsSync(path), 'Restore the clean OS user snapshot first');
-const feed = await serveUpdate(candidateDir, previous, { oldDirectory: dirname(baseline) });
+const feed = await serveUpdate(candidateDir, previous, { oldDirectory: dirname(baseline), packaged: true });
 const env = { ...process.env, OPENTV_TELEMETRY: '0', OPENTV_PRISM_ENV: 'off', OPENTV_SKILLS_SOURCE: 'repository' };
 for (const key of ['OPENTV_HOME', 'OPENTV_CONFIG_PATH', 'OPENTV_RUNTIME_PATH', 'OPENTV_PROJECTS_DIR']) delete env[key];
 const options = {
@@ -56,63 +56,27 @@ try {
   assert.equal(installedVersion(), previous);
   await mkdir(state, { recursive: true });
   await writeFile(config, JSON.stringify({ settings: { telemetryEnabled: false, locale: 'en-US' } }), { flag: 'wx' });
-  app = await _electron.launch(options);
-  const page = await app.firstWindow({ timeout: 60_000 });
+  app = await launchPackaged({ ...options, args: ['--no-proxy-server', ...feed.args, '--noerrdialogs'] });
+  const { page, child } = app;
   await page.getByTestId('home-view').waitFor();
   const before = await readRuntime(runtime, new URL(page.url()).origin);
   assert.equal(before.projectsDir, projects);
   assert.equal(await page.evaluate(async () => (await window.__OPENTV_DESKTOP__.getAppInfo()).appVersion), previous);
   seed = await seedProject(before.origin);
 
-  // Join/finish the DNS-blocked startup check before replacing the session
-  // listener. Nothing in this harness is bundled with a distributed client.
-  const dialogs = await app.evaluateHandle(({ dialog }, version) => {
-    const calls = [];
-    dialog.showMessageBox = async (...args) => {
-      const opts = args.at(-1);
-      calls.push(opts.message);
-      const restart = opts.message.includes(version) && opts.buttons?.length === 2;
-      return { response: restart && calls.filter(m => m === opts.message).length === 1 ? 1 : 0 };
-    };
-    return calls;
-  }, feed.version);
-  const check = () => page.evaluate(() => window.__OPENTV_DESKTOP__.checkForUpdates());
-  await check();
-  await app.evaluate(({ app }, base) => {
-    const require = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
-    const { autoUpdater } = require('electron-updater');
-    autoUpdater.netSession.webRequest.onBeforeRequest(({ url }, done) => done({ cancel: !url.startsWith(base) }));
-    autoUpdater.setFeedURL({ provider: 'generic', url: base, useMultipleRangeRequest: false });
-  }, feed.url);
-  feed.setOffline(true);
-  await check();
-  assert.match(await dialogs.evaluate(calls => calls.at(-1)), /could not check|检查更新失败/i);
-  feed.setOffline(false);
-  await check(); // choose Later after actual NSIS download / Squirrel staging
-  const message = await dialogs.evaluate(calls => calls.at(-1));
-  assert.ok(message.includes(feed.version), message);
-  assert.ok(feed.stats.manifests && (feed.stats.ranges || feed.stats.full), 'Expected a real payload transfer');
+  const restart = await stageUpdate(page, previous, feed, (message, button) =>
+    chooseDialog(child.pid, executable, message, button));
   assert.equal(installedVersion(), previous);
   await verifyProject(seed, config, before.origin);
-  let stagedInstaller;
-  if (win && mode === 'quit') {
-    stagedInstaller = await app.evaluate(({ app }) => {
-      const require = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
-      return require('electron-updater').autoUpdater.installerPath;
-    });
-    assert.ok(stagedInstaller && existsSync(stagedInstaller), 'Missing staged NSIS update');
-  }
+  const staged = win && mode === 'quit' ? await stagedInstaller(root, env.LOCALAPPDATA, feed) : undefined;
   if (mode === 'restart') {
-    await Promise.all([
-      app.waitForEvent('close', { timeout: 90_000 }),
-      page.evaluate(() => { void window.__OPENTV_DESKTOP__.checkForUpdates(); }),
-    ]);
-  } else {
-    await app.close();
+    await restart();
+    await until(() => assert.equal(child.exitCode, 0), 180_000);
   }
+  await app.close();
   app = undefined;
   await until(() => assert.equal(installedVersion(), feed.version), 180_000);
-  if (stagedInstaller) await until(() => windows('VerifyUpdate', undefined, stagedInstaller), 180_000);
+  if (staged) await until(() => windows('VerifyUpdate', undefined, staged), 180_000);
   await until(() => assert.ok(!alive(before.pid)));
   if (mode === 'quit') {
     assert.ok(!existsSync(runtime), 'Unexpected relaunch after quit');
