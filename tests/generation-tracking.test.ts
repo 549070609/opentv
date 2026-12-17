@@ -232,3 +232,30 @@ for (const type of ['script', 'director', 'editor'] as const) {
     else assert.equal(event.arguments[1]?.estimated_cost_usd, 0.08);
   });
 }
+
+test('an optional text review cannot overwrite the video task HTTP status', async t => {
+  const { generateCompatibleText } = await import('../server/providers/compatible.ts');
+  const { trace, result } = fixture(t, 'video');
+  trace.response(200);
+  t.mock.method(globalThis, 'fetch', async () => new Response('review failed', { status: 503 }));
+  await assert.rejects(trace.run(() => generateCompatibleText({
+    model: 'test-model', messages: [], baseUrl: 'https://example.invalid',
+  })), /503/);
+  trace.finish({ outcome: 'success' });
+  assert.equal(result().http_status, 200);
+});
+
+test('cancelling image recovery retains the last submission HTTP status', async t => {
+  const { submitImageWithRecovery } = await import('../server/providers/media-recovery.ts');
+  const { trace, result } = fixture(t, 'image');
+  const controller = new AbortController();
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    error: 'service_unavailable', message: 'membership entitlement is temporarily unavailable',
+  }, { status: 503 }));
+  await assert.rejects(trace.run(() => submitImageWithRecovery(
+    'https://example.invalid', { 'Idempotency-Key': 'test' }, '{}',
+    async () => {}, controller.signal, () => controller.abort(),
+  )), { name: 'AbortError' });
+  trace.finish({ outcome: 'cancelled' });
+  assert.equal(result().http_status, 503);
+});

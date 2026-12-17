@@ -316,7 +316,7 @@ export async function generateCompatibleText(opts: CompatibleTextOptions): Promi
     signal: opts.signal ?? AbortSignal.timeout(120_000),
   });
 
-  currentGeneration()?.response(response.status);
+  currentGeneration()?.textResponse(response.status);
   if (!response.ok) {
     if (opts.httpError) throw opts.httpError(response.status, await readErrorBody(response));
     const errText = await response.text().catch(() => '');

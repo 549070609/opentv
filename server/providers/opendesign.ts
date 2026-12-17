@@ -2988,7 +2988,6 @@ export async function generateOpenDesignImage(opts: {
     },
     opts.signal, () => opts.onProgress?.(12, '会员权益服务暂时不可用，正在重试原图片请求…'),
   );
-  currentGeneration()?.response(submitRes.status);
   let imageTaskId: string | undefined;
   if (!submitRes.ok) {
     const errText = await submitRes.text().catch(() => '');

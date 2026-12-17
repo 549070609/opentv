@@ -69,6 +69,10 @@ export class GenerationTrace {
   }
 
   response(status: number) { this.status = status; }
+  textResponse(status: number) {
+    // Auxiliary adaptation reviews can share the async context of a media task.
+    if (['text', 'script', 'director'].includes(this.input?.nodeType ?? '')) this.response(status);
+  }
   requeued() { this.requeues++; }
 
   accepted(taskId: string) {
