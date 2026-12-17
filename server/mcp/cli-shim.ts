@@ -1,4 +1,4 @@
-import { chmod, lstat, mkdir, readFile, readlink, rm, symlink, unlink } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, readlink, realpath, rm, symlink, unlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -191,14 +191,26 @@ function isDirInPath(dir: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platf
     });
 }
 
-function managedLinks(state: { managedBy?: unknown; linkedPaths?: unknown }): string[] {
+interface ManagedLink {
+  file: string;
+  identity: string;
+}
+
+async function linkIdentity(file: string) {
+  const stat = await lstat(file, { bigint: true });
+  if (!stat.isSymbolicLink()) return;
+  return JSON.stringify([await realpath(path.dirname(file)), String(stat.dev), String(stat.ino), String(stat.ctimeNs)]);
+}
+
+function managedLinks(state: { managedBy?: unknown; linkedPaths?: unknown }): ManagedLink[] {
   if (state.managedBy !== OPENTV_INSTALLER_OWNER || !Array.isArray(state.linkedPaths)) return [];
-  return state.linkedPaths.filter((link): link is string =>
-    typeof link === 'string' && path.isAbsolute(link) && path.basename(link) === 'opentv');
+  return state.linkedPaths.filter((link): link is ManagedLink =>
+    typeof link?.file === 'string' && path.isAbsolute(link.file) && path.basename(link.file) === 'opentv' &&
+    typeof link.identity === 'string');
 }
 
 interface ExistingCliState {
-  linkedPaths?: string[];
+  linkedPaths?: ManagedLink[];
   desktopAppPath?: string;
   appVersion?: string;
 }
@@ -296,7 +308,7 @@ export async function installManagedCliShim(options: CliShimOptions = {}): Promi
       env.OPENTV_DESKTOP_APP_PATH?.trim() ||
       existingState.desktopAppPath;
 
-    const linkedPaths = new Set(existingState.linkedPaths);
+    const linkedPaths = new Map(existingState.linkedPaths?.map(link => [link.file, link]));
     const saveState = () => writeTextAtomic(
       cliStatePath,
       JSON.stringify(
@@ -308,7 +320,7 @@ export async function installManagedCliShim(options: CliShimOptions = {}): Promi
           binDir,
           shimPath: platform === 'win32' ? (cmdShimPath ?? posixShimPath) : posixShimPath,
           nodeCommand: nodeRuntime.command,
-          ...(linkedPaths.size ? { linkedPaths: [...linkedPaths] } : {}),
+          ...(linkedPaths.size ? { linkedPaths: [...linkedPaths.values()] } : {}),
           ...(desktopAppPath ? { desktopAppPath } : {}),
           updatedAt: new Date().toISOString(),
         },
@@ -347,7 +359,8 @@ export async function installManagedCliShim(options: CliShimOptions = {}): Promi
       }
       if (canWriteLink) {
         await symlink(posixShimPath, targetLink);
-        linkedPaths.add(targetLink);
+        const identity = await linkIdentity(targetLink);
+        if (identity) linkedPaths.set(targetLink, { file: targetLink, identity });
         await saveState();
         linkedPath = targetLink;
       }
@@ -410,9 +423,9 @@ export async function uninstallManagedCliShim(env: NodeJS.ProcessEnv, desktop = 
           current.equals(Buffer.from(build({ repoRoot, projectsDir, nodeCommand, appVersion, nodeEnv, packaged })))));
       if (!matches) throw new Error('CLI shim has been modified');
     }
-    for (const link of managedLinks(state)) {
+    for (const { file, identity } of managedLinks(state)) {
       try {
-        if ((await lstat(link)).isSymbolicLink() && await readlink(link) === posix) await unlink(link);
+        if (await linkIdentity(file) === identity && await readlink(file) === posix) await unlink(file);
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
         if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;

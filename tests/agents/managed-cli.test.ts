@@ -145,3 +145,24 @@ test('candidate and test-channel cleanup leave the shared stable CLI and startup
   assert.deepEqual(await cleanupLocalIntegrations(opts.env), { ok: true, failedHosts: [] });
   assert.ok(!existsSync(shim.shimPath));
 });
+
+test('cleanup leaves same-target user links behind redirected directories or at reused paths', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const opts = await fixture(t);
+  const dir = path.join(opts.root, 'bin');
+  const other = path.join(opts.root, 'user bin');
+  const shim = await installManagedCliShim({ ...opts, linkToBinDir: dir });
+  const reused = await installManagedCliShim({ ...opts, linkToBinDir: path.join(opts.root, 'extra') });
+  await fs.rename(dir, path.join(opts.root, 'old bin'));
+  await fs.mkdir(other);
+  await fs.symlink(other, dir);
+  await fs.symlink(shim.shimPath, shim.linkedPath!);
+  await fs.rename(reused.linkedPath!, reused.linkedPath! + '.old');
+  await fs.symlink(shim.shimPath, reused.linkedPath!);
+  await installManagedCliShim({ ...opts, startup: true });
+  assert.deepEqual(await cleanupLocalIntegrations(opts.env), { ok: true, failedHosts: [] });
+  assert.equal(await fs.readlink(shim.linkedPath!), shim.shimPath);
+  assert.equal(await fs.readlink(reused.linkedPath!), shim.shimPath);
+  assert.ok(!existsSync(shim.shimPath));
+});
