@@ -486,11 +486,15 @@ test('Windows sidecar job reaps detached descendants even when the owner is hard
   const child = spawn(process.execPath, ['-e', `
     const binding = { exports: {} };
     process.dlopen(binding, process.argv[1]);
-    if (!binding.exports().length) throw new Error('Missing registry PATH');
+    if (binding.exports.jobBound !== true) throw new Error('Missing sidecar job');
+    if (!binding.exports.registryPath().length) throw new Error('Missing registry PATH');
     require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(wrapper)}],
       { windowsHide: true, stdio: 'inherit' });
     setTimeout(() => {}, 15000);
-  `, path.join(root, 'desktop-tools.dll')], { windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] });
+  `, path.join(root, 'desktop-tools.dll')], {
+    env: { SystemRoot: process.env.SystemRoot, PATH: '' }, cwd: root,
+    windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'],
+  });
   t.after(() => { child.kill(); });
   const closed = once(child, 'close');
   const [data] = await Promise.race([once(child.stdout, 'data'), closed.then(() => assert.fail('job binding failed'))]);
@@ -500,4 +504,38 @@ test('Windows sidecar job reaps detached descendants even when the owner is hard
   child.kill('SIGKILL');
   await Promise.race([closed, new Promise((_, reject) => setTimeout(() => reject(Error('grandchild survived')), 5000).unref())]);
   assert.throws(() => process.kill(pid, 0));
+});
+
+test('desktop tools reject MinGW runtime dependencies and unreadable import tables', async () => {
+  const { checkWindowsImports } = await import('./windows-tools.mjs');
+  const system = ['KERNEL32.dll', 'advapi32.dll', 'msvcrt.dll', 'api-ms-win-crt-heap-l1-1-0.dll']
+    .map(name => '\tDLL Name: ' + name).join('\r\n');
+  checkWindowsImports(system);
+  for (const name of ['libwinpthread-1.dll', 'libgcc_s_seh-1.dll', 'api-ms-win-crt-fake.dll']) {
+    assert.throws(() => checkWindowsImports(system + '\n DLL Name: ' + name), /unexpected DLL/i);
+  }
+  assert.throws(() => checkWindowsImports(''), /imports/i);
+});
+
+test('the native registry reader stays available when Windows refuses job assignment', {
+  skip: process.platform !== 'win32', timeout: 30_000,
+}, async t => {
+  const { buildWindowsTools } = await import('./windows-tools.mjs');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'restricted job '));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
+  const source = path.join(root, 'restricted.c');
+  const original = path.resolve(import.meta.dirname, '../native/windows-tools.c').replaceAll('\\', '/');
+  await writeFile(source, `#include <windows.h>
+#define AssignProcessToJobObject(job, process) FALSE
+#include "${original}"
+`);
+  buildWindowsTools(root, source);
+  const result = spawnSync(process.execPath, ['-e', `
+    const binding = { exports: {} };
+    process.dlopen(binding, process.argv[1]);
+    if (binding.exports.jobBound !== false || !binding.exports.registryPath().length) process.exit(1);
+  `, path.join(root, 'desktop-tools.dll')], {
+    cwd: root, env: { SystemRoot: process.env.SystemRoot, PATH: '' }, windowsHide: true, encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
 });

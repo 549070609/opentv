@@ -15,12 +15,12 @@ export function prepareDesktopEnvironment(env: NodeJS.ProcessEnv) {
   return desktop;
 }
 
-function bindWindowsJob(): () => string {
-  const binding: { exports: unknown } = { exports: {} };
+function loadWindowsTools() {
+  const binding: { exports: { jobBound?: boolean; registryPath?: () => string } } = { exports: {} };
   const dir = import.meta.url.endsWith('.ts') ? path.join(REPO_ROOT, 'desktop', '.stage') : REPO_ROOT;
   process.dlopen(binding, path.join(dir, 'desktop-tools.dll'));
-  if (typeof binding.exports !== 'function') throw new Error('Cannot assign sidecar job');
-  return binding.exports as () => string;
+  if (binding.exports.jobBound !== true) console.warn('[opentv-sidecar] Windows job unavailable');
+  return binding.exports.registryPath;
 }
 
 // Preserve explicitly inherited PATH precedence. Rebuild from the same base on
@@ -56,29 +56,38 @@ type Probe = (file: string, args: string[], options: {
 }) => Promise<{ stdout: string }>;
 
 export function startDesktopTools(env: NodeJS.ProcessEnv, platform: NodeJS.Platform,
-  bind = bindWindowsJob, probe: Probe = runCommand) {
+  load = loadWindowsTools, probe: Probe = runCommand) {
   if (env.OPENTV_DESKTOP_APP !== '1' || !env.OPENTV_PARENT_PID) return;
   const base = env.PATH ?? env.Path;
   if (platform === 'win32') {
+    let read;
     try {
-      const read = bind();
-      if (!base) return;
-      const refresh = () => {
-        const registry = read();
-        if (typeof registry !== 'string') return;
-        // RegGetValueW's default expansion would feed the previous result
-        // back into %PATH%, retaining directories after uninstall.
-        const expanded = registry.replace(/%([^%;]+)%/g, (token, name: string) =>
-          name.toUpperCase() === 'PATH' ? base : Object.hasOwn(env, name) ? env[name] ?? token : token);
-        void applyPath(env, supplement(base, expanded, platform));
-      };
-      refresh();
-      onToolLookup(env, refresh);
+      read = load();
     } catch {
-      // A restrictive enclosing job or application control policy may prevent
-      // loading the binding. Retain the IPC watchdog and taskkill fallback.
       console.warn('[opentv-sidecar] Windows desktop tools unavailable');
+      return;
     }
+    if (!base || !read) return;
+    let warned = false;
+    const refresh = () => {
+      let registry;
+      try {
+        registry = read();
+      } catch {
+        // Preserve the last good PATH and retry without flooding the heartbeat log.
+        if (!warned) console.warn('[opentv-sidecar] Windows registry PATH temporarily unavailable');
+        warned = true;
+        return;
+      }
+      if (typeof registry !== 'string') return;
+      // RegGetValueW's default expansion would feed the previous result
+      // back into %PATH%, retaining directories after uninstall.
+      const expanded = registry.replace(/%([^%;]+)%/g, (token, name: string) =>
+        name.toUpperCase() === 'PATH' ? base : Object.hasOwn(env, name) ? env[name] ?? token : token);
+      void applyPath(env, supplement(base, expanded, platform));
+    };
+    onToolLookup(env, refresh);
+    refresh();
     return;
   }
   if (!base || !env.HOME || !env.SHELL || !path.posix.isAbsolute(env.SHELL)) return;

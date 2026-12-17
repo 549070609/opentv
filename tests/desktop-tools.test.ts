@@ -177,3 +177,33 @@ test('media lookup refreshes cached misses and hits after the desktop PATH chang
   else env.PATH = path.join(home, 'empty');
   assert.deepEqual(await resolveMediaBinaries(), { ffmpeg: undefined, ffprobe: undefined });
 });
+
+test('a denied Windows job leaves registry refresh available and reports the failure once', t => {
+  const env = { ...desktop, PATH: 'C:\\Inherited' };
+  const warn = t.mock.method(console, 'warn', () => {});
+  let registry = 'D:\\New CLI';
+  t.mock.method(process, 'dlopen', (binding: { exports: unknown }) => {
+    binding.exports = { jobBound: false, registryPath: () => registry };
+  });
+  startDesktopTools(env, 'win32');
+  assert.equal(env.PATH, 'C:\\Inherited;D:\\New CLI');
+  registry = 'D:\\Updated CLI';
+  assert.ok(searchDirs(env, 'win32').includes('D:\\Updated CLI'));
+  assert.equal(warn.mock.callCount(), 1);
+  assert.match(String(warn.mock.calls[0].arguments[0]), /job/i);
+});
+
+test('a failed registry read keeps the Windows job and retries on the next lookup', t => {
+  const env = { ...desktop, PATH: 'C:\\Inherited' };
+  let reads = 0;
+  const load = t.mock.method(process, 'dlopen', (binding: { exports: unknown }) => {
+    binding.exports = { jobBound: true, registryPath() {
+      if (++reads === 1) throw new Error('registry unavailable');
+      return 'D:\\Recovered';
+    } };
+  });
+  startDesktopTools(env, 'win32');
+  assert.equal(env.PATH, 'C:\\Inherited');
+  assert.ok(searchDirs(env, 'win32').includes('D:\\Recovered'));
+  assert.equal(load.mock.callCount(), 1);
+});

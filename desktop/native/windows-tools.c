@@ -1,15 +1,17 @@
-// Loaded only in the Windows desktop sidecar. Resolve the two stable Node-API
+// Loaded only in the Windows desktop sidecar. Resolve stable Node-API
 // exports from the host (node.exe or renamed Electron) without a node.lib,
 // delay-load hook, network download or per-Electron ABI rebuild.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <stdint.h>
+#include <stdbool.h>
 
 typedef void *napi_env;
 typedef void *napi_value;
 typedef napi_value (*callback)(napi_env, void *);
 typedef int (*create_fn)(napi_env, const char *, size_t, callback, void *, napi_value *);
 typedef int (*create_str)(napi_env, const WCHAR *, size_t, napi_value *);
+typedef int (*get_bool)(napi_env, bool, napi_value *);
+typedef int (*set_property)(napi_env, napi_value, const char *, napi_value);
 static create_str createString;
 
 static size_t readPath(HKEY hive, const WCHAR *key, WCHAR *out) {
@@ -33,25 +35,36 @@ static napi_value registryPath(napi_env env, void *info) {
     return result;
 }
 
-__declspec(dllexport) napi_value napi_register_module_v1(napi_env env, napi_value exports) {
-    HMODULE host = GetModuleHandleW(NULL);
-    create_fn createFunction = (create_fn)GetProcAddress(host, "napi_create_function");
-    createString = (create_str)GetProcAddress(host, "napi_create_string_utf16");
-    napi_value reader;
-    if (!createFunction || !createString ||
-        createFunction(env, "registryPath", 12, registryPath, NULL, &reader)) return exports;
-
+static bool bindJob(void) {
     // libuv's own jobs allow silent breakaway. Nest a job that doesn't, before
     // any tool starts. Only this process owns the unnamed, non-inheritable
     // handle. Leave it open for the OS to close on normal exit or hard kill.
     HANDLE job = CreateJobObjectW(NULL, NULL);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    if (!job) return exports;
+    if (!job) return false;
     if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) ||
         !AssignProcessToJobObject(job, GetCurrentProcess())) {
         CloseHandle(job);
-        return exports;
+        return false;
     }
-    return reader;
+    return true;
+}
+
+__declspec(dllexport) napi_value napi_register_module_v1(napi_env env, napi_value exports) {
+    HMODULE host = GetModuleHandleW(NULL);
+    set_property setProperty = (set_property)GetProcAddress(host, "napi_set_named_property");
+    get_bool getBoolean = (get_bool)GetProcAddress(host, "napi_get_boolean");
+    create_fn createFunction = (create_fn)GetProcAddress(host, "napi_create_function");
+    createString = (create_str)GetProcAddress(host, "napi_create_string_utf16");
+    if (!setProperty) return exports;
+
+    // A restrictive enclosing job must not disable registry reads, or vice versa.
+    napi_value bound, reader;
+    if (getBoolean && !getBoolean(env, bindJob(), &bound))
+        setProperty(env, exports, "jobBound", bound);
+    if (createFunction && createString &&
+        !createFunction(env, "registryPath", 12, registryPath, NULL, &reader))
+        setProperty(env, exports, "registryPath", reader);
+    return exports;
 }
