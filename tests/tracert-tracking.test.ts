@@ -74,9 +74,9 @@ const CHROME_PATH =
 
 describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
   it('reports one monotonic desktop launch and bounded memory totals, stopping on opt-out and quit', async t => {
-    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const events: Array<{ event: string; properties?: Record<string, unknown> }> = [];
-    let active = true;
+    let active = true, requests = 0;
     const tracker = {
       isActive: () => active,
       capture(event: string, properties?: Record<string, unknown>, ctx?: { surface?: string }) {
@@ -99,7 +99,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
       process_entry_ms: 0, sidecar_spawn_ms: 1, electron_ready_ms: 2, window_shown_ms: 3,
       sidecar_ready_ms: 4, home_interactive_ms: 5, startup_type: 'cold', platform: process.platform, arch: process.arch,
     });
-    let requests = 0;
+    t.mock.method(Math, 'random', () => 0, { times: 1 });
     const stop = startMemorySampler(tracker, () => ['Tab', 'Tab', 'GPU', 'Utility', 'private'].map(type =>
       ({ type, pid: 12345, memory: { workingSetSize: 10 } })), async () => { requests++; return 123; });
     const tick = async (ms: number) => { t.mock.timers.tick(ms); await new Promise(resolve => setImmediate(resolve)); };
