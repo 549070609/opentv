@@ -29,6 +29,7 @@ export interface OpenTVDesktopBridge {
   readonly isDesktop: true;
   readonly platform: DesktopPlatform;
   readonly insetLeft: number;
+  readonly startupLocale?: string;
   storage: StorageAction;
   selectFolder: () => Promise<string | null>;
   getAppInfo: () => Promise<DesktopAppInfo>;
@@ -98,6 +99,7 @@ const bridge: OpenTVDesktopBridge = {
   } : {}),
   platform,
   insetLeft: platform === 'darwin' ? 76 : 0,
+  startupLocale: process.argv.find(arg => arg.startsWith('--opentv-startup-locale='))?.split('=')[1],
   storage: (command, group) => ipcRenderer.invoke('opentv:storage', command, group),
   selectFolder: () => ipcRenderer.invoke('opentv:select-folder'),
   getAppInfo: () => ipcRenderer.invoke('opentv:get-app-info'),
@@ -114,7 +116,7 @@ const bridge: OpenTVDesktopBridge = {
     readyListeners.add(callback);
     void ipcRenderer.invoke('opentv:update-ready-state').then(state => {
       if (readyListeners.has(callback)) callback(state ?? null);
-    }, () => {});
+    }, () => { /* fail-open: future update-ready events still reach the listener. */ });
     return () => { readyListeners.delete(callback); };
   },
   updateReadyAction: (action, version, source) => ipcRenderer.invoke('opentv:update-ready-action', action, version, source),

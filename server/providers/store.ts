@@ -17,6 +17,7 @@ import { defaultAgentId, normalizeAgentId } from '../../shared/agent-selection.t
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { appendTextPath } from './text-url.ts';
+import { initializeLocale } from './initial-locale.ts';
 import { readConfigBytes, writePrivateConfig } from './private-config.ts';
 import { desktopSecrets, hasEncryptedKey, KeychainUnavailableError, lockedProvider, openProvider, sealProvider, type SecretBox } from './desktop-secrets.ts';
 import { withProviderConfigLock } from './config-lock.ts';
@@ -1009,21 +1010,19 @@ export class ProviderService {
 
   async updateUserSettings(
     patch: Partial<UserSettingsConfig>,
-    options: { uiPreferenceSource?: UiPreferenceSource } = {},
+    options: { uiPreferenceSource?: UiPreferenceSource | 'initial-locale' } = {},
   ): Promise<UserSettingsConfig> {
-    const uiPreferenceSource: UiPreferenceSource = options.uiPreferenceSource ?? 'explicit';
+    const uiPreferenceSource = options.uiPreferenceSource ?? 'explicit';
     const patchUiPrefs = extractPersistedUiPreferences(patch);
-    const hasNonUiPatchFields =
-      patch.defaultAgent !== undefined ||
-      patch.defaultModels !== undefined ||
-      patch.permissionMode !== undefined ||
-      patch.followUpBehavior !== undefined ||
-      patch.autoGenerateMultimodal !== undefined ||
-      patch.telemetryEnabled !== undefined ||
-      patch.defaultAspectRatio !== undefined ||
-      patch.defaultResolution !== undefined ||
-      patch.customAgentModels !== undefined;
-
+    if (uiPreferenceSource === 'initial-locale') {
+      await this.writeConfigFile((cfg, { unreadable }) => unreadable ? null : initializeLocale(cfg, patchUiPrefs.locale));
+      return this.getUserSettings();
+    }
+    const hasNonUiPatchFields = [
+      patch.defaultAgent, patch.defaultModels, patch.permissionMode, patch.followUpBehavior,
+      patch.autoGenerateMultimodal, patch.telemetryEnabled, patch.defaultAspectRatio,
+      patch.defaultResolution, patch.customAgentModels,
+    ].some(value => value !== undefined);
     let nextSettings: UserSettingsConfig | undefined;
     await this.writeConfigFile((cfg, { unreadable }) => {
       const prev = cfg.settings ?? {};
