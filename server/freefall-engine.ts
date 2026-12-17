@@ -9,7 +9,7 @@
 import type { ProviderService } from './providers/store.ts';
 import type { ChatMessage } from './providers/atlascloud.ts';
 import {
-  BUILTIN_LOCAL_VLM_CHAT_URL,
+  localVisionSession,
   BUILTIN_LOCAL_VLM_MODEL_ID,
   ensureLocalVlmReady,
   getLocalVlmStatus,
@@ -331,7 +331,7 @@ export async function listAvailableVisionModels(
     }
   }
 
-  // 2. Built-in zero-Ollama local MLX-VLM (Qwen2.5-VL-7B-Instruct 4-bit on 127.0.0.1:8086).
+  // 2. Built-in zero-Ollama local MLX-VLM (Qwen2.5-VL-7B-Instruct 4-bit).
   const localVlm = await getLocalVlmStatus().catch(() => ({
     installed: false,
     running: false,
@@ -860,7 +860,6 @@ type ResolvedTarget =
     }
   | {
       kind: 'builtin-local';
-      url: string;
       model: string;
     }
   | {
@@ -899,7 +898,6 @@ function resolveModelTarget(
   if (spec.startsWith('builtin-local:')) {
     return {
       kind: 'builtin-local',
-      url: BUILTIN_LOCAL_VLM_CHAT_URL,
       model: 'qwen2.5-vl-7b-4bit',
     };
   }
@@ -1105,7 +1103,7 @@ export function createFreefallCommandStream(input: FreefallStreamInput): Readabl
         return;
       }
 
-      // Path B: Built-in zero-Ollama MLX-VLM (auto-starts local 127.0.0.1:8086 server if weights are downloaded).
+      // Path B: Built-in zero-Ollama MLX-VLM (auto-starts local server if weights are downloaded).
       let httpUrl: string;
       let httpModel: string;
       let httpHeaders: Record<string, string>;
@@ -1118,15 +1116,16 @@ export function createFreefallCommandStream(input: FreefallStreamInput): Readabl
           safeClose();
           return;
         }
-        if (!ready.ok) {
+        const session = localVisionSession();
+        if (!ready.ok || !session) {
           emit({ type: 'error', message: ready.error || '内置本地视觉模型未就绪' });
           emit({ type: 'done', done: true });
           safeClose();
           return;
         }
-        httpUrl = target.url;
+        httpUrl = session.origin + '/v1/chat/completions';
         httpModel = target.model;
-        httpHeaders = { 'Content-Type': 'application/json' };
+        httpHeaders = { ...session.headers, 'Content-Type': 'application/json' };
       } else if (target.kind === 'http') {
         httpUrl = target.url;
         httpModel = target.model;
@@ -1152,7 +1151,7 @@ export function createFreefallCommandStream(input: FreefallStreamInput): Readabl
       }
 
       try {
-        const upstream = await fetch(httpUrl, {
+        const upstream = await fetch(httpUrl, { redirect: 'error',
           method: 'POST',
           headers: httpHeaders,
           body: JSON.stringify(bodyPayload),

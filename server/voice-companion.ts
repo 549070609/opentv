@@ -1,3 +1,4 @@
+import { voiceServices } from './voice-services.ts';
 import path from 'node:path';
 import { Hono } from 'hono';
 import { runCommand as execFileAsync } from './child-processes.ts';
@@ -22,13 +23,8 @@ import {
   stopLocalVlmServer,
 } from './local-models.ts';
 
-const STREAMING_ASR_URL = process.env.OPENTV_VOICE_STREAMING_ASR_URL || 'http://127.0.0.1:8082';
-export const STREAMING_ASR_WS_URL = STREAMING_ASR_URL.replace(/^http/, 'ws');
-const SENSEVOICE_URL = process.env.OPENTV_VOICE_SENSEVOICE_URL || 'http://127.0.0.1:8081/v1/audio/transcriptions';
-const WHISPER_URL = process.env.OPENTV_VOICE_WHISPER_URL || 'http://127.0.0.1:8080/v1/audio/transcriptions';
-const DEXTER_URL = process.env.OPENTV_VOICE_DEXTER_URL || 'http://127.0.0.1:8084';
-const LIVEKIT_EOU_URL = process.env.OPENTV_VOICE_LIVEKIT_EOU_URL || 'http://127.0.0.1:8085';
-const LOCAL_MLX_URL = process.env.OPENTV_VOICE_LOCAL_MLX_URL || 'http://127.0.0.1:8083/v1/chat/completions';
+const voice = voiceServices(process.env);
+export const STREAMING_ASR_WS_URL = voice.streaming?.replace(/^http/, 'ws');
 const LOCAL_MLX_MODEL =
   process.env.OPENTV_VOICE_LOCAL_MLX_MODEL ||
   path.join(resolveOpenSkydiveHome(), 'mlx-router', 'qwen2.5-3b-4bit');
@@ -39,13 +35,14 @@ let cachedMlxReady: { ok: boolean; checkedAt: number; probing?: boolean } = { ok
 
 // Verify MLX weights are actually loaded (not merely accepting /v1/models while downloading).
 async function isLocalMlxAvailable(): Promise<boolean> {
+  if (!voice.mlx) return false;
   const now = Date.now();
   if (cachedMlxReady.ok && now - cachedMlxReady.checkedAt < 10_000) return true;
   if (!cachedMlxReady.ok && now - cachedMlxReady.checkedAt < 8_000) return false;
   if (cachedMlxReady.probing) return cachedMlxReady.ok;
   cachedMlxReady.probing = true;
   try {
-    const res = await fetch(LOCAL_MLX_URL, {
+    const res = await fetch(voice.mlx, { redirect: 'error',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -567,7 +564,8 @@ async function runLiveKitEou(
   history?: Array<{ role: 'user' | 'assistant'; text: string }>,
 ): Promise<{ probability: number; threshold: number; complete: boolean; ms: number } | null> {
   try {
-    const res = await fetch(`${LIVEKIT_EOU_URL}/eou`, {
+    if (!voice.livekit) return null;
+    const res = await fetch(`${voice.livekit}/eou`, { redirect: 'error',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: transcript, history: history?.slice(-2) || [], lang: 'zh' }),
@@ -901,10 +899,10 @@ const HIGH_PRECISION_ROUTER_SYSTEM_PROMPT = `你是 OpenDesign TV 的「实时�
 3. 闲聊讨论短剧想法不需动界面时，actions=[]，reply 给简短建议。`;
 
 async function runLocalMlxEou(transcript: string): Promise<{ ready: string; waiting: boolean } | null> {
-  if (!(await isLocalMlxAvailable())) return null;
+  if (!voice.mlx || !(await isLocalMlxAvailable())) return null;
   let raw = '';
   try {
-    const res = await fetch(LOCAL_MLX_URL, {
+    const res = await fetch(voice.mlx, { redirect: 'error',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1158,43 +1156,18 @@ export function voiceCompanionRoutes(providers?: ProviderService): Hono {
   const routes = new Hono();
 
   routes.get('/status', async (c) => {
-    let streamingAsrReady = false;
-    let sensevoiceReady = false;
-    let whisperReady = false;
-    let livekitEouReady = false;
-    let dexterReady = false;
-    try {
-      const res = await fetch(`${STREAMING_ASR_URL}/`, { signal: AbortSignal.timeout(800) });
-      streamingAsrReady = res.ok;
-    } catch {
-      streamingAsrReady = false;
-    }
-    try {
-      const origin = new URL(SENSEVOICE_URL).origin;
-      const res = await fetch(`${origin}/`, { signal: AbortSignal.timeout(800) });
-      sensevoiceReady = res.ok;
-    } catch {
-      sensevoiceReady = false;
-    }
-    try {
-      const origin = new URL(WHISPER_URL).origin;
-      const res = await fetch(`${origin}/`, { signal: AbortSignal.timeout(800) });
-      whisperReady = res.ok;
-    } catch {
-      whisperReady = false;
-    }
-    try {
-      const res = await fetch(`${LIVEKIT_EOU_URL}/`, { signal: AbortSignal.timeout(800) });
-      livekitEouReady = res.ok;
-    } catch {
-      livekitEouReady = false;
-    }
-    try {
-      const res = await fetch(`${DEXTER_URL}/`, { signal: AbortSignal.timeout(800) });
-      dexterReady = res.ok;
-    } catch {
-      dexterReady = false;
-    }
+    const [streamingAsrReady, sensevoiceReady, whisperReady, livekitEouReady, dexterReady] = await Promise.all([
+      voice.streaming, voice.sensevoice, voice.whisper, voice.livekit, voice.dexter,
+    ].map(async endpoint => {
+      if (!endpoint) return false;
+      try {
+        const res = await fetch(new URL('/', endpoint), { redirect: 'error', signal: AbortSignal.timeout(800) });
+        return res.ok;
+      } catch {
+        // fail-open: Optional external services are reported as unavailable.
+        return false;
+      }
+    }));
     const locale = c.req.query('locale');
     const localMlxReady = await isLocalMlxAvailable();
     const amrReady = Boolean(resolveVoiceAmrConfig());
@@ -1241,8 +1214,10 @@ export function voiceCompanionRoutes(providers?: ProviderService): Hono {
     const mode: FreefallMode = body.mode === 'guide' || body.mode === 'dry-run' ? body.mode : 'drive';
     let dexterReady = false;
     try {
-      const res = await fetch(`${DEXTER_URL}/`, { signal: AbortSignal.timeout(400) });
-      dexterReady = res.ok;
+      if (voice.dexter) {
+        const res = await fetch(`${voice.dexter}/`, { redirect: 'error', signal: AbortSignal.timeout(400) });
+        dexterReady = res.ok;
+      }
     } catch {
       dexterReady = false;
     }
@@ -1364,7 +1339,8 @@ export function voiceCompanionRoutes(providers?: ProviderService): Hono {
       cursorY?: number;
     };
     try {
-      const res = await fetch(`${DEXTER_URL}/predict`, {
+      if (!voice.dexter) return c.json({ error: 'Dexter is not configured' }, 503);
+      const res = await fetch(`${voice.dexter}/predict`, { redirect: 'error',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -1397,8 +1373,8 @@ export function voiceCompanionRoutes(providers?: ProviderService): Hono {
     }
 
     // Prefer local SenseVoiceSmall int8 (far stronger on Mandarin/English mixed speech & ~40ms latency).
-    try {
-      const svRes = await fetch(SENSEVOICE_URL, {
+    if (voice.sensevoice) try {
+      const svRes = await fetch(voice.sensevoice, { redirect: 'error',
         method: 'POST',
         headers: { 'Content-Type': 'audio/wav' },
         body: wavBytes,
@@ -1413,12 +1389,13 @@ export function voiceCompanionRoutes(providers?: ProviderService): Hono {
       // fail-open: Fall back to local Whisper server if SenseVoice is not running.
     }
 
+    if (!voice.whisper) return c.json({ error: 'Local transcription unavailable', text: '' }, 503);
     const outbound = new FormData();
     outbound.append('model', 'whisper-1');
     outbound.append('file', new Blob([wavBytes], { type: 'audio/wav' }), 'audio.wav');
 
     try {
-      const res = await fetch(WHISPER_URL, {
+      const res = await fetch(voice.whisper, { redirect: 'error',
         method: 'POST',
         body: outbound,
         signal: AbortSignal.timeout(10_000),

@@ -1,3 +1,4 @@
+import { useI18n } from '../../store/useI18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { Button } from 'open-design-ui/button';
@@ -170,6 +171,7 @@ const DEMO_CHIPS_EN = [
 ];
 
 export function VoiceCompanion() {
+  const t = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
   const locale = useAppStore((s) => s.locale);
@@ -2347,8 +2349,9 @@ export function VoiceCompanion() {
 
   // True streaming WebSocket ASR (sherpa-onnx Zipformer ~8ms/frame) + 250ms Speculative MLX Pre-flight.
   const startStreamingAsr = useCallback(async () => {
-    const wsUrl = backendStatus?.streamingAsrWsUrl || 'ws://127.0.0.1:8082';
     try {
+      const wsUrl = backendStatus?.streamingAsrWsUrl;
+      if (!wsUrl) throw new Error('Streaming ASR is not configured');
       const ws = await new Promise<WebSocket>((resolve, reject) => {
         const sock = new WebSocket(wsUrl);
         const timer = window.setTimeout(() => {
@@ -2712,8 +2715,7 @@ export function VoiceCompanion() {
 
       source.connect(processor);
       processor.connect(ctx.destination);
-    } catch {
-      // Automatically fall back to local SenseVoice chunk mode if streaming WS is unavailable.
+    } catch { // fail-open: Fall back to local chunk mode when streaming is unavailable.
       setSttEngine('local');
       setEouStatus('流式端口未就绪，已自动回退至本地 SenseVoice');
       await startWhisperStt();
@@ -2731,13 +2733,9 @@ export function VoiceCompanion() {
   ]);
 
   const startMic = useCallback(async () => {
-    if (sttEngine === 'stream') {
-      await startStreamingAsr();
-    } else if (sttEngine === 'browser' && browserSttAvailable) {
-      await startBrowserStt();
-    } else {
-      await startWhisperStt();
-    }
+    if (sttEngine === 'stream') return startStreamingAsr();
+    if (sttEngine === 'browser' && browserSttAvailable) return startBrowserStt();
+    return startWhisperStt();
   }, [browserSttAvailable, startBrowserStt, startStreamingAsr, startWhisperStt, sttEngine]);
 
   const toggleSttEngine = useCallback(() => {
@@ -3440,7 +3438,7 @@ export function VoiceCompanion() {
                     <circle cx="12" cy="12" r="3" />
                     <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
                   </svg>
-                  <span>{isZh ? '设置' : 'Settings'}</span>
+                  <span>{t.app.settings}</span>
                 </Button>
               </div>
             </div>

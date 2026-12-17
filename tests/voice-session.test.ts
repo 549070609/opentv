@@ -1,0 +1,46 @@
+import { receiveVisionSession, visionSession } from '../server/voice-services.ts';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { test } from 'node:test';
+import { voiceCompanionRoutes } from '../server/voice-companion.ts';
+
+test('voice never probes implicit transcription, inference or EOU ports, even for audio and screen input', async t => {
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    calls.push(url);
+    return Response.json({});
+  });
+  const routes = voiceCompanionRoutes();
+  const status = await (await routes.request('/status')).json() as { streamingAsrWsUrl?: string };
+  await routes.request('/local-models');
+  await routes.request('/transcribe', { method: 'POST', body: new Uint8Array(256) });
+  assert.ok(!calls.some(url => /:808[0-6]\b/.test(url)));
+  assert.ok(!status.streamingAsrWsUrl);
+});
+
+test('the Python vision listener binds port zero and authenticates before processing a request', {
+  skip: process.platform === 'win32',
+}, async t => {
+  // Exercise the real HTTP handler without Apple hardware, model weights or downloads.
+  const script = `
+import runpy, sys, types
+for name in ['mlx_vlm', 'mlx_vlm.prompt_utils', 'mlx_vlm.utils']:
+    sys.modules[name] = types.SimpleNamespace(generate=None, load=lambda _: (1, 1), stream_generate=None,
+        apply_chat_template=None, load_config=lambda _: {})
+sys.argv = ['server/scripts/mlx_vlm_server.py', '--model', '.']
+runpy.run_path(sys.argv[0], run_name='__main__')
+`;
+  const proc = spawn('python3', ['-c', script], { stdio: ['ignore', 'ignore', 'pipe', 'pipe'], timeout: 15000 });
+  t.after(() => { proc.kill(); });
+  const channel = proc.stdio[3]!;
+  receiveVisionSession(proc);
+  await Promise.race([once(channel, 'end'), once(proc, 'exit')]);
+  const session = visionSession(proc);
+  assert.ok(session, 'missing private readiness message');
+  const { origin, headers } = session;
+  assert.ok(new URL(origin).port && new URL(origin).port !== '8086');
+  assert.equal((await fetch(origin + '/v1/models')).status, 401);
+  assert.equal((await fetch(origin + '/v1/chat/completions', { method: 'POST', headers: { Authorization: 'Bearer invalid' } })).status, 401);
+  assert.equal((await fetch(origin + '/v1/models', { headers })).status, 200);
+});

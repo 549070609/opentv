@@ -766,7 +766,7 @@ describe('desktop update entry points', () => {
     let sidecarDir;
     let sidecarDiagnostics;
     const ipcRenderer = new EventEmitter();
-    const defaultSession = {
+    const defaultSession = { webRequest: { onBeforeSendHeaders() {} },
       async resolveProxy(url) { proxyCalls.push(url); return 'DIRECT'; },
       setDevicePermissionHandler() {}, setPermissionRequestHandler() {}, setPermissionCheckHandler() {},
     };
