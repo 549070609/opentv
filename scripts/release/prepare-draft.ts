@@ -6,6 +6,7 @@ import { partial, rollout } from './channel.ts';
 import { assemble } from './assemble.ts';
 import { sha256, sums, versionOf } from './manifest.ts';
 import { compareVersions } from '../../shared/desktop-version.ts';
+import { installerKey } from './installer-key.ts';
 import type { Release } from './github.ts';
 import { driverError, driverStep, requireUpgradeDriver } from './check-upgrade-driver.ts';
 
@@ -93,25 +94,18 @@ function checkReleaseEvidence(candidate: Run, stage: 'prerelease' | 'stable' | '
   const label = `Desktop upgrade for candidate ${candidate.id}`;
   const upgrades = requireJobs('desktop-install-check.yml', 'workflow_dispatch', label,
     `Desktop install check · ${candidate.id}`);
-  const { id: baseline, assets }: { id: number; assets: { name: string; created_at: string }[] } =
-    JSON.parse(api('releases/latest'));
+  const { id: baseline, assets } = JSON.parse(api('releases/latest'));
   if (!Number.isSafeInteger(baseline) || baseline < 1) throw new Error('Invalid latest stable release ID');
   // A rebuilt candidate keeps its run ID. Both platforms must have tested the new build.
   // An Intel rehearsal can supplement, but cannot replace, the arm64 check.
   const checks = upgrades.filter(job => job.name.startsWith('Verify '));
-  // GitHub cannot replace asset bytes in place. A re-upload keeps the release
-  // ID but creates a new asset. Reject changed or missing baseline installers.
-  const started = Math.min(...checks.map(job => Date.parse(job.started_at)));
-  if (!['mac-arm64.dmg', 'mac-x64.dmg', 'win-x64-setup.exe'].every(suffix => {
-    const matches = assets?.filter(asset => asset.name.endsWith(suffix));
-    return matches?.length === 1 && Date.parse(matches[0].created_at) < started;
-  })) throw new Error(`${label} requires unchanged baseline installers. Rerun Desktop install check.`);
+  const key = installerKey(assets, Math.min(...checks.map(job => Date.parse(job.started_at))));
   if (checks.some(job => !job.steps.some(step => step.name === driverStep && step.conclusion === 'success'))) {
     throw new Error(driverError);
   }
   if (!checks.some(job => job.name.startsWith('Verify windows-')) ||
       !checks.some(job => job.name.startsWith('Verify macos-') && !job.name.includes('-intel ')) ||
-      !checks.every(job => job.name.endsWith(` from release ${baseline}`) && job.conclusion === 'success' &&
+      !checks.every(job => job.name.endsWith(` from release ${baseline} ${key}`) && job.conclusion === 'success' &&
         Date.parse(job.started_at) >= Date.parse(candidate.updated_at ?? '') &&
         job.steps.some(step => step.name === 'Check installation or real upgrade' && step.conclusion === 'success'))) {
     throw new Error(`${label} must pass on Windows and macOS from release ${baseline} after the latest build at ${sha}. Rerun Desktop install check.`);

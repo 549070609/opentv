@@ -113,12 +113,13 @@ test('publication checks main CI and the latest two-platform upgrade for the exa
     'Smoke test the installed Windows UI', ...attest);
   const driver = 'Verify upgrade driver for hardened Electron';
   const step = 'Check installation or real upgrade';
-  const windows = job('Verify windows-2025 from release 456', driver, step);
-  const apple = job('Verify macos-15 from release 456', driver, step);
   const checks = job('OpenTV checks');
   const sha = candidate.head_sha;
-  const installers = ['mac-arm64.dmg', 'mac-x64.dmg', 'win-x64-setup.exe'].map(name =>
-    ({ name, created_at: '2026-12-15T09:00:00Z' }));
+  const installers = ['mac-arm64.dmg', 'mac-x64.dmg', 'win-x64-setup.exe'].map((name, index) =>
+    ({ name, id: index + 1, digest: 'sha256:' + String(index).repeat(64), created_at: '2026-12-15T09:00:00Z' }));
+  const key = createHash('sha256').update(JSON.stringify(installers.map(a => [a.name, a.id, a.digest]))).digest('hex');
+  const windows = job('Verify windows-2025 from release 456 ' + key, driver, step);
+  const apple = job('Verify macos-15 from release 456 ' + key, driver, step);
   writeFileSync(join(dir, 'gh'), `#!/bin/sh
 if [ "$1" = run ] && [ "$2" = download ]; then exit 0; fi
 case "$2" in
@@ -185,10 +186,14 @@ esac
     assert.match(verify({ INSTALL_RUNS: JSON.stringify({ workflow_runs: runs }) }), /upgrade/);
   }
   assert.match(verify({ LATEST_RELEASE: JSON.stringify({ id: 457, assets: installers }) }), /upgrade/);
+  for (const change of [{ id: 9 }, { digest: 'sha256:' + 'a'.repeat(64) }, { name: 'other-mac-arm64.dmg' }]) {
+    const assets = [{ ...installers[0], ...change }, ...installers.slice(1)];
+    assert.match(verify({ LATEST_RELEASE: JSON.stringify({ id: 456, assets }) }), /upgrade/);
+  }
   const replaced = [{ ...installers[0], created_at: '2026-12-17T09:00:00Z' }, ...installers.slice(1)];
   assert.match(verify({ LATEST_RELEASE: JSON.stringify({ id: 456, assets: replaced }) }), /upgrade/);
   assert.match(verify({ LATEST_RELEASE: '{}' }), /stable release/);
-  const intel = job('Verify macos-15-intel from release 456', driver, step);
+  const intel = job('Verify macos-15-intel from release 456 ' + key, driver, step);
   assert.match(verify({ INSTALL_JOBS: JSON.stringify({ jobs: [windows, apple, intel] }) }), /Desktop version/);
   for (const jobs of [[windows], [apple, apple], [windows, intel], [windows, apple, { ...intel, steps: [] }],
     [windows, { ...apple, name: 'Verify macos-15 from release 455' }],
@@ -283,11 +288,16 @@ test('install evidence distinguishes the requested candidate from public install
   assert.equal(workflow['run-name'], "Desktop install check · ${{ inputs.candidate_run || 'public' }}");
   const verify = workflow.jobs.verify;
   assert.equal(verify.needs, 'baseline');
-  assert.equal(verify.name, 'Verify ${{ matrix.os }} from release ${{ needs.baseline.outputs.id }}');
+  assert.equal(verify.name, 'Verify ${{ matrix.os }} from release ${{ needs.baseline.outputs.id }} ${{ needs.baseline.outputs.key }}');
   assert.equal(workflow.jobs.baseline.outputs.id, '${{ steps.latest.outputs.id }}');
   const latest = workflow.jobs.baseline.steps.find(({ id }: { id: string }) => id === 'latest');
-  assert.match(latest.run, /releases\/latest.*--jq '\.id'/);
+  assert.match(latest.run, /releases\/latest" > release\.json/);
+  assert.match(latest.run, /jq -r '\.id' release\.json/);
+  assert.match(latest.run, /node scripts\/release\/installer-key\.ts/);
+  assert.equal(workflow.jobs.baseline.outputs.key, '${{ steps.latest.outputs.key }}');
   const select = verify.steps.find(({ run }: { run?: string }) => run?.includes('candidateCommit'));
+  assert.equal(select.env.BASELINE_KEY, '${{ needs.baseline.outputs.key }}');
+  assert.ok(select.run.includes('node scripts/release/installer-key.ts') && select.run.includes('$BASELINE_KEY'));
   assert.equal(select.env.BASELINE_ID, '${{ needs.baseline.outputs.id }}');
   assert.match(select.run, /releases\/\$BASELINE_ID" > release\.json/);
   assert.match(select.run, /gh run download "\$CANDIDATE_RUN"/);
