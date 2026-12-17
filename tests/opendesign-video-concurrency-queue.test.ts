@@ -289,10 +289,12 @@ async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptions = {}
       }
       state.activeVideoTasks.delete(taskId);
       state.completedVideoTasks.add(taskId);
+      if (opts.unpricedDownloadFailure) return json({ status: 'succeeded' });
       return json({ status: 'succeeded', actual_cost_usd: 0.24 });
     }
 
     if (req.method === 'GET' && /^\/api\/v1\/media\/videos\/tasks\/[^/]+\/content$/.test(url)) {
+      if (opts.unpricedDownloadFailure) return json({ error: 'missing' }, 404);
       res.writeHead(200, { 'Content-Type': 'video/mp4' });
       res.end(VALID_MP4_BUFFER);
       return;
@@ -1277,3 +1279,21 @@ for (const modality of ['image', 'audio'] as const) {
     assert.equal(finished?.arguments[1]?.estimated_cost_usd, 0.08);
   });
 }
+
+test('video downloads without a workflow receipt handler retain the settled estimate', async t => {
+  const { studio } = await createQuotaFixture(t, { unpricedDownloadFailure: true });
+  const capture = t.mock.method(studio.tracker, 'capture');
+  const trace = new GenerationTrace(studio.tracker, { nodeType: 'video' });
+  const model = 'opendesign:magi-2';
+  const resolved = await studio.providers.resolveModel(model, 'video');
+  t.mock.method(studio.providers, 'resolveModel', async () => ({
+    provider: resolved.provider,
+    model: { ...resolved.model, priceUnit: 'request', priceUsd: 0.18 },
+  }));
+  await assert.rejects(trace.run(() => studio.providers.generateVideo({
+    model, mode: 'text-to-video', prompt: 'rain', duration: 5,
+  })), /404/);
+  trace.finish({ outcome: 'failure' });
+  const finished = capture.mock.calls.find(c => c.arguments[0] === 'generation_finished');
+  assert.equal(finished?.arguments[1]?.estimated_cost_usd, 0.18);
+});

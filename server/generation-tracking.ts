@@ -89,6 +89,14 @@ export class GenerationTrace {
     this.chargedBatch = true;
   }
 
+  // A provider may deliver the same receipt to the workflow. Only fill a missing
+  // settlement once, including when Remake or Retake has no workflow callback.
+  videoReceipt({ status, actualCostUsd, estimatedCostUsd }: { status: string; actualCostUsd?: number; estimatedCostUsd?: number }) {
+    if (!this.chargedBatch && status === 'succeeded' && actualCostUsd === undefined && estimatedCostUsd && estimatedCostUsd > 0) {
+      this.recordCharge(estimatedCostUsd);
+    }
+  }
+
   // Estimates round settled charges. Add only the unpriced batch's share of the
   // running estimate, retaining full precision even when a later download fails.
   batchCompleted(cumulativeEstimate: number) {

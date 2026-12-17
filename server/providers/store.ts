@@ -3104,10 +3104,11 @@ export class ProviderService {
         onTerminalError: req.onTerminalError,
         onQueueState: req.onQueueState,
         onProgress: req.onProgressUpdate,
-        onReceipt: async (receipt, spec) => req.onReceipt?.({
-          ...receipt,
-          estimatedCostUsd: estimateModelGenerationCostUsd(model, { ...spec, count: 1 }),
-        }),
+        onReceipt: async (receipt, spec) => {
+          const event = { ...receipt, estimatedCostUsd: estimateModelGenerationCostUsd(model, { ...spec, count: 1 }) };
+          currentGeneration()?.videoReceipt(event);
+          return req.onReceipt?.(event);
+        },
         model: model.id,
         mode: req.nodeMode ?? req.mode,
         prompt: req.prompt,

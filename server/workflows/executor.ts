@@ -2921,11 +2921,7 @@ export class WorkflowExecutor {
             onReceipt: async event => {
               const { modelId, estimatedCostUsd, ...task } = event;
               const { taskId, workspaceId, status, actualCostUsd } = task;
-              // The gateway records settled charges before downloading. Preserve a
-              // positive estimate here only if it settled without a reported price.
-              if (status === 'succeeded' && actualCostUsd === undefined && estimatedCostUsd && estimatedCostUsd > 0) {
-                trace.recordCharge(estimatedCostUsd);
-              }
+              trace.videoReceipt(event);
               const take = {
                 id: `take-${orderId}`, createdAt: startedAt, modelId, providerId: 'opendesign-account',
                 prompt: combinedPrompt, aspectRatio, durationSec: resolvedTakeDurationSec, resolution: resolvedTakeResolution,

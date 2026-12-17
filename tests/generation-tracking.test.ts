@@ -310,3 +310,15 @@ test('a failed local coding agent keeps the provider inferred at dispatch', asyn
   assert.equal(result().model_provider, 'local-agent');
   assert.equal(result().billing_route, 'local');
 });
+
+test('a successful video estimate cannot be counted again when the workflow sees the same receipt', t => {
+  const { trace, result } = fixture(t, 'video');
+  const receipt = { status: 'succeeded', estimatedCostUsd: 0.18 };
+  trace.videoReceipt(receipt);
+  trace.videoReceipt(receipt);
+  trace.batchCompleted(0.18);
+  trace.recordCharge(0.09);
+  trace.videoReceipt({ ...receipt, actualCostUsd: 0.09 });
+  trace.finish({ outcome: 'failure' });
+  assert.equal(result().estimated_cost_usd, 0.27);
+});
