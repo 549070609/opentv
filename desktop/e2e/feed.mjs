@@ -7,7 +7,7 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { parse } from 'yaml';
 
 export async function digest(path, algorithm, encoding) {
@@ -60,6 +60,7 @@ export async function serveUpdate(directory, previous, {
   assert.equal(sha512, file.sha512);
   const routes = new Map([['/' + url, payload], ['/' + url + '.blockmap', payload + '.blockmap']]);
   assert.ok((await stat(payload + '.blockmap')).size);
+  const previousMap = '/' + previous + '/' + name(previous) + '.blockmap';
   if (oldDirectory) {
     const old = join(oldDirectory, name(previous));
     let oldMap = old + '.blockmap';
@@ -70,7 +71,7 @@ export async function serveUpdate(directory, previous, {
       oldMap = join(work, 'baseline.blockmap');
       await buildBlockMap(old, 'gzip', oldMap);
     }
-    if (existsSync(oldMap)) routes.set('/' + previous + '/' + basename(old) + '.blockmap', oldMap);
+    if (existsSync(oldMap)) routes.set(previousMap, oldMap);
   }
   const body = JSON.stringify({ version, files: [{ url, size, sha512 }], path: url, sha512 });
   const stats = { manifests: 0, ranges: 0, full: 0, maps: 0 };
@@ -83,7 +84,8 @@ export async function serveUpdate(directory, previous, {
       let path = req.url.split('?')[0];
       if (req.method !== 'GET') return res.writeHead(405).end();
       if (tls) {
-        if (req.headers.host !== host || !path.startsWith(prefix)) return res.writeHead(404).end();
+        const authority = req.headers.host?.toLowerCase();
+        if ((authority !== host && authority !== host + ':443') || !path.startsWith(prefix)) return res.writeHead(404).end();
         path = path.slice(prefix.length - 1);
       }
       if (offline) {
@@ -118,7 +120,7 @@ export async function serveUpdate(directory, previous, {
   const address = '127.0.0.1:' + server.address().port;
   return {
     version, name: name(version), sha512, stats, url: (tls ? 'https://' : 'http://') + address + '/',
-    requireRanges: Boolean(windows && work && oldDirectory),
+    requireRanges: windows && routes.has(previousMap),
     get offlineChecks() { return offlineChecks; },
     ...(tls && { cert: tls.cert, args: [
       '--host-resolver-rules=MAP ' + host + ' ' + address + ', MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',

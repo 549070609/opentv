@@ -56,7 +56,9 @@ try {
   assert.equal(installedVersion(), previous);
   await mkdir(state, { recursive: true });
   await writeFile(config, JSON.stringify({ settings: { telemetryEnabled: false, locale: 'en-US' } }), { flag: 'wx' });
-  app = await launchPackaged({ ...options, args: ['--no-proxy-server', ...feed.args, '--noerrdialogs'] });
+  app = await launchPackaged({ ...options, args: [
+    '--user-data-dir=' + join(work, 'chromium'), '--no-proxy-server', ...feed.args, '--noerrdialogs',
+  ] });
   const { page, child } = app;
   await page.getByTestId('home-view').waitFor();
   const before = await readRuntime(runtime, new URL(page.url()).origin);

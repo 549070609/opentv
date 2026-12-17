@@ -175,3 +175,9 @@ test('Windows upgrade dialogs cannot select a renderer Later button or stale UIA
   assert.match(script, /while \(!\$app\.HasExited\)[\s\S]*catch \[System.Windows.Automation.ElementNotAvailableException\]/);
   assert.match(script, /throw 'Upgrade process exited/);
 });
+
+test('only the pinned baseline gets a disposable Chromium data directory', async () => {
+  const source = await readFile(new URL('./upgrade.mjs', import.meta.url), 'utf8');
+  assert.match(source, /launchPackaged\(\{ \.\.\.options, args: \[[^\]]*'--user-data-dir=' \+ join\(work, 'chromium'\)[^\]]*\.\.\.feed.args/);
+  assert.equal(source.match(/--user-data-dir/g)?.length, 1);
+});

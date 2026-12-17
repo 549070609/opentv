@@ -87,6 +87,9 @@ test('packaged baselines see the stable feed on pinned loopback HTTPS, initially
     feed.setOffline(false);
     assert.equal((await request('/opentv/desktop/test/latest-mac.yml'))[0], 404);
     assert.equal((await request(manifest, 'other.invalid'))[0], 404);
+    assert.equal((await request(manifest, host + ':8443'))[0], 404);
+    assert.equal((await request(manifest, host.toUpperCase() + ':443'))[0], 200);
+    assert.equal((await request(manifest, host.toUpperCase()))[0], 200);
     const [status, body] = await request(manifest);
     assert.equal(status, 200);
     assert.deepEqual(await request(prefix + JSON.parse(body).files[0].url), [200, '0123456789']);
@@ -112,4 +115,9 @@ test('NSIS can request the older blockmap even for a release that shipped only a
   assert.deepEqual(map.files[0].sizes, [8]);
   assert.equal(await readFile(join(dir, old), 'utf8'), 'baseline');
   assert.equal(feed.requireRanges, true);
+  await writeFile(join(dir, old + '.blockmap'), 'published map');
+  const published = await serveUpdate(dir, '0.1.2', { platform: 'win32', oldDirectory: dir });
+  t.after(() => published.close());
+  assert.equal(published.requireRanges, true);
+  assert.equal(await (await fetch(published.url + '0.1.2/' + old + '.blockmap')).text(), 'published map');
 });
