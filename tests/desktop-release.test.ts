@@ -230,7 +230,7 @@ esac
     if (path === 'git/ref/tags/v0.1.4') return JSON.stringify({ object: { sha } });
     if (path.startsWith('actions/workflows/desktop-install-check.yml/')) return JSON.stringify({ workflow_runs: [laterMain] });
     if (path === 'actions/runs/125/jobs?per_page=100') return JSON.stringify({ jobs });
-    if (path === 'releases/latest') return JSON.stringify({ id: latest, assets: installers });
+    if (path === 'releases/latest') return JSON.stringify({ id: latest, tag_name: 'v0.1.3', assets: installers });
     throw new Error(path);
   };
   const promote = (notes: string | null = body) => checkPromotion(manifest, release.id, repo,
@@ -260,6 +260,12 @@ esac
   latest = release.id;
   assert.equal(pendingPromotion(manifest, release.id, repo, api), false);
   latest = 457;
+  // A failed rollback has already revoked the newer release in latest.json.
+  const newer = () => JSON.stringify({ id: 458, tag_name: 'v0.1.5' });
+  const rollback = { ...manifest, revokedVersions: ['0.1.5'] };
+  assert.equal(pendingPromotion(rollback, release.id, repo, newer), false);
+  assert.equal(pendingPromotion(rollback, release.id, repo, api), true);
+  assert.equal(pendingPromotion(manifest, release.id, repo, newer), true);
   // Backfilling a historical release checks its build without attempting a downgrade from Latest.
   checkPromotion(manifest, release.id, repo, path => path === 'releases/777' ? JSON.stringify(release) : api(path), false);
   assert.throws(() => promote(), /upgrade.*release 457/);

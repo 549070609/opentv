@@ -1082,6 +1082,22 @@ test('public withdrawal preview and rollback agree, clear the rollout and ignore
   assert.equal(second.previous, '0.1.2');
 });
 
+test('a rollback retry preserves the revoked version after the manifest write but before the alias copy', async t => {
+  const { manifest, store, root, objects } = existingChannel();
+  const options = { channel: 'stable', feedsOnly: false, rollbackTo: manifest.tag };
+  objects.set(root + 'latest.json', JSON.stringify({ ...manifest, version: '0.1.5', tag: 'v0.1.5' }));
+  await assert.rejects(updatePointers(temp(t), { ...options, fromVersion: '0.1.5' },
+    { ...store, copy() { throw new Error('interrupted alias copy'); } }), /interrupted alias copy/);
+  const retry = await updatePointers(temp(t), { ...options, fromVersion: manifest.version,
+    preflight(target, promoting, sameVersion) {
+      assert.equal(sameVersion, true);
+      assert.equal(promoting, false);
+      assert.deepEqual(target.revokedVersions, ['0.1.5']);
+    },
+  }, store);
+  assert.deepEqual(retry.manifest.revokedVersions, ['0.1.5']);
+});
+
 test('rollback verifies and restores the published tag even without a v prefix', async t => {
   const { store, root, manifest, objects } = existingChannel();
   const release = { ...githubRelease(manifest), tag_name: '0.1.0' };

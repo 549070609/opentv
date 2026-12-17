@@ -123,13 +123,18 @@ function checkReleaseEvidence(candidate: Run, stage: 'prerelease' | 'stable' | '
 // adding an asset to the installed updater's checksummed file set.
 const marker = '<!-- opentv-upgrade ';
 const evidenceHash = (record: string) => createHash('sha256').update(record).digest('hex');
-type Promotion = { channel: string; version: string; tag: string; files: { name: string; sha256: string }[] };
+type Promotion = { channel: string; version: string; tag: string; revokedVersions?: string[]; files: { name: string; sha256: string }[] };
 
 // latest.json is committed before aliases. A retry is still a promotion
 // until the same release has also become GitHub Latest.
 export function pendingPromotion(manifest: Promotion, releaseId: number, repo: string, api = releaseApi(repo)) {
-  return manifest.channel === 'stable' && compareVersions(manifest.version, '0.1.4') >= 0 &&
-    JSON.parse(api('releases/latest')).id !== releaseId;
+  if (manifest.channel !== 'stable' || compareVersions(manifest.version, '0.1.4') < 0) return false;
+  const latest: Release = JSON.parse(api('releases/latest'));
+  if (latest.id === releaseId) return false;
+  // An interrupted rollback already revoked the newer release in latest.json.
+  // Its retry restores aliases and cannot rehearse an upgrade to a lower version.
+  const previous = versionOf(latest.tag_name);
+  return !(manifest.revokedVersions?.includes(previous) && compareVersions(previous, manifest.version) > 0);
 }
 
 export function checkPromotion(manifest: Promotion, releaseId: number, repo: string, api = releaseApi(repo), promoting = true) {
