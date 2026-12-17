@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { build } from 'esbuild';
+import { mainBrand } from './main-brand.mjs';
 import { Arch, MacPackager, Packager, WinPackager } from 'electron-builder';
 import { getWindowsInstallationDirName } from 'app-builder-lib/out/targets/targetUtil.js';
 import { stageH3, useBundledEncoder } from './build-h3.mjs';
@@ -22,6 +23,32 @@ test('desktop tracking bundles without server event builders or login allowlists
   const bundle = outputFiles[0].text;
   assert.match(bundle, /createDesktopTracker/);
   assert.doesNotMatch(bundle, /account_sign_in_result|credential_persist_result|vela_binary_missing/);
+});
+
+test('main keeps native and shared brand constants without shipping packaging metadata', async () => {
+  const { outputFiles } = await build({
+    plugins: [mainBrand],
+    stdin: { resolveDir: import.meta.dirname, contents: `
+      import { BRAND, LEGACY_STORAGE_PREFIXES } from '../../shared/brand.ts';
+      import { macHelperNames } from '../../shared/mac-helpers.ts';
+      import { LEGACY_STORAGE_PREFIXES as preferences } from '../../shared/ui-preferences.ts';
+      import '../../shared/external-urls.ts';
+      export default [BRAND.displayName, BRAND.artifactPrefix, BRAND.internal.sentryReleasePrefix,
+        BRAND.internal.winExecutableName, BRAND.internal.linuxExecutableName, BRAND.internal.macBundleBaseName,
+        BRAND.legacy.displayNames, BRAND.legacy.macBundleNames,
+        macHelperNames(BRAND.internal.macExecutableName), LEGACY_STORAGE_PREFIXES, preferences];
+    ` },
+    platform: 'node', format: 'esm', bundle: true, write: false,
+  });
+  const bundle = outputFiles[0].text;
+  for (const unused of [BRAND.maintainer, BRAND.copyright, BRAND.internal.winCandidateInstallDirName]) {
+    assert.ok(!bundle.includes(unused), `main bundle includes ${unused}`);
+  }
+  const result = await import('data:text/javascript,' + encodeURIComponent(bundle));
+  assert.deepEqual(result.default, [BRAND.displayName, BRAND.artifactPrefix, BRAND.internal.sentryReleasePrefix,
+    BRAND.internal.winExecutableName, BRAND.internal.linuxExecutableName, BRAND.internal.macBundleBaseName,
+    BRAND.legacy.displayNames, BRAND.legacy.macBundleNames,
+    [CURRENT_MAC_HELPER, ...LEGACY_MAC_HELPERS, 'Electron Helper'], BRAND.legacy.storagePrefixes, BRAND.legacy.storagePrefixes]);
 });
 
 test('main smoke checks the first app call and evaluates the whole split entry', async t => {
