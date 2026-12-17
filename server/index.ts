@@ -1,4 +1,4 @@
-import { installDesktopNetwork } from './desktop-proxy.ts';
+import { deferDesktopNetwork, installDesktopNetwork } from './desktop-proxy.ts';
 import { cleanupLocalIntegrations } from './mcp/cleanup.ts';
 import { ChildProcessRegistry } from './child-processes.ts';
 import { ArchiveTooLarge, receiveArchive } from './projects/archive-upload.ts';
@@ -222,6 +222,7 @@ export interface ServerOptions {
   writeRuntimeState?: boolean;
   runtimeStatePath?: string;
   runtimeConfig?: RuntimeConfigStore;
+  initialProxy?: Promise<void>;
   tracking?: OpenTvTrackerOptions;
   skills?: SkillStoreOptions;
   skillStore?: SkillStore;
@@ -440,6 +441,7 @@ export async function createServer(
   app.use('*', (_, next) => children.run(next));
   // Also covers /api/opentv and the independently mounted billing and remake routes.
   app.use(standaloneApiPrefix + '/*', guardApiRequests(!!options.canAccessProject, options.trustedOrigins));
+  const afterProxy = deferDesktopNetwork(app, options.initialProxy);
   const api = new Hono();
 
   // Capture sanitized HTTP 4xx/5xx telemetry into the in-memory diagnostics ring buffer.
@@ -3650,9 +3652,7 @@ export async function createServer(
   });
   app.route(standaloneApiPrefix, api);
   app.route(hostedApiPrefix, api);
-  const stopLocalModelProcesses = mountLazyVoice(app, providers);
-  // Keep the CSP in sync with voice-companion without importing the engine.
-  const asrWsUrl = (process.env.OPENTV_VOICE_STREAMING_ASR_URL || 'http://127.0.0.1:8082').replace(/^http/, 'ws');
+  const { stopLocalModelProcesses, asrWsUrl } = mountLazyVoice(app, providers, process.env);
 
   const watchCreatedProject = async (projectId: string) => {
     if (options.enableWatcher !== false) {
@@ -3847,7 +3847,7 @@ export async function createServer(
       server.once('listening', onListening);
       server.listen(targetPort, targetHost);
     });
-    runtime?.start();
+    afterProxy(eventsShutdown.signal, () => runtime?.start());
     if (shouldWriteRuntimeState) {
       const desktopAppPath = process.env.OPENTV_DESKTOP_APP_PATH?.trim() || undefined;
       await writeRuntimeState(
@@ -3966,9 +3966,9 @@ export async function startServer(
 
 const entryArg = process.argv[1];
 if (entryArg && path.resolve(entryArg) === path.resolve(__filename)) {
-  installDesktopNetwork(process);
+  const initialProxy = installDesktopNetwork(process);
   monitorDesktopFaults();
-  const starting = startServer();
+  const starting = startServer({ initialProxy });
   const desktopShutdown = process.env.OPENTV_DESKTOP_APP === '1'
     ? watchDesktopParent(async () => (await starting).close(), () => {
       void starting.then(handle => handle.watcher.refresh(), () => {});

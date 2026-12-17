@@ -5,7 +5,7 @@ import { killSidecarTree, watchSidecarGroups } from './sidecar-process.ts';
 import { macHelperNames } from '../../shared/mac-helpers.ts';
 import { API_ENV, desktopEnvironment } from '../../shared/api-environment.ts';
 import { resolveIsolatedDesktopHome } from '../../server/config-path.ts';
-import { prepareNetwork, type ResolveProxy } from './sidecar-proxy.ts';
+import { prepareNetwork, sendProxy, type ProxyOptions, type ResolveProxy } from './sidecar-proxy.ts';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import { prewarmAppImage } from './prewarm.ts';
@@ -174,6 +174,7 @@ export class DesktopSidecarManager {
   private readonly cacheDir?: string;
   private readonly onSpawn?: () => void;
   private readonly extraCa?: string;
+  private readonly proxyOptions?: ProxyOptions;
   private readonly resolveProxy?: ResolveProxy;
   private network?: ReturnType<typeof prepareNetwork>;
   private child: ChildProcess | null = null;
@@ -195,6 +196,7 @@ export class DesktopSidecarManager {
     storage?: DesktopStorage;
     extraCa?: string;
     resolveProxy?: ResolveProxy;
+    proxyOptions?: ProxyOptions;
     appRoot: string;
     packaged?: boolean;
     projectsDir: string;
@@ -209,6 +211,7 @@ export class DesktopSidecarManager {
     this.storage = options.storage;
     this.extraCa = options.extraCa;
     this.resolveProxy = options.resolveProxy;
+    this.proxyOptions = options.proxyOptions;
     this.appRoot = options.appRoot;
     this.packaged = Boolean(options.packaged);
     this.projectsDir = options.projectsDir;
@@ -280,7 +283,7 @@ export class DesktopSidecarManager {
       throw new Error(`OpenDesign TV server entry not found at ${serverEntry}`);
     }
 
-    const network = prepareNetwork({ ...process.env, OPENTV_EXTRA_CA_CERTS: this.extraCa }, this.resolveProxy);
+    const network = prepareNetwork({ ...process.env, OPENTV_EXTRA_CA_CERTS: this.extraCa }, this.resolveProxy, this.proxyOptions);
     const [{ port }, desktopPath, networkEnv] = await Promise.all([
       resolvePreferredPort('127.0.0.1', this.lastPort ?? this.preferredPort),
       process.env.PATH === '' ? '' : augmentDesktopPath(),
@@ -370,9 +373,9 @@ export class DesktopSidecarManager {
     child.on('message', (msg: unknown) => {
       if (this.child !== child || this.stopping) return;
       if (msg && typeof msg === 'object' && 'type' in msg && msg.type === 'opentv:proxy-ready') {
-        network.connect(({ HTTP_PROXY, HTTPS_PROXY, NO_PROXY }) => {
+        network.connect(snapshot => {
           if (this.child === child && !this.stopping && child.connected) {
-            child.send({ type: 'opentv:proxy', HTTP_PROXY, HTTPS_PROXY, NO_PROXY }, () => {});
+            sendProxy(child, snapshot);
           }
         });
       }
