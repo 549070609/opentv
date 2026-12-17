@@ -107,3 +107,20 @@ test('Windows shutdown starts all tree kills concurrently and falls back only fo
   await closing;
   assert.deepEqual(children.map(c => c.kill.mock.callCount()), [0, 1, 0]);
 });
+
+test('managed Windows spawns hide consoles by default, including the options-only overload', t => {
+  t.mock.property(process, 'platform', 'win32');
+  const calls: unknown[][] = [];
+  const mock = t.mock.method(childProcess, 'spawn', (...args: unknown[]) => {
+    calls.push(args);
+    return new ChildProcess();
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  spawnManaged('tool', ['version']);
+  spawnManaged('tool', { cwd: 'C:\\Program Files', detached: true });
+  assert.deepEqual(calls, [
+    ['tool', ['version'], { detached: false, windowsHide: true }],
+    ['tool', [], { cwd: 'C:\\Program Files', detached: false, windowsHide: true }],
+  ]);
+});

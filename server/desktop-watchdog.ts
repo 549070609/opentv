@@ -37,7 +37,7 @@ export function watchDesktopParent(close: () => Promise<void>, refresh?: () => v
   const pid = process.env.OPENTV_PARENT_PID;
   if (pid) {
     const check = () => { if (parentGone(pid)) shutdown(); };
-    setInterval(check, 10_000).unref();
+    setInterval(check, 3_000).unref();
     check();
   }
   return shutdown;
