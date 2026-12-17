@@ -177,3 +177,16 @@ test('a later custom skill install preserves cleanup of the previously shared di
   assert.ok(!existsSync(skill(custom)));
   assert.ok(!existsSync(skill(skills)));
 });
+
+test('promoting a legacy prepared host preserves cleanup after skipping startup installation', async t => {
+  const { cleanupLocalIntegrations } = await import('../../server/mcp/cleanup.ts');
+  const { options, skills } = await fixture(t);
+  await mcp.setupMcpHost({ ...options, host: 'codex', appVersion: '0.1.3', launcherOnly: true, installSkills: true });
+  assert.deepEqual((await mcp.bootstrapDetectedMcpHosts(options)).connectedHosts, ['codex']);
+  await mcp.setStartupSkillConsent(false, options);
+  const skill = path.join(skills, 'opentv-director', 'SKILL.md');
+  assert.ok(existsSync(skill));
+  assert.deepEqual((await mcp.syncInstalledMcpHosts(options)).updatedSkills, []);
+  assert.deepEqual(await cleanupLocalIntegrations(options.env), { ok: true, failedHosts: [] });
+  assert.ok(!existsSync(skill));
+});

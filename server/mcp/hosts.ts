@@ -759,7 +759,11 @@ async function setupMcpHostUnlocked(
   const changes: Change[] = [];
   const now = new Date().toISOString();
   const record: HostInstallRecord = { transport: transportMode, skillsDirectory, launcherPath, endpoint, updatedAt: now };
-  if (saved?.retainedSkillsDirectory !== skillsDirectory) record.retainedSkillsDirectory = saved?.retainedSkillsDirectory;
+  // Promotion removes the prepared-host record. Keep its previous cleanup
+  // destination without making it eligible for automatic skill updates.
+  const retained = saved?.retainedSkillsDirectory ??
+    (state?.preparedHosts?.includes(host) ? path.resolve(defaultHostSkillsDir(host, env)) : undefined);
+  if (retained && retained !== skillsDirectory) record.retainedSkillsDirectory = retained;
   if (!skillsDirectory && (internalOpts.pendingSkills || (internalOpts.repair && saved?.pendingSkills))) {
     record.pendingSkills = true;
   }
