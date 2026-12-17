@@ -1304,7 +1304,7 @@ describe('OpenDesign TV History Router & SPA Fallback Tests', () => {
     const page = await browser.newPage();
     page.setDefaultTimeout(8000);
     await page.setViewport({ width: 1280, height: 800 });
-    const repo = resolveGitHubRepository();
+    const repo = resolveGitHubRepository(process.env);
     const cacheKey = repo === BRAND.repositorySlug ? 'opentv.github-stars' : `opentv.github-stars.${repo}`;
     await page.evaluateOnNewDocument(key => {
       localStorage.setItem('opentv.locale', 'zh-CN');

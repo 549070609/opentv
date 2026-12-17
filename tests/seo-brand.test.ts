@@ -211,15 +211,18 @@ test('Studio runtime SEO TDK, ?lang=en switch, theme-color, and Settings title i
   {
     const { url } = await handle.listen(0, '127.0.0.1');
     const page = await browser.newPage();
+    const repository = resolveGitHubRepository(process.env);
     // Keep the settings and metadata checks independent of GitHub availability.
     await page.setRequestInterception(true);
     page.on('request', (request) => {
-      if (request.url() === `https://api.github.com/repos/${resolveGitHubRepository()}`) {
+      if (request.url() === `https://api.github.com/repos/${repository}`) {
         void request.respond({
           contentType: 'application/json',
           headers: { 'Access-Control-Allow-Origin': '*' },
           body: JSON.stringify({ stargazers_count: 42 }),
         });
+      } else if (request.url().startsWith('https://api.github.com/')) {
+        void request.abort();
       } else {
         void request.continue();
       }
@@ -240,6 +243,9 @@ test('Studio runtime SEO TDK, ?lang=en switch, theme-color, and Settings title i
 
     await page.goto(`${url}/?lang=zh`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await page.waitForSelector('[data-testid="home-view"]', { timeout: 15_000 });
+
+    assert.equal(await page.$eval('[data-testid="github-stars-link"]', link => link.getAttribute('href')),
+      `https://github.com/${repository}`);
 
     const zhMeta = await page.evaluate(() => {
       const getMeta = (attr: 'name' | 'property', key: string) =>
