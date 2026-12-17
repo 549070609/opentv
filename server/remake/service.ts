@@ -487,7 +487,7 @@ export class RemakeService {
       runScope: 'single_node',
       ctx: trackingCtx,
     });
-    let result: MediaGenerationResult;
+    let result: MediaGenerationResult | undefined;
     try {
       result = await trace.run(() => this.providers.generateImage({
         model, mode: 'text-to-image', aspectRatio: input.aspectRatio ?? '9:16',
@@ -495,20 +495,25 @@ export class RemakeService {
           'head and upper body visible, clear even lighting, neutral background, sharp unobstructed face,',
           'consistent facial features, hair and wardrobe. No text, no collage, no watermark.', description, input.styleHint].join(' '),
       }));
+      trace.move('save');
+      const portrait = await this.savePortrait(root, result, name, description, input.styleHint, r);
       trace.finish({
-        model: result.modelId || model,
-        modelProvider: result.providerId,
-        estimatedCostUsd: result.estimatedCostUsd,
-        outcome: 'success',
+        model: result.modelId || model, modelProvider: result.providerId,
+        estimatedCostUsd: result.estimatedCostUsd, outcome: 'success',
       });
+      return { ...portrait, modelUsed: result.modelId || model };
     } catch (error) {
       trace.finish({
-        model,
-        outcome: 'failure',
-        error,
+        model: result?.modelId || model, modelProvider: result?.providerId,
+        estimatedCostUsd: result?.estimatedCostUsd, outcome: 'failure', error,
       });
-      reportPortraitFailure(error);
+      if (!result) reportPortraitFailure(error);
+      throw error;
     }
+  }
+
+  private async savePortrait(root: string, result: MediaGenerationResult, name: string,
+    description: string, styleHint?: string, r?: RecordV2) {
     const output = result.outputs[0];
     if (!output?.buffer.length) throw invalidMedia();
     const id = 'cast-' + randomUUID();
@@ -522,7 +527,7 @@ export class RemakeService {
     };
     const material = await this.serial('materials', () => this.store.createUserMaterial({
       name, nameEn: name, description, promptSnippet: description, category: 'character', tags: ['remake', id],
-      characterSheet: { appearance: description, wardrobe: input.styleHint || '' },
+      characterSheet: { appearance: description, wardrobe: styleHint || '' },
     })).catch(() => null);
     if (material) item.materialId = material.id;
     await writeJsonAtomic(path.join(root, id + '.json'), item);
@@ -530,7 +535,7 @@ export class RemakeService {
       id: randomUUID(), source: 'generated', name, description, photoUrl: item.imageUrl, libraryItemId: id, createdAt: now(),
     };
     if (r) await this.charge(r, 'imageCalls', result.estimatedCostUsd);
-    return { member, item, modelUsed: result.modelId || model };
+    return { member, item };
   }
 
   private async actorItem(input: SwapActorInput) {
@@ -1243,7 +1248,8 @@ export class RemakeService {
       runScope: 'workflow',
       ctx: trackingCtx,
     });
-    let result: MediaGenerationResult;
+    let estimatedCostUsd: number | undefined;
+    let result: MediaGenerationResult | undefined;
     try {
       if (kind === 'image') {
         let plan = keyframePlan(r, shot);
@@ -1255,10 +1261,12 @@ export class RemakeService {
           result = await trace.run(() => this.providers.generateImage({
             model: r.imageModel, prompt: plan.prompt, aspectRatio: r.aspectRatio, referenceImages, signal,
           }));
+          const cost = result.estimatedCostUsd;
+          estimatedCostUsd = (estimatedCostUsd ?? 0) + cost;
           if (plan.next === null) break;
           previous = result.outputs[0]?.buffer;
           if (!previous?.length) throw invalidMedia();
-          await this.serial('assets-' + r.projectId, () => this.charge(r, 'imageCalls', result.estimatedCostUsd));
+          await this.serial('assets-' + r.projectId, () => this.charge(r, 'imageCalls', cost));
           plan = keyframePlan(r, shot, plan.next);
         }
       } else if (kind === 'audio') {
@@ -1276,20 +1284,24 @@ export class RemakeService {
           duration: duration(shot, r.videoModel), aspectRatio: r.aspectRatio, resolution: preferredRes, signal,
         }));
       }
+      estimatedCostUsd ??= result.estimatedCostUsd;
+      trace.move('save');
+      await this.saveGenerated(r, shot, kind, result);
       trace.finish({
-        model: result.modelId || requestedModel,
-        modelProvider: result.providerId,
-        estimatedCostUsd: result.estimatedCostUsd,
-        outcome: 'success',
+        model: result.modelId || requestedModel, modelProvider: result.providerId,
+        estimatedCostUsd, outcome: 'success',
       });
     } catch (error) {
       trace.finish({
-        model: requestedModel,
-        outcome: signal.aborted ? 'cancelled' : 'failure',
-        error,
+        model: result?.modelId || requestedModel, modelProvider: result?.providerId,
+        estimatedCostUsd, outcome: signal.aborted ? 'cancelled' : 'failure', error,
       });
       throw error;
     }
+  }
+
+  private async saveGenerated(r: RecordV2, shot: Shot, kind: 'image' | 'audio' | 'video', result: MediaGenerationResult) {
+    const resolve = (p: string) => this.store.resolveAssetAbsolutePath(r.projectId, p);
     // Once a provider returns, finish recording the paid output even if cancelled.
     const output = result.outputs[0];
     if (!output?.buffer.length) throw invalidMedia();

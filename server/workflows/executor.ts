@@ -2367,6 +2367,7 @@ export class WorkflowExecutor {
     const controller = this.abortControllers.get(jobId) ?? new AbortController();
     this.abortControllers.set(jobId, controller);
     this.activeNodeJobs.set(nodeExecKey, jobId);
+    let recovering = Boolean(accepted);
     let videoOrder: VideoOrder | undefined;
     let videoMetadataSource: NodeTake['outputMetadataSource'];
     const setVideoOrder = (order: VideoOrder) => {
@@ -2444,6 +2445,7 @@ export class WorkflowExecutor {
           throw new NodeValidationError('Video order changed. Check Jobs again. / 视频订单已变化，请重新核对任务队列。');
         }
         if (order) {
+          recovering = true;
           if (guarded) await receipt.check(recoveringJobId(order));
           await checkCurrent();
           const { taskId, workspaceId, status, actualCostUsd } = order;
@@ -3434,7 +3436,7 @@ export class WorkflowExecutor {
         message: msg,
         finishedAt: new Date().toISOString(),
       });
-      if (trace.started || (!(error instanceof NodeValidationError) && !(error instanceof CanvasRevisionConflictError))) {
+      if (trace.started || (!recovering && !(error instanceof NodeValidationError) && !(error instanceof CanvasRevisionConflictError))) {
         emitGenerationFinished({
           model: usedModel ?? effectiveNode.data.model,
           modelProvider: usedProviderId ?? effectiveNode.data.providerId,
