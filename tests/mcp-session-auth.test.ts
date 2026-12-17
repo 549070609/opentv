@@ -16,6 +16,7 @@ test('sync rotates owned 0.1.2 and 0.1.3 HTTP hosts transactionally, leaving for
   }
   const stateFile = path.join(options.home, 'install-state.json');
   const state = JSON.parse(await readFile(stateFile, 'utf8'));
+  for (const host of SUPPORTED_MCP_HOSTS) delete state.hosts[host].desktopEndpoint;
   delete state.hosts.claude.entryHash;
   await writeFile(stateFile, JSON.stringify(state));
   const cursor = JSON.parse(await readFile(file('cursor'), 'utf8'));
@@ -73,4 +74,17 @@ test('Agent bearers work only on their active turn and stay out of argv', async 
   assert.equal((await app.request(mcpUrl + '2', { headers })).status, 401);
   revoke();
   assert.equal((await app.request(mcpUrl, { headers })).status, 401);
+});
+
+test('startup preserves a user-selected local HTTP endpoint, including legacy installs', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'custom-mcp-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const configFile = path.join(home, 'cursor.json');
+  const options = { home, projectsDir: home, configFile, env: { HOME: home, USERPROFILE: home } };
+  await setupMcpHost({ ...options, host: 'cursor', transport: 'http', endpoint: 'http://127.0.0.1:49000/mcp' });
+  const before = await readFile(configFile, 'utf8');
+  const session = { endpoint: 'http://127.0.0.1:42221/mcp', token: 'fixture' };
+  const sync = await syncInstalledMcpHosts({ ...options, session });
+  assert.deepEqual(sync.updatedHosts, []);
+  assert.equal(await readFile(configFile, 'utf8'), before);
 });

@@ -210,6 +210,7 @@ export interface HostInstallRecord {
   createdConfig?: boolean;
   written?: string;
   entryHash?: string;
+  desktopEndpoint?: boolean;
   restoreEntry?: boolean;
   transport: 'stdio' | 'http';
   configFile?: string;
@@ -793,6 +794,7 @@ async function setupMcpHostUnlocked(
   const changes: Change[] = [];
   const now = new Date().toISOString();
   const record: HostInstallRecord = { transport: transportMode, skillsDirectory, launcherPath, endpoint, updatedAt: now };
+  if (transportMode === 'http') record.desktopEndpoint = !options.endpoint || endpoint === options.session?.endpoint;
   let configFile: string | undefined;
   if (!options.launcherOnly && isSupportedMcpHost(host)) {
     configFile = path.resolve(options.configFile ?? saved?.configFile ?? defaultHostConfigPath(host, env, platform));
@@ -1608,7 +1610,8 @@ async function syncInstalledMcpHostsUnlocked(options: SyncOptions): Promise<Sync
     }
     if (record.transport === 'http') {
       const session = options.session;
-      if (!session || !existing.present || !isStudioEndpoint(record.endpoint ?? defaultEndpoint)) continue;
+      // Older installs had no ownership flag. Only the default URL is unambiguous.
+      if (!session || !existing.present || !(record.desktopEndpoint ?? (record.endpoint ?? defaultEndpoint) === defaultEndpoint)) continue;
       if (existing.transport !== 'http' || !isStudioEndpoint(existing.url)) { failedHosts.push(host); continue; }
       const next = hostEntry(host, { type: 'http', url: session.endpoint }, session);
       if (fingerprint(existing.raw) === fingerprint(next)) continue;
