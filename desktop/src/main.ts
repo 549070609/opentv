@@ -3,7 +3,6 @@ import { formatStorage, storageGroups, storageText, type StorageCommand, type St
 import { createInventory } from './storage.ts';
 import { findActivation, parseLink, type Activation } from './activation.ts';
 import { nativeStrings, resolveNativeLocale } from './i18n.ts';
-import { uploadBundle } from './import-bundle.ts';
 import { API_ENV, desktopEnvironment } from '../../shared/api-environment.ts';
 import { isUiUrl, secureWindow } from './window-security.ts';
 import { app, session, safeStorage, autoUpdater, BrowserWindow, Notification, dialog, ipcMain, Menu, nativeTheme, powerMonitor, shell, type BrowserWindowConstructorOptions, type MessageBoxOptions } from 'electron';
@@ -259,6 +258,10 @@ async function navigateTo(win: BrowserWindow, route: string) {
   await loading;
 }
 
+// Capture the active sidecar URL before yielding to load the upload code.
+const uploadBundle: typeof import('./import-bundle.ts').uploadBundle = async (...args) =>
+  (await import('./import-bundle.ts')).uploadBundle(...args);
+
 async function drainActivations(): Promise<void> {
   if (draining) return;
   draining = true;
@@ -270,10 +273,7 @@ async function drainActivations(): Promise<void> {
           await navigateTo(mainWindow, activation.route);
           continue;
         }
-        const payload = await uploadBundle(sidecarAppUrl, activation.file) as {
-          project?: { id?: string; activeCanvasId?: string };
-          canvas?: { id?: string };
-        };
+        const payload = await uploadBundle(sidecarAppUrl, activation.file);
         const projectId = payload.project?.id;
         if (projectId && mainWindow && !mainWindow.isDestroyed()) {
           const canvasId = payload.canvas?.id || payload.project?.activeCanvasId;

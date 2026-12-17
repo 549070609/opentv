@@ -1000,7 +1000,7 @@ describe('desktop update entry points', () => {
       try {
         const module = {};
         runInNewContext(code, {
-          module, require: id => mocks[id] ?? require(id), process: runtime, URL, setTimeout,
+          module, require: id => startup.modules?.[id] ?? mocks[id] ?? require(id), process: runtime, URL, setTimeout,
           setImmediate: entry === 'observability' ? callback => rethrows.push(callback) : setImmediate,
           ...entry === 'permissionGuide' && { setInterval, clearInterval, clearTimeout },
         });
