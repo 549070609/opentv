@@ -1,3 +1,4 @@
+import { BRAND } from '@shared/brand';
 import { ExportCancel, downloadExport, exportStage } from '../common/ExportJobActions';
 import { use, useEffect, useId, useRef, useState } from 'react';
 import RiArrowLeftSLine from 'open-design-ui/icons/arrow-left-s-line';
@@ -406,8 +407,8 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
                       className="otv-export-help" placement="bottom-end" arrow={false}>
                       <PopoverTitle>{zh ? '导入项目包' : 'Import a bundle'}</PopoverTitle>
                       <PopoverDescription>
-                        {zh ? '将项目包拖入 OpenDesign TV 窗口，即可继续编辑。'
-                          : 'Drag the bundle into OpenDesign TV to continue editing.'}
+                        {zh ? `将项目包拖入 ${BRAND.displayName} 窗口，即可继续编辑。`
+                          : `Drag the bundle into ${BRAND.displayName} to continue editing.`}
                       </PopoverDescription>
                     </PopoverContent>
                   </Popover>

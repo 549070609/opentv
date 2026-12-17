@@ -1,5 +1,6 @@
 import { ExportJobActions, exportStage } from '../common/ExportJobActions';
 import { getInteractiveStudioCopy } from '@/i18n/interactive-studio';
+import { BRAND } from '@shared/brand';
 import { mediaLimitMessage } from '@shared/media-limit';
 import type { WorkflowJob } from '@shared/types';
 import { formatQueuedReason, pendingOrderNotice, queueCopy, videoOrders } from '../../i18n/video-orders';
@@ -320,10 +321,10 @@ export function CanvasSubBar({ hostChrome = false }: { hostChrome?: boolean }) {
         {!hostChrome && (
         <div
           className="otv-brand-emblem"
-          title="OpenDesign TV Studio"
+          title={`${BRAND.displayName} Studio`}
           style={{ padding: 0, border: 'none', background: 'transparent', color: 'var(--otv-text-1)' }}
         >
-          <OpenTvMark size={24} decorative={false} title="OpenDesign TV" style={{ display: 'block' }} />
+          <OpenTvMark size={24} decorative={false} title={BRAND.displayName} style={{ display: 'block' }} />
         </div>
         )}
 

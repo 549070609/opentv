@@ -1,3 +1,4 @@
+import { BRAND, MAC_APP_NAME } from '../../shared/brand.ts';
 import { SwitchError } from '../agent-models/error.ts';
 import { isLegacyMacHelper, macHelperNames } from '../../shared/mac-helpers.ts';
 import { decode, hash, readBytes, withConfigLock } from '../agent-models/engine/io.ts';
@@ -312,7 +313,7 @@ async function installerState(file: string) {
     if (state.managedBy === OPENTV_INSTALLER_OWNER && state.hosts && typeof state.hosts === 'object' &&
         !Array.isArray(state.hosts)) return { before, state };
   } catch { /* Never replace unreadable or foreign state. */ }
-  throw new McpSetupError('MCP_CONFIG_INVALID', 'Invalid OpenDesign TV install state.');
+  throw new McpSetupError('MCP_CONFIG_INVALID', `Invalid ${BRAND.displayName} install state.`);
 }
 
 export function buildManagedLauncherSource(options: {
@@ -619,7 +620,7 @@ async function planManagedSkillCopies(options: {
         }
         throw new McpSetupError(
           'MCP_OWNERSHIP_CONFLICT',
-          `Existing skill "${skillName}" at ${targetDir} is not owned by OpenDesign TV installer. Pass --force to overwrite.`,
+          `Existing skill "${skillName}" at ${targetDir} is not owned by ${BRAND.displayName} installer. Pass --force to overwrite.`,
           409,
         );
       }
@@ -754,7 +755,7 @@ async function setupMcpHostUnlocked(
   if (!dryRun && !force && isMacAppTranslocated({ platform, execPath, repoRoot, env })) {
     throw new McpSetupError(
       'MCP_APP_TRANSLOCATED',
-      'OpenDesign TV is running from a temporary macOS App Translocation folder. Move OpenDesign TV.app to /Applications and relaunch before connecting local Agents.',
+      `${BRAND.displayName} is running from a temporary macOS App Translocation folder. Move ${MAC_APP_NAME} to /Applications and relaunch before connecting local Agents.`,
       409,
     );
   }
@@ -1085,7 +1086,7 @@ export async function inspectMcpHostStatuses(options: {
         launcherUpToDate,
         ...(isDismissed ? { dismissed: true } : {}),
         updatedAt: saved?.updatedAt,
-        reason: 'Existing opentv MCP entry is not managed by OpenDesign TV installer.',
+        reason: `Existing opentv MCP entry is not managed by ${BRAND.displayName} installer.`,
       };
       continue;
     }
@@ -1093,7 +1094,7 @@ export async function inspectMcpHostStatuses(options: {
     const reasons: string[] = [];
     if (entry.transport === 'stdio') {
       if (!launcherUpToDate) {
-        reasons.push('Managed launcher points to an older OpenDesign TV path or build.');
+        reasons.push(`Managed launcher points to an older ${BRAND.displayName} path or build.`);
       }
       if (missingRuntime) {
         reasons.push('Configured runtime binary path no longer exists.');
@@ -1111,7 +1112,7 @@ export async function inspectMcpHostStatuses(options: {
       }
     }
     if (saved?.skillsDirectory && !skillInfo.upToDate) {
-      reasons.push('Bundled OpenDesign TV skills need sync.');
+      reasons.push(`Bundled ${BRAND.displayName} skills need sync.`);
     }
 
     hosts[host] = {
@@ -1239,7 +1240,7 @@ async function uninstallMcpHostUnlocked(
         : isOwnedEntry(entry, saved, launcherPath, endpoint, repoRoot);
       if (!owned && !force) {
         throw new McpSetupError('MCP_OWNERSHIP_CONFLICT',
-          `Existing opentv MCP entry in ${configFile} is not managed by OpenDesign TV installer. Pass --force to remove.`, 409);
+          `Existing opentv MCP entry in ${configFile} is not managed by ${BRAND.displayName} installer. Pass --force to remove.`, 409);
       }
       let original: Buffer | null = null;
       try {

@@ -27,6 +27,7 @@ import type { AgentPermissionMode } from '@shared/agent-types';
 import { getAgentModelItems } from '@shared/agent-utils';
 import {
   HOME_IMPORT_ACCEPT,
+  PROJECT_IMPORT_ACCEPT,
   deriveImportProjectName,
   partitionHomeImportFiles,
 } from '@shared/asset-drop';
@@ -1096,7 +1097,7 @@ export function HomeView() {
                 <input
                   ref={zipInputRef}
                   type="file"
-                  accept=".zip,.opendesign-tv.zip,.opentv.zip,.odtv"
+                  accept={PROJECT_IMPORT_ACCEPT}
                   hidden
                   onChange={(e) => {
                     void handleZipChange(e.currentTarget.files?.[0]);

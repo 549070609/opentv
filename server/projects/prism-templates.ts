@@ -1,3 +1,4 @@
+import { BRAND } from '../../shared/brand.ts';
 import { managedTemplateCache, pruneCache } from '../storage-maintenance.ts';
 import { API_ENV, endpoints, isProductionHost } from '../../shared/api-environment.ts';
 import { createHash } from 'node:crypto';
@@ -187,7 +188,7 @@ export async function loadRepositoryTemplates(
         tags: Array.isArray(raw.tags) ? raw.tags : [],
         builtin: true,
         source: 'repository',
-        author: raw.author ?? 'OpenDesign TV',
+        author: raw.author ?? BRAND.displayName,
         badge: raw.badge,
         estCost: raw.estCost,
         nodeCount: raw.nodeCount ?? (Array.isArray(raw.nodes) ? raw.nodes.length : 0),

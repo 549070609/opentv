@@ -1,3 +1,4 @@
+import { BRAND } from '../../shared/brand.ts';
 import { reserveH3 } from '../storage-maintenance.ts';
 import { runCommand as execFileAsync, spawnManaged as spawn, stopChild } from '../child-processes.ts';
 import { randomUUID } from 'node:crypto';
@@ -1273,7 +1274,7 @@ export async function runLocalH3Doctor(
   const scriptPath = path.join(repoRoot, 'scripts', 'local-h3', 'doctor-h3.mjs');
   const { stdout } = await execFileAsync(process.execPath, [scriptPath, '--json'], {
     cwd: repoRoot,
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', OPENTV_DOCTOR_DISPLAY_NAME: BRAND.displayName },
     windowsHide: true,
     timeout: 10_000,
     maxBuffer: 2 * 1024 * 1024,

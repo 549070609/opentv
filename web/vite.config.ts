@@ -1,3 +1,4 @@
+import { BRAND, BRAND_HOST, BRAND_KEYWORDS, DISPLAY_NAMES, LEGACY_STORAGE_PREFIXES, brandViteDefine } from '../shared/brand.ts';
 import { testEndpointDefine } from '../shared/test-endpoints.ts';
 import { withApiEnvironment } from '../shared/api-environment.ts';
 import path from 'node:path';
@@ -18,10 +19,25 @@ const apiOrigin = `http://127.0.0.1:${apiPort}`;
 
 export default defineConfig({
   root: rootDir,
-  define: testEndpointDefine(process.env),
+  define: { ...testEndpointDefine(process.env), ...brandViteDefine(process.env) },
   base: '/',
   plugins: [
     react(),
+    {
+      name: 'opentv:brand',
+      transformIndexHtml(html) {
+        const json = (value: unknown) => JSON.stringify(value).replaceAll('<', '\\u003c');
+        const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;');
+        return html
+          .replaceAll('__OPENTV_DISPLAY_NAME__', () => escape(BRAND.displayName))
+          .replaceAll('__OPENTV_KEYWORDS__', () => escape(BRAND_KEYWORDS))
+          .replaceAll('__OPENTV_HOST__', BRAND_HOST)
+          .replaceAll('__OPENTV_WEBSITE__', BRAND.websiteUrl)
+          .replace('__OPENTV_JSON_NAME__', () => json(BRAND.displayName))
+          .replace('__OPENTV_ALTERNATES__', () => json([...DISPLAY_NAMES.slice(1), BRAND_HOST]))
+          .replace('__OPENTV_LEGACY_THEMES__', () => json(LEGACY_STORAGE_PREFIXES.map(prefix => prefix + 'theme')));
+      },
+    },
     { name: 'opentv:api-environment', apply: 'serve', transformIndexHtml: withApiEnvironment },
     {
       name: 'opentv:theme-storage',

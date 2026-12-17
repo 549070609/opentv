@@ -1,3 +1,4 @@
+import { BRAND } from '../shared/brand.ts';
 import path from 'node:path';
 import { Hono } from 'hono';
 import { runCommand as execFileAsync } from './child-processes.ts';
@@ -602,7 +603,7 @@ interface VisionDexterStep {
   label?: string;
 }
 
-const VISION_STREAM_SYSTEM_PROMPT = `你是 OpenDesign TV 的「流式逐行纯视觉操作规划器」，下方连接了本地鼠标模型 Dexter-1-0.8B。
+const VISION_STREAM_SYSTEM_PROMPT = `你是 ${BRAND.displayName} 的「流式逐行纯视觉操作规划器」，下方连接了本地鼠标模型 Dexter-1-0.8B。
 你会收到当前最新的 1280x720 屏幕截图、用户目标、以及已执行过的历史步骤。
 
 严格按 NDJSON 格式逐行输出（每行一个合法 JSON，严禁 markdown 代码块、严禁数组包装、严禁多余文字）：
@@ -786,7 +787,7 @@ async function planVisionDexterSteps(input: {
   }
   const commaIdx = input.jpegBase64.indexOf(',');
   const cleanB64 = commaIdx >= 0 ? input.jpegBase64.slice(commaIdx + 1) : input.jpegBase64;
-  const systemPrompt = `你是 OpenDesign TV 的「闭环纯视觉操作规划器」，下方连接了本地鼠标模型 Dexter-1-0.8B。
+  const systemPrompt = `你是 ${BRAND.displayName} 的「闭环纯视觉操作规划器」，下方连接了本地鼠标模型 Dexter-1-0.8B。
 你会收到当前最新的 1280x720 屏幕截图、用户目标、以及已执行过的历史步骤。
 
 严格输出单行 JSON（禁止 markdown）：
@@ -876,7 +877,7 @@ const EOU_SPLITTER_SYSTEM_PROMPT = `你是通用中文口语断句器（End-of-U
 输入: "把音量调大一点" -> {"ready":"把音量调大一点","waiting":false}`;
 
 // Brain 2 (High-precision cloud planner: deepseek-v4.1-flash): full tool routing with zero 3B hallucination.
-const HIGH_PRECISION_ROUTER_SYSTEM_PROMPT = `你是 OpenDesign TV 的「实时语音副导演」。根据用户口语指令 text 与界面状态 ui，输出最精准的操控动作列表（可组合多个动作）。
+const HIGH_PRECISION_ROUTER_SYSTEM_PROMPT = `你是 ${BRAND.displayName} 的「实时语音副导演」。根据用户口语指令 text 与界面状态 ui，输出最精准的操控动作列表（可组合多个动作）。
 只输出严格单行 JSON（禁止 markdown）：
 {"actions":[...],"reply":"<=14字中文回复"}
 
@@ -1859,7 +1860,7 @@ export function voiceCompanionRoutes(providers?: ProviderService): Hono {
           {
             role: 'system',
             content:
-              '你是 OpenDesign TV 语音副导演的错误自愈模块。刚执行用户指令后界面报错了。请输出严格 JSON：{"canAutoHeal":true|false,"reply":"<=22字中文说明报错原因与补救措施","actions":[]}。若适合转交 Agent 解决，返回 [{"type":"agent.send","prompt":"...","label":"自愈：转交 Agent"}]；若无法自动修复，actions=[] 并简明告知用户下一步。',
+              `你是 ${BRAND.displayName} 语音副导演的错误自愈模块。刚执行用户指令后界面报错了。请输出严格 JSON：{"canAutoHeal":true|false,"reply":"<=22字中文说明报错原因与补救措施","actions":[]}。若适合转交 Agent 解决，返回 [{"type":"agent.send","prompt":"...","label":"自愈：转交 Agent"}]；若无法自动修复，actions=[] 并简明告知用户下一步。`,
           },
           {
             role: 'user',

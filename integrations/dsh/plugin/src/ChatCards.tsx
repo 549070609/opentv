@@ -1,3 +1,4 @@
+import { BRAND } from '../../../../shared/brand.ts';
 import React, { useEffect, useState } from 'react';
 import { DEFAULT_STUDIO_ORIGIN, type StudioDeepLink } from './editing.tsx';
 import briefCyberImg from './assets/brief-cyber.jpg';
@@ -1200,10 +1201,10 @@ export function OpenTvPanelPill({ callId, block, onOpenStudio }: DshToolViewProp
         <span className={`otv-chat-dot ${action === 'close' ? 'otv-chat-dot-muted' : 'otv-chat-dot-ok'}`} />
         <span className="otv-chat-receipt-text">
           {action === 'close'
-            ? '已收起右侧 OpenDesign TV 画布'
+            ? `已收起右侧 ${BRAND.displayName} 画布`
             : projectId
-              ? `已在右屏打开 OpenDesign TV 项目 · ${projectId}`
-              : `已在右屏打开 OpenDesign TV · ${view}`}
+              ? `已在右屏打开 ${BRAND.displayName} 项目 · ${projectId}`
+              : `已在右屏打开 ${BRAND.displayName} · ${view}`}
         </span>
       </div>
       {action === 'open' && onOpenStudio ? (
