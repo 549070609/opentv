@@ -527,13 +527,31 @@ test('the native registry reader stays available when Windows refuses job assign
   const original = path.resolve(import.meta.dirname, '../native/windows-tools.c').replaceAll('\\', '/');
   await writeFile(source, `#include <windows.h>
 #define AssignProcessToJobObject(job, process) FALSE
+// Simulate a transient failure in each hive, then two genuinely absent values.
+static int snapshot = 0;
+static LSTATUS readFixture(HKEY hive, LPCWSTR key, LPCWSTR value, DWORD flags, LPDWORD type, PVOID data, LPDWORD bytes) {
+    if (hive == HKEY_LOCAL_MACHINE) ++snapshot;
+    if ((snapshot == 2 && hive == HKEY_CURRENT_USER) ||
+        (snapshot == 3 && hive == HKEY_LOCAL_MACHINE)) return ERROR_ACCESS_DENIED;
+    if (snapshot == 4) return hive == HKEY_LOCAL_MACHINE ? ERROR_FILE_NOT_FOUND : ERROR_PATH_NOT_FOUND;
+    return RegGetValueW(hive, key, value, flags, type, data, bytes);
+}
+#define RegGetValueW readFixture
 #include "${original}"
 `);
   buildWindowsTools(root, source);
   const result = spawnSync(process.execPath, ['-e', `
     const binding = { exports: {} };
     process.dlopen(binding, process.argv[1]);
-    if (binding.exports.jobBound !== false || !binding.exports.registryPath().length) process.exit(1);
+    const assert = require('node:assert/strict');
+    const { jobBound, registryPath } = binding.exports;
+    assert.equal(jobBound, false);
+    const first = registryPath();
+    assert.ok(first.length);
+    assert.equal(registryPath(), undefined);
+    assert.equal(registryPath(), undefined);
+    assert.equal(registryPath(), '');
+    assert.equal(registryPath(), first);
   `, path.join(root, 'desktop-tools.dll')], {
     cwd: root, env: { SystemRoot: process.env.SystemRoot, PATH: '' }, windowsHide: true, encoding: 'utf8',
   });

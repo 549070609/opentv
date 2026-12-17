@@ -195,15 +195,22 @@ test('a denied Windows job leaves registry refresh available and reports the fai
 
 test('a failed registry read keeps the Windows job and retries on the next lookup', t => {
   const env = { ...desktop, PATH: 'C:\\Inherited' };
+  const warn = t.mock.method(console, 'warn', () => {});
   let reads = 0;
   const load = t.mock.method(process, 'dlopen', (binding: { exports: unknown }) => {
     binding.exports = { jobBound: true, registryPath() {
       if (++reads === 1) throw new Error('registry unavailable');
+      if (reads === 3) return undefined;
+      if (reads === 4) return '';
       return 'D:\\Recovered';
     } };
   });
   startDesktopTools(env, 'win32');
   assert.equal(env.PATH, 'C:\\Inherited');
   assert.ok(searchDirs(env, 'win32').includes('D:\\Recovered'));
+  assert.ok(searchDirs(env, 'win32').includes('D:\\Recovered'));
+  assert.equal(env.PATH, 'C:\\Inherited;D:\\Recovered');
+  assert.ok(!searchDirs(env, 'win32').includes('D:\\Recovered'));
+  assert.equal(warn.mock.callCount(), 1);
   assert.equal(load.mock.callCount(), 1);
 });

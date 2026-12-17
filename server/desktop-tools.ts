@@ -16,7 +16,7 @@ export function prepareDesktopEnvironment(env: NodeJS.ProcessEnv) {
 }
 
 function loadWindowsTools() {
-  const binding: { exports: { jobBound?: boolean; registryPath?: () => string } } = { exports: {} };
+  const binding: { exports: { jobBound?: boolean; registryPath?: () => string | undefined } } = { exports: {} };
   const dir = import.meta.url.endsWith('.ts') ? path.join(REPO_ROOT, 'desktop', '.stage') : REPO_ROOT;
   process.dlopen(binding, path.join(dir, 'desktop-tools.dll'));
   if (binding.exports.jobBound !== true) console.warn('[opentv-sidecar] Windows job unavailable');
@@ -73,13 +73,13 @@ export function startDesktopTools(env: NodeJS.ProcessEnv, platform: NodeJS.Platf
       let registry;
       try {
         registry = read();
+        if (typeof registry !== 'string') throw new Error('Registry read failed');
       } catch {
         // Preserve the last good PATH and retry without flooding the heartbeat log.
         if (!warned) console.warn('[opentv-sidecar] Windows registry PATH temporarily unavailable');
         warned = true;
         return;
       }
-      if (typeof registry !== 'string') return;
       // RegGetValueW's default expansion would feed the previous result
       // back into %PATH%, retaining directories after uninstall.
       const expanded = registry.replace(/%([^%;]+)%/g, (token, name: string) =>

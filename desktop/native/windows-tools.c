@@ -4,6 +4,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 typedef void *napi_env;
 typedef void *napi_value;
@@ -17,8 +18,10 @@ static create_str createString;
 static size_t readPath(HKEY hive, const WCHAR *key, WCHAR *out) {
     DWORD bytes = 32768 * sizeof(WCHAR);
     // JS expands references against the inherited PATH, before supplementation.
-    if (RegGetValueW(hive, key, L"Path", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
-                     NULL, out, &bytes) != ERROR_SUCCESS || !bytes) return 0;
+    LSTATUS status = RegGetValueW(hive, key, L"Path", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
+                                  NULL, out, &bytes);
+    if (status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND) return 0;
+    if (status != ERROR_SUCCESS) return SIZE_MAX;
     return wcsnlen(out, bytes / sizeof(WCHAR));
 }
 
@@ -27,10 +30,13 @@ static napi_value registryPath(napi_env env, void *info) {
     if (!paths) return NULL;
     size_t n = readPath(HKEY_LOCAL_MACHINE,
         L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", paths);
-    if (n) paths[n++] = L';';
-    n += readPath(HKEY_CURRENT_USER, L"Environment", paths + n);
+    // Return undefined on either read error. Never publish a partial snapshot.
     napi_value result = NULL;
-    createString(env, paths, n, &result);
+    if (n != SIZE_MAX) {
+        if (n) paths[n++] = L';';
+        size_t user = readPath(HKEY_CURRENT_USER, L"Environment", paths + n);
+        if (user != SIZE_MAX) createString(env, paths, n + user, &result);
+    }
     HeapFree(GetProcessHeap(), 0, paths);
     return result;
 }
