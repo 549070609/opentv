@@ -998,9 +998,7 @@ export function McpView() {
                   )}
                   {activeConnStatus === 'connected' && activeConn?.autoConnected && (
                     <div className="otv-mcp-note" data-testid="mcp-autoconnect-note">
-                      {isZh
-                        ? '已在启动客户端时自动接入 MCP 与内置技能；如需关闭可点击「断开」，后续不会再自动重连。'
-                        : 'Auto-connected MCP and bundled skills on desktop launch. Click Disconnect to opt out of future auto-connect.'}
+                      {t.startupSkills.connected}
                     </div>
                   )}
                   {activeConnStatus === 'not_installed' && activeConn?.dismissed && (

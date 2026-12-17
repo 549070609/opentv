@@ -1,4 +1,12 @@
 export const en = {
+  startupSkills: {
+    title: 'Install OpenDesign TV skills for local agents?',
+    description: (hosts: string) => `OpenDesign TV will add and update skills in the local skill folders of ${hosts} and any agents it automatically connects in the future. You can skip this and still use MCP.`,
+    install: 'Install skills',
+    skip: 'Skip installation',
+    error: 'Could not save your choice. Please try again.',
+    connected: 'MCP connected automatically on startup. Click Disconnect to stop reconnecting.',
+  },
   agentFeedback: {
     destinationChanged: 'The canvas or session changed. Return to the original conversation to continue.',
     modelsFailed: 'Failed to load models.',
