@@ -375,9 +375,6 @@ export function FeaturedTemplateWall({
     }
   };
 
-  const handleOpenCanvas = (item: FeaturedCanvasCase) => cloneOrPrepareCanvas(item, false);
-  const handleRemixWithAgent = (item: FeaturedCanvasCase) => cloneOrPrepareCanvas(item, true);
-
   const visibleCategories = useMemo(
     () => filterVisibleCategories(CATEGORIES, featuredItems, category),
     [featuredItems, category],
@@ -553,7 +550,7 @@ export function FeaturedTemplateWall({
         onClose={() => setPreviewId(null)}
         onSelect={(next) => setPreviewId(next.id)}
         onSelectCategory={(nextCat) => setCategory(nextCat)}
-        onRemix={(target) => void cloneOrPrepareCanvas(target, false, 'detail_modal')}
+        onRemix={(target) => void cloneOrPrepareCanvas(target, true, 'detail_modal')}
       />
     </section>
   );

@@ -132,6 +132,7 @@ export type SettingsSection =
   | 'usage'
   | 'providers'
   | 'local-h3'
+  | 'openskydive'
   | 'defaults'
   | 'local'
   | 'mcp'
@@ -154,6 +155,10 @@ export function normalizeSettingsSection(section?: string): SettingsSection {
     case 'local-h3':
     case 'h3':
       return 'local-h3';
+    case 'openskydive':
+    case 'opendive':
+    case 'voice':
+      return 'openskydive';
     case 'defaults':
     case 'default-models':
       return 'defaults';
@@ -1244,6 +1249,7 @@ export function useAppStore<T>(selector: (state: AppState) => T): T {
 
 useAppStore.getState = () => currentStore().getState();
 useAppStore.setState = (...args: [Partial<AppState> | ((state: AppState) => Partial<AppState>)]) => currentStore().setState(...args);
+useAppStore.subscribe = (listener: (state: AppState, prevState: AppState) => void) => currentStore().subscribe(listener);
 
 export function currentAgentContext() {
   return currentStore().agentContext;

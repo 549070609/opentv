@@ -215,7 +215,7 @@ test('default and candidate sessions reject devices, foreign requests, redirects
     }
   }
   const allowed = ['https://www.youtube.com/watch?v=example', 'http://www.bilibili.com/', 'https://platform.openai.com/',
-    'https://amr-feature.powerformer.net/login', 'https://docs.example.org/a#b', origin + '/api/export'];
+    'https://feature-web.example.invalid/login', 'https://docs.example.org/a#b', origin + '/api/export'];
   for (const url of [...allowed, origin + '/home', 'https://other@github.com/', 'https://bad\n.test', 'javascript:void(0)',
     'file:///home', 'invalid']) {
     assert.deepEqual(webContents.popup({ url }), { action: 'deny' });
@@ -228,6 +228,49 @@ test('default and candidate sessions reject devices, foreign requests, redirects
   current = 'http://127.0.0.1:50123/';
   assert.equal(check(origin), false);
   assert.equal(check(current), true);
+});
+
+test('secureWindow media options gate media and display-capture strictly to the trusted main frame', () => {
+  const origin = 'http://127.0.0.1:45678';
+  const session = () => ({
+    setPermissionRequestHandler(fn) { this.request = fn; },
+    setPermissionCheckHandler(fn) { this.check = fn; },
+    setDevicePermissionHandler(fn) { this.device = fn; },
+    setDisplayMediaRequestHandler(fn) { this.display = fn; },
+  });
+  const standard = session();
+  const webContents = Object.assign(new EventEmitter(), {
+    session: session(), setWindowOpenHandler() {},
+  });
+  const delegated = [];
+  secureWindow({ webContents }, () => origin, standard, async () => {}, {
+    onPermissionRequest(permission, callback) {
+      delegated.push(permission);
+      callback(true);
+    },
+    onDisplayMediaRequest(_req, callback) {
+      callback({ video: { id: 'window:1' } });
+    },
+  });
+  for (const permission of ['media', 'display-capture']) {
+    assert.equal(standard.check(webContents, permission, origin, { isMainFrame: true }), true);
+    assert.equal(standard.check(webContents, permission, origin, { isMainFrame: false }), false);
+    assert.equal(standard.check(webContents, permission, 'https://elsewhere.invalid', { isMainFrame: true }), false);
+    assert.equal(standard.check({}, permission, origin, { isMainFrame: true }), false);
+    let granted = false;
+    standard.request(webContents, permission, ok => { granted = ok; }, { isMainFrame: true, requestingUrl: origin });
+    assert.equal(granted, true);
+    let foreignGranted = true;
+    standard.request(webContents, permission, ok => { foreignGranted = ok; }, { isMainFrame: true, requestingUrl: 'https://elsewhere.invalid' });
+    assert.equal(foreignGranted, false);
+  }
+  assert.deepEqual(delegated, ['media', 'display-capture']);
+  let allowedDisplay = null;
+  standard.display({ frame: { url: origin } }, res => { allowedDisplay = res; });
+  assert.deepEqual(allowedDisplay, { video: { id: 'window:1' } });
+  let deniedDisplay = null;
+  standard.display({ frame: { url: 'https://elsewhere.invalid' } }, res => { deniedDisplay = res; });
+  assert.deepEqual(deniedDisplay, {});
 });
 
 test('a locked keychain never echoes input or native exceptions to the child', async () => {

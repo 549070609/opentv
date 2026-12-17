@@ -29,7 +29,7 @@ import {
   readRepositoryStars,
   STARS_REFRESH_MS,
 } from '../../utils/githubRepository';
-import { canOpenPricingPage, WalletBalance } from '../billing/Billing';
+import { canOpenPricingPage } from '../billing/Billing';
 import { GlobalAccountMenu } from './GlobalAccountMenu';
 import { useProjectActions } from './ProjectActions';
 
@@ -122,7 +122,7 @@ export function ProjectTabBar() {
   const openPricingPage = useAppStore(s => s.openPricingPage);
   const inPortal = use(PortalContainer) !== undefined;
   const standalone = useAppStore(s => s.standalone);
-  const showWallet = pricing && !inPortal && canOpenPricingPage(standalone);
+  const hasPricingPage = pricing && !inPortal && canOpenPricingPage(standalone);
 
   const parsedWorkspace = parseWorkspacePath(location.pathname);
   const hosted = Boolean(use(PortalContainer));
@@ -295,7 +295,6 @@ export function ProjectTabBar() {
 
       <div className="otv-row1-right">
         {isHome && <GitHubStarLink />}
-        {showWallet && !parsedWorkspace && <WalletBalance />}
         <IconButton
           type="button"
           variant="ghost"
@@ -340,7 +339,7 @@ export function ProjectTabBar() {
               disabled={!pricing}
               title={pricing ? undefined : t.app.hostBillingUnavailable}
               onClick={() => {
-                if (showWallet) return openPricingPage('home_banner_pricing');
+                if (hasPricingPage) return openPricingPage('home_banner_pricing');
                 trackUiClick('home_banner', 'open_pricing', { hook_id: 'home_banner_pricing' });
                 openModal('pricing', undefined, 'home_banner_pricing');
               }}
