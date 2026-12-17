@@ -37,7 +37,9 @@ export function desktopActivity(event: AppEvent) {
   if (event.type !== 'job:progress') return;
   const job = event.payload?.job as WorkflowJob | undefined;
   const remake = event.payload?.remakeJob as RemakeJob | undefined;
-  if (job?.workflowJobId) return;
+  // The synchronous stitch endpoint emits no terminal event on failure.
+  // HttpJobs reports its full lifetime separately, including cancellation.
+  if (job?.workflowJobId || (job?.kind === 'stitch' && job.seq === undefined)) return;
   const task = job ?? remake;
   if (!task) return;
   const progress = remake ? 100 * remake.completedUnits / Math.max(1, remake.totalUnits) : job?.progress ?? 0;
@@ -47,11 +49,15 @@ export function desktopActivity(event: AppEvent) {
 export function announceDesktopReady(url: string, shutdown: () => void) {
   if (!process.send) return;
   if (!process.connected) return shutdown();
-  const unsubscribe = eventBus.subscribe(event => {
+  eventBus.onJobProgress = event => {
     const activity = desktopActivity(event);
-    if (activity && process.connected) process.send?.(activity, error => { if (error) unsubscribe(); });
-  });
-  process.once('disconnect', unsubscribe);
+    if (!activity || !process.connected) return;
+    try {
+      process.send?.(activity, error => { if (error) eventBus.onJobProgress = undefined; });
+    } catch {
+      eventBus.onJobProgress = undefined;
+    }
+  };
   process.send({ type: 'opentv:ready', url }, error => { if (error) shutdown(); });
   setImmediate(() => flushCompileCache());
 }

@@ -16,6 +16,10 @@ export function restoreWindow(file: string, screen: Screen) {
     saved = undefined;
   }
   const area = (saved ? screen.getDisplayMatching(saved) : screen.getPrimaryDisplay()).workArea;
+  // Headless Chromium and some display transitions report a placeholder work area.
+  if (!valid(area) || area.width <= 1 || area.height <= 1) {
+    return { maximized: false, bounds: { width: 1440, height: 920, minWidth: 960, minHeight: 620 } };
+  }
   const minWidth = Math.min(960, area.width);
   const minHeight = Math.min(620, area.height);
   const width = Math.min(area.width, Math.max(minWidth, saved?.width ?? 1440));

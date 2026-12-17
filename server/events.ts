@@ -4,6 +4,9 @@ export type EventListener = (event: AppEvent) => void;
 
 export class EventBus {
   private listeners: Set<EventListener> = new Set();
+  // MCP counts connected clients to decide if it must navigate the native window.
+  // Internal progress observers must never count as a client.
+  onJobProgress?: EventListener;
 
   subscribe(listener: EventListener): () => void {
     this.listeners.add(listener);
@@ -19,6 +22,7 @@ export class EventBus {
       ...event,
       timestamp: event.timestamp ?? new Date().toISOString(),
     };
+    if (fullEvent.type === 'job:progress') this.onJobProgress?.(fullEvent);
     for (const listener of this.listeners) {
       try {
         listener(fullEvent);

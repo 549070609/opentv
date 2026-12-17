@@ -22,6 +22,13 @@ export function nativeWindowTests(desktopFixture) {
     assert.equal((await launch({ previousHome: home })).window.options.width, 1440);
   });
 
+  test('a display reporting placeholder dimensions cannot collapse the window', async () => {
+    const { restoreWindow } = await import('../src/windowState.ts');
+    const { bounds } = restoreWindow('', { getPrimaryDisplay: () => ({ workArea: { width: 1, height: 1, x: 0, y: 0 } }) });
+    assert.equal(bounds.width, 1440);
+    assert.equal(bounds.height, 920);
+  });
+
   test('native text menu leaves blank canvas alone and respects selection and edit flags', async t => {
     const { window, event: { sender } } = await desktopFixture(t, 'linux', false, 'silent');
     assert.equal(window.options.webPreferences.spellcheck, true);
