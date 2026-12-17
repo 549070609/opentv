@@ -174,3 +174,37 @@ test('attributes test channel launches and completed sessions without accepting 
     ['desktop_session_ended', '0.1.3-test.3', 'exited'],
   ]);
 });
+
+test('Sentry events include bounded OS and active GPU fields without machine or user identity', async t => {
+  const { createReporter } = await import('../desktop/src/sentry.ts');
+  const events: string[] = [];
+  let gpu: ReturnType<typeof gpuSnapshot> | undefined;
+  const reporter = createReporter({
+    dir: fixture(t), version: '0.1.4', channel: 'stable', ids: {}, dsn: 'https://public@example.invalid/1',
+    allowed: () => true, hasDump: () => false, gpu: () => gpu,
+    transport: async (_, init) => {
+      events.push(String(init?.body));
+      return new Response(null, { status: 200 });
+    },
+  });
+  const capture = () => reporter.capture('gpu', 'crashed', { name: 'Error', locations: [] }, 'ABCD-EFGH', true);
+  capture();
+  gpu = gpuSnapshot({ private: 'private' }, { gpuDevice: [
+    { active: false, vendorId: 1, deviceId: 2 }, { active: true, vendorId: 4318, deviceId: 123, driverVersion: '32.1', name: 'private' },
+  ] });
+  capture();
+  gpu = gpuSnapshot({}, { gpuDevice: [{ active: true, vendorId: -1, deviceId: Infinity, driverVersion: 'private' }] });
+  capture();
+  await reporter.flush();
+  const payloads = events.map(body => JSON.parse(body.split('\n')[2])).filter(event => event.event_id);
+  assert.equal(payloads.length, 3);
+  for (const event of payloads) {
+    assert.equal(event.user, undefined);
+    assert.match(event.contexts.os.name, /^(Linux|macOS|Windows)$/);
+    assert.match(event.contexts.os.version, /^\d+(?:\.\d+)*$/);
+    assert.doesNotMatch(JSON.stringify(event), /private/);
+  }
+  assert.equal(payloads[0].contexts.gpu, undefined);
+  assert.deepEqual(payloads[1].contexts.gpu, { vendor_id: '4318', id: '123', driver_version: '32.1' });
+  assert.equal(payloads[2].contexts.gpu, undefined);
+});

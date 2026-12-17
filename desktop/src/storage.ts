@@ -71,7 +71,7 @@ function managed(group: StorageGroup, relative: string, index: number) {
     case 'logs': return index === 0
       ? archivedLogFiles.includes(relative)
       : /^local-h3\.log(?:\.1)?$/.test(relative);
-    case 'crashes': return /^(?:(?:reports|completed|pending)\/)?[a-f0-9-]{36}\.dmp$/i.test(relative);
+    case 'crashes': return /^(?:upload-(?:stable|candidate-prod)\/)?(?:(?:reports|completed|pending)\/)?[a-f0-9-]{36}\.dmp$/i.test(relative);
   }
 }
 

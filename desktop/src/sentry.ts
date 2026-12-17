@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { release as kernelRelease } from 'node:os';
 import path from 'node:path';
+import type { gpuSnapshot } from './diagnostics.ts';
 import type { Fault } from '../../shared/desktop-fault.ts';
 import { persist, readRecord, sessionHealth } from './sentry-session.ts';
 
@@ -16,10 +18,25 @@ export function endpoints(dsn: string) {
 export type Role = 'main' | 'sidecar' | 'renderer' | 'gpu' | 'child';
 type Pending = { at: number; id: string; type: 'session' | 'event'; payload: object };
 
+function osContext() {
+  const name = process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : 'Linux';
+  const version = 'getSystemVersion' in process && typeof process.getSystemVersion === 'function'
+    ? process.getSystemVersion() : kernelRelease();
+  // Custom kernel suffixes can contain host or user names.
+  return { name, version: /^\d+(?:\.\d+){0,3}/.exec(version)?.[0] };
+}
+
+function gpuContext(snapshot?: ReturnType<typeof gpuSnapshot>) {
+  const device = snapshot?.devices.find(item => item.active);
+  if (!device || ![device.vendorId, device.deviceId].every(id => Number.isInteger(id) && id >= 0 && id <= 0xffffffff)) return;
+  return { vendor_id: String(device.vendorId), id: String(device.deviceId), driver_version: device.driverVersion };
+}
+
 // OpenMotion-style envelope transport. Queue *before* fetch so fatal events
 // survive immediate process termination. Never enqueue raw exception text.
 export function createReporter(options: {
   dsn: string; version: string; channel: string; dir: string; ids: Record<string, string>;
+  gpu?: () => ReturnType<typeof gpuSnapshot> | undefined;
   allowed: () => boolean; hasDump: (since: number) => boolean; transport?: typeof fetch;
 }) {
   const { channel, ids } = options;
@@ -120,7 +137,10 @@ export function createReporter(options: {
         event_id, timestamp, release, environment: channel, platform: 'javascript', level: fatal ? 'fatal' : 'error',
         tags: { process_role: role, incident_id: incidentId, release_channel: channel,
           host_platform: process.platform, host_arch: process.arch, shell_version: options.version },
-        contexts: { runtime: { name: 'Electron', version: process.versions.electron } },
+        contexts: {
+          runtime: { name: 'Electron', version: process.versions.electron },
+          os: osContext(), gpu: gpuContext(options.gpu?.()),
+        },
         exception: { values: [{ type: fault.name, value: reason, stacktrace: { frames } }] },
         debug_meta: { images }, breadcrumbs: breadcrumbs.slice(),
       }, event_id);

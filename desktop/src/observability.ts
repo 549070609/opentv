@@ -62,7 +62,9 @@ export function startDiagnostics(options: {
       },
     });
   } catch { logger.log('main', 'warn', 'crashpad_unavailable'); }
+  let gpu: ReturnType<typeof gpuSnapshot> | undefined;
   const reporter = createReporter({
+    gpu: () => gpu,
     dsn, version, channel, dir: path.join(logs, 'sentry'), ids,
     allowed: () => gate?.isActive() === true, hasDump: time => dumps(crashDumps).some(d => d.time >= time),
   });
@@ -84,7 +86,6 @@ export function startDiagnostics(options: {
   }
   logger.state('session-state.json', { active: true, incidentId: id });
   logger.log('main', 'info', 'launch', { version, channel, incidentId: id, previousUnclean: last?.active === true });
-  let gpu: ReturnType<typeof gpuSnapshot> | undefined;
   let exporting = false;
   let processCrashRecorded = false;
 

@@ -365,3 +365,29 @@ test('H3 rotates only oversized logs', async t => {
   await assert.rejects(readFile(file), { code: 'ENOENT' });
   assert.equal((await lstat(file + '.1')).size, 8 * 1024 ** 2);
 });
+
+test('confirmed Crashpad cleanup includes only known upload databases and preserves new dumps', async t => {
+  const { roots, inventory } = await fixture(t);
+  const dump = '00000000-0000-4000-8000-000000000000.dmp';
+  const dirs = ['upload-stable/reports', 'upload-candidate-prod/completed', 'upload-stable/pending', 'upload-candidate-prod'];
+  const ignored = ['upload-other/reports', 'upload-stable/nested/pending', 'upload-stable/attachments'];
+  const file = (dir: string) => path.join(roots.crashes[0], dir, dump);
+  for (const dir of [...dirs, ...ignored]) {
+    await mkdir(path.dirname(file(dir)), { recursive: true });
+    await writeFile(file(dir), 'old');
+  }
+  const recent = path.join(roots.crashes[0], 'upload-stable', dump);
+  const metadata = path.join(roots.crashes[0], 'upload-stable', 'settings.dat');
+  await writeFile(metadata, 'settings');
+  assert.equal((await inventory.scan()).find(row => row.group === 'crashes')?.reclaimable, 3 * dirs.length);
+  await inventory.clean('crashes', async () => false);
+  await inventory.clean('crashes', async bytes => {
+    assert.equal(bytes, 3 * dirs.length);
+    await writeFile(recent, 'new');
+    return true;
+  });
+  for (const dir of dirs) await assert.rejects(lstat(file(dir)), { code: 'ENOENT' });
+  for (const dir of ignored) assert.equal(await readFile(file(dir), 'utf8'), 'old');
+  assert.equal(await readFile(recent, 'utf8'), 'new');
+  assert.equal(await readFile(metadata, 'utf8'), 'settings');
+});
