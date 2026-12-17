@@ -330,6 +330,38 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     `, dir], { cwd: REPO_ROOT, env: { OPENTV_CONFIG_PATH: 'data/config.json', OPENTV_TELEMETRY: '0' } });
   });
 
+  it('shares the active desktop installation and launch only with a consented renderer', async t => {
+    const collector = await startMockCollector();
+    const dir = await makeTempDir('opentv join-');
+    const configFilePath = path.join(dir, 'config.json');
+    const tracker = new OpenTvTracker({
+      configFilePath, endpoint: collector.url, environment: 'test', forceAllowInTests: true,
+    });
+    t.after(async () => { await tracker.shutdown(); await collector.close(); });
+    await writeFile(configFilePath, '{"settings":{"telemetryEnabled":false}}');
+    assert.equal(tracker.getDesktopTrackingContext(), undefined);
+    assert.equal(readTrackingIdentitySync(dir), null);
+    await writeFile(configFilePath, '{}');
+    const join = tracker.getDesktopTrackingContext()!;
+    assert.equal(join.install_id, readTrackingIdentitySync(dir)?.installation_id);
+    assert.ok(join.tracert_session_id);
+    assert.doesNotMatch(JSON.stringify(tracker.getBrowserRuntimeConfig()), /install_id|tracert_session_id/);
+    const launch = createSessionHealth(tracker, dir, '0.1.4', 'stable', undefined, tracker.processSessionId);
+    launch.windowRevealed();
+    launch.loaded();
+    tracker.capture('desktop_startup', {}, { surface: 'desktop' });
+    await tracker.flush();
+    assert.equal(collector.events.length, 2);
+    for (const event of collector.events) {
+      assert.equal(event.context?.custom?.install_id, join.install_id);
+      assert.equal(event.context?.custom?.tracert_session_id, join.tracert_session_id);
+      assert.equal(event.identity?.session_id, join.tracert_session_id);
+    }
+    launch.end();
+    await writeFile(configFilePath, '{');
+    assert.equal(tracker.getDesktopTrackingContext(), undefined);
+  });
+
   it('reports a single launch and attributes the previous session to its original release', async t => {
     const collector = await startMockCollector();
     const dir = await makeTempDir('opentv-health-');
@@ -400,6 +432,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     assert.ok(events[0].identity?.session_id);
     assert.equal(events[0].identity?.session_id, events[1].identity?.session_id);
     assert.notEqual(events[0].identity?.session_id, events[2].identity?.session_id);
+    for (const e of events) assert.equal(e.context?.custom?.tracert_session_id, e.identity?.session_id);
     assert.doesNotMatch(JSON.stringify(events), /alice|secret/);
   });
 
@@ -1942,7 +1975,10 @@ exec sleep 30`);
           },
         };
 
+        let ipcCalls = 0;
+        const join = { install_id: crypto.randomUUID(), tracert_session_id: crypto.randomUUID() };
         globalThis.window = {
+          __OPENTV_DESKTOP__: { getTrackingContext: async () => { ipcCalls++; return join; } },
           location: {
             search: '?utm_source=transient_ph&utm_campaign=retry_launch',
             hostname: '127.0.0.1',
@@ -1973,6 +2009,7 @@ exec sleep 30`);
         assert.equal(sessionStorage.getItem(mod.SESSION_UTM_STORAGE_KEY), null);
         assert.deepEqual(mod.getTrackingAttributionHeaders(), {});
 
+        assert.equal(ipcCalls, 0);
         // Simulate SPA navigation stripping query string before settings recover.
         globalThis.window.location.search = '';
         await mod.initWebTracking({ telemetryEnabled: true, locale: 'ja-JP' });
@@ -1997,6 +2034,18 @@ exec sleep 30`);
         const cfg = lensMod.lastWebLensConfig;
         const pluginOpts = syncMod.lastSyncPluginOptions;
         const beforeSend = pluginOpts?.extraConfig?.beforeSend;
+        const auto = beforeSend({
+          event: 'page_engagement', identity: { sessionId: crypto.randomUUID() },
+          context: { page: { canonicalPath: '/plugins' }, custom: { app: 'opentv' } },
+          properties: { page: null, locale: '' },
+        });
+        assert.deepEqual({
+          page: auto.properties.page, locale: auto.properties.locale, calls: ipcCalls,
+          custom: auto.context.custom, pageLocale: auto.context.page.locale,
+        }, {
+          page: 'plugins', locale: 'en-US', calls: 1,
+          custom: { app: 'opentv', ...join }, pageLocale: 'en-US',
+        });
         const stampedDraft = typeof beforeSend === 'function'
           ? beforeSend({ context: {}, properties: { area: 'test', prompt: 'SECRET_MUST_STRIP' } })
           : null;
@@ -2288,6 +2337,10 @@ exec sleep 30`);
         (e) => e.event === 'page_view' && e.context?.page?.path === '/',
       );
       assert.ok(firstPageView);
+      assert.ok(firstPageView.properties?.locale);
+      assert.equal(firstPageView.context?.page?.locale, firstPageView.properties.locale);
+      assert.equal(firstPageView.context?.custom?.tracert_session_id, firstPageView.identity?.session_id);
+      assert.equal(firstPageView.context?.custom?.install_id, undefined);
       assert.equal(firstPageView.properties?.utm_source, 'xcom');
       assert.equal(firstPageView.properties?.od_utm_source, 'xcom');
       assert.equal(firstPageView.properties?.utm_medium, 'social');

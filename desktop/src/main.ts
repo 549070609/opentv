@@ -295,10 +295,10 @@ async function drainActivations(): Promise<void> {
   }
 }
 // Installation errors can arrive after the sidecar has exited.
-const health = tracker && createSessionHealth(tracker, profile, app.getVersion(), isCandidate ? 'candidate' : 'stable');
+const health = tracker && createSessionHealth(
+  tracker, profile, app.getVersion(), isCandidate ? 'candidate' : 'stable', undefined, tracker.processSessionId);
 app.on('quit', () => health?.end());
-// Launch health and performance share one tracker. Neither depends on the
-// lazy updater module being ready when the renderer first paints.
+// Launch health and performance share a tracker independent of the lazy updater.
 const performanceTracker = !candidate && updateChannel === 'stable' ? tracker : undefined;
 let updateTracking: ReturnType<typeof createUpdateTracking> | undefined;
 async function initializeUpdates() {
@@ -323,7 +323,7 @@ const recovery = desktopRecovery({
   publish: url => { sidecarAppUrl = url; },
   ready() {
     diagnostics.logger.log('main', 'info', 'window_loaded');
-    if (mainWindow) void reportHome(mainWindow).catch(() => {});
+    if (mainWindow) void reportHome(mainWindow).catch(() => {}); // fail-open: a lost home sample must not block activation.
     void drainActivations();
   },
 });
@@ -496,7 +496,7 @@ function registerIpc(): void {
       if (win) return run(win, ...args);
     });
   }
-
+  handle('opentv:tracking-context', () => tracker?.getDesktopTrackingContext());
   handle('opentv:storage', async (win, command: StorageCommand, group: StorageGroup) => {
     const frame = win.webContents.mainFrame;
     // Recheck after asynchronous scans and the native confirmation dialog.

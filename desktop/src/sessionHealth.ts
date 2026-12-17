@@ -40,11 +40,12 @@ export function createSessionHealth(
   tracker: Pick<OpenTvTracker, 'capture' | 'isActive' | 'flush'>,
   userData: string, version: string, channel: Channel,
   elapsed = () => Math.round(process.uptime() * 1000),
+  sessionId = randomUUID(),
 ) {
   const marker = path.join(userData, 'desktop-session.json');
   const start = Date.now() - elapsed();
   const current: Session = {
-    sessionId: randomUUID(), startedAt: start, current_version: releaseVersion(version) ?? 'unknown',
+    sessionId, startedAt: start, current_version: releaseVersion(version) ?? 'unknown',
     release_channel: channel, arch: process.arch, state: 'electron',
   };
   let active = tracker.isActive();

@@ -588,7 +588,7 @@ export class OpenTvTrackingClient {
   private readonly runtime: ResolvedTrackerRuntime;
   private readonly configDir: string;
   private readonly configFilePath?: string;
-  private readonly processSessionId: string;
+  readonly processSessionId = randomUUID();
   private readonly sdkName: string;
   private readonly fetchImpl?: typeof fetch;
   private readonly flushIntervalMs?: number;
@@ -611,7 +611,6 @@ export class OpenTvTrackingClient {
         ? path.dirname(options.configFilePath)
         : defaultTrackingConfigDir(options.env ?? process.env));
     this.startupUtm = resolveStartupInstallUtm(this.configDir, options.env ?? process.env);
-    this.processSessionId = randomUUID();
     this.sdkName = options.sdkName ?? 'tracert-node';
     this.fetchImpl = options.fetch;
     this.flushIntervalMs = options.flushIntervalMs;
@@ -650,6 +649,11 @@ export class OpenTvTrackingClient {
 
   getInstallationId(): string {
     return this.getTrackingIdentity().installation_id;
+  }
+
+  getDesktopTrackingContext() {
+    if (!this.isActive()) return undefined;
+    return { install_id: this.getInstallationId(), tracert_session_id: this.processSessionId };
   }
 
   /** Read-only effective installation UTM (never writes tracking-identity.json). */
@@ -816,7 +820,9 @@ export class OpenTvTrackingClient {
           ...(userId ? { userId } : { userId: null }),
         },
         context: {
-          custom: platform,
+          custom: ctx?.surface === 'desktop'
+            ? { ...platform, install_id: identity.installation_id, tracert_session_id: sessionId }
+            : platform,
           device: { os: platform.platform, os_version: platform.os_version },
           ...(utmContext ? { attribution: sanitizeTrackingProperties(utmContext) } : {}),
         },
