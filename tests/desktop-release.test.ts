@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, matchesGlob } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { parse, stringify } from 'yaml';
+import { BRAND } from '../shared/brand.ts';
 import { checkInstalledClients } from '../scripts/release/compatibility.ts';
 import { assemble } from '../scripts/release/assemble.ts';
 import { plan, sha256, sums, verify } from '../scripts/release/manifest.ts';
@@ -91,6 +92,51 @@ esac
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /both notarized Macs and verified Windows signing/);
   }
+});
+
+test('release title follows the verified candidate across a brand change', t => {
+  const { steps } = parse(readFileSync('.github/workflows/desktop-release.yml', 'utf8')).jobs.release;
+  const prepare = steps.find((step: { id?: string }) => step.id === 'prepare');
+  const brand = steps.find((step: { id?: string }) => step.id === 'brand');
+  const draft = steps.find((step: { run?: string }) => step.run?.includes('gh release create'));
+  assert.ok(prepare);
+  assert.ok(steps.indexOf(brand) > steps.indexOf(prepare));
+  assert.equal(brand.env.CANDIDATE_SHA, '${{ steps.prepare.outputs.sha }}');
+  assert.equal(draft.env.BRAND_DISPLAY_NAME, '${{ steps.brand.outputs.brand_display_name }}');
+  assert.match(draft.run, /--title "\$BRAND_DISPLAY_NAME \$RELEASE_TAG"/);
+
+  const dir = mkdtempSync(join(tmpdir(), 'opentv-release-brand-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const sha = 'a'.repeat(40);
+  const output = join(dir, 'outputs');
+  writeFileSync(join(dir, 'gh'), `#!/bin/sh
+if [ "$LISTING" = unavailable ]; then exit 1; fi
+case "$2" in
+  'repos/${repo}/contents/shared?ref=${sha}') printf '%s' "$LISTING" ;;
+  'repos/${repo}/contents/shared/brand.json?ref=${sha}') printf '%s' "$CONFIG" ;;
+  *) exit 42 ;;
+esac
+`, { mode: 0o755 });
+  function run(config: string, listing = '[{"name":"brand.json"}]') {
+    writeFileSync(output, '');
+    const result = spawnSync('bash', ['-eo', 'pipefail', '-c', brand.run], {
+      encoding: 'utf8', env: {
+        PATH: dir + ':' + process.env.PATH, CANDIDATE_SHA: sha, GITHUB_REPOSITORY: repo,
+        GITHUB_OUTPUT: output, CONFIG: config, LISTING: listing,
+      },
+    });
+    return { status: result.status, output: readFileSync(output, 'utf8') };
+  }
+  const expected = (name: string) => ({
+    status: 0, output: `brand_display_name=${name}\nsentry_release_prefix=${BRAND.internal.sentryReleasePrefix}\n`,
+  });
+  assert.deepEqual(run('{"brand":{"displayName":"Candidate Brand"},"internal":{"sentryReleasePrefix":"other"}}'),
+    expected('Candidate Brand'));
+  assert.deepEqual(run('', '[]'), expected(BRAND.displayName));
+  for (const config of ['', '{}', '{"brand":{"displayName":" "}}', '{"brand":{"displayName":"x\\ninjected=y"}}']) {
+    assert.notEqual(run(config).status, 0);
+  }
+  assert.notEqual(run('', 'unavailable').status, 0);
 });
 
 test('new drafts reject both tag spellings before uploading any asset', () => {
