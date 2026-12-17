@@ -190,3 +190,20 @@ test('promoting a legacy prepared host preserves cleanup after skipping startup 
   assert.deepEqual(await cleanupLocalIntegrations(options.env), { ok: true, failedHosts: [] });
   assert.ok(!existsSync(skill));
 });
+
+test('a pending host removed or replaced outside the installer is excluded even after the prompt opens', async t => {
+  const { options, config, skills, pending } = await fixture(t);
+  await mcp.bootstrapDetectedMcpHosts(options);
+  const original = await readFile(config);
+  assert.deepEqual(await pending(), ['codex']);
+  await writeFile(config, '# removed\n');
+  assert.deepEqual(await pending(), []);
+  await writeFile(config, original);
+  assert.deepEqual(await pending(), ['codex']);
+  await writeFile(config, '[mcp_servers.opentv]\ncommand = "another-server"\n');
+  await mcp.setStartupSkillConsent(true, options);
+  assert.ok(!existsSync(skills));
+  assert.deepEqual(await pending(), []);
+  await writeFile(config, original);
+  assert.deepEqual(await pending(), ['codex']);
+});

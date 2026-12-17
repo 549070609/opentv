@@ -1144,7 +1144,7 @@ export async function inspectMcpHostStatuses(options: {
     lastAutoConnectAt:
       typeof rawState?.lastAutoConnectAt === 'string' ? rawState.lastAutoConnectAt : undefined,
     autoConnectedHosts,
-    pendingSkillHosts: pendingSkillHosts(rawState),
+    pendingSkillHosts: pendingSkillHosts(hosts, rawState),
     dismissedHosts,
     hosts,
   };
@@ -1829,11 +1829,11 @@ async function syncSkillsNonDestructive(options: {
   }
 }
 
-function pendingSkillHosts(state?: Partial<OpenTvInstallState> | null) {
+function pendingSkillHosts(hosts: Record<string, McpHostStatusSummary>, state?: Partial<OpenTvInstallState> | null) {
   if (state?.managedBy !== OPENTV_INSTALLER_OWNER || state.autoConnectDisabled ||
       typeof state.startupSkillConsent === 'boolean') return [];
   return SUPPORTED_MCP_HOSTS.filter(host => state.hosts?.[host]?.pendingSkills === true &&
-    !state.hosts[host].skillsDirectory);
+    !state.hosts[host].skillsDirectory && (hosts[host]?.status === 'connected' || hosts[host]?.status === 'outdated'));
 }
 
 // Decide once for desktop auto-connect. Keep explicit MCP-only setups and
@@ -1846,7 +1846,8 @@ export function setStartupSkillConsent(allow: boolean, options: BootstrapMcpHost
   return queueSetup(() => withInstallLock(options, async () => {
     const tx = new InstallTransaction(home);
     const { state, before } = await installerState(tx.installState);
-    const hosts = pendingSkillHosts(state);
+    // The user may have removed or replaced the connection since the prompt opened.
+    const hosts = pendingSkillHosts((await inspectMcpHostStatuses(options)).hosts, state);
     if (!state || !hosts.length) return;
     const changes: Change[] = [];
     const dirs = new Set<string>();
