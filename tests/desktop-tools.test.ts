@@ -77,3 +77,33 @@ test('login probe skips disabled or untrusted shells and keeps static paths on t
   assert.deepEqual(calls, ['/bin/bash', '-ilc', 4000, 'SIGKILL', env.HOME, undefined]);
   assert.equal(env.PATH, '/bin');
 });
+
+test('direct tool lookup sees Windows registry changes without an intervening agent scan', async t => {
+  const { pathCandidates } = await import('../server/executables.ts');
+  const env = { ...desktop, PATH: 'C:\\Tools' };
+  t.mock.property(process, 'env', env);
+  let registry = '';
+  startDesktopTools(env, 'win32', () => () => registry);
+  registry = 'C:\\New Tools';
+  assert.deepEqual(pathCandidates(['ffmpeg.exe'], undefined, 'win32'),
+    ['C:\\Tools\\ffmpeg.exe', 'C:\\New Tools\\ffmpeg.exe']);
+  assert.deepEqual(pathCandidates(['tool.exe'], 'D:\\Override', 'win32'), ['D:\\Override\\tool.exe']);
+});
+
+test('agent snapshots taken before a login PATH change are discarded without executing the CLI', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const { discoverLocalAgents, clearAgentDiscoveryCache } = await import('../server/agents/discovery.ts');
+  const home = await mkdtemp(path.join(tmpdir(), 'profile '));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  t.after(clearAgentDiscoveryCache);
+  const env = { ...desktop, HOME: home, PATH: '/usr/bin', SHELL: '/bin/bash', OPENTV_CONFIG_PATH: path.join(home, 'config.json') };
+  t.mock.property(process, 'env', env);
+  const binary = path.join(home, 'codex');
+  await writeFile(binary, '#!/bin/sh\nexit 42\n', { mode: 0o755 });
+  const codex = async () => (await discoverLocalAgents()).find(agent => agent.id === 'codex');
+  assert.equal((await codex())?.installed, false);
+  await startDesktopTools(env, 'linux', assert.fail, async () => ({ stdout: '\0' + home + '\0' }));
+  assert.equal((await codex())?.bin, binary);
+  assert.equal((await codex())?.probeState, 'unchecked');
+});

@@ -1,9 +1,19 @@
 import path from 'node:path';
 import { buildExternalAgentEnv } from './agents/environment.ts';
+import { installDesktopExtraCa } from './desktop-extra-ca.ts';
 import { runCommand } from './child-processes.ts';
-import { localPath } from './executables.ts';
+import { localPath, onToolLookup } from './executables.ts';
 import { REPO_ROOT } from './paths.ts';
-import { onToolLookup } from './toolchain.ts';
+import { clearAgentDiscoveryCache, waitForAgentDiscoveryIdle } from './agents/discovery.ts';
+
+export function prepareDesktopEnvironment(env: NodeJS.ProcessEnv) {
+  const desktop = env.OPENTV_DESKTOP_APP === '1';
+  if (desktop) {
+    installDesktopExtraCa();
+    void startDesktopTools(env, process.platform);
+  }
+  return desktop;
+}
 
 function bindWindowsJob(): () => string {
   const binding: { exports: unknown } = { exports: {} };
@@ -63,9 +73,17 @@ export function startDesktopTools(env: NodeJS.ProcessEnv, platform: NodeJS.Platf
   const command = shell === 'fish' ? "printf '\\000%s\\000' (string join : $PATH)" : "printf '\\000%s\\000' \"$PATH\"";
   return probe(env.SHELL, ['-ilc', command], {
     env: buildExternalAgentEnv(env), cwd: env.HOME, timeout: 4000, maxBuffer: 65536, killSignal: 'SIGKILL',
-  }).then(({ stdout }) => {
+  }).then(async ({ stdout }) => {
     const fields = stdout.split('\0');
-    if (fields.length === 3 && env.PATH === base) env.PATH = supplement(base, fields[1], platform);
+    if (fields.length !== 3 || env.PATH !== base) return;
+    const next = supplement(base, fields[1], platform);
+    if (next === base) return;
+    env.PATH = next;
+    // A static snapshot can finish against the inherited path after login.
+    // Drop it without initiating another scan or probing any third-party CLI.
+    clearAgentDiscoveryCache();
+    await waitForAgentDiscoveryIdle();
+    clearAgentDiscoveryCache();
   }).catch(() => {
     // Interactive profiles may fail or prompt. Keep the static PATH and never
     // forward startup output, which may include secrets.
