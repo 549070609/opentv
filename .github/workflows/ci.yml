@@ -163,8 +163,9 @@ jobs:
             [[ "$run_readme" == true ]]
           done
 
-          mapfile -d '' -t paths < "$changed"
-          detect_scope "${paths[@]}"
+          paths=()
+          while IFS= read -r -d '' file; do paths+=("$file"); done < "$changed"
+          detect_scope "${paths[@]-}"
           # Pushes to main always validate templates, full browser/3D suites, and the mounted product bundle.
           if [ "$EVENT_NAME" != "pull_request" ]; then
             run_templates=true

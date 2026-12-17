@@ -1066,11 +1066,18 @@ test('public withdrawal preview and rollback agree, clear the rollout and ignore
   assert.equal(preview.previous, '0.1.3');
   assert.deepEqual(preview.manifest.revokedVersions, ['0.1.3']);
   assert.deepEqual(events, []);
+  // A same-version withdrawal can follow a failure between latest.json and GitHub Latest.
+  await assert.rejects(updatePointers(temp(t), { ...options, preflight(_, promoting, sameVersion) {
+    if (promoting || sameVersion) throw new Error('pending GitHub promotion');
+  } }, store), /pending GitHub promotion/);
+  assert.ok(!events.some(e => /^(put|copy) /.test(e)));
   const withdrawn = await updatePointers(temp(t), options, store);
   assert.equal(withdrawn.previous, preview.previous);
   assert.deepEqual(JSON.parse(objects.get(rolloutKey)!), { active: false });
   objects.set(root + 'latest.json', JSON.stringify({ ...manifest, version: '0.1.2' }));
-  const second = await updatePointers(temp(t), { ...options, fromVersion: '0.1.2' }, store);
+  const second = await updatePointers(temp(t), { ...options, fromVersion: '0.1.2',
+    preflight(_, promoting, sameVersion) { assert.equal(promoting || sameVersion, false); },
+  }, store);
   assert.deepEqual(second.manifest.revokedVersions, ['0.1.2']);
   assert.equal(second.previous, '0.1.2');
 });

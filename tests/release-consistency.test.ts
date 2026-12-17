@@ -130,7 +130,8 @@ test('scope consumes raw Git paths for packaged skills and keeps unrelated docs 
     git('add', '--', path);
     commit();
     writeFileSync(output, '');
-    execFileSync('bash', ['-c', scope.run], { cwd: dir, env: {
+    // Simulate macOS system Bash without the newer mapfile builtin.
+    execFileSync('bash', ['-c', 'enable -n mapfile 2>/dev/null || true\n' + scope.run], { cwd: dir, env: {
       PR_BASE_SHA: base, EVENT_NAME: 'pull_request', PR_BASE_REF: 'main',
       RUNNER_TEMP: dir, GITHUB_OUTPUT: output,
     } });

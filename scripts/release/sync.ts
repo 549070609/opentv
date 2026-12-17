@@ -72,10 +72,11 @@ switch (process.argv[2]) {
       origin: env.PUBLIC_ORIGIN || undefined, feedsOnly, percentage,
       fromVersion: env.FROM_VERSION, minVersion: env.MIN_VERSION,
       rollbackTag: dryRun ? undefined : version => rollbackTag(version, listReleases()),
-      preflight(candidate, promoting) {
+      preflight(candidate, promoting, sameVersion) {
         if (dryRun) return;
         target = promotionTarget(candidate.tag, candidate.channel, staged);
-        if (feedsOnly && (promoting || pendingPromotion(candidate, target.id, repo))) {
+        // A same-version withdrawal can also finish an interrupted publication.
+        if (promoting || (sameVersion && pendingPromotion(candidate, target.id, repo))) {
           checkPromotion(candidate, target.id, repo);
         }
       },
