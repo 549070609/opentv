@@ -1,3 +1,4 @@
+import { loopbackFetch } from './loopback-fetch.ts';
 import type { ChildProcess } from 'node:child_process';
 
 // Optional third-party servers are not owned by Studio. Never discover one
@@ -9,17 +10,20 @@ export function voiceServices(env: NodeJS.ProcessEnv) {
     if (url.protocol === 'https:' || (url.protocol === 'http:' &&
         ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))) return raw?.trim();
   };
-  // The desktop renderer permits WebSocket connections only to these loopback hosts.
-  const raw = endpoint(env.OPENTV_VOICE_STREAMING_ASR_URL);
-  const streaming = raw && new URL(raw);
+  // Local env files are loaded after module imports. Resolve on access so
+  // the UI CSP, speech routes and model inventory see the same settings.
   return {
-    streaming: streaming && streaming.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(streaming.hostname)
-      ? raw : undefined,
-    sensevoice: endpoint(env.OPENTV_VOICE_SENSEVOICE_URL),
-    whisper: endpoint(env.OPENTV_VOICE_WHISPER_URL),
-    dexter: endpoint(env.OPENTV_VOICE_DEXTER_URL)?.replace(/\/+$/, ''),
-    livekit: endpoint(env.OPENTV_VOICE_LIVEKIT_EOU_URL)?.replace(/\/+$/, ''),
-    mlx: endpoint(env.OPENTV_VOICE_LOCAL_MLX_URL),
+    get streaming() {
+      const raw = endpoint(env.OPENTV_VOICE_STREAMING_ASR_URL);
+      const streaming = raw && new URL(raw);
+      return streaming && streaming.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(streaming.hostname)
+        ? raw : undefined;
+    },
+    get sensevoice() { return endpoint(env.OPENTV_VOICE_SENSEVOICE_URL); },
+    get whisper() { return endpoint(env.OPENTV_VOICE_WHISPER_URL); },
+    get dexter() { return endpoint(env.OPENTV_VOICE_DEXTER_URL)?.replace(/\/+$/, ''); },
+    get livekit() { return endpoint(env.OPENTV_VOICE_LIVEKIT_EOU_URL)?.replace(/\/+$/, ''); },
+    get mlx() { return endpoint(env.OPENTV_VOICE_LOCAL_MLX_URL); },
   };
 }
 
@@ -45,4 +49,15 @@ export function receiveVisionSession(child: ChildProcess) {
 
 export function visionSession(child: ChildProcess | null) {
   return child && sessions.get(child);
+}
+
+export async function visionHealthy(child: ChildProcess | null) {
+  const session = visionSession(child);
+  if (!session) return false;
+  try {
+    return (await loopbackFetch(session.origin + '/v1/models', { headers: session.headers, signal: AbortSignal.timeout(500) })).ok;
+  } catch {
+    // fail-open: A stopped or still-loading model is reported as unavailable.
+    return false;
+  }
 }

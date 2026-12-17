@@ -1,5 +1,4 @@
-import { loopbackFetch } from './loopback-fetch.ts';
-import { receiveVisionSession, visionSession, voiceServices } from './voice-services.ts';
+import { receiveVisionSession, visionSession, voiceServices, visionHealthy } from './voice-services.ts';
 // Local model inventory, auto-mirror selection (HuggingFace <-> hf-mirror),
 // exact byte-level speed telemetry, deterministic HTTP Range multi-file resumable downloader,
 // and safe weight-only cleanup.
@@ -86,7 +85,7 @@ const MODEL_SPECS: ModelSpec[] = [
       'streaming-asr',
       'sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20',
     ),
-    healthUrl: voice.streaming,
+    get healthUrl() { return voice.streaming; },
     deletable: true,
     hfRepo: 'csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20',
   },
@@ -101,7 +100,7 @@ const MODEL_SPECS: ModelSpec[] = [
     expectedMb: 389,
     localPath: path.join(OPENSKYDIVE_DIR, 'turn-detector'),
     weightSubpaths: ['onnx', 'tokenizer.json', 'tokenizer_config.json', 'languages.json', MANIFEST_FILENAME],
-    healthUrl: voice.livekit,
+    get healthUrl() { return voice.livekit; },
     deletable: true,
     hfRepo: 'livekit/turn-detector',
     hfRevision: 'v0.4.1-intl',
@@ -120,7 +119,7 @@ const MODEL_SPECS: ModelSpec[] = [
       'sensevoice',
       'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17',
     ),
-    healthUrl: voice.sensevoice,
+    get healthUrl() { return voice.sensevoice; },
     deletable: true,
     hfRepo: 'csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17',
   },
@@ -134,7 +133,7 @@ const MODEL_SPECS: ModelSpec[] = [
     format: 'MLX fp16',
     expectedMb: 4250,
     localPath: DEXTER_MODEL_DIR,
-    healthUrl: voice.dexter,
+    get healthUrl() { return voice.dexter; },
     deletable: true,
     hfRepo: 'SteelmanLabs/Dexter-1-0.8B',
   },
@@ -293,13 +292,22 @@ async function hasPartFiles(targetPath: string, depth = 0): Promise<boolean> {
   }
 }
 
-async function isHealthy(url?: string, headers?: HeadersInit): Promise<boolean> {
-  if (!url) return false;
+export async function voiceReady(endpoint?: string, speech = false) {
+  if (!endpoint) return false;
   try {
-    const send = headers ? loopbackFetch : fetch;
-    const res = await send(url, { headers, redirect: 'error', signal: AbortSignal.timeout(500) });
-    return res.ok;
+    const options = { redirect: 'error', signal: AbortSignal.timeout(800) } as const;
+    const url = speech ? endpoint : new URL('/', endpoint);
+    const check = (method: string) => fetch(url, { ...options, method });
+    const res = await check(speech ? 'HEAD' : 'GET');
+    // Confirm POST-only routes without any audio before requesting microphone access.
+    if (speech && res.status === 404) {
+      const probe = await check('POST');
+      await probe.body?.cancel();
+      return probe.ok || [400, 415, 422].includes(probe.status);
+    }
+    return res.ok || (speech && [405, 501].includes(res.status));
   } catch {
+    // fail-open: Optional external services are reported as unavailable.
     return false;
   }
 }
@@ -314,7 +322,7 @@ export async function listLocalModels(locale?: string): Promise<{
     MODEL_SPECS.map(async (spec): Promise<LocalModelEntry> => {
       const [bytes, running, hasParts] = await Promise.all([
         getSpecWeightBytes(spec),
-        spec.id === BUILTIN_LOCAL_VLM_MODEL_ID ? visionHealthy() : isHealthy(spec.healthUrl && new URL('/', spec.healthUrl).href),
+        spec.id === BUILTIN_LOCAL_VLM_MODEL_ID ? visionHealthy(localVlmState.proc) : voiceReady(spec.healthUrl, spec.id === 'sensevoice'),
         hasPartFiles(spec.localPath),
       ]);
       const installedMbExact = bytes / (1024 * 1024);
@@ -766,11 +774,6 @@ export function localVisionSession() {
   return visionSession(localVlmState.proc);
 }
 
-async function visionHealthy() {
-  const session = localVisionSession();
-  return !!session && isHealthy(session.origin + '/v1/models', session.headers);
-}
-
 export async function getLocalVlmStatus(): Promise<{
   installed: boolean;
   running: boolean;
@@ -781,7 +784,7 @@ export async function getLocalVlmStatus(): Promise<{
   const spec = MODEL_SPECS.find((m) => m.id === BUILTIN_LOCAL_VLM_MODEL_ID)!;
   const [bytes, running, hasParts] = await Promise.all([
     getSpecWeightBytes(spec),
-    visionHealthy(),
+    visionHealthy(localVlmState.proc),
     hasPartFiles(spec.localPath),
   ]);
   const expectedMb = readManifestTotalMb(spec.localPath) ?? spec.expectedMb;
@@ -868,7 +871,7 @@ export async function startLocalVlmServer(): Promise<{ ok: boolean; running?: bo
   // Wait briefly (up to 4s) to catch instant startup or immediate errors; model loading finishes in background if slower.
   const deadline = Date.now() + 4_000;
   while (Date.now() < deadline) {
-    if (await visionHealthy()) {
+    if (await visionHealthy(localVlmState.proc)) {
       localVlmState.starting = false;
       return { ok: true, running: true };
     }
@@ -928,7 +931,7 @@ export async function ensureLocalVlmReady(
     if (signal?.aborted) {
       return { ok: false, error: '已取消' };
     }
-    if (await visionHealthy()) {
+    if (await visionHealthy(localVlmState.proc)) {
       localVlmState.starting = false;
       return { ok: true };
     }

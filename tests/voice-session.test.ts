@@ -93,3 +93,41 @@ test('explicit POST and streaming targets retain trailing slashes, while service
   for (const url of [services.whisper, services.sensevoice, services.streaming, services.mlx]) assert.equal(url, route);
   for (const base of [services.livekit, services.dexter]) assert.equal(base, route.slice(0, -1));
 });
+
+test('loaded local settings and the model inventory agree on POST-only SenseVoice paths', async t => {
+  const { mkdir, mkdtemp, rm, truncate, writeFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const home = await mkdtemp(join(tmpdir(), 'voice settings '));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const weights = join(home, 'sensevoice', 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17');
+  await mkdir(weights, { recursive: true });
+  await writeFile(join(weights, 'model.onnx'), '');
+  await truncate(join(weights, 'model.onnx'), 230 * 1024 * 1024);
+  await writeFile(join(home, '.env.local'), [
+    'OPENTV_VOICE_SENSEVOICE_URL=http://localhost:9234/transcribe',
+    'OPENTV_VOICE_STREAMING_ASR_URL=http://localhost:9235/asr',
+  ].join('\n'));
+  const script = `
+    import assert from 'node:assert/strict';
+    import { voiceCompanionRoutes } from './server/voice-companion.ts';
+    import { loadLocalEnvOnce } from './server/providers/store.ts';
+    loadLocalEnvOnce(process.argv[1]);
+    const routes = voiceCompanionRoutes();
+    for (const ready of [true, false]) {
+      globalThis.fetch = async (url, init) => {
+        const route = new URL(url).pathname === '/transcribe';
+        return new Response(null, { status: route ? (ready && init?.method === 'POST' ? 200 : 404) : (ready ? 404 : 200) });
+      };
+      const status = await (await routes.request('/status?speech=1')).json();
+      assert.equal(status.streamingAsrWsUrl, 'ws://localhost:9235/asr');
+      assert.equal(status.sensevoiceReady, ready);
+      const { models } = await (await routes.request('/local-models')).json();
+      assert.equal(models.find(m => m.id === 'sensevoice').running, ready);
+    }
+  `;
+  const child = spawn(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', script, home], {
+    env: { OPENTV_OPENSKYDIVE_HOME: home, HOME: home, USERPROFILE: home }, stdio: 'inherit',
+  });
+  assert.deepEqual(await once(child, 'exit'), [0, null]);
+});

@@ -21,10 +21,11 @@ import {
   startLocalModelDownload,
   startLocalVlmServer,
   stopLocalVlmServer,
+  voiceReady,
 } from './local-models.ts';
 
 const voice = voiceServices(process.env);
-export const STREAMING_ASR_WS_URL = voice.streaming?.replace(/^http/, 'ws');
+export const streamingAsrWsUrl = () => voice.streaming?.replace(/^http/, 'ws');
 const LOCAL_MLX_MODEL =
   process.env.OPENTV_VOICE_LOCAL_MLX_MODEL ||
   path.join(resolveOpenSkydiveHome(), 'mlx-router', 'qwen2.5-3b-4bit');
@@ -1159,28 +1160,8 @@ export function voiceCompanionRoutes(providers?: ProviderService): Hono {
     const speechOnly = c.req.query('speech') === '1';
     const [streamingAsrReady, sensevoiceReady, whisperReady, livekitEouReady, dexterReady] = await Promise.all([
       voice.streaming, voice.sensevoice, voice.whisper, ...(speechOnly ? [] : [voice.livekit, voice.dexter]),
-    ].map(async endpoint => {
-      if (!endpoint) return false;
-      try {
-        const speech = endpoint === voice.whisper || endpoint === voice.sensevoice;
-        const options = { redirect: 'error', signal: AbortSignal.timeout(800) } as const;
-        const res = await fetch(speech ? endpoint : new URL('/', endpoint), {
-          ...options, method: speech ? 'HEAD' : 'GET',
-        });
-        // Some POST-only servers return 404 for every other method.
-        // Confirm that route without any audio before requesting microphone access.
-        if (speech && res.status === 404) {
-          const probe = await fetch(endpoint, { ...options, method: 'POST' });
-          await probe.body?.cancel();
-          return probe.ok || [400, 415, 422].includes(probe.status);
-        }
-        return res.ok || (speech && [405, 501].includes(res.status));
-      } catch {
-        // fail-open: Optional external services are reported as unavailable.
-        return false;
-      }
-    }));
-    const speech = { streamingAsrReady, streamingAsrWsUrl: STREAMING_ASR_WS_URL, sensevoiceReady, whisperReady };
+    ].map(endpoint => voiceReady(endpoint, endpoint === voice.whisper || endpoint === voice.sensevoice)));
+    const speech = { streamingAsrReady, streamingAsrWsUrl: streamingAsrWsUrl(), sensevoiceReady, whisperReady };
     if (speechOnly) return c.json(speech);
     const locale = c.req.query('locale');
     const localMlxReady = await isLocalMlxAvailable();

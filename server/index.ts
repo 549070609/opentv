@@ -12,7 +12,7 @@ import { guardApiRequests, hasEmptyBody, localRequestPort, mediaType, peerSocket
 import { monitorDesktopStalls, watchDesktopParent } from './desktop-watchdog.ts';
 import { rechargeRoutes } from './recharge.ts';
 import { desktopConsentChanged, desktopFailure, desktopFault, desktopRequest, monitorDesktopFaults } from './desktop-diagnostics.ts';
-import { STREAMING_ASR_WS_URL, voiceCompanionRoutes } from './voice-companion.ts';
+import { streamingAsrWsUrl, voiceCompanionRoutes } from './voice-companion.ts';
 import { stopLocalModelProcesses } from './local-models.ts';
 import { goPricing } from './go-pricing.ts';
 import { getOpenTvPricingConfig } from './pricing-cms.ts';
@@ -3798,7 +3798,7 @@ export async function createServer(
       && !!localRequestPort(c.req.raw, peerSocket(c));
     const dshEmbed = c.req.query('hostChrome') === '1' && localStudio;
     noStoreHtmlHeaders['Content-Security-Policy'] = rendererPolicy(
-      html, trackingConfig.tracert?.endpoint, dshEmbed, localStudio ? STREAMING_ASR_WS_URL : undefined,
+      html, trackingConfig.tracert?.endpoint, dshEmbed, localStudio ? streamingAsrWsUrl() : undefined,
     );
     if (hasPublicOrigin) {
       html = html.replaceAll('https://opendesign.tv', publicOrigin!);
