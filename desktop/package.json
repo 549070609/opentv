@@ -39,5 +39,11 @@
     "playwright": "1.66.0",
     "resedit": "1.7.2"
   },
-  "homepage": "https://github.com/nexu-io/opendesign-tv"
+  "homepage": "https://github.com/nexu-io/opendesign-tv",
+  "overrides": {
+    "minimatch@>=9 <11": "11.0.12",
+    "node-gyp@^12.2.0": "13.2.0",
+    "semver@>=7 <7.8.6": "7.8.6",
+    "tar@^7.5.7": "8.1.7"
+  }
 }
