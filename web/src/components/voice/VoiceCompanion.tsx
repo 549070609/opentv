@@ -169,7 +169,8 @@ const DEMO_CHIPS_EN = [
   'Open Safari',
 ];
 
-export function VoiceCompanion({ startListening, temporaryExpansion }: {
+export function VoiceCompanion({ startListening, temporaryExpansion, onMounted }: {
+  onMounted: (mounted: true) => void;
   startListening: boolean;
   temporaryExpansion: boolean;
 }) {
@@ -182,9 +183,9 @@ export function VoiceCompanion({ startListening, temporaryExpansion }: {
   const demoChips = isZh ? DEMO_CHIPS_ZH : DEMO_CHIPS_EN;
 
   const browserSttAvailable = Boolean(getSpeechRecognitionCtor());
-  const [open, setOpen] = useState(startListening);
   const initialPrefs = useMemo(() => readOpenSkydivePrefs(), []);
   const isDesktopHost = useMemo(() => getHost().surface === 'desktop', []);
+  const [open, setOpen] = useState(startListening && !initialPrefs.hidden);
   const [sttEngine, setSttEngine] = useState<SttEngine>(initialPrefs.sttEngine);
   const [controlMode, setControlMode] = useState<ControlMode>(() =>
     isDesktopHost && initialPrefs.screenControl !== false ? 'dexter' : 'bridge',
@@ -2805,7 +2806,8 @@ export function VoiceCompanion({ startListening, temporaryExpansion }: {
   useEffect(() => stopMic, [stopMic]);
 
   // Deliver the first shortcut once, after StrictMode's setup/cleanup cycle.
-  const pendingShortcut = useRef(startListening);
+  useEffect(() => { onMounted(true); }, [onMounted]);
+  const pendingShortcut = useRef(startListening && !initialPrefs.hidden);
   useEffect(() => {
     if (!pendingShortcut.current) return;
     const timer = window.setTimeout(() => {
