@@ -294,7 +294,9 @@ async function drainActivations(): Promise<void> {
   }
 }
 // Installation errors can arrive after the sidecar has exited.
-const health = tracker && createSessionHealth(tracker, profile, app.getVersion(), isCandidate ? 'candidate' : 'stable');
+const health = tracker && createSessionHealth(
+  tracker, profile, app.getVersion(), isCandidate ? 'candidate' : 'stable', undefined, warmProfile,
+);
 app.on('quit', () => health?.end());
 // Launch health and performance share one tracker. Neither depends on the
 // lazy updater module being ready when the renderer first paints.
@@ -306,12 +308,10 @@ async function initializeUpdates() {
   updateTracking = createUpdateTracking(appRoot, profile, app.getVersion(), performanceTracker);
 }
 
-let observedHome = false;
-async function reportHome(win: BrowserWindow) {
-  if (observedHome || !performanceTracker?.isActive()) return;
-  if (!await observeHome(win) || win.isDestroyed() || shutdown.active || startupFailed) return;
-  observedHome = true;
-  if (performanceTracker.isActive()) timing.home(performanceTracker, warmProfile);
+async function reportFirstFrame(win: BrowserWindow) {
+  if (!await observeHome(win) || win.isDestroyed() || shutdown.active || startupFailed || !tracker?.isActive()) return;
+  if (performanceTracker) return timing.home(performanceTracker, warmProfile);
+  return Math.round(performance.now());
 }
 
 let switchCandidate: (() => void) | undefined;
@@ -322,7 +322,6 @@ const recovery = desktopRecovery({
   publish: url => { sidecarAppUrl = url; },
   ready() {
     diagnostics.logger.log('main', 'info', 'window_loaded');
-    if (mainWindow) void reportHome(mainWindow).catch(() => {});
     void drainActivations();
   },
 });
@@ -849,7 +848,7 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
     },
     launch: initial ? {
       sidecarReady: () => health?.sidecarReady(),
-      loaded: () => health?.loaded(),
+      loaded: () => health?.loaded(tracker?.isActive() ? reportFirstFrame(win) : undefined),
       failed: failStartup,
     } : undefined,
   });

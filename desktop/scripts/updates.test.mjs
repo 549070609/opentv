@@ -1,3 +1,4 @@
+import { testLaunchTracking } from './launch-tracking.mjs';
 import './recovery.test.mjs';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
@@ -754,7 +755,7 @@ describe('desktop update entry points', () => {
       mainFrame: { url: 'http://localhost/projects/one' },
       getURL() { return this.mainFrame.url; },
       async executeJavaScript(code) {
-        if (code.includes('home-view')) return true;
+        if (code.includes('home-view')) return startup.frame?.promise ?? true;
         actions.push('save');
         return true;
       },
@@ -1035,16 +1036,7 @@ describe('desktop update entry points', () => {
     assert.match(f.dialogs[0].detail, /Incident ID/);
   });
 
-  test('the first home frame is measured once even if the update module is late', async t => {
-    const tracking = Promise.withResolvers();
-    const f = await desktopFixture(t, 'darwin', false, 'silent', {}, 'system', { tracking });
-    assert.deepEqual(f.navigations, ['http://localhost/']);
-    assert.deepEqual(f.launches.map(item => item.event), ['desktop_startup']);
-    assert.ok(f.launches[0].home_interactive_ms >= f.launches[0].window_shown_ms);
-    tracking.resolve({ createUpdateTracking: () => ({ report() {}, flush() {} }) });
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(f.launches.length, 1);
-  });
+  testLaunchTracking(desktopFixture);
 
   for (const state of ['failed', 'exited', 'pending']) {
     test('Mac reopen after closing the splash shares or retries a ' + state + ' boot', async t => {

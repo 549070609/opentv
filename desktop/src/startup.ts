@@ -19,6 +19,7 @@ export function startupTiming(now = () => performance.now()) {
       tracker.capture('desktop_startup', {
         ...offsets, platform: process.platform, arch: process.arch, startup_type: warm ? 'warm' : 'cold',
       }, { surface: 'desktop' });
+      return offsets.home_interactive_ms;
     },
   };
 }
@@ -36,17 +37,22 @@ export function splashUrl(light: boolean, locale: NativeLocale) {
 }
 
 // did-finish-load can precede React's lazy route commit. Observe only the
-// first visible home frame, with no renderer-controlled metric payload.
+// first visible home or canvas frame, with no renderer-controlled metric payload.
 export async function observeHome(win: { webContents: { executeJavaScript(code: string): Promise<boolean> } }) {
   return win.webContents.executeJavaScript(`new Promise(resolve => {
+    const view = () => document.querySelector('[data-testid="home-view"], .react-flow');
     const observer = new MutationObserver(check);
     const timer = setTimeout(() => { observer.disconnect(); resolve(false); }, 30000);
+    let checking = false;
     function check() {
-      if (!document.querySelector('[data-testid="home-view"]')) return;
-      observer.disconnect();
+      if (checking || !view()) return;
+      checking = true;
       requestAnimationFrame(() => requestAnimationFrame(() => {
+        checking = false;
+        if (!view()?.getClientRects().length) return;
+        observer.disconnect();
         clearTimeout(timer);
-        resolve(!!document.querySelector('[data-testid="home-view"]')?.getClientRects().length);
+        resolve(true);
       }));
     }
     observer.observe(document.body, { childList: true, subtree: true });

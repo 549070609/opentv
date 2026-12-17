@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { createSessionHealth } from '../src/sessionHealth.ts';
+import { observeHome } from '../src/startup.ts';
+
+export function testLaunchTracking(desktopFixture) {
+  test('recognizes a direct canvas first frame without visiting home', async () => {
+    const visible = await observeHome({ webContents: {
+      executeJavaScript: code => runInNewContext(code, {
+        document: {
+          body: {},
+          querySelector: (selector) => selector.includes('.react-flow') ? { getClientRects: () => [1] } : null,
+        },
+        MutationObserver: class { observe() {} disconnect() {} },
+        requestAnimationFrame: (callback) => queueMicrotask(callback),
+        setTimeout: (callback) => setTimeout(callback, 100), clearTimeout,
+      }),
+    } });
+    assert.equal(visible, true);
+  });
+
+  test('keeps official test versions across candidate launches without forwarding arbitrary labels', async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'opentv-candidate-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const versions = [];
+    const tracker = {
+      isActive: () => true, flush: async () => null,
+      capture: (_event, props) => versions.push(props?.current_version),
+    };
+    const start = (version) => createSessionHealth(tracker, dir, version, 'candidate');
+    const first = start('0.1.3-test.3');
+    first.windowRevealed();
+    first.loaded();
+    first.end();
+    start('v0.1.4-test.1').end();
+    assert.deepEqual(versions, ['0.1.3-test.3', '0.1.3-test.3']);
+    await start('0.1.4-test.1+private').failed(new Error());
+    assert.doesNotMatch(JSON.stringify(versions), /private/);
+  });
+
+  test('stable direct launch joins the first frame once, even when the window appeared first', async t => {
+    const frame = Promise.withResolvers();
+    const f = await desktopFixture(t, 'win32', false, 'silent', {}, 'system', {
+      frame, argv: ['app', '--open-project=proj-12345678', '--open-canvas=canvas-1'],
+    });
+    assert.deepEqual(f.navigations, ['http://localhost/projects/proj-12345678/canvas/canvas-1']);
+    f.window.emit('ready-to-show');
+    assert.equal(JSON.parse(await readFile(f.marker, 'utf8')).state, 'running');
+    frame.resolve(true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.healthEvents.length, 1);
+    const [launch] = f.healthEvents;
+    assert.equal(launch.event, 'desktop_launch_finished');
+    assert.equal(launch.release_channel, 'stable');
+    assert.equal(launch.current_version, '0.1.0');
+    assert.equal(launch.startup_type, 'warm');
+    assert.equal(typeof launch.home_interactive_ms, 'number');
+    assert.equal(launch.home_interactive_ms, f.launches[0].home_interactive_ms);
+  });
+
+  test('an unresponsive renderer cannot lose a launch or report it twice on quit', async t => {
+    const frame = Promise.withResolvers();
+    const f = await desktopFixture(t, 'linux', false, 'silent', {}, 'system', { frame });
+    f.window.emit('ready-to-show');
+    f.app.emit('quit');
+    frame.resolve(true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.healthEvents.length, 1);
+    assert.equal(f.healthEvents[0].startup_type, 'cold');
+    assert.equal(f.healthEvents[0].outcome, 'success');
+    assert.equal(f.healthEvents[0].home_interactive_ms, undefined);
+  });
+
+  test('the first home frame is measured once even if the update module is late', async t => {
+    const tracking = Promise.withResolvers();
+    const f = await desktopFixture(t, 'darwin', false, 'silent', {}, 'system', { tracking });
+    assert.deepEqual(f.navigations, ['http://localhost/']);
+    assert.deepEqual(f.launches.map(item => item.event), ['desktop_startup']);
+    assert.ok(f.launches[0].home_interactive_ms >= f.launches[0].window_shown_ms);
+    tracking.resolve({ createUpdateTracking: () => ({ report() {}, flush() {} }) });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.launches.length, 1);
+  });
+}

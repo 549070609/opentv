@@ -3,7 +3,7 @@ import { readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileS
 import path from 'node:path';
 import type { OpenTvTracker } from '../../server/tracking.ts';
 import { classifyTrackingError } from '../../shared/tracking-config.ts';
-import { releaseVersion } from './desktopTracking.ts';
+import { desktopVersion } from './desktopTracking.ts';
 
 type Channel = 'stable' | 'candidate';
 const stages = ['electron', 'sidecar', 'window'] as const;
@@ -16,6 +16,7 @@ type Session = {
   release_channel: Channel;
   arch: string;
   state: State;
+  startup_type?: 'cold' | 'warm';
 };
 
 // Only inspect file metadata for an unclean exit. Never read or send a dump.
@@ -39,13 +40,13 @@ function hasDump(dir: string, start: number, end: number): boolean {
 export function createSessionHealth(
   tracker: Pick<OpenTvTracker, 'capture' | 'isActive' | 'flush'>,
   userData: string, version: string, channel: Channel,
-  elapsed = () => Math.round(process.uptime() * 1000),
+  elapsed = () => Math.round(process.uptime() * 1000), warm = false,
 ) {
   const marker = path.join(userData, 'desktop-session.json');
   const start = Date.now() - elapsed();
   const current: Session = {
-    sessionId: randomUUID(), startedAt: start, current_version: releaseVersion(version) ?? 'unknown',
-    release_channel: channel, arch: process.arch, state: 'electron',
+    sessionId: randomUUID(), startedAt: start, current_version: desktopVersion(version) ?? 'unknown',
+    release_channel: channel, arch: process.arch, state: 'electron', startup_type: warm ? 'warm' : 'cold',
   };
   let active = tracker.isActive();
 
@@ -74,7 +75,10 @@ export function createSessionHealth(
     if (!tracker.isActive()) return forget();
     tracker.capture(event, {
       current_version: session.current_version, release_channel: channel, arch: session.arch,
-      platform: process.platform, ...facts,
+      platform: process.platform,
+      ...(event === 'desktop_launch_finished' && (session.startup_type === 'warm' || session.startup_type === 'cold')
+        ? { startup_type: session.startup_type } : {}),
+      ...facts,
     }, { surface: 'desktop', sessionId: session.sessionId });
   }
 
@@ -84,7 +88,7 @@ export function createSessionHealth(
       const raw = readFileSync(marker, 'utf8');
       unlinkSync(marker);
       const previous: Session = JSON.parse(raw);
-      const previousVersion = releaseVersion(previous.current_version);
+      const previousVersion = desktopVersion(previous.current_version);
       if (previous.release_channel !== channel || !previousVersion ||
           !['x64', 'arm64', 'ia32', 'arm'].includes(previous.arch) ||
           !Number.isSafeInteger(previous.startedAt) || previous.startedAt <= 0 ||
@@ -115,17 +119,42 @@ export function createSessionHealth(
   const timing: { electron_ready_ms?: number; sidecar_ready_ms?: number; window_revealed_ms?: number } = {};
   let loaded = false;
   let finished = false;
+  let waiting = false;
+  let interactive: number | undefined;
+  let pendingDuration: number | undefined;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+
+  function reportSuccess() {
+    if (pendingDuration === undefined) return;
+    clearTimeout(timeout);
+    const duration_ms = pendingDuration;
+    pendingDuration = undefined;
+    capture(current, 'desktop_launch_finished', {
+      outcome: 'success', duration_ms, ...timing,
+      ...(interactive !== undefined && { home_interactive_ms: interactive }),
+    });
+  }
+
+  function frameSettled(ms?: number) {
+    waiting = false;
+    interactive = ms;
+    reportSuccess();
+  }
 
   function ready() {
     // ready-to-show may precede loadURL resolution (including an error page).
     if (finished || !loaded || timing.window_revealed_ms === undefined) return;
     finished = true;
     persist('running');
-    capture(current, 'desktop_launch_finished', { outcome: 'success', duration_ms: elapsed(), ...timing });
+    // Commit success immediately. Only delivery waits for the optional frame.
+    pendingDuration = elapsed();
+    if (waiting) timeout = setTimeout(reportSuccess, 10_000);
+    else reportSuccess();
   }
 
   // Closing the last window on macOS can leave a running app alive.
   function cancelLaunch() {
+    reportSuccess();
     if (finished) return;
     finished = true;
     forget();
@@ -157,14 +186,24 @@ export function createSessionHealth(
       timing.window_revealed_ms ??= elapsed();
       ready();
     },
-    loaded() { loaded = true; ready(); },
+    loaded(frame?: Promise<number | undefined>) {
+      if (finished || loaded) return;
+      loaded = true;
+      if (frame) {
+        waiting = true;
+        void frame.then(frameSettled, () => frameSettled());
+      }
+      ready();
+    },
     rendererGone(reason: string) {
       if (reason !== 'crashed' && reason !== 'oom') return;
       if (!finished) return new Error('Renderer crashed');
+      reportSuccess();
       if (current.state === 'running') persist('crashed');
     },
     cancelLaunch,
     end() {
+      reportSuccess();
       if (!finished) return cancelLaunch();
       if (current.state === 'running' || current.state === 'crashed') {
         persist(current.state === 'crashed' ? 'crashed' : 'exited');
