@@ -1085,6 +1085,8 @@ export class ProviderService {
       nextSettings = merged;
       const cleanedSources = sanitizeUiPreferenceSources(nextSources, nextUiPrefs);
       const nextConfig: OpenTvConfigFile = { ...cfg, settings: merged };
+      if (cfg.settings?.telemetryEnabled !== true || cfg.settings.diagnosticsEnabled !== true ||
+          !merged.telemetryEnabled || !merged.diagnosticsEnabled) delete nextConfig.nativeCrashReportsEnabled;
       if (Object.keys(cleanedSources).length > 0) {
         nextConfig.uiPreferenceSources = cleanedSources;
       } else {

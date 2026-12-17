@@ -42,8 +42,13 @@ export function startDiagnostics(options: {
     ? options.tracker : undefined;
   // Raw memory needs a separately approved build and consent at launch.
   // Enabling sharing later must never upload an earlier local-only dump.
-  let native = typeof __OPENTV_NATIVE_REPORTS__ !== 'undefined' && __OPENTV_NATIVE_REPORTS__
-    && gate?.isDiagnosticsActive() && gate.isActive() && readRecord(config)?.settings?.telemetryEnabled === true ? target : undefined;
+  function nativeAllowed() {
+    if (!gate?.isDiagnosticsActive() || !gate.isActive()) return false;
+    const record = readRecord(config);
+    return record?.nativeCrashReportsEnabled === true && record.settings?.telemetryEnabled === true
+      && record.settings.diagnosticsEnabled === true;
+  }
+  let native = typeof __OPENTV_NATIVE_REPORTS__ !== 'undefined' && __OPENTV_NATIVE_REPORTS__ && nativeAllowed() ? target : undefined;
   if (native) {
     // Never point an uploading handler at the local-only or another channel's database.
     const dir = path.join(crashDumps, 'upload-' + channel);
@@ -73,7 +78,7 @@ export function startDiagnostics(options: {
   let ended = false;
   function refreshConsent() {
     stability?.syncConsent();
-    if (uploading && (!gate?.isDiagnosticsActive() || !gate.isActive() || readRecord(config)?.settings?.telemetryEnabled !== true)) {
+    if (uploading && !nativeAllowed()) {
       try { crashReporter.setUploadToServer(false); uploading = false; }
       catch { logger.log('main', 'error', 'crashpad_opt_out_failed'); }
     }
