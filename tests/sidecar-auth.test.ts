@@ -35,6 +35,7 @@ test('desktop binds separate REST and MCP credentials to each launch and support
     const child = fork(new URL('./fixtures/desktop-sidecar.ts', import.meta.url), [], { env, timeout: 30000 });
     t.after(() => { if (child.exitCode === null) child.kill(); });
     const [{ url }] = await once(child, 'message');
+    assert.equal(await detectLiveRuntime({ serverUrl: url, env: { OPENTV_HOME: path.join(dir, 'other-profile') } }), null);
     const file = path.join(env.OPENTV_HOME, 'runtime.json');
     const runtime = JSON.parse(await readFile(file, 'utf8'));
     const request = (route: string, headers = {}, method = 'GET') => fetch(url + route, { headers, method });

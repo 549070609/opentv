@@ -6,6 +6,7 @@
 // 4. Accessibility/DOM element table formatting (inspired by freefall/elements.py)
 // 5. Code-enforced Guide mode sandbox + Safety Gate risk assessment (inspired by freefall/safety/gate.py)
 
+import { loopbackFetch } from './loopback-fetch.ts';
 import type { ProviderService } from './providers/store.ts';
 import type { ChatMessage } from './providers/atlascloud.ts';
 import {
@@ -1151,7 +1152,7 @@ export function createFreefallCommandStream(input: FreefallStreamInput): Readabl
       }
 
       try {
-        const upstream = await fetch(httpUrl, { redirect: 'error',
+        const upstream = await (target.kind === 'builtin-local' ? loopbackFetch : fetch)(httpUrl, { redirect: 'error',
           method: 'POST',
           headers: httpHeaders,
           body: JSON.stringify(bodyPayload),

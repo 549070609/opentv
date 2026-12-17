@@ -46,7 +46,7 @@ async function probeOriginHealth(origin: string, timeoutMs = 1_500): Promise<boo
     const res = await send(`${origin.replace(/\/+$/, '')}/api/health`, {
       signal: AbortSignal.timeout(timeoutMs),
     });
-    return res.ok;
+    return res.ok && res.headers.get('X-OpenTV-Auth') !== 'required';
   } catch {
     return false;
   }

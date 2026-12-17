@@ -1,3 +1,4 @@
+import { loopbackFetch } from './loopback-fetch.ts';
 import { receiveVisionSession, visionSession, voiceServices } from './voice-services.ts';
 // Local model inventory, auto-mirror selection (HuggingFace <-> hf-mirror),
 // exact byte-level speed telemetry, deterministic HTTP Range multi-file resumable downloader,
@@ -295,7 +296,8 @@ async function hasPartFiles(targetPath: string, depth = 0): Promise<boolean> {
 async function isHealthy(url?: string, headers?: HeadersInit): Promise<boolean> {
   if (!url) return false;
   try {
-    const res = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(500) });
+    const send = headers ? loopbackFetch : fetch;
+    const res = await send(url, { headers, redirect: 'error', signal: AbortSignal.timeout(500) });
     return res.ok;
   } catch {
     return false;
