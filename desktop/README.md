@@ -445,7 +445,8 @@ For manual stable releases, `mac_arm64_runner` can also select GitHub's
 require `runner.environment` to be `github-hosted`. The Blacksmith option
 requires a self-hosted macOS ARM64 runner whose name starts with
 `blacksmith-6vcpu-macos-15-`. The persistent `opentv-macos-arm64` Mac minis
-are excluded from public attestations. PR previews keep
+are excluded from public attestations, reject `sign=true` and never write the
+R2 release cache. PR previews keep
 GitHub's `macos-15`. [Verify release attestations](../docs/releasing-desktop.md#验证安装包来源和-sbom)
 against the candidate workflow and the main branch.
 Intel builds use GitHub's `macos-15-intel` so media tools, the Vela CLI and

@@ -80,7 +80,7 @@ gh workflow run desktop-candidate.yml -R github.com/nexu-io/opendesign-tv --ref 
 
 手动构建 Apple 芯片包时，`mac_arm64_runner` 默认使用 `blacksmith-6vcpu-macos-15`，也可改选 GitHub 托管的 `macos-15` 或 `macos-26`。这三个标签均可用于正式版证明。切换后重新核对 main SHA 和 run ID，勿混用两次产物。PR 预览仍使用 `macos-15`。
 
-正式版证明作业在检出和签名前核对实际运行环境。GitHub 托管标签要求 `runner.environment` 为 `github-hosted`。Blacksmith 要求 `self-hosted` 的 macOS ARM64 运行器，名称以 `blacksmith-6vcpu-macos-15-` 开头。常驻的 `opentv-macos-arm64` Mac mini 不签发证明。Intel Mac 仍使用 `macos-15-intel`，Windows 的 Certum 签名仍要求 GitHub 托管的 Windows 构建机。
+正式版证明作业在检出和签名前核对实际运行环境。GitHub 托管标签要求 `runner.environment` 为 `github-hosted`。Blacksmith 要求 `self-hosted` 的 macOS ARM64 运行器，名称以 `blacksmith-6vcpu-macos-15-` 开头。常驻的 `opentv-macos-arm64` Mac mini 不签发证明，拒绝 `sign=true` 的构建，也不写 R2 release 缓存；预热媒体缓存的 Apple 芯片作业改在 GitHub 托管的 `macos-15` 上运行。Intel Mac 仍使用 `macos-15-intel`，Windows 的 Certum 签名仍要求 GitHub 托管的 Windows 构建机。
 
 正式发版需启用 `include_mac_x64`、签名、公证和 `WINDOWS_SIGNER=ssign`。只有本仓库 main 上符合上述条件且更新渠道为 stable 的 `release · prod` 手动构建才会在各打包作业内签发公开来源证明和 SBOM 证明。正式发布拒绝缺少证明的候选，历史包仍可预演。
 
@@ -199,7 +199,7 @@ gh attestation verify "$sbom" -R "$repo" --signer-workflow "$repo/.github/workfl
 gh attestation verify "$installer" -R "$repo" --signer-workflow "$repo/.github/workflows/desktop-candidate.yml" --source-ref refs/heads/main --predicate-type https://cyclonedx.org/bom
 ```
 
-CycloneDX 1.6 清单记录构建输入，包含根目录和 desktop 锁文件中的开发、运行时和跨平台可选依赖，以及 `.media/SOURCES.txt` 中 FFmpeg、OpenH264 和 zlib 的源码版本与摘要。它没有枚举操作系统和编译器的全部组件。
+CycloneDX 1.6 清单记录构建输入，包含根目录和 desktop 锁文件中的开发、运行时和跨平台可选依赖，以及 `.media/SOURCES.txt` 中 FFmpeg、OpenH264 和 zlib 的源码版本与摘要。Mac 清单另含 `desktop/scripts/build-h3.mjs` 固定的 `antirez/h3.c` 源码版本与摘要。每个组件带许可证和 `scope`（随包为 `required`，仅构建用或不属于目标系统和架构的原生包为 `excluded`），`dependencies` 记录锁文件解析出的依赖关系，包括已安装的 peer 依赖。`serialNumber` 是由清单内容生成的 UUIDv5，同样的输入得到同样的编号。它没有枚举操作系统和编译器的全部组件。
 
 自动同步缺少 R2 配置或未确认写入成功时会报错，不清理附件、不发通知。此时 GitHub Release 已发布，修复配置后单独重试同步。手动补写缺配置时仍可跳过 R2，此时只能预览卡片，不更新正文、不发卡。同步不再提供删除附件的开关。
 
