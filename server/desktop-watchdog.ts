@@ -1,4 +1,5 @@
 import { monitorEventLoopDelay, type IntervalHistogram } from 'node:perf_hooks';
+import { refreshToolPath } from './executables.ts';
 import type { DiagnosticsRecorder } from './diagnostics.ts';
 
 export function parentGone(raw: string | undefined, probe = process.kill): boolean {
@@ -34,9 +35,15 @@ export function watchDesktopParent(close: () => Promise<void>, refresh?: () => v
     });
     process.once('disconnect', shutdown);
   }
-  const pid = process.env.OPENTV_PARENT_PID;
+  const env = process.env;
+  const pid = env.OPENTV_PARENT_PID;
   if (pid) {
-    const check = () => { if (parentGone(pid)) shutdown(); };
+    const check = () => {
+      if (parentGone(pid)) shutdown();
+      // Cached agent snapshots can bypass executable lookup entirely. Reuse
+      // the parent heartbeat for the local Windows registry reader only.
+      else if (!closing) refreshToolPath(env);
+    };
     setInterval(check, 3_000).unref();
     check();
   }

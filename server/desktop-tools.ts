@@ -41,6 +41,16 @@ function supplement(base: string, extra: string, platform: NodeJS.Platform) {
   return result;
 }
 
+async function applyPath(env: NodeJS.ProcessEnv, next: string) {
+  if (next === env.PATH) return;
+  env.PATH = next;
+  // A static snapshot may still be finishing against the old path.
+  // Drop it without initiating another scan or probing a third-party CLI.
+  clearAgentDiscoveryCache();
+  await waitForAgentDiscoveryIdle();
+  clearAgentDiscoveryCache();
+}
+
 type Probe = (file: string, args: string[], options: {
   env: NodeJS.ProcessEnv; cwd: string; timeout: number; maxBuffer: number; killSignal: 'SIGKILL';
 }) => Promise<{ stdout: string }>;
@@ -54,8 +64,8 @@ export function startDesktopTools(env: NodeJS.ProcessEnv, platform: NodeJS.Platf
       const read = bind();
       if (!base) return;
       const refresh = () => {
-        const next = supplement(base, read() || '', platform);
-        if (env.PATH !== next) env.PATH = next;
+        const registry = read();
+        if (typeof registry === 'string') void applyPath(env, supplement(base, registry, platform));
       };
       refresh();
       onToolLookup(env, refresh);
@@ -73,17 +83,10 @@ export function startDesktopTools(env: NodeJS.ProcessEnv, platform: NodeJS.Platf
   const command = shell === 'fish' ? "printf '\\000%s\\000' (string join : $PATH)" : "printf '\\000%s\\000' \"$PATH\"";
   return probe(env.SHELL, ['-ilc', command], {
     env: buildExternalAgentEnv(env), cwd: env.HOME, timeout: 4000, maxBuffer: 65536, killSignal: 'SIGKILL',
-  }).then(async ({ stdout }) => {
+  }).then(({ stdout }) => {
     const fields = stdout.split('\0');
     if (fields.length !== 3 || env.PATH !== base) return;
-    const next = supplement(base, fields[1], platform);
-    if (next === base) return;
-    env.PATH = next;
-    // A static snapshot can finish against the inherited path after login.
-    // Drop it without initiating another scan or probing any third-party CLI.
-    clearAgentDiscoveryCache();
-    await waitForAgentDiscoveryIdle();
-    clearAgentDiscoveryCache();
+    return applyPath(env, supplement(base, fields[1], platform));
   }).catch(() => {
     // Interactive profiles may fail or prompt. Keep the static PATH and never
     // forward startup output, which may include secrets.

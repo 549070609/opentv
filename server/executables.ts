@@ -16,8 +16,12 @@ export function onToolLookup(env: NodeJS.ProcessEnv, refresh: () => void) {
   lookupHooks.set(env, refresh);
 }
 
-export function toolPath(env: NodeJS.ProcessEnv) {
+export function refreshToolPath(env: NodeJS.ProcessEnv) {
   lookupHooks.get(env)?.();
+}
+
+export function toolPath(env: NodeJS.ProcessEnv) {
+  refreshToolPath(env);
   return env.PATH ?? env.Path ?? '';
 }
 

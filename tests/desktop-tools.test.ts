@@ -107,3 +107,25 @@ test('agent snapshots taken before a login PATH change are discarded without exe
   assert.equal((await codex())?.bin, binary);
   assert.equal((await codex())?.probeState, 'unchecked');
 });
+
+test('Windows registry changes expire cached snapshots even when no new binary lookup runs', async t => {
+  const { discoverLocalAgents, clearAgentDiscoveryCache } = await import('../server/agents/discovery.ts');
+  const { watchDesktopParent } = await import('../server/desktop-watchdog.ts');
+  const home = await mkdtemp(path.join(tmpdir(), 'cached '));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  t.after(clearAgentDiscoveryCache);
+  const env = { ...desktop, OPENTV_PARENT_PID: String(process.pid), HOME: home, USERPROFILE: home,
+    PATH: 'C:\\Tools', OPENTV_CONFIG_PATH: path.join(home, 'config.json') };
+  t.mock.property(process, 'env', env);
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let registry = '';
+  startDesktopTools(env, 'win32', () => () => registry);
+  watchDesktopParent(assert.fail);
+  const before = await discoverLocalAgents();
+  t.mock.timers.tick(3000);
+  assert.equal(await discoverLocalAgents(), before);
+  registry = 'D:\\Agent';
+  t.mock.timers.tick(3000);
+  assert.equal(env.PATH, 'C:\\Tools;D:\\Agent');
+  assert.notEqual(await discoverLocalAgents(), before);
+});
