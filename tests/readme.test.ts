@@ -11,6 +11,13 @@ import { ProjectStore } from '../server/projects/store.ts';
 const root = join(import.meta.dirname, '..');
 const readmes = ['README.md', 'README.zh-CN.md', 'README.ja.md', 'README.ko.md'];
 
+test('the contributor guide clones the current fork and enters its default directory', async () => {
+  const guide = await readFile(join(root, 'CONTRIBUTING.md'), 'utf8');
+  const [, repo] = BRAND.repositorySlug.split('/');
+  const commands = guide.match(/^git clone [^\r\n]+\r?\ncd [^\r\n]+/m)?.[0].split(/\r?\n/);
+  assert.deepEqual(commands, [`git clone https://github.com/<your-handle>/${repo}.git`, `cd ${repo}`]);
+});
+
 test('each Quick Start links to stable desktop installers before the GitHub fallback', async () => {
   const base = 'https://releases.open-design.ai/opentv/desktop/stable/latest/';
   const releases = `https://github.com/${BRAND.repositorySlug}/releases`;

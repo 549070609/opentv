@@ -22,7 +22,7 @@ Before opening an issue or pull request:
 Fork the repository, clone your fork, and create a topic branch from the latest `main`:
 
 ```sh
-git clone https://github.com/<your-handle>/opendesign-tv.git
+git clone https://github.com/<your-handle>/opentv.git
 cd opentv
 git checkout -b fix/my-change
 npm ci --include=optional
