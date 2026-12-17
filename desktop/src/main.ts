@@ -26,8 +26,8 @@ import { startMemorySampler } from './memory-sampler.ts';
 import { cacheDirectory, pruneOldCaches } from './compile-cache.ts';
 import type { createUpdateTracking } from './updateTracking.ts';
 import type { UpdateBanner } from './updateBanner.ts';
-import { draftHandler } from './canvasDraftIpc.ts';
-import { guardCanvasLeave } from './canvasLeave.ts';
+import { draftHandler } from './canvasDraftFrame.ts';
+import type { guardCanvasLeave } from './canvasLeave.ts';
 import { startDiagnostics } from './observability.ts';
 import { resolveIsolatedDesktopHome } from '../../server/config-path.ts';
 import { resolveDesktopConfigPath, readPersistedDesktopPreferences, resolveDesktopStartupTheme } from './preferences.ts';
@@ -367,20 +367,6 @@ async function requestRelaunch(win: BrowserWindow | null, beforeRelaunch?: () =>
   return Boolean(relaunchAfterStop);
 }
 
-async function confirmDiscard(win: BrowserWindow) {
-  const t = strings();
-  const result = await dialog.showMessageBox(win, {
-    title: 'OpenDesign TV',
-    type: 'info',
-    message: t.saveFailed,
-    detail: t.leaveWarning,
-    buttons: t.leaveButtons,
-    defaultId: 0,
-    cancelId: 0,
-  });
-  return result.response === 1;
-}
-
 function resolveDesktopIconPath(): string | undefined {
   const candidates = [
     path.resolve(srcDir, '..', 'build', 'icon.png'),
@@ -498,7 +484,7 @@ function registerIpc(): void {
     });
   }
   ipcMain.handle('opentv:canvas-drafts', draftHandler(() => mainWindow,
-    async () => (await import('./canvasDrafts.ts')).desktopDrafts(profile, API_ENV)));
+    async () => (await import('./canvasDraftIpc.ts')).createDraftHandler(profile, API_ENV)));
   handle('opentv:storage', async (win, command: StorageCommand, group: StorageGroup) => {
     const frame = win.webContents.mainFrame;
     // Recheck after asynchronous scans and the native confirmation dialog.
@@ -769,7 +755,7 @@ function installMenu(): void {
 
 function openMainWindow(preferences = readDesktopPreferences(), initial = false): Promise<void> {
   if (startupFailed || shutdown.active) return Promise.resolve();
-  if (mainWindow) return opening ?? Promise.resolve();
+  if (mainWindow || opening) return opening ?? Promise.resolve();
   // A Mac window can close before its service is ready. Its pending launch
   // must neither block a reopen nor drain activations for the replacement.
   const task = createMainWindow(preferences, initial).finally(() => {
@@ -781,6 +767,10 @@ function openMainWindow(preferences = readDesktopPreferences(), initial = false)
 }
 
 async function createMainWindow(preferences: typeof startupPreferences, initial: boolean): Promise<void> {
+  // Load the guard before creating the first window. A closing window
+  // never has to load code to wait for its pending SQLite removals.
+  const { guardCanvasLeave, confirmDiscard } = await import('./canvasLeave.ts');
+  if (startupFailed || shutdown.active) return;
   const preloadPath = path.join(srcDir, 'preload.cjs');
   const savedTheme = preferences.theme;
   if (savedTheme === 'system' || savedTheme === undefined) {
@@ -821,7 +811,7 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
   });
 
   // A cancelled close must leave startup untouched, including on macOS.
-  afterCanvasSave = guardCanvasLeave(win, () => startupFailed || shutdown.active, () => confirmDiscard(win), {
+  afterCanvasSave = guardCanvasLeave(win, () => startupFailed || shutdown.active, () => confirmDiscard(win, dialog, strings()), {
     canFlush: recovery.canFlush,
     onCloseApproved() {
       closing = true;
