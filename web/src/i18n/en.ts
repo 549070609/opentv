@@ -73,7 +73,6 @@ export const en = {
     apiBalanceLabel: 'API Balance',
     cloudBalance: 'Available cloud balance',
     usageDetails: 'Usage details',
-    creditsCost: 'Credits & Cost',
     memberCenter: 'Membership',
     settings: 'Settings',
     feedback: 'Feedback',
