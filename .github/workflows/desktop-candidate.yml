@@ -75,7 +75,7 @@ on:
         default: auto
         options: [auto, stable, test, none]
       mac_arm64_runner:
-        description: Apple silicon runner (Blacksmith or GitHub-hosted for stable releases, Mac minis cannot attest)
+        description: Apple silicon runner (Blacksmith or GitHub-hosted for signed builds, the Mac mini only builds unsigned packages)
         type: choice
         default: blacksmith-6vcpu-macos-15
         options:
@@ -205,6 +205,10 @@ jobs:
               if (process.env.INCLUDE_MAC_X64 === "true") include.push({ runner: "macos-15-intel", arch: "x64" });
               if (process.env.INCLUDE_LINUX === "true") include.push(platforms.linux);
             }
+            // The persistent Mac mini also runs tests, so it must never hold signing keys.
+            if (process.env.SIGN === "true" && include.some(entry => entry.host === "opentv-macos-arm64")) {
+              throw new Error("Signed builds cannot use the persistent Mac mini. Choose an ephemeral Apple silicon runner.");
+            }
             console.log(JSON.stringify({ include }));
           ')
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
@@ -217,7 +221,7 @@ jobs:
     needs: validate
     environment: &package_environment >-
       ${{ matrix.certum && needs.validate.outputs.signing_ready == 'true' && 'windows-signing' ||
-          inputs.profile == 'release' && !matrix.certum && github.ref == 'refs/heads/main' && 'ci-cache-write' || '' }}
+          inputs.profile == 'release' && !matrix.certum && matrix.host != 'opentv-macos-arm64' && github.ref == 'refs/heads/main' && 'ci-cache-write' || '' }}
     concurrency: &package_concurrency
       group: ${{ matrix.certum && 'opentv-windows-signing' || format('desktop-{0}-{1}-{2}', github.run_id, github.run_attempt, matrix.runner) }}
       # Serialize Certum sessions without evicting other pending releases.
@@ -374,7 +378,7 @@ jobs:
           .media/ffmpeg -hide_banner -encoders | grep libopenh264
           .media/ffprobe -version
       - name: Save native media tools to R2
-        if: inputs.profile == 'release' && github.ref == 'refs/heads/main' && !matrix.certum && steps.media_r2.outputs.cache-hit != 'true'
+        if: inputs.profile == 'release' && github.ref == 'refs/heads/main' && !matrix.certum && matrix.host != 'opentv-macos-arm64' && steps.media_r2.outputs.cache-hit != 'true'
         shell: bash
         env:
           R2_CACHE_BUCKET: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_BUCKET }}
@@ -773,7 +777,7 @@ jobs:
             desktop/release/OpenDesign-TV-*.blockmap
             desktop/release/latest*.yml
       - name: Save Electron cache to R2
-        if: inputs.profile == 'release' && github.ref == 'refs/heads/main' && !matrix.certum && steps.electron_r2.outputs.cache-hit != 'true'
+        if: inputs.profile == 'release' && github.ref == 'refs/heads/main' && !matrix.certum && matrix.host != 'opentv-macos-arm64' && steps.electron_r2.outputs.cache-hit != 'true'
         shell: bash
         env:
           R2_CACHE_BUCKET: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_BUCKET }}

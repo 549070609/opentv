@@ -1,14 +1,23 @@
 # CI, desktop trust boundaries, packaging and release infrastructure.
 /.github/ @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
+/desktop/build/ @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
+/desktop/config/ @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
 /desktop/electron-builder.yml @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
 /desktop/src/ @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
 /desktop/scripts/ @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
+/scripts/ci/ @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
 /scripts/release/ @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
+/scripts/sign-desktop-config.ts @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
 /scripts/windows-signing/ @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
 /shared/external-urls.ts @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
 /shared/api-environment.ts @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
+/shared/runtime-config.ts @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
 /shared/test-endpoints.ts @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
 /server/agent-models/ @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
+/server/desktop-extra-ca.ts @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
 /server/mcp/ @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
+/server/signed-config/ @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
 /.npmrc @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
 /desktop/.npmrc @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
+/integrations/dsh/.npmrc @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
+/packages/opentv/.npmrc @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen
