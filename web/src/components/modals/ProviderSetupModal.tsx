@@ -152,6 +152,16 @@ export function ProviderSetupModal({ pendingAction }: ProviderSetupModalProps) {
         }
         return;
       }
+      // ModalDialog contains bubbling shortcuts once focus moves inside it.
+      // Preserve the Settings detour for a pending agent message on return.
+      if (isMod && e.key === ',' && !e.defaultPrevented && !e.isComposing &&
+          pendingAction?.kind === 'agent-message' && e.target instanceof Element &&
+          e.target.closest('.otv-setup-modal')) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        openSettings();
+        return;
+      }
       if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -166,7 +176,7 @@ export function ProviderSetupModal({ pendingAction }: ProviderSetupModalProps) {
     };
     window.addEventListener('keydown', guard, true);
     return () => window.removeEventListener('keydown', guard, true);
-  }, [closeModal, entryId, resuming, setupTrigger, setupWorkId]);
+  }, [closeModal, entryId, openSettings, pendingAction?.kind, resuming, setupTrigger, setupWorkId]);
 
   const forceSetup =
     pendingAction && 'forceSetup' in pendingAction && Boolean(pendingAction.forceSetup);

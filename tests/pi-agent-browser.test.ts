@@ -540,6 +540,8 @@ test('first stage messages and setup replay persist the actual session destinati
               assert.equal((await handle.store.getCanvas(project.id, canvas.id)).nodes[0].data.prompt, legacy);
               // Settings unmounts the modal. Repeated detours must keep the same retry destination.
               for (let visit = 0; visit < 2; visit++) {
+                // Exercise the shortcut from inside the dialog on both visits.
+                await page.focus(confirm);
                 await page.keyboard.down('Control');
                 await page.keyboard.press(',');
                 await page.keyboard.up('Control');
