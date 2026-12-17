@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { buildExternalAgentEnv } from './agents/environment.ts';
 import { currentRegistrySignal, spawnManaged, stopChild } from './child-processes.ts';
 import pins from '../shared/local-models.json' with { type: 'json' };
-import { downloadModel, expectedBytes, modelProgress, removeModelFiles, verifiedModel, type ModelLocation } from './local-model-weights.ts';
+import { downloadModel, expectedBytes, modelProgress, removeModelFiles, reserveModelUse, verifiedModel, type ModelLocation } from './local-model-weights.ts';
 import { resolveOpenSkydiveHome } from './openskydive-home.ts';
 
 const OPENSKYDIVE_DIR = resolveOpenSkydiveHome();
@@ -636,6 +636,16 @@ export async function startLocalVlmServer(): Promise<{ ok: boolean; running?: bo
     }
   }
 
+  const release = await reserveModelUse();
+  try {
+    return await launchVlm(scriptPath, release);
+  } catch (error) {
+    await release?.();
+    throw error;
+  }
+}
+
+async function launchVlm(scriptPath: string, release?: () => Promise<void>) {
   localVlmState.starting = true;
   localVlmState.lastError = undefined;
 
@@ -658,6 +668,7 @@ export async function startLocalVlmServer(): Promise<{ ok: boolean; running?: bo
     },
   );
   localVlmState.proc = proc;
+  proc.once('close', () => { void release?.(); });
 
   let errTail = '';
   proc.stderr?.on('data', (chunk: Buffer) => {

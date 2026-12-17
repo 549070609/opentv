@@ -26,7 +26,7 @@ export function storageLayout(paths: Paths) {
     runtime: paths.runtime,
     roots: {
       projects: [paths.projects],
-      models: [path.join(data, 'local-h3', 'models', 'MiniMax-H3')],
+      models: [path.join(data, 'local-h3', 'models', 'MiniMax-H3'), path.join(data, 'openskydive')],
       templates: [path.join(paths.cache, 'template-bundles')],
       vision: [path.join(paths.temp, 'opentv-vision-face-cluster-v1')],
       logs: [paths.logs, path.join(data, 'logs')],
@@ -83,6 +83,16 @@ interface Entry {
   mtimeMs: number;
 }
 
+// Keep the digest catalog out of the main startup graph. Only the default
+// installation belongs to the desktop. Never follow user-configured roots.
+async function openSkydiveFiles() {
+  const { default: models } = await import('../../shared/local-models.json', { with: { type: 'json' } });
+  return new Set(Object.values(models).flatMap(model => model.files.flatMap(file => {
+    const name = model.folder + '/' + file.path;
+    return [name, name + '.part'];
+  })));
+}
+
 async function inspect(paths: Paths, group: StorageGroup, writable: boolean) {
   const roots = storageLayout(paths).roots[group];
   // Match automatic retention. A custom cache may belong to other tools.
@@ -100,6 +110,7 @@ async function inspect(paths: Paths, group: StorageGroup, writable: boolean) {
         row.partial = true;
         continue;
       }
+      const sky = group === 'models' && index === 1 ? await openSkydiveFiles() : undefined;
       const before = row.bytes;
       const stack = [root];
       let marker: Entry | undefined;
@@ -129,11 +140,13 @@ async function inspect(paths: Paths, group: StorageGroup, writable: boolean) {
           const relative = path.relative(root, file).split(path.sep).join('/');
           const { ino, dev, size, mtimeMs } = stat;
           const item = { file, ino, dev, size, mtimeMs };
-          if (group === 'models' && relative === '.fl2va-complete') marker = item;
+          if (sky) {
+            if (sky.has(relative)) candidates.push(item);
+          } else if (group === 'models' && relative === '.fl2va-complete') marker = item;
           else if (managed(group, relative, index)) candidates.push(item);
         }
       }
-      if (group === 'models' && candidates.length) {
+      if (group === 'models' && !sky && candidates.length) {
         const install = path.join(paths.home, '.opentv', 'local-h3');
         const receipt = lstatSync(receiptPath(install), { throwIfNoEntry: false });
         // New installs carry a fingerprint receipt. Never fall back to an old
@@ -150,7 +163,7 @@ async function inspect(paths: Paths, group: StorageGroup, writable: boolean) {
           row.reclaimable += entry.size;
         }
       }
-      if (!folder || before === 0) folder = root;
+      if ((!sky || row.bytes > before) && (!folder || before === 0)) folder = root;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') row.partial = true;
     }
