@@ -1912,6 +1912,7 @@ export function VoiceCompanion() {
             transcript: cleaned,
             isFinalPause,
             localOnly,
+            modelSpec: visionModelSpecRef.current,
             context: collectUiContext(),
             history: buildChronologicalHistory(feedRef.current, 2),
           }),
