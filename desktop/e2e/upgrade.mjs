@@ -69,10 +69,11 @@ try {
   assert.equal(installedVersion(), previous);
   await verifyProject(seed, config, before.origin);
   const staged = win && mode === 'quit' ? await stagedInstaller(root, env.LOCALAPPDATA, feed) : undefined;
-  if (mode === 'restart') {
-    await restart();
-    await until(() => assert.equal(child.exitCode, 0), 180_000);
-  }
+  if (mode === 'restart') await restart();
+  else await windowAction('Close', before.pid);
+  // Squirrel can spend 120s verifying on quit. Only release the CDP
+  // connection after the native exit, outside the launcher's kill deadline.
+  await until(() => assert.equal(child.exitCode, 0), 180_000);
   await app.close();
   app = undefined;
   await until(() => assert.equal(installedVersion(), feed.version), 180_000);

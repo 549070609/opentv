@@ -97,6 +97,13 @@ test('installed upgrade uses Chromium for both launches and never needs a main-p
   assert.match(source, /app = await launchPackaged\([\s\S]*?feed\.args[\s\S]*?app = await launchPackaged\(options\)/);
 });
 
+test('normal quit allows the native updater to finish before CDP cleanup', async () => {
+  const source = await readFile(new URL('./upgrade.mjs', import.meta.url), 'utf8');
+  // Squirrel verification alone can take 120 seconds on quit. The generic
+  // launcher's 20-second close deadline would kill a healthy installation.
+  assert.match(source, /windowAction\('Close', before\.pid\)[\s\S]*child\.exitCode, 0\), 180_000\)[\s\S]*await app\.close\(\)/);
+});
+
 for (const previous of ['0.1.2', '0.1.3']) {
   test(previous + ' stages via the renderer, chooses Later and uses the available restart UI', async () => {
     const { stageUpdate } = await import('./upgrade-driver.mjs');
