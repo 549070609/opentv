@@ -266,6 +266,22 @@ test('upgrade requires successful signing checks for the selected architectures 
   assert.throws(() => verify(job('x64', windows, 'skipped'), job('arm64', mac)), /Expected signed/);
   assert.throws(() => verify(job('x64', windows), job('x64', mac)), /Expected signed/);
   assert.throws(() => verify(job('x64', windows), job('arm64', mac, 'failure')), /Expected signed/);
+  const intel = job('x64', mac);
+  intel.name = 'package (macos-15-intel, x64)';
+  verify(job('x64', windows), job('arm64', mac), intel);
+  intel.steps[0].conclusion = 'skipped';
+  assert.throws(() => verify(job('x64', windows), job('arm64', mac), intel), /Expected signed/);
+});
+
+test('Intel install checks select their own Mac candidate and produce unique reports', () => {
+  const { jobs: { verify } } = parse(readFileSync(new URL('../.github/workflows/desktop-install-check.yml', import.meta.url), 'utf8'));
+  const intel = verify.strategy.matrix.include.find((entry: { os: string }) => entry.os === 'macos-15-intel');
+  assert.equal(intel.artifact, '*-' + intel.os + '-x64');
+  const select = verify.steps.find((step: { run?: string }) => step.run?.includes('candidateCommit'));
+  assert.equal(select.env.INSTALL_OS, '${{ matrix.os }}');
+  assert.match(select.run, /if \[\[ "\$INSTALL_OS" == macos-15-intel \]\] &&/);
+  assert.doesNotMatch(select.run, /"\$PATTERN" ==/);
+  assert.match(verify.steps.at(-1).with.name, /matrix\.os/);
 });
 
 test('desktop previews supply the reusable candidate contract and resolve a valid update channel', () => {
