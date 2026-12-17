@@ -77,6 +77,9 @@ test('voice only requests microphone access when a transcription service is avai
   });
   await start();
   await page.waitForFunction(() => document.body.dataset.capture === 'requested');
+  await page.click('.otv-sk-pill-main');
+  await page.waitForSelector('.otv-sk-toggle');
+  assert.match(await page.evaluate(() => document.body.innerText), /Local|本地语音/);
 });
 
 for (const hosted of [true, false]) {

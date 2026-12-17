@@ -61,6 +61,10 @@ test('explicit transcription servers can omit GET / while still accepting audio'
     const status = await (await routes.request('/status')).json();
     const result = await (await routes.request('/transcribe', { method: 'POST', body: new Uint8Array(256) })).json();
     if (!status.whisperReady || result.text !== 'hello') process.exitCode = 1;
+    globalThis.fetch = async (url, init) => new Response(null, {
+      status: new URL(url).pathname === '/v1/audio/transcriptions' && init?.method === 'HEAD' ? 405 : 401,
+    });
+    if (!(await (await routes.request('/status?speech=1')).json()).whisperReady) process.exitCode = 1;
   `;
   const child = spawn(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', script], {
     env: { OPENTV_VOICE_WHISPER_URL: 'http://localhost:9012/v1/audio/transcriptions' }, stdio: 'inherit',

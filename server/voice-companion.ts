@@ -1162,9 +1162,12 @@ export function voiceCompanionRoutes(providers?: ProviderService): Hono {
     ].map(async endpoint => {
       if (!endpoint) return false;
       try {
-        const res = await fetch(new URL('/', endpoint), { redirect: 'error', signal: AbortSignal.timeout(800) });
-        // Transcription-only servers often have no GET / health route.
-        return res.ok || ((endpoint === voice.whisper || endpoint === voice.sensevoice) && [404, 405].includes(res.status));
+        const speech = endpoint === voice.whisper || endpoint === voice.sensevoice;
+        const res = await fetch(speech ? endpoint : new URL('/', endpoint), {
+          method: speech ? 'HEAD' : 'GET', redirect: 'error', signal: AbortSignal.timeout(800),
+        });
+        // A POST-only route may have no HEAD handler.
+        return res.ok || (speech && [404, 405, 501].includes(res.status));
       } catch {
         // fail-open: Optional external services are reported as unavailable.
         return false;

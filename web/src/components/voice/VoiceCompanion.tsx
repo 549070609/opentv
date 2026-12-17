@@ -2154,6 +2154,7 @@ export function VoiceCompanion() {
       useAppStore.getState().pushToast(t.transcriptionUnavailable, 'info');
       return;
     }
+    setSttEngine('local');
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
