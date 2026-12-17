@@ -196,6 +196,10 @@ test('canvas errors, notifications and navigation leave adjacent controls clear'
     }
     await page.click('[aria-label="全部功能"]');
     await page.click('[data-testid="drawer-expand-btn"]');
+    // The expanding drawer moves its close button. Measure and click it at its final position.
+    await page.$eval('.otv-drawer-expanded', async drawer => {
+      await Promise.all(drawer.getAnimations().map(animation => animation.finished));
+    });
     await page.click('[data-testid="rail-sculta-3d-btn"]');
     await page.waitForSelector('.otv-toast-stack > *', { visible: true });
     const toastClear = await page.evaluate(() => {

@@ -53,6 +53,21 @@ test('desktop accessibility and connection feedback', async t => {
   await page.goto(url + buildWorkspacePath(project.id, 'canvas', canvas.id));
   await page.waitForSelector('.otv-tab-pill');
   const fire = (type: string) => page.evaluate(name => document.body.dispatchEvent(new Event(name, { bubbles: true })), type);
+  await t.test('forced colors show the keyboard focus ring before any dialog loads', async () => {
+    const cdp = await page.createCDPSession();
+    const features = [{ name: 'forced-colors', value: 'active' }];
+    try {
+      await cdp.send('Emulation.setEmulatedMedia', { features });
+      await page.focus('.otv-tab-pill');
+      assert.deepEqual(await page.$eval('.otv-tab-pill', el => {
+        const style = getComputedStyle(el);
+        return [style.outlineStyle, style.outlineWidth, style.outlineOffset];
+      }), ['solid', '2px', '-2px']);
+    } finally {
+      await cdp.send('Emulation.setEmulatedMedia', { features: [] });
+      await cdp.detach();
+    }
+  });
   const setNetwork = (type: string) => page.evaluate(value => {
     const connection = Reflect.get(navigator, 'connection');
     connection.effectiveType = value;
@@ -169,6 +184,8 @@ test('desktop accessibility and connection feedback', async t => {
     await wait('');
   });
   await t.test('folder dialog labels controls, traps Tab and restores focus on Escape', async () => {
+    await page.bringToFront();
+    await page.waitForFunction(() => document.hasFocus() && document.visibilityState === 'visible');
     await page.focus('[data-testid="project-title-input"]');
     await page.evaluate(() => Reflect.get(window, 'openFolder')());
     const modal = '[data-testid="link-folder-modal"]';
@@ -179,7 +196,7 @@ test('desktop accessibility and connection feedback', async t => {
       await page.keyboard.press('Tab');
       // Base UI passes through a focus guard before wrapping to the first control.
       assert.equal(await page.$('#root :focus'), null);
-      await page.waitForSelector(modal + ' :focus', { timeout: 1500 });
+      await page.waitForSelector(modal + ' [role="dialog"] :focus', { timeout: 1500 });
       assert.ok(await page.$(modal + ' :focus'));
     }
     await page.keyboard.press('Escape');

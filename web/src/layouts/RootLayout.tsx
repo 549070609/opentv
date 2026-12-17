@@ -17,6 +17,8 @@ import { ProjectActionsProvider } from '../components/chrome/ProjectActions';
 import { ProjectTabBar } from '../components/chrome/ProjectTabBar';
 import { LazyBoundary } from '../components/common/RouteBoundary';
 import { LoginNotice } from '../components/chrome/LoginNotice';
+import { LazyStyle } from '../components/common/LazyStyle';
+import focusStyles from '../components/modals/modal-dialog.css?inline';
 import { LazyModalHost } from '../components/modals/LazyModalHost';
 import { useUpdateReady } from '../components/updates/updateReady';
 const LazyUpdateReadyNotice = lazy(() => import('../components/updates/UpdateReadyNotice'));
@@ -509,6 +511,7 @@ export function RootLayout() {
         </BillingProvider>
       </ProjectActionsProvider>
 
+      <LazyStyle id="desktop-focus" css={focusStyles} />
       <LazyModalHost />
       {!mountedBuild && !hosted && <LoginNotice />}
       {!hosted && updateReady && !updateReady.dismissed && (

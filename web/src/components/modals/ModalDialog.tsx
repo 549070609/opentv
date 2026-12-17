@@ -1,7 +1,6 @@
 import { Dialog } from '@base-ui/react/dialog';
 import { use, type CSSProperties, type ReactNode } from 'react';
 import { PortalContainer } from '../../productRoot';
-import './modal-dialog.css';
 
 export const ModalTitle = Dialog.Title;
 
