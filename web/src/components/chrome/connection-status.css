@@ -21,3 +21,14 @@
   box-shadow: var(--otv-shadow-lg);
   pointer-events: none;
 }
+
+.otv-connection[data-connection="slow"] {
+  display: flex;
+  align-items: center;
+  gap: var(--od-space-8);
+  padding-right: var(--od-space-8);
+}
+
+.otv-connection button {
+  pointer-events: auto;
+}

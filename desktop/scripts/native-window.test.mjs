@@ -144,6 +144,16 @@ export function nativeWindowTests(desktopFixture) {
     assert.equal(sender.replacement, 'hello');
   });
 
+  test('Windows and Linux page zoom leave AltGr text input and canvas shortcuts alone', async t => {
+    for (const platform of ['win32', 'linux']) {
+      const { menu } = await desktopFixture(t, platform, false, 'silent');
+      const shortcuts = ['zoomIn', 'zoomOut', 'resetZoom'].map(role =>
+        menu.flatMap(item => item.submenu ?? []).find(item => item.role === role).accelerator);
+      assert.equal(new Set(shortcuts).size, 3);
+      for (const shortcut of shortcuts) assert.match(shortcut, /^Ctrl\+F\d+$/);
+    }
+  });
+
   test('native page zoom has keyboard commands separate from canvas shortcuts', async t => {
     const { menu, event: { sender } } = await desktopFixture(t, 'darwin', false, 'silent');
     assert.ok(sender.zoomLimits[1] >= 2);

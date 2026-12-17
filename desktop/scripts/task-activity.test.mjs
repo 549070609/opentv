@@ -28,7 +28,7 @@ test('attachment preparation and context compaction do not announce a finished u
   }
 });
 
-async function fixture(t, show, locale = 'en-US', realTime = false) {
+async function fixture(t, show, locale = 'en-US', realTime = false, getWindow) {
   if (!realTime) t.mock.timers.enable({ apis: ['setTimeout'] });
   const { watchTasks } = await import('../src/taskActivity.ts');
   const child = new EventEmitter();
@@ -47,7 +47,7 @@ async function fixture(t, show, locale = 'en-US', realTime = false) {
     stop: id => actions.push('stop-' + id),
   };
   const send = (id, status, progress = 0) => child.emit('message', { type: 'opentv:activity', id, status, progress });
-  const refresh = watchTasks(child, power, notice, () => win, () => actions.push('focus'), () => locale);
+  const refresh = watchTasks(child, power, notice, getWindow ?? (() => win), () => actions.push('focus'), () => locale);
   return { actions, win, child, send, refresh };
 }
 
@@ -75,6 +75,22 @@ test('foreground, waiting, expired and disconnected tasks release without stale 
   child.emit('disconnect');
   send('four', 'completed');
   assert.deepEqual(actions, Array(4).fill(['prevent-app-suspension', 2, 'stop-0', -1]).flat());
+});
+
+test('completion after window destruction releases the blocker without notifying or querying focus', async t => {
+  const { actions, send, win } = await fixture(t);
+  send('one', 'running');
+  win.isDestroyed = () => true;
+  win.isFocused = () => { throw new Error('Object has been destroyed'); };
+  send('one', 'completed');
+  assert.deepEqual(actions, ['prevent-app-suspension', 2, 'stop-0']);
+});
+
+test('a closed window does not receive an error notice', async t => {
+  const { actions, send } = await fixture(t, undefined, 'en-US', false, () => null);
+  send('one', 'running');
+  send('one', 'error');
+  assert.deepEqual(actions, ['prevent-app-suspension', 'stop-0']);
 });
 
 test('notifications release native listeners after a missing close or synchronous failure', async t => {
@@ -172,6 +188,9 @@ for (const [name, good, bad, expected, stopOnError = false, cancel = 0] of [
       { kind: 'workflow', projectId: project.id, canvasId: canvas.id },
       ({ jobId, signal }) => executor.runWorkflow(project.id, canvas.id, { jobId, signal, all: true, stopOnError, concurrency: 1 }));
     const terminal = await finished.promise;
+    // Queued child cancellation restores node status asynchronously. Drain those
+    // writes before removing the temporary canvas directory.
+    if (cancel) await Promise.all(executor.canvasWriteQueues.values());
     const job = executor.getJob(queued.jobId);
     if (stopOnError) {
       assert.equal(job.status, 'error');

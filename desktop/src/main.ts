@@ -642,6 +642,7 @@ function registerIpc(): void {
 let menuUpdateVersion: string | undefined;
 let menuStrings: ReturnType<typeof strings>;
 function installMenu(): void {
+  const isMac = platform === 'darwin';
   const readyVersion = menuUpdateVersion;
   const t = strings();
   const checkItem = {
@@ -650,7 +651,7 @@ function installMenu(): void {
     click: () => { void checkForUpdates()?.catch(() => {}); },
   };
   const template: Array<Record<string, unknown>> = [
-    ...(platform === 'darwin'
+    ...(isMac
       ? [{
           label: 'OpenDesign TV',
           submenu: [
@@ -681,17 +682,17 @@ function installMenu(): void {
         {
           label: t.newProject,
           accelerator: 'CmdOrCtrl+N',
-          registerAccelerator: platform === 'darwin',
+          registerAccelerator: isMac,
           click: () => dispatchMenuAction('new-project'),
         },
         {
           label: t.connect,
           accelerator: 'CmdOrCtrl+O',
-          registerAccelerator: platform === 'darwin',
+          registerAccelerator: isMac,
           click: () => dispatchMenuAction('link-folder'),
         },
         { type: 'separator' },
-        ...(platform === 'darwin'
+        ...(isMac
           ? [{ role: 'close', label: t.close }]
           : [{ role: 'quit', label: t.quit }]),
       ],
@@ -712,16 +713,16 @@ function installMenu(): void {
       label: t.view,
       submenu: [
         { label: t.reload, accelerator: 'CmdOrCtrl+R', click: () => dispatchMenuAction('reload-app') },
-        // Keep Ctrl/Cmd +/- and 0 available to the canvas and timeline.
-        { role: 'zoomIn', accelerator: 'CmdOrCtrl+Alt+=' },
-        { role: 'zoomOut', accelerator: 'CmdOrCtrl+Alt+-' },
-        { role: 'resetZoom', accelerator: 'CmdOrCtrl+Alt+0' },
+        // Reserve canvas shortcuts and avoid Ctrl+Alt (AltGr) on international keyboards.
+        { role: 'zoomIn', accelerator: isMac ? 'Cmd+Alt+=' : 'Ctrl+F10' },
+        { role: 'zoomOut', accelerator: isMac ? 'Cmd+Alt+-' : 'Ctrl+F9' },
+        { role: 'resetZoom', accelerator: isMac ? 'Cmd+Alt+0' : 'Ctrl+F8' },
         { role: 'toggleDevTools', label: t.devTools },
         { type: 'separator' },
         { role: 'togglefullscreen', label: t.fullscreen },
       ],
     },
-    ...(platform === 'darwin' ? [{
+    ...(isMac ? [{
       role: 'windowMenu',
       label: t.window,
       submenu: [

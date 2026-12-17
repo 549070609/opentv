@@ -30,8 +30,9 @@ export function watchTasks(
   }
 
   function notify(outcome: 'completed' | 'error', failedNodes: unknown) {
-    if (window()?.isFocused() || !Notice.isSupported()) return;
     try {
+      const win = window();
+      if (!win || win.isDestroyed() || win.isFocused() || !Notice.isSupported()) return;
       const copy = notices[locale()];
       let body = copy[outcome];
       if (outcome === 'error' && typeof failedNodes === 'number' && Number.isSafeInteger(failedNodes) && failedNodes > 0) {

@@ -16,7 +16,13 @@ test('desktop accessibility and connection feedback', async t => {
     projectsDir: join(root, 'projects'), configPath: join(root, 'config.json'),
     templatesPath: join(root, 'templates.json'), enableWatcher: false, writeRuntimeState: false,
   });
-  const { project, canvas } = await studio.store.createProject({ name: 'Project A' });
+  const { project, canvas } = await studio.store.createProject({
+    name: 'Project A',
+    initialNodes: [{
+      id: 'story', type: 'text', position: { x: 0, y: 0 },
+      data: { nodeType: 'text', status: 'idle', label: 'Story', prompt: 'helo' },
+    }],
+  });
   const { url } = await studio.listen(0, '127.0.0.1');
   const browser = await launchBrowser(t, { executablePath, args: ['--no-sandbox'] });
   t.after(async () => {
@@ -47,6 +53,66 @@ test('desktop accessibility and connection feedback', async t => {
   await page.goto(url + buildWorkspacePath(project.id, 'canvas', canvas.id));
   await page.waitForSelector('.otv-tab-pill');
   const fire = (type: string) => page.evaluate(name => document.body.dispatchEvent(new Event(name, { bubbles: true })), type);
+  const setNetwork = (type: string) => page.evaluate(value => {
+    const connection = Reflect.get(navigator, 'connection');
+    connection.effectiveType = value;
+    connection.dispatchEvent(new Event('change'));
+  }, type);
+  const settle = (ms: number) => page.evaluate(delay => new Promise(resolve => setTimeout(resolve, delay)), ms);
+  await t.test('brief drops and proxy-like 3g estimates do not announce outages', async () => {
+    await fire('offline');
+    await settle(200);
+    const flash = await page.$('[data-connection]');
+    await fire('online');
+    await setNetwork('2g');
+    await settle(200);
+    const briefSlow = await page.$('[data-connection]');
+    await setNetwork('3g');
+    await settle(2100);
+    const proxy = await page.$('[data-connection]');
+    await setNetwork('4g');
+    assert.deepEqual([!!flash, !!briefSlow, !!proxy], [false, false, false]);
+  });
+  await t.test('weak network hints are dismissible, non-blocking and temporary', async () => {
+    await setNetwork('slow-2g');
+    try {
+      await page.waitForSelector('[data-connection="slow"]');
+      const close = '[data-connection="slow"] button[aria-label]';
+      assert.equal(await page.$eval('.otv-connection', el => getComputedStyle(el).pointerEvents), 'none');
+      assert.equal(await page.$eval(close, el => getComputedStyle(el).pointerEvents), 'auto');
+      await page.click(close);
+      await page.waitForSelector('[data-connection]', { hidden: true });
+      await setNetwork('2g');
+      await settle(2100);
+      assert.equal(await page.$('[data-connection]'), null);
+      await setNetwork('4g');
+      await setNetwork('2g');
+      await page.waitForSelector('[data-connection="slow"]');
+      await page.waitForSelector('[data-connection]', { hidden: true, timeout: 12000 });
+    } finally {
+      await setNetwork('4g');
+    }
+  });
+  await t.test('node editors retain the native menu and node surfaces keep the canvas menu', async () => {
+    const field = '.react-flow__node textarea.otv-node-clean-textarea';
+    await page.waitForSelector(field);
+    const allowed = await page.$eval(field, el => {
+      const menu = (target: Element) => target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      const node = el.closest('.react-flow__node')!;
+      const editor = document.createElement('div');
+      editor.contentEditable = 'true';
+      editor.innerHTML = '<span>Text</span>';
+      const input = document.createElement('input');
+      node.append(editor, input);
+      const result = [menu(el), menu(editor.firstElementChild!), menu(input), menu(node)];
+      editor.remove();
+      input.remove();
+      return result;
+    });
+    await page.waitForSelector('.otv-ctx-menu');
+    await page.keyboard.press('Escape');
+    assert.deepEqual(allowed, [true, true, true, false]);
+  });
   await t.test('overlay geometry responds to scaling', async () => {
     const padding = () => page.evaluate(() => document.querySelector<HTMLElement>('.otv-announcement, .otv-row1')?.style.paddingRight);
     assert.equal(await padding(), '176px');

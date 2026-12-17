@@ -2111,9 +2111,7 @@ const CanvasInner: React.FC = () => {
           connectionDragThreshold={5}
           deleteKeyCode={['Backspace', 'Delete']}
           onPaneClick={(e) => {
-            setSpawnPicker(null);
-            setQuickConnect(null);
-            setContextMenu(null);
+            dismissCanvasMenus();
             selectNode(null);
             const now = Date.now();
             if (now - lastPaneClickRef.current < 320) {
@@ -2140,6 +2138,8 @@ const CanvasInner: React.FC = () => {
             });
           }}
           onNodeContextMenu={(e, node) => {
+            const target = e.target;
+            if (target instanceof HTMLElement && (target.matches('input, textarea') || target.isContentEditable)) return;
             e.preventDefault();
             if (!stageRef.current) return;
             const rect = stageRef.current.getBoundingClientRect();
