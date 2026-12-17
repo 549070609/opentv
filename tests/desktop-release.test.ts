@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, matchesGlob } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { parse, stringify } from 'yaml';
 import { checkInstalledClients } from '../scripts/release/compatibility.ts';
@@ -13,6 +13,16 @@ import { candidateCommit, checkPublication } from '../scripts/release/prepare-dr
 
 const repo = 'nexu-io/opentv';
 const date = '2026-12-16T09:15:10.697Z';
+
+test('install checks download arm64 Mac packages without symbols or E2E reports', () => {
+  const workflow = parse(readFileSync(new URL('../.github/workflows/desktop-install-check.yml', import.meta.url), 'utf8'));
+  const entries = workflow.jobs.verify.strategy.matrix.include;
+  const { artifact } = entries.find((entry: { os: string }) => entry.os.startsWith('macos-'));
+  for (const runner of ['macos-15', 'macos-26']) assert.ok(matchesGlob(`desktop-${runner}-arm64`, artifact));
+  for (const name of ['desktop-symbols-macOS-arm64', 'desktop-e2e-macOS-arm64', 'desktop-macos-15-intel-x64']) {
+    assert.ok(!matchesGlob(name, artifact), name);
+  }
+});
 
 test('only accepts a successful candidate dispatch from this repository', () => {
   const run = {
