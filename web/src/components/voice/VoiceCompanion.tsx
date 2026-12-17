@@ -1,3 +1,4 @@
+import { getVoiceStatus, transcribeVoice, type VoiceStatus } from '../../api/voice';
 import { useI18n } from '../../store/useI18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
@@ -231,21 +232,8 @@ export function VoiceCompanion() {
   const [textInput, setTextInput] = useState('');
   const [levels, setLevels] = useState<number[]>([4, 6, 8, 5, 7, 5, 4]);
   const [feed, setFeed] = useState<FeedItem[]>([]);
-  const [backendStatus, setBackendStatus] = useState<{
-    streamingAsrReady?: boolean;
-    streamingAsrWsUrl?: string;
-    sensevoiceReady?: boolean;
-    whisperReady: boolean;
-    livekitEouReady?: boolean;
-    dexterReady?: boolean;
-    localSttName?: string;
-    localMlxReady?: boolean;
-    localMlxModel?: string;
-    amrReady: boolean;
-    model: string;
-    visionModels?: FreefallModelOption[];
-    defaultVisionModel?: string;
-  } | null>(null);
+  const [backendStatus, setBackendStatus] = useState<VoiceStatus | null>(null);
+  const pendingMic = useRef<AbortController | null>(null);
   const [cursor, setCursor] = useState<CursorVisual>({
     visible: false,
     x: 420,
@@ -346,16 +334,12 @@ export function VoiceCompanion() {
     });
   }, []);
 
-  const voiceStatus = useCallback((signal: AbortSignal): Promise<typeof backendStatus> =>
-    fetch(`/api/voice-companion/status?locale=${encodeURIComponent(locale)}`, { signal })
-      .then(r => r.ok ? r.json() : null).catch(() => null), [locale]);
-
   useEffect(() => {
     if (!open) return;
     return observeOpenSkydiveVisibility((signal) => {
       const poll = () => {
         if (document.hidden || signal.aborted) return;
-        voiceStatus(signal)
+        getVoiceStatus(locale, signal)
           .then((data) => {
             if (signal.aborted || !data) return;
             setBackendStatus(data);
@@ -376,7 +360,7 @@ export function VoiceCompanion() {
       const timer = window.setInterval(poll, 12_000);
       signal.addEventListener('abort', () => window.clearInterval(timer));
     });
-  }, [open, voiceStatus]);
+  }, [open, locale]);
 
   const driveCursor = useCallback(
     (x: number, y: number, label: string, opts?: { action?: 'move' | 'click' | 'guide'; rect?: { x: number; y: number; width: number; height: number }; isOs?: boolean; autoHideMs?: number }) => {
@@ -1930,11 +1914,7 @@ export function VoiceCompanion() {
     const pcm = resampleToInt16(chunksRef.current, ctx.sampleRate);
     if (pcm.length < SAMPLE_RATE_TARGET * 0.3) return { text: '', ms: 0 };
     const wav = encodeWav16k(pcm);
-    const res = await fetch('/api/voice-companion/transcribe', {
-      method: 'POST',
-      headers: { 'Content-Type': 'audio/wav' },
-      body: wav,
-    });
+    const res = await transcribeVoice(wav);
     if (!res.ok) return { text: '', ms: 0 };
     return (await res.json()) as { text: string; ms: number };
   }, []);
@@ -1966,6 +1946,8 @@ export function VoiceCompanion() {
   }, []);
 
   const stopMic = useCallback(() => {
+    pendingMic.current?.abort();
+    pendingMic.current = null;
     micDesiredRef.current = false;
     clearBrowserTimers();
     cancelSpeculative();
@@ -2166,7 +2148,7 @@ export function VoiceCompanion() {
     launch();
   }, [clearBrowserTimers, startWaveformVisualizer, stopMic, submitTurn]);
 
-  const startWhisperStt = useCallback(async (status: typeof backendStatus) => {
+  const startWhisperStt = useCallback(async (status: VoiceStatus | null, signal: AbortSignal) => {
     if (!status?.sensevoiceReady && !status?.whisperReady) {
       setEouStatus(t.transcriptionUnavailable);
       useAppStore.getState().pushToast(t.transcriptionUnavailable, 'info');
@@ -2180,6 +2162,7 @@ export function VoiceCompanion() {
           autoGainControl: true,
         },
       });
+      if (signal.aborted) return stream.getTracks().forEach(track => track.stop());
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
       const source = ctx.createMediaStreamSource(stream);
@@ -2355,7 +2338,7 @@ export function VoiceCompanion() {
   }, [submitTurn, t.transcriptionUnavailable, transcribeCurrentBuffer, tryExecuteFinishedClauses]);
 
   // True streaming WebSocket ASR (sherpa-onnx Zipformer ~8ms/frame) + 250ms Speculative MLX Pre-flight.
-  const startStreamingAsr = useCallback(async (wsUrl: string, status: typeof backendStatus) => {
+  const startStreamingAsr = useCallback(async (wsUrl: string, status: VoiceStatus | null, signal: AbortSignal) => {
     try {
       const ws = await new Promise<WebSocket>((resolve, reject) => {
         const sock = new WebSocket(wsUrl);
@@ -2373,9 +2356,12 @@ export function VoiceCompanion() {
         };
       });
 
+      if (signal.aborted) return ws.close();
+      wsRef.current = ws;
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
+      if (signal.aborted) return stream.getTracks().forEach(track => track.stop());
       const AudioCtx =
         window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
@@ -2383,7 +2369,6 @@ export function VoiceCompanion() {
       const processor = ctx.createScriptProcessor(2048, 1, 1);
 
       micDesiredRef.current = true;
-      wsRef.current = ws;
       streamRef.current = stream;
       audioCtxRef.current = ctx;
       preRollRef.current = [];
@@ -2721,7 +2706,10 @@ export function VoiceCompanion() {
       source.connect(processor);
       processor.connect(ctx.destination);
     } catch { // fail-open: Fall back to local chunk mode when streaming is unavailable.
-      await startWhisperStt(status);
+      if (signal.aborted) return;
+      wsRef.current?.close();
+      wsRef.current = null;
+      await startWhisperStt(status, signal);
     }
   }, [
     cancelSpeculative,
@@ -2734,17 +2722,25 @@ export function VoiceCompanion() {
   ]);
 
   const startMic = useCallback(async () => {
+    if (pendingMic.current) return;
     if (sttEngine === 'browser' && browserSttAvailable) return startBrowserStt();
-    const status = await voiceStatus(AbortSignal.timeout(3000));
-    if (sttEngine === 'stream' && status?.streamingAsrWsUrl) return startStreamingAsr(status.streamingAsrWsUrl, status);
-    return startWhisperStt(status);
-  }, [browserSttAvailable, startBrowserStt, startStreamingAsr, startWhisperStt, sttEngine, voiceStatus]);
+    const controller = new AbortController();
+    pendingMic.current = controller;
+    const { signal } = controller;
+    try {
+      const status = await getVoiceStatus(locale, AbortSignal.any([signal, AbortSignal.timeout(3000)]));
+      if (signal.aborted) return;
+      if (sttEngine === 'stream' && status?.streamingAsrWsUrl) await startStreamingAsr(status.streamingAsrWsUrl, status, signal);
+      else await startWhisperStt(status, signal);
+    } finally {
+      if (pendingMic.current === controller) pendingMic.current = null;
+    }
+  }, [browserSttAvailable, locale, startBrowserStt, startStreamingAsr, startWhisperStt, sttEngine]);
 
   const toggleSttEngine = useCallback(() => {
     const order: SttEngine[] = browserSttAvailable ? ['stream', 'local', 'browser'] : ['stream', 'local'];
     const next = order[(order.indexOf(sttEngine) + 1) % order.length];
-    const wasOn = micOn;
-    if (wasOn) stopMic();
+    if (micOn || pendingMic.current) stopMic();
     setSttEngine(next);
     writeOpenSkydivePrefs({ sttEngine: next });
     setEouStatus(
@@ -2781,6 +2777,7 @@ export function VoiceCompanion() {
         return;
       }
       if (ev.key === 'Escape') {
+        if (pendingMic.current) stopMic();
         // The first active Esc can end driving or dismiss the last confirmation.
         const now = performance.now();
         const doubleEscape = lastEscAtRef.current !== null && now - lastEscAtRef.current < 450;

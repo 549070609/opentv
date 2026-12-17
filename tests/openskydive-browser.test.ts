@@ -7,6 +7,9 @@ import { launchBrowser } from './helpers/browser.ts';
 declare global {
   interface Window {
     stops: string[][];
+    hostVoice(): void;
+    unmountVoice(): void;
+    releaseVoice(): void;
     statusRequests: AbortSignal[];
     render(settings: boolean): void;
     setPlatform(platform: string): void;
@@ -75,6 +78,43 @@ test('voice only requests microphone access when a transcription service is avai
   await start();
   await page.waitForFunction(() => document.body.dataset.capture === 'requested');
 });
+
+for (const hosted of [true, false]) {
+  test(hosted ? 'voice checks transcription with the hosted transport' : 'pending microphone startup is single and cancellable', {
+    skip: skipBrowser, timeout: 60_000,
+  }, async t => {
+    const { page } = await openCompanion(t);
+    await page.evaluate(hosted => {
+      window.writeOpenSkydivePrefs({ sttEngine: 'stream' });
+      navigator.mediaDevices.getUserMedia = async () => {
+        document.body.dataset.capture = 'requested';
+        throw new Error('No microphone in this fixture');
+      };
+      if (hosted) window.hostVoice();
+      else window.fetch = async () => new Promise(resolve => {
+        document.body.dataset.attempts = (document.body.dataset.attempts ?? '') + '1';
+        window.releaseVoice = () => resolve(Response.json({ whisperReady: true }));
+      });
+      document.querySelector<HTMLElement>('.otv-sk-mini-orb')!.click();
+    }, hosted);
+    await page.waitForSelector('.otv-sk-circle-btn.is-mic');
+    await page.click('.otv-sk-circle-btn.is-mic');
+    if (hosted) {
+      await page.waitForFunction(() => document.body.dataset.capture || document.body.innerText.includes('OPENTV_VOICE_WHISPER_URL'));
+      assert.match(await page.evaluate(() => document.body.dataset.route ?? ''), /^\/api\/opentv\/voice-companion\/status/);
+    } else {
+      await page.click('.otv-sk-circle-btn.is-mic');
+      const state = await page.evaluate(async () => {
+        window.unmountVoice();
+        window.releaseVoice();
+        await new Promise(resolve => setTimeout(resolve, 50));
+        return { ...document.body.dataset };
+      });
+      assert.equal(state.capture, undefined);
+      assert.equal(state.attempts, '1');
+    }
+  });
+}
 
 test('OpenSkydive leaves idle sessions, editing shortcuts and background pages alone', {
   skip: skipBrowser, timeout: 60_000,
