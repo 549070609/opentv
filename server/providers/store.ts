@@ -13,13 +13,13 @@ import { videoChoices } from '../../shared/run-review.ts';
 import { compatibleMediaFallback, isArkMediaModel, isArkProvider, isArkVideoModel, missingArkKey, requiresCompatibleKey } from '../../shared/compatible-provider.ts';
 import { compatibleImageSpec } from '../../shared/ark-image.ts';
 import { accountModality, missingAccountModelMessage, requiresSpecializedModel } from '../../shared/account-models.ts';
-import { defaultAgentId, normalizeAgentId } from '../../shared/agent-selection.ts';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { appendTextPath } from './text-url.ts';
 import { readConfigBytes, writePrivateConfig } from './private-config.ts';
 import { desktopSecrets, hasEncryptedKey, KeychainUnavailableError, lockedProvider, openProvider, sealProvider, type SecretBox } from './desktop-secrets.ts';
 import { withProviderConfigLock } from './config-lock.ts';
+import { mergedOpenSkydivePosition, normalizeDefaultAgent, onlyOpenSkydivePosition, openSkydivePositionSetting, validPermissionMode, withOpenSkydivePosition } from './user-settings.ts';
 import { readLocalEnvValues, resolveIsolatedDesktopHome, resolveOpenTvConfigPath } from '../config-path.ts';
 import {
   atlasUpscalerForNode,
@@ -737,15 +737,6 @@ async function saveOutputIfRequested(
   return saved;
 }
 
-function validPermissionMode(value: unknown) {
-  return value === 'auto' || value === 'on-request' ? value : undefined;
-}
-
-function normalizeDefaultAgent(agent: UserSettingsConfig['defaultAgent']) {
-  const agentId = defaultAgentId(agent?.agentId);
-  return agentId === normalizeAgentId(agent?.agentId) ? { ...agent, agentId } : { agentId };
-}
-
 const MODEL_CATALOG_CACHE_TTL_MS = 30_000;
 
 // Known incompatibilities are preflight failures. Marking a request as dispatched
@@ -978,6 +969,7 @@ export class ProviderService {
       defaultResolution: s.defaultResolution ?? '720p',
       customAgentModels: s.customAgentModels ?? {},
       ...uiPrefs,
+      ...openSkydivePositionSetting(unreadable ? undefined : s.openSkydivePosition),
     };
   }
 
@@ -1028,6 +1020,12 @@ export class ProviderService {
     await this.writeConfigFile((cfg, { unreadable }) => {
       const prev = cfg.settings ?? {};
       const prevUiPrefs = unreadable ? {} : extractConfigUiPreferences(cfg);
+      if (onlyOpenSkydivePosition(patch)) {
+        // Orb moves touch only their own field and never rewrite an unreadable config.
+        const next = unreadable ? null : withOpenSkydivePosition(cfg, patch.openSkydivePosition, uiPreferenceSource === 'migrated');
+        nextSettings = this.buildUserSettingsFromConfig(next ?? cfg, unreadable);
+        return next;
+      }
       if (uiPreferenceSource === 'migrated' && !hasNonUiPatchFields) {
         if (unreadable) {
           nextSettings = this.buildUserSettingsFromConfig(cfg, unreadable);
@@ -1083,6 +1081,8 @@ export class ProviderService {
             ? { ...(prev.customAgentModels ?? {}), ...patch.customAgentModels }
             : (prev.customAgentModels ?? {}),
         ...nextUiPrefs,
+        ...mergedOpenSkydivePosition(patch.openSkydivePosition, unreadable ? undefined : prev.openSkydivePosition,
+          uiPreferenceSource === 'migrated'),
       };
       nextSettings = merged;
       const cleanedSources = sanitizeUiPreferenceSources(nextSources, nextUiPrefs);

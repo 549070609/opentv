@@ -19,6 +19,7 @@ import { FreefallOverlay } from './FreefallOverlay';
 import { captureDesktopWindowDataUrl, OpenSkydiveCursorSvg, sendDesktopCursorOverlay } from './OpenSkydiveCursorSvg';
 import { OpenSkydivePermissionCard } from './OpenSkydivePermissionCard';
 import { collectOrbObstacles, computeOrbOffset, type OrbOffset } from './orbPlacement';
+import { useProfilePillPosition } from './openSkydivePosition';
 import {
   formatShortVisionLabel,
   observeOpenSkydiveVisibility,
@@ -195,6 +196,7 @@ export function VoiceCompanion() {
   });
   const [isDraggingPill, setIsDraggingPill] = useState(false);
   const hudRootRef = useRef<HTMLDivElement | null>(null);
+  const rememberPillPos = useProfilePillPosition(pillPos, setPillPos, hudRootRef);
   const dragMovedRef = useRef(false);
   const initialPrefs = useMemo(() => readOpenSkydivePrefs(), []);
   const isDesktopHost = useMemo(() => getHost().surface === 'desktop', []);
@@ -2910,6 +2912,17 @@ export function VoiceCompanion() {
       .filter((x): x is { group: FreefallModelOption['group']; label: string; items: FreefallModelOption[] } => Boolean(x));
   }, [availableVisionModels]);
 
+  // Double-click snaps the orb back to its default dock.
+  const resetPillPos = () => {
+    setPillPos(null);
+    try {
+      window.localStorage.removeItem('otv_openskydive_pos');
+      window.localStorage.removeItem('otv_opendive_pos');
+    } catch {
+      // Ignore storage errors.
+    }
+    rememberPillPos(null);
+  };
   // Smooth drag-to-reposition for the OpenSkydive floating capsule (clamped inside viewport, persisted in localStorage).
   const handlePillPointerDown = useCallback((ev: React.PointerEvent<HTMLDivElement>) => {
     if (ev.button !== 0) return;
@@ -2951,6 +2964,7 @@ export function VoiceCompanion() {
           } catch {
             // Ignore storage errors.
           }
+          rememberPillPos(saved);
         }
         window.setTimeout(() => {
           dragMovedRef.current = false;
@@ -2960,7 +2974,7 @@ export function VoiceCompanion() {
 
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
-  }, []);
+  }, [rememberPillPos]);
 
   // Keep dragged pill within viewport bounds on window resize.
   useEffect(() => {
@@ -3128,15 +3142,7 @@ export function VoiceCompanion() {
               if (dragMovedRef.current) return;
               handleExpandPill();
             }}
-            onDoubleClick={() => {
-              setPillPos(null);
-              try {
-                window.localStorage.removeItem('otv_openskydive_pos');
-                window.localStorage.removeItem('otv_opendive_pos');
-              } catch {
-                // Ignore storage errors.
-              }
-            }}
+            onDoubleClick={resetPillPos}
             role="button"
             tabIndex={0}
             data-tip={isZh ? '点击展开 OpenSkydive · 按住可拖动 · ⌥Space 说话' : 'Click to expand OpenSkydive · Drag to move · ⌥Space to speak'}
@@ -3160,15 +3166,7 @@ export function VoiceCompanion() {
         <div
           className={`otv-sk-pill ${orbClass} ${micOn || phase === 'acting' ? 'is-active' : ''} ${isDraggingPill ? 'is-dragging' : ''}`}
           onPointerDown={handlePillPointerDown}
-          onDoubleClick={() => {
-            setPillPos(null);
-            try {
-              window.localStorage.removeItem('otv_openskydive_pos');
-              window.localStorage.removeItem('otv_opendive_pos');
-            } catch {
-              // Ignore storage errors.
-            }
-          }}
+          onDoubleClick={resetPillPos}
         >
           <Button
             type="button"
