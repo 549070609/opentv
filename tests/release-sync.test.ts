@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { parse } from 'yaml';
+import { BRAND } from '../shared/brand.ts';
 import { channelFeed, compareVersions, isLatestRelease, rollout, stagingPercentage } from '../scripts/release/channel.ts';
 import { buildCard, send } from '../scripts/release/feishu-release-card.ts';
 import { completeRelease, installerNotes, moveLatest, promotionTarget, rollbackTag, updateNotes, type Release } from '../scripts/release/github.ts';
@@ -154,7 +155,7 @@ const releaseUrl = releasesUrl + '/tag/v0.1.1';
 
 test('Feishu release and installer links follow valid repository names and reject malformed paths', () => {
   for (const GITHUB_REPOSITORY of ['example.io/desktop-test_2', undefined, '', 'org/repo/extra', 'org/repo?x', './repo', '../repo', 'org/.', 'org/..']) {
-    const expected = GITHUB_REPOSITORY === 'example.io/desktop-test_2' ? GITHUB_REPOSITORY : 'nexu-io/opentv';
+    const expected = GITHUB_REPOSITORY === 'example.io/desktop-test_2' ? GITHUB_REPOSITORY : BRAND.repositorySlug;
     const releases = `https://github.com/${expected}/releases`;
     const { card } = buildCard(stableManifest, false, null, undefined, undefined, { GITHUB_REPOSITORY });
     const buttons = card.body.elements.filter(element => 'behaviors' in element);
@@ -915,15 +916,30 @@ test('sync has no replacement mode and checks the upload result before cleanup o
 });
 
 test('repository gates use the immutable repository ID so a rename cannot skip release sync', () => {
-  const gate = "github.repository_id == '1496612577'";
+  const gate = `github.repository_id == '${BRAND.repositoryId}'`;
   const workflow = parse(readFileSync(new URL('../.github/workflows/release-sync.yml', import.meta.url), 'utf8'));
   assert.ok(workflow.jobs.sync.if.startsWith(gate + ' &&'));
   const dir = new URL('../.github/workflows/', import.meta.url);
   for (const name of readdirSync(dir).filter(file => /\.ya?ml$/.test(file))) {
     const text = readFileSync(new URL(name, dir), 'utf8');
-    assert.doesNotMatch(text, /github\.repository\s*[!=]=\s*'/, name);
-    for (const match of text.matchAll(/github\.repository_id\s*[!=]=\s*'([^']*)'/g)) {
-      assert.equal(match[1], '1496612577', name);
+    assert.doesNotMatch(text, /github\.repository\s*[!=]=\s*['"]|['"][^'"\n]+['"]\s*[!=]=\s*github\.repository\b/i, name);
+    for (const match of text.matchAll(/github\.repository_id\s*[!=]=\s*([^\s)&|}]+)|([^\s(&|{]+)\s*[!=]=\s*github\.repository_id\b/gi)) {
+      assert.equal(match[1] ?? match[2], `'${BRAND.repositoryId}'`, name);
+    }
+  }
+});
+
+test('release and preview scripts get repository names and IDs from shared brand configuration', () => {
+  for (const dir of ['.github/scripts', 'scripts/release']) {
+    const base = new URL('../' + dir + '/', import.meta.url);
+    for (const entry of readdirSync(base, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile() || entry.name.includes('.test.')) continue;
+      const file = join(entry.parentPath, entry.name);
+      const source = readFileSync(file, 'utf8');
+      for (const value of [BRAND.repositoryId, BRAND.repositorySlug, ...BRAND.legacy.repositorySlugs]) {
+        assert.ok(!source.includes(value), `${file} hardcodes ${value}`);
+      }
+      assert.doesNotMatch(source, /\b(?:process\.env|env)\.GITHUB_REPOSITORY\b/, file);
     }
   }
 });
@@ -934,7 +950,8 @@ test('release API calls follow the current repository name from Actions', () => 
     "const { repo } = await import('./scripts/release/github.ts'); process.stdout.write(repo);",
   ], { encoding: 'utf8', env: { PATH: process.env.PATH, ...env } }).stdout;
   assert.equal(read({ GITHUB_REPOSITORY: 'nexu-io/renamed' }), 'nexu-io/renamed');
-  assert.equal(read({}), 'nexu-io/opentv');
+  assert.equal(read({}), BRAND.repositorySlug);
+  assert.equal(read({ GITHUB_REPOSITORY: 'invalid' }), BRAND.repositorySlug);
   for (const file of ['github.ts', 'sync.ts']) {
     const source = readFileSync(new URL('../scripts/release/' + file, import.meta.url), 'utf8');
     assert.doesNotMatch(source, /opendesign-tv/, file);

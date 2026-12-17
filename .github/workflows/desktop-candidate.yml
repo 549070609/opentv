@@ -837,7 +837,7 @@ jobs:
         with:
           retention-days: ${{ inputs.preview_sha && 7 || 0 }}
           overwrite: ${{ inputs.preview_sha != '' }}
-          name: ${{ inputs.preview_sha && format('test-{0}-{1}-', inputs.preview_id, inputs.preview_sha) || inputs.profile == 'test' && 'test-' || '' }}OpenDesign-TV-${{ matrix.runner }}-${{ matrix.arch }}
+          name: ${{ inputs.preview_sha && format('test-{0}-{1}-', inputs.preview_id, inputs.preview_sha) || inputs.profile == 'test' && 'test-' || '' }}desktop-${{ matrix.runner }}-${{ matrix.arch }}
           if-no-files-found: error
           compression-level: 0
           path: |
