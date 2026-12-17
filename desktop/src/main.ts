@@ -273,17 +273,12 @@ async function drainActivations(): Promise<void> {
           await navigateTo(mainWindow, activation.route);
           continue;
         }
-        const { uploadBundle } = await import('./import-bundle.ts');
-        if (!sidecarAppUrl || shutdown.active) throw new Error('Local service unavailable');
-        const payload = await uploadBundle(sidecarAppUrl, activation.file, sidecar.apiToken) as {
-          project?: { id?: string; activeCanvasId?: string }; canvas?: { id?: string };
-        };
-        const projectId = payload.project?.id;
-        if (projectId && mainWindow && !mainWindow.isDestroyed()) {
-          const canvasId = payload.canvas?.id || payload.project?.activeCanvasId;
-          const route = `/projects/${encodeURIComponent(projectId)}/canvas`;
-          await navigateTo(mainWindow, canvasId ? `${route}/${encodeURIComponent(canvasId)}` : route);
-        }
+        const origin = sidecarAppUrl;
+        const token = sidecar.apiToken;
+        const { uploadBundle, importedCanvasRoute } = await import('./import-bundle.ts');
+        if (shutdown.active || sidecarAppUrl !== origin || sidecar.apiToken !== token) throw new Error('Local service unavailable');
+        const route = importedCanvasRoute(await uploadBundle(origin, activation.file, token));
+        if (route && mainWindow && !mainWindow.isDestroyed()) await navigateTo(mainWindow, route);
       } catch (err) {
         const t = strings();
         const message = err instanceof Error ? err.message : String(err);

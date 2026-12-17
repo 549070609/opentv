@@ -324,3 +324,31 @@ test('HTTP MCP diagnostics use a bracketed IPv6 listener even without runtime pu
   assert.equal(info.runtime.origin, origin);
   assert.equal(url, origin);
 });
+
+test('CLI web fallback bypasses proxies and declines protected desktop health responses', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'studio-web-'));
+  let protectedApi = true;
+  const server = createServer((_request, response) => {
+    if (protectedApi) response.setHeader('X-OpenTV-Auth', 'required');
+    response.end('ok');
+  });
+  const mock = t.mock.method(childProcess, 'spawn', () => ({ on() {}, unref() {} }));
+  syncBuiltinESMExports();
+  t.after(async () => {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+    server.close();
+    await rm(home, { recursive: true, force: true });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const env = { OPENTV_HOME: home, OPENTV_PORT: String(address.port) };
+  const open = () => openStudioCanvas({ mode: 'local' } as CliClient, { web: true, openBrowser: false, waitMs: 300, env });
+  await assert.rejects(open(), /did not become healthy/);
+  const proxy = t.mock.method(globalThis, 'fetch', async () => { throw new Error('unexpected global fetch'); });
+  protectedApi = false;
+  assert.equal((await open()).mode, 'local-web');
+  assert.equal(proxy.mock.callCount(), 0);
+});

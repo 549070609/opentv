@@ -391,9 +391,14 @@ test('managed API popups use the authenticated window download path, never the s
     session, setWindowOpenHandler(fn) { this.popup = fn; },
     downloadURL(url, opts) { saved.push([url, opts.headers['X-OpenTV-Token']]); },
   });
-  secureWindow({ webContents }, () => origin, session, async url => external.push(url), { apiToken: () => 'fixture' });
+  let token = 'fixture';
+  secureWindow({ webContents }, () => origin, session, async url => external.push(url), { apiToken: () => token });
   const urls = [origin + '/api/projects/p/agent/sessions/s/export', origin + '/api/opentv/media/video.mp4'];
   for (const url of [...urls, 'https://example.org/api/page']) assert.deepEqual(webContents.popup({ url }), { action: 'deny' });
   assert.deepEqual(external, ['https://example.org/api/page']);
   assert.deepEqual(saved, urls.map(url => [url, 'fixture']));
+  token = undefined;
+  assert.deepEqual(webContents.popup({ url: urls[0] }), { action: 'deny' });
+  assert.deepEqual(external, ['https://example.org/api/page']);
+  assert.equal(saved.length, 2);
 });

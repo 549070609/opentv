@@ -125,9 +125,10 @@ export function secureWindow(
   contents.setWindowOpenHandler(({ url }) => {
     const uiUrl = currentUrl();
     if (uiUrl && allowPopupTarget(url, uiUrl)) {
-      const token = isUiUrl(url, uiUrl) && mediaOptions?.apiToken?.();
-      if (token) contents.downloadURL(url, { headers: { 'X-OpenTV-Token': token } });
-      else void openExternal(url).catch(() => undefined);
+      if (isUiUrl(url, uiUrl) && mediaOptions?.apiToken) {
+        const token = mediaOptions.apiToken();
+        if (token) contents.downloadURL(url, { headers: { 'X-OpenTV-Token': token } });
+      } else void openExternal(url).catch(() => undefined);
     }
     return { action: 'deny' };
   });

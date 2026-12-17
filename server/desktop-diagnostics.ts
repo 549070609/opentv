@@ -1,3 +1,4 @@
+import { loopbackFetch } from './loopback-fetch.ts';
 import { faultSummary, type sidecarFaults } from '../shared/desktop-fault.ts';
 import type { DiagnosticEvent } from './diagnostics.ts';
 
@@ -40,7 +41,7 @@ export async function desktopRequest(port: number, message: unknown, apiToken?: 
   try {
     // Only the bound port comes from the server handle. A renderer cannot
     // choose the host, path or redirect destination of this internal POST.
-    const response = await fetch('http://127.0.0.1:' + port + '/api/diagnostics/export', {
+    const response = await loopbackFetch('http://127.0.0.1:' + port + '/api/diagnostics/export', {
       redirect: 'error', signal: AbortSignal.timeout(3000),
       method: 'POST', headers: { ...(apiToken && { 'X-OpenTV-Token': apiToken }), 'Content-Type': 'application/json' },
       body: JSON.stringify({ client: request.client }),

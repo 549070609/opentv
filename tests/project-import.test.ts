@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { syncBuiltinESMExports } from 'node:module';
 import fs, { mkdtemp, rename, rm } from 'node:fs/promises';
@@ -362,4 +363,27 @@ test('unsafe entries still fail before skipping extras or extracting normalized 
   zip.file('extra.link', 'target', { unixPermissions: 0o120777 });
   await assert.rejects(importProjectZip(store, await zip.generateAsync({ type: 'nodebuffer', platform: 'UNIX' })), /Unsafe path/);
   assert.deepEqual((await store.listProjects()).map(p => p.id), [project.id]);
+});
+
+test('lazy desktop archive upload forwards the captured session header and resolves the imported canvas', async t => {
+  const { createServer } = await import('node:http');
+  const { writeFile } = await import('node:fs/promises');
+  const { external } = await fixture(t);
+  const file = external + '.zip';
+  await writeFile(file, 'fixture');
+  const server = createServer((req, res) => {
+    if (req.headers['x-opentv-token'] !== 'fixture' || req.url !== '/api/projects/import?wait=1') {
+      res.writeHead(401).end();
+      return;
+    }
+    req.resume();
+    req.on('end', () => res.end(JSON.stringify({ project: { id: 'a b' }, canvas: { id: 'c' } })));
+  });
+  server.listen(0, '127.0.0.1');
+  t.after(() => { server.close(); });
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const { uploadBundle, importedCanvasRoute } = await import('../desktop/src/import-bundle.ts');
+  assert.equal(importedCanvasRoute(await uploadBundle('http://127.0.0.1:' + address.port, file, 'fixture')), '/projects/a%20b/canvas/c');
 });

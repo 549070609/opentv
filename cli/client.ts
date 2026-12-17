@@ -40,7 +40,7 @@ export interface HealthProbeResult {
   runtime: OpenTvRuntimeState | null;
 }
 
-async function probeOriginHealth(origin: string, timeoutMs = 1_500): Promise<boolean> {
+export async function probeOriginHealth(origin: string, timeoutMs = 1_500): Promise<boolean> {
   try {
     const send = /^http:\/\/127\.0\.0\.1:\d+$/.test(origin) ? loopbackFetch : fetch;
     const res = await send(`${origin.replace(/\/+$/, '')}/api/health`, {

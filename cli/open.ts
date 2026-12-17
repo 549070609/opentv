@@ -9,7 +9,7 @@ import { DEFAULT_OPENTV_PORT } from '../shared/ports.ts';
 import { readRuntimeState, resolveOpenTvHome, resolveRuntimeStatePath } from '../server/mcp/runtime-state.ts';
 import { REPO_ROOT } from '../server/paths.ts';
 import { CLI_EXIT, CliError } from './args.ts';
-import { CliClient, detectLiveRuntime } from './client.ts';
+import { CliClient, detectLiveRuntime, probeOriginHealth } from './client.ts';
 
 export type OpenStudioView = 'canvas' | 'projects' | 'assets' | 'plugins' | 'featured' | 'settings' | 'home';
 
@@ -222,13 +222,8 @@ async function spawnDetachedLocalServer(
       });
     }
     const live = await detectLiveRuntime({ env });
-    if (live) return { origin: live.origin, pid: child.pid };
-    try {
-      const res = await fetch(`${fallbackOrigin}/api/health`, { signal: AbortSignal.timeout(800) });
-      if (res.ok) return { origin: fallbackOrigin, pid: child.pid };
-    } catch {
-      // Retry until ready
-    }
+    if (live && !live.runtime?.apiToken && !live.runtime?.mcpToken) return { origin: live.origin, pid: child.pid };
+    if (await probeOriginHealth(fallbackOrigin, 800)) return { origin: fallbackOrigin, pid: child.pid };
     await delay(180);
   }
   throw new CliError(
