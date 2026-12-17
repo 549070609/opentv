@@ -17,6 +17,16 @@ gh workflow run desktop-candidate.yml -R github.com/nexu-io/opendesign-tv --ref 
 
 `profile` 控制打包流程，`api_env` 独立控制应用连接的环境，默认仍为 `prod`。单平台测试包不能用于发布。以下步骤使用默认的 `profile=release`。
 
+### 测试配置与安装校验
+
+构建测试环境包前，管理员需按 [测试端点说明](../desktop/README.md#api-environment) 配置 Actions secret `OPENTV_TEST_ENDPOINTS`。地址会打进测试包，不能含凭据。正式版不注入测试地址。
+
+macOS 验签和测试渠道同步都需要已有的 `APPLE_TEAM_ID`。构建时按 `desktop/scripts/channel.cjs` 校验 Info.plist 和签名中的 Bundle ID。使用测试 API 或测试更新渠道时必须为 `io.opentv.desktop.candidate`，正式版必须为 `io.opentv.desktop`。
+
+同步时将 Team ID 写入 `install.sh`。测试渠道安装脚本接受候选 ID，也兼容使用 `io.opentv.desktop` 的旧测试包。只有 SHA-256、Apple Developer ID、固定的 Team ID 和签名中的 Bundle ID 均与预期一致后，脚本才会移除隔离属性。手动测试可传 `--install-dir "$HOME/Applications" --no-launch`。使用 `--mirror` 时，需由测试人员设置 `OPENTV_TEST_MIRROR_URL` 为包含测试渠道的 HTTPS 根地址，否则使用清单中的下载地址。
+
+飞书通知可选配 Actions secret `OPENTV_MIRROR_URL`，值为不含渠道的 HTTPS 根地址。通知按渠道追加 `stable` 或 `prerelease`、版本号和文件名。未配置时省略镜像链接。公开预览始终省略镜像链接。
+
 ## 1. 通过普通 PR 改桌面端版本
 
 从最新的 `main` 新建分支，执行以下命令。
@@ -35,6 +45,10 @@ gh workflow run desktop-candidate.yml -R github.com/nexu-io/opendesign-tv --ref 
 ```
 
 [Desktop candidates](https://github.com/nexu-io/opendesign-tv/actions/workflows/desktop-candidate.yml) 默认启用 macOS 签名和公证，默认 `api_env=prod`。正式版必须显式启用 Intel Mac 构建。`update_channel=auto` 默认按初始 API 环境选择更新源，prod 对应 stable，test 对应 test。允许 prod 显式选 test，拒绝 test 选 stable。测试环境包用 `-f api_env=test`，仅供测试，**不要用于正式发版**。
+
+手动构建 Apple 芯片包默认使用 Blacksmith 托管的 `blacksmith-6vcpu-macos-15`，也可选 GitHub 托管的 `macos-15` 或 `macos-26`。这三个标签均可用于正式版证明。常驻的 `opentv-macos-arm64` Mac mini 还承担其他工作负载，不签发证明。Intel Mac 仍使用 `macos-15-intel`，Windows 的 Certum 签名仍要求 GitHub 托管的 Windows 构建机。
+
+正式发版需启用 `include_mac_x64`、签名、公证和 `WINDOWS_SIGNER=ssign`。只有本仓库 main 上符合上述条件且更新渠道为 stable 的 `release · prod` 手动构建才会在各打包作业内签发公开来源证明和 SBOM 证明。正式发布拒绝缺少证明的候选，历史包仍可预演。
 
 桌面包默认提供 Pricing。[签名运行时配置](runtime-config.md) 可临时关闭入口。通道根公钥必须在构建前固定，缺省时不发起配置请求。正式发版前请核对运行标题中的 `release · prod`。各平台的冒烟测试在入口启用时从侧边栏打开 `/pricing` 并返回首页，停用时检查入口已隐藏，全程不会下单或支付。macOS 和 Windows 的截图中可查看 `*-pricing.png`。
 
@@ -63,7 +77,7 @@ gh run list -R github.com/nexu-io/opendesign-tv --workflow desktop-candidate.yml
 
 摘要区块缺失、没有列表项或清理后为空时，卡片提取「新功能与改进」「问题修复」中每个列表项开头的加粗文字。没有中文条目时，取 “What's new” 和 “Fixes” 中的加粗开头。纯修复版本也请填写摘要，或给每条修复加上简短的加粗开头（如 `- **修复了导出时的画幅错误。** 详情……`）。普通列表项不会自动提取。
 
-含工程链接的摘要条目会被整条跳过，其他 Markdown 链接只保留文字。超出条数或长度时，卡片会截短摘要并附上「查看完整说明」。没有可用条目时，直接链接到发布说明。
+含工程链接、Linear 域名或以 `.net`、`.space`、`.invalid` 结尾的域名（含根域名和子域名）的摘要条目会被整条跳过，其他 Markdown 链接只保留文字。超出条数或长度时，卡片会截短摘要并附上「查看完整说明」。没有可用条目时，直接链接到发布说明。
 
 仓库 Actions 变量 `FEISHU_DESKTOP_NOTIFY_ENABLED` 设为 `true` 且已配置 Secret `FEISHU_DESKTOP_NOTIFY_WEBHOOK` 时，发布通知才会发送。机器人启用签名校验时还需 Secret `FEISHU_DESKTOP_NOTIFY_SECRET`。回滚时自动通知，其他手动同步需另选 `notify=true`。
 
@@ -93,9 +107,12 @@ gh workflow run desktop-release.yml -R github.com/nexu-io/opendesign-tv --ref ma
   -f candidate_run_id="$RUN_ID" -f tag=v0.1.1 -f prerelease=false -f dry_run=false
 ```
 
-等[创建草稿的工作流](https://github.com/nexu-io/opendesign-tv/actions/workflows/desktop-release.yml)成功，在 [Releases](https://github.com/nexu-io/opendesign-tv/releases) 打开草稿。核对 tag、候选构建的目标提交和发布说明。默认不构建 Linux 时，应有以下 11 个资产。
+等[创建草稿的工作流](https://github.com/nexu-io/opendesign-tv/actions/workflows/desktop-release.yml)成功，在 [Releases](https://github.com/nexu-io/opendesign-tv/releases) 打开草稿。核对 tag、候选构建的目标提交和发布说明。默认不构建 Linux 时，应有以下 14 个资产。
 
 ```text
+OpenDesign-TV-0.1.1-mac-arm64.cdx.json
+OpenDesign-TV-0.1.1-mac-x64.cdx.json
+OpenDesign-TV-0.1.1-win-x64.cdx.json
 OpenDesign-TV-0.1.1-mac-arm64.dmg
 OpenDesign-TV-0.1.1-mac-arm64.zip
 OpenDesign-TV-0.1.1-mac-arm64.zip.blockmap
@@ -117,7 +134,22 @@ GitHub Release 持续保留全套文件，供同步工作流下载和校验。**
 
 确认对应 tag 的运行成功，并在摘要中核对 R2 已更新。正式版文件位于 `stable/0.1.1/`。同步还会更新 `stable/latest.json`、两个更新源 `stable/latest-mac.yml` 和 `stable/latest.yml`，以及 `stable/latest/` 下的三个固定下载地址。
 
-正式版和测试版分别在 R2 的 `opentv/desktop/stable/<版本号>/` 和 `opentv/desktop/test/<版本号>/` 保留全套文件，包括更新清单、Mac ZIP、所有 blockmap 和 `SHA256SUMS.txt`。工作流逐个核对版本文件的公网响应和大小，完成本次 R2 写入后，将安装包的 SHA-256 写入 GitHub Release 正文末尾（已有校验段落会更新）。核对 GitHub 上的安装包、更新清单、ZIP、blockmap 和校验清单都在。
+正式版和测试版分别在 R2 的 `opentv/desktop/stable/<版本号>/` 和 `opentv/desktop/test/<版本号>/` 保留全套文件，包括更新清单、Mac ZIP、所有 blockmap 和 `SHA256SUMS.txt`。工作流逐个核对版本文件的公网响应和大小，完成本次 R2 写入后，将安装包的 SHA-256 写入 GitHub Release 正文末尾（已有校验段落会更新）。核对 GitHub 上的安装包、更新清单、ZIP、blockmap、校验清单和各平台的 `.cdx.json` 都在。
+
+### 验证安装包来源和 SBOM
+
+Apple 芯片包的证明可能来自 Blacksmith 托管的 Mac。以下命令同时限定签发工作流和来源分支。下载对应平台的安装包和 `.cdx.json`，在下载目录执行以下命令。将示例文件名换成实际版本，核对输出中的提交 SHA 与候选一致。Mac 更新 ZIP 也可按相同方法验证。
+
+```sh
+repo=nexu-io/opendesign-tv
+installer=OpenDesign-TV-0.1.1-mac-arm64.dmg
+sbom=OpenDesign-TV-0.1.1-mac-arm64.cdx.json
+gh attestation verify "$installer" -R "$repo" --signer-workflow "$repo/.github/workflows/desktop-candidate.yml" --source-ref refs/heads/main
+gh attestation verify "$sbom" -R "$repo" --signer-workflow "$repo/.github/workflows/desktop-candidate.yml" --source-ref refs/heads/main
+gh attestation verify "$installer" -R "$repo" --signer-workflow "$repo/.github/workflows/desktop-candidate.yml" --source-ref refs/heads/main --predicate-type https://cyclonedx.org/bom
+```
+
+CycloneDX 1.6 清单记录构建输入，包含根目录和 desktop 锁文件中的开发、运行时和跨平台可选依赖，以及 `.media/SOURCES.txt` 中 FFmpeg、OpenH264 和 zlib 的源码版本与摘要。它没有枚举操作系统和编译器的全部组件。
 
 自动同步缺少 R2 配置或未确认写入成功时会报错，不清理附件、不发通知。此时 GitHub Release 已发布，修复配置后单独重试同步。手动补写缺配置时仍可跳过 R2。同步不再提供删除附件的开关。
 
