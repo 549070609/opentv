@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 
-function resolveRepository(env: NodeJS.ProcessEnv = process.env) {
+function resolveRepository(env: NodeJS.ProcessEnv) {
   const slug = env.GITHUB_REPOSITORY;
   return slug && /^[\w.-]+\/[\w.-]+$/.test(slug) && !slug.split('/').some(part => part === '.' || part === '..')
     ? slug : 'nexu-io/opentv';
@@ -13,7 +13,8 @@ function expectedRepository(env: NodeJS.ProcessEnv) {
   return env.GITHUB_REPOSITORY_ID === repositoryId;
 }
 
-export const repo = resolveRepository();
+const env = process.env;
+export const repo = resolveRepository(env);
 export const github = `https://github.com/${repo}`;
 export function api(path: string, ...args: string[]) {
   return JSON.parse(execFileSync('gh', ['api', `repos/${repo}/${path}`, ...args], {
@@ -197,7 +198,6 @@ export function comment(number: number, sha: string, run: string, requested: Pla
 }
 
 if (import.meta.main) {
-  const env = process.env;
   if (process.argv[2] === 'plan') {
     const request = plan(JSON.parse(readFileSync(env.GITHUB_EVENT_PATH!, 'utf8')), env);
     if (request) appendFileSync(env.GITHUB_OUTPUT!,

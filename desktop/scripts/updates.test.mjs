@@ -168,11 +168,10 @@ test('NSIS accepts OpenTV installers while treating a rollback to 0.1.0 as curre
   publish({ url: '0.1.0/OpenTV-0.1.0-win-x64-setup.exe', sha512 }, '0.1.0');
   await updates.check('manual');
   assert.equal(updater.allowDowngrade, false);
-  assert.deepEqual(calls.splice(0), ['current']);
   const url = '1.2.3/OpenTV-1.2.3-win-x64-setup.exe';
   publish({ url, sha512 });
   await updates.check('manual');
-  assert.deepEqual(calls, [stable + url, 'confirm 1.2.3']);
+  assert.deepEqual(calls, ['current', stable + url, 'confirm 1.2.3']);
 });
 
 test('NSIS disarms a downloaded installer and stale click on rollback, including rollback at quit', async t => {
