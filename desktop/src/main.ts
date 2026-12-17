@@ -293,13 +293,11 @@ async function drainActivations(): Promise<void> {
     draining = false;
   }
 }
-// Installation errors can arrive after the sidecar has exited.
 const health = tracker && createSessionHealth(
   tracker, profile, app.getVersion(), isCandidate ? 'candidate' : 'stable', undefined, warmProfile,
 );
 app.on('quit', () => health?.end());
-// Launch health and performance share one tracker. Neither depends on the
-// lazy updater module being ready when the renderer first paints.
+// Launch health and performance stay independent of the lazy updater.
 const performanceTracker = !candidate && updateChannel === 'stable' ? tracker : undefined;
 let updateTracking: ReturnType<typeof createUpdateTracking> | undefined;
 async function initializeUpdates() {
@@ -308,10 +306,13 @@ async function initializeUpdates() {
   updateTracking = createUpdateTracking(appRoot, profile, app.getVersion(), performanceTracker);
 }
 
+// Protocol links can replace the initial document immediately after loadURL.
+const initialActivations = Promise.withResolvers<void>();
 async function reportFirstFrame(win: BrowserWindow) {
+  await initialActivations.promise;
+  if (win.isDestroyed() || shutdown.active || startupFailed) return;
   if (!await observeHome(win) || win.isDestroyed() || shutdown.active || startupFailed || !tracker?.isActive()) return;
-  if (performanceTracker) return timing.home(performanceTracker, warmProfile);
-  return Math.round(performance.now());
+  return performanceTracker ? timing.home(performanceTracker, warmProfile) : Math.round(performance.now());
 }
 
 let switchCandidate: (() => void) | undefined;
@@ -322,7 +323,7 @@ const recovery = desktopRecovery({
   publish: url => { sidecarAppUrl = url; },
   ready() {
     diagnostics.logger.log('main', 'info', 'window_loaded');
-    void drainActivations();
+    initialActivations.resolve(drainActivations());
   },
 });
 shutdown = createShutdown(

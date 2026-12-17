@@ -42,6 +42,43 @@ export function testLaunchTracking(desktopFixture) {
     assert.doesNotMatch(JSON.stringify(versions), /private/);
   });
 
+  test('the protocol launch observes the destination document after queued navigation', async t => {
+    const observed = [];
+    const f = await desktopFixture(t, 'linux', false, 'silent', {}, 'system', {
+      observed, argv: ['app', 'opendesign-tv://open?project=proj-12345678'],
+    });
+    f.window.emit('ready-to-show');
+    assert.deepEqual(observed, ['http://localhost/projects/proj-12345678/canvas']);
+    assert.equal(f.healthEvents.length, 1);
+    assert.equal(f.launches.length, 1);
+    assert.equal(f.healthEvents[0].home_interactive_ms, f.launches[0].home_interactive_ms);
+  });
+
+  test('checks again when React reveals a previously hidden canvas', async () => {
+    let visible = false;
+    const result = await observeHome({ webContents: {
+      executeJavaScript: code => runInNewContext(code, {
+        document: {
+          body: {},
+          querySelector: () => ({ getClientRects: () => visible ? [1] : [] }),
+        },
+        MutationObserver: class {
+          constructor(check) { this.check = check; }
+          observe(_body, options) {
+            setImmediate(() => {
+              visible = true;
+              if (options.attributes) this.check();
+            });
+          }
+          disconnect() {}
+        },
+        requestAnimationFrame: queueMicrotask,
+        setTimeout: callback => setTimeout(callback, 100), clearTimeout,
+      }),
+    } });
+    assert.equal(result, true);
+  });
+
   test('stable direct launch joins the first frame once, even when the window appeared first', async t => {
     const frame = Promise.withResolvers();
     const f = await desktopFixture(t, 'win32', false, 'silent', {}, 'system', {

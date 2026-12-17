@@ -55,7 +55,9 @@ export async function observeHome(win: { webContents: { executeJavaScript(code: 
         resolve(true);
       }));
     }
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.body, {
+      childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'hidden', 'class']
+    });
     check();
   })`).catch(() => false);
 }
