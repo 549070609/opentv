@@ -237,6 +237,7 @@ export const en = {
     openMembership: 'Upgrade',
     budgetBadge: '1/10 Cost',
     exportSettings: 'Export video',
+    addNodeBeforeExport: 'Add a node to the canvas first',
     shareBundle: 'Share bundle',
     saveTemplate: 'Save Template',
     undo: 'Undo',

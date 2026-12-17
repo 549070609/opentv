@@ -3109,9 +3109,9 @@ export class ProviderService {
         onQueueState: req.onQueueState,
         onProgress: req.onProgressUpdate,
         onReceipt: async (receipt, spec) => req.onReceipt?.({
-          ...receipt,
-          estimatedCostUsd: estimateModelGenerationCostUsd(model, { ...spec, count: 1 }),
+          ...receipt, estimatedCostUsd: estimateModelGenerationCostUsd(model, { ...spec, count: 1 }),
         }),
+        recoverableOrder: Boolean(req.onReceipt),
         model: model.id,
         mode: req.nodeMode ?? req.mode,
         prompt: req.prompt,
