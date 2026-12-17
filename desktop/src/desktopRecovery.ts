@@ -16,6 +16,7 @@ export function desktopRecovery(options: {
   manager: DesktopSidecarManager;
   locale: () => NativeLocale;
   shuttingDown: () => boolean;
+  prepareStorage?: (url: string) => Promise<void>;
   publish: (url: string | null) => void;
   ready: () => void;
   rendererGone?: (reason: string) => void;
@@ -93,6 +94,10 @@ export function desktopRecovery(options: {
           target.search = source.search;
           target.hash = source.hash;
         }
+      }
+      if (options.prepareStorage && loadedUrl !== url) {
+        await options.prepareStorage(url).catch(() => console.warn('Cannot migrate local Studio preferences'));
+        if (!live() || attempt !== navigation || service.url !== url || paused) return;
       }
       // The preload can invoke main-process handlers before did-finish-load.
       options.publish(url);

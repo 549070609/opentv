@@ -91,3 +91,15 @@ test('installed sidecar, MCP, media, saved project and clean restart', async ({ 
   await next.stop();
   await verifyProject(seed, desktop.config);
 });
+
+test('home drafts follow the renderer across sidecar ports', async ({ desktop }) => {
+  const first = await desktop.start();
+  const draft = 'A draft </script> with spaces';
+  await first.ui('home-composer-input').fill(draft);
+  await first.stop();
+  desktop.env.OPENTV_PORT = '0';
+  const next = await desktop.start();
+  expect(next.origin).not.toBe(first.origin);
+  await expect(next.ui('home-composer-input')).toHaveValue(draft);
+  await next.stop();
+});
