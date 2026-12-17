@@ -13,6 +13,7 @@ import { promisify } from 'node:util';
 import { checkBrowserIdentity } from './helpers/tracking-identity.ts';
 import { pricingAmount, pricingContext } from '../web/src/tracking/pricing.ts';
 import { assertExportPairs, assertNoModelGeneration, nodeAttempts } from './helpers/generation-events.ts';
+import { assertTurnMetrics } from './helpers/tracking-collector.ts';
 import { launchBrowser } from './helpers/browser.ts';
 import { reportHome } from '../desktop/src/firstFrame.ts';
 import { startupTiming } from '../desktop/src/startup.ts';
@@ -1401,7 +1402,12 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     t.mock.method(handle.providers, 'listModels', async () => []);
     t.mock.method(handle.providers, 'generateText', async (req: unknown) => {
       requests.push(req);
-      if (requests.length === 1) await first.promise;
+      if (requests.length === 1) {
+        await first.promise;
+        const stream = req as { onDelta(text: string): Promise<void> };
+        await stream.onDelta('first');
+        await stream.onDelta(' second');
+      }
       if (requests.length === 2) throw new Error('timeout PRIVATE_PROVIDER_ERROR');
       if (requests.length === 5) {
         (req as { signal: AbortSignal }).signal.addEventListener('abort', () => manual.resolve(), { once: true });
@@ -1435,6 +1441,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     assert.equal((await post('/turn', 'stale', { expectedRevision: 'old' })).status, 409);
     await handle.tracker.flush();
     const all = turns();
+    assertTurnMetrics(all);
     assert.equal(all.length, 3);
     for (const [id, outcome, mode] of [['first', 'success', 'plan'], ['second', 'failure', 'auto'], ['blocking', 'success', 'auto']]) {
       const event = all.find(e => e.identity?.session_id === 'trace-' + id);
@@ -1451,13 +1458,6 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
       assert.equal(event.properties?.error_category, id === 'second' ? 'timeout' : undefined);
       assert.equal(event.properties?.work_id, project.id);
       assert.equal(event.properties?.chat_id, session.id);
-      assert.equal(typeof event.properties?.turn_id, 'string');
-      assert.equal(typeof event.properties?.tool_call_count, 'number');
-      assert.equal(typeof event.properties?.attachment_count, 'number');
-      assert.equal(typeof event.properties?.is_work_modified, 'boolean');
-      assert.equal(typeof event.properties?.had_choice_card, 'boolean');
-      assert.equal(typeof event.properties?.had_approval_card, 'boolean');
-      assert.ok(Number(event.properties?.duration_ms) >= 0);
     }
     account = null;
     const queued = await post('/queue', 'manual');

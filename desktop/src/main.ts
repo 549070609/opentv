@@ -267,7 +267,7 @@ const initialActivations = Promise.withResolvers<void>();
 
 let relaunchAfterStop: PendingRelaunch | undefined;
 const recovery = desktopRecovery({
-  diagnostics, Window: BrowserWindow, dialogs: dialog, manager: sidecar,
+  tracker, diagnostics, Window: BrowserWindow, dialogs: dialog, manager: sidecar,
   locale: currentLocale, shuttingDown: () => startupFailed || shutdown.active,
   rendererGone: reason => { health?.rendererGone(reason); },
   publish: url => { sidecarAppUrl = url; },

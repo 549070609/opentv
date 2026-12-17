@@ -52,6 +52,10 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 - 桌面主进程与渲染端按 `context.custom.install_id` 关联安装，再按 `context.custom.tracert_session_id` 关联一次启动。两端保留各自的 SDK 身份。仅在渲染端设置加载成功并允许采集后，通过受信任的主窗口 IPC 获取这两个 UUID，主进程返回前复核授权。复用原有安装文件和进程会话，不新增持久化，不写入 HTML 或公共配置接口。正式版沿用原有配置和安装身份。使用 Prod API 的测试更新渠道与 sidecar 共用隔离目录 `~/.opentv/desktop-candidate/prod/` 中的授权和安装身份，不迁入正式版标识。旧壳或 IPC 不可用时省略安装键，回退到 SDK 会话。上次启动的补报使用原会话 ID。
 - 浏览器端启用 `httpPropagation` 插件（`targets: [window.location.origin]`，排除当前 API 前缀下的 `/events` SSE 与 `/tracking/config`，独立运行用 `/api`，平台挂载用 `/api/opentv`），自动向同源 `/api/*` 注入 `X-Tracert-Session-Id` 与 `X-Tracert-Anonymous-Id`；同时 [`web/src/api/client.ts`](../web/src/api/client.ts) 在允许采集时附带 `X-OpenTV-Utm-*` / `X-OpenTV-Ref` 请求头，使前端 `page_view` / `element_viewed` / `element_clicked` / `draft_edited` 与后端 `work_created` / `generation_finished` / `workflow_run_finished` / `export_finished` / `turn_finished` / `feedback_submitted` / `account_sign_in_result` 共享同一会话与归因链路。
 
+### AMR 请求关联
+
+OpenDesign 账号请求仅对正式 API 和 Link 两个精确 HTTPS origin 发送 `X-AMR-Client-Source: opentv` 和 W3C `traceparent`。每次独立生成随机 trace ID 和 span ID，不转发来访标识。仅当入站 v00 请求已采样、使用统计获准且没有 DNT/GPC 时继承 sampled 位，其余为 00。BYOK、第三方源、存储上下行及跨源跳转不附带这些头。网关须另行允许 `opentv` 才能完成归因。
+
 ### 隐私开关、防污染门禁与标识符脱敏
 
 1. **用户开关**：设置中心「隐私与数据」的「使用统计」控制 Tracert（`userSettings.telemetryEnabled`），「基础诊断」独立控制桌面 Sentry（`userSettings.diagnosticsEnabled`）。两项均关闭时停止全部遥测。新安装沿用开启默认值。0.1.2 / 0.1.3 配置缺失诊断字段时继承旧开关，新客户端切换使用统计时只提交该开关及 `usageOnly: true`，服务端保留磁盘中的最新诊断授权。旧客户端单独提交 `telemetryEnabled: false` 仍撤销两项。
@@ -92,6 +96,9 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 | `desktop_startup` | 性能 | Electron 主进程 | 首页或画布首次可见 | [首帧采集](../desktop/src/firstFrame.ts) | 各阶段 P50 / P95 |
 | `desktop_memory_sample` | 性能 | Electron 主进程 | 按主进程抽样 5%，每分钟最多一条 | [内存采样](../desktop/src/memory-sampler.ts) | 分进程 RSS |
 | `desktop_launch_finished` | 业务事实 | Electron 主进程 | 进程首次启动成功或失败、补报上次启动、进程内重开或唤起窗口 | [会话健康](../desktop/src/sessionHealth.ts) | 冷启动成功率、分阶段耗时、热启动次数 |
+| `desktop_recovery_event` | 稳定性 | Electron 主进程 | 空白窗口请求重载，每进程抽样 5%，每分钟最多一次 | [白屏探针](../desktop/src/blank-window.ts) | 自动恢复尝试 |
+| `daemon-health` | 性能 | Desktop sidecar | 每进程抽样 5%，每分钟最多一次 | [看门狗](../server/desktop-watchdog.ts) | V8 堆压力 |
+| `desktop_fps_sample` | 性能 | Desktop 前端 | 每页抽样 5%，前台每分钟最多一次 | [帧采样](../web/src/tracking/fps.ts) | 前台帧率 |
 | `desktop_session_ended` | 业务事实 | Electron 主进程 | 下次启动回报上次运行终态 | 同上 | 无崩溃会话和设备占比、异常退出率 |
 | `desktop_update_check_started` | 业务事实 | Electron 主进程 | 支持的安装包实际开始检查 | [更新流程](../desktop/src/updates.ts) | 检查次数 |
 | `desktop_update_check_finished` | 业务事实 | Electron 主进程 | 检查结束，含已是最新、发现新版和失败 | 同上 | 检查成功率、新版可用率 |
@@ -249,6 +256,8 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
   | `timeout` | `Gateway Timeout` |
   | `network` | 含 `fetch` 的 5xx，如 `fal result fetch HTTP 503`、`Failed to fetch reference image (502)` |
 
+- 策略拒绝互斥归类。输入提示词或素材命中 `input_policy`、`InputImageSensitiveContentDetected.*` 等记为 `input_policy_rejected`，生成结果命中对应 Output 码记为 `output_policy_rejected`。只有通用审核信号（如 `nsfw`、`safety_system`）或两侧同时出现时记为 `content_policy`。界面与埋点共用分类函数。Link 在脱敏前检查对象、字符串及扁平错误字段，已分类的结果不再按截断后的展示文本重判。
+
 - **`account_sign_in_result`**
   - `source_product`: 固定 `'opentv'`；`source_detail`: 固定 `'opentv_studio_login'`
   - `hook_id`: 白名单触点 ID（见第 5 节，缺省回退 `'settings_account_signin'`）
@@ -296,6 +305,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
   - `execution_turn_id` 关联执行中的工具及生成事件的 `turn_id`。原 `turn_id` 仍可用末条助手消息 ID 关联反馈。
   - `tool_call_count` / `tool_failure_count` / `attachment_count`: 轮次工具与附件统计
   - `is_work_modified` / `had_choice_card` / `had_approval_card`: 是否实际修改画布/文件、是否产出选择卡或审批卡
+  - `ttft_ms` 从轮次执行开始至首个非空白助手正文增量（整数毫秒），排除排队，不计思考增量。无流式正文时省略。
   - `duration_ms`: 轮次实际执行耗时（不含排队等待）；`outcome`: `'success' | 'failure' | 'cancelled'`（用户主动停止记 `outcome: 'cancelled'` 且 `error_category: 'cancelled'`）；`error_category`: 仅非 `success` 时上报
 - **`feedback_submitted`**
   - `submission_id`: 每次提交生成的 UUID v4；`feedback_id`: `<chat_id>:<turn_id>`；`feedback_scene`: 固定 `'turn'`
@@ -341,6 +351,14 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 ### 4.8 渲染长帧、桌面启动、内存与稳定性
 
 `renderer_long_frame` 适用于 Web 与桌面渲染进程。以下四个 `desktop_*` 事件由稳定版主进程复用原生更新的 `OpenTvTracker`、授权和环境检查，都带 `platform`、`arch` 和 `surface=desktop`。开发版、候选版和自动化测试不发送这四个事件。无项目内容、路径、PID、堆快照或新增持久标识。
+- `desktop_recovery_event` 在主窗口加载完成或重新显示 15 秒后检查 React 根节点，间隔 5 秒在同一路由复核。仅在前台、服务正常、根节点无可见子元素和可见文字（忽略隐藏的工具提示）且未挂载画布保存钩子时，走已有的保存保护请求重载，每个窗口最多一次。事件只表示尝试，`reason=blank_screen`、`action=reload`，不采集页面内容。撤销使用统计不关闭自愈。
+
+
+使用统计授权有效时，桌面 sidecar 和渲染器各独立抽样 5%，首次均等满一分钟，各自每分钟最多一条。两项都走现有 Tracert 队列，沿用环境隔离和撤销授权规则。
+
+- `daemon-health` 仅传 V8 `heap_used_bytes`、`heap_limit_bytes` 和两者之比的整数百分数 `heap_usage_pct`。不含快照。
+- `desktop_fps_sample` 的 `fps` 为两秒内 requestAnimationFrame 间隔数除以实际秒数后取整。隐藏或撤销时丢弃当前窗口，达到五秒的异常窗口不计。
+
 
 - `renderer_long_frame` 在使用统计开启后观察 ≥50 ms 的长动画帧，批次内取最长一帧。字段为 `kind=loaf`、`duration_ms`、`blocking_ms`（毫秒取整，上限 60000）、`bundle`（耗时最长的脚本，限 index、CanvasPage、canvas-core、vendor-react、vendor-xyflow、vendor-three-core、vendor-ui、other）。不记录脚本 URL、哈希、函数名或代码。无 LoAF 时回退为 `kind=longtask`，只附耗时。与 SDK 自动汇总的 page_performance 分开分析，不相加。
 - 正式桌面渠道的 `desktop_stall` 按 `process_role=main|sidecar|renderer` 限频，`stall_reason` 为主进程与 sidecar 的 `event_loop_stall` 或渲染器的 `unresponsive`，`duration_ms` 上限 60000。主进程和 sidecar 每 30 秒检查一次事件循环延迟峰值（>2000 ms），渲染器取无响应对话框的 10000 ms 下限。系统唤醒后 30 秒内忽略。新授权不回传跨越授权时刻的采样窗口。本地 watchdog 记录的 ts 为采样窗口起点，仅用于本机 IPC 授权检查，不附加到上报事件。基础诊断按同一频率向 Sentry 发送非致命异常，按 `fingerprint=[process_role, stall_reason]` 分组，不覆盖崩溃标记。使用统计独立发送同一角色和原因，无需 Sentry 收到事件。

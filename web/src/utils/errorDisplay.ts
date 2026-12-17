@@ -1,4 +1,6 @@
 import { DISPLAY_NAMES } from '../../../shared/brand.ts';
+import { contentPolicyCategory } from '../../../shared/content-policy.ts';
+import { outputPolicyNotice } from '../i18n/content-policy.ts';
 import type { Locale } from '../i18n/locale.ts';
 
 const archiveNames = DISPLAY_NAMES.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replaceAll(' ', '\\s+'));
@@ -151,7 +153,7 @@ const ZH_EXACT_FALLBACKS: Array<[RegExp, string]> = [
 // Content moderation rejections, including input-image privacy checks
 // (e.g. `input_policy`, `InputImageSensitiveContentDetected.PrivacyInformation`).
 export function isContentSafetyError(raw: string): boolean {
-  return /content[_\s]*policy|input[_\s]*policy|sensitive[_\s]*content|safety[_\s]*(filter|check|system)|moderation|nsfw|violates?\s+.*policy/i.test(raw);
+  return contentPolicyCategory(raw) !== undefined;
 }
 
 export function formatUserError(
@@ -338,7 +340,9 @@ export function formatUserError(
   }
 
   // 14. Content Safety / Moderation
-  if (isContentSafetyError(raw)) {
+  const policy = contentPolicyCategory(raw);
+  if (policy === 'output_policy_rejected') return outputPolicyNotice[locale];
+  if (policy) {
     return isZh
       ? '提示词或参考图触发了安全审核，请调整描述后重试'
       : 'Your prompt or reference image triggered content safety checks. Adjust it and try again.';
