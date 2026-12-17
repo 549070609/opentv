@@ -130,7 +130,7 @@ jobs:
               esac
 
               case "$file" in
-                desktop/*|shared/*|server/*|mcp/*|web/*|package.json|package-lock.json|.github/workflows/ci.yml)
+                desktop/*|shared/*|server/*|mcp/*|web/*|scripts/local-h3/*|skills/*|examples/short-drama-neon-rain/*|examples/comic-drama-cyber-changan/*|package.json|package-lock.json|.github/workflows/ci.yml)
                   run_desktop=true
                   ;;
               esac
@@ -376,6 +376,26 @@ jobs:
           node --experimental-strip-types --test desktop/scripts/startup.test.mjs
           if [ ! -s web/dist/index.html ]; then npm run build; fi
           (cd desktop && node scripts/build.mjs && node scripts/smoke-main.mjs && node --experimental-strip-types scripts/check-budgets.mjs)
+
+      - name: Start the packaged Linux desktop
+        if: github.event_name == 'pull_request' && needs.scope.outputs.run_desktop != 'false'
+        timeout-minutes: 8
+        working-directory: desktop
+        env:
+          OPENTV_E2E_REPORTS: ${{ runner.temp }}/test-results/desktop
+          OPENTV_E2E_NO_SANDBOX: '1'
+        run: |
+          # Reuse the build and fixture tools above. This disposable directory
+          # never ships and requires neither release cache credentials nor signing.
+          mkdir -p .media
+          install -m 755 "$FFMPEG_PATH" .media/ffmpeg
+          install -m 755 "$FFPROBE_PATH" .media/ffprobe
+          echo linux-x64 > .media/platform
+          ./node_modules/.bin/electron-builder --dir --publish never
+          # Keep module resolution outside the checkout, including on restart.
+          app=$(mktemp -d "$RUNNER_TEMP/OpenDesign TV.XXXXXXXX")
+          mv release/linux-unpacked "$app/desktop"
+          OPENTV_E2E_EXE="$app/desktop/opentv" npm run test:e2e -- packaged.spec.mjs
 
       - name: Build and check the OpenDesign product
         if: needs.scope.outputs.run_product != 'false'

@@ -82,3 +82,26 @@ test('CI checks isolated release guide and candidate edits without running the f
   assert.match(install.if, /needs.scope.outputs.run_release == 'true'/);
   assert.match(install['continue-on-error'], /needs.scope.outputs.run_release == 'false'/);
 });
+
+test('desktop PRs run the packaged Linux startup spec inside the required core check', () => {
+  const { jobs } = parse(read('.github/workflows/ci.yml'));
+  const scope = jobs.scope.steps.find((step: { id?: string }) => step.id === 'scope');
+  const detect = scope.run.match(/detect_scope\(\) \{[\s\S]*?^\}/m)?.[0];
+  assert.ok(detect);
+  for (const path of ['desktop/electron-builder.yml', 'desktop/package-lock.json', 'desktop/src/main.ts',
+    'package.json', 'package-lock.json', 'server/media/tools.ts', 'shared/types.ts', 'mcp/index.ts', 'web/src/main.tsx',
+    'scripts/local-h3/weights.mjs', 'skills/example/index.ts', 'examples/short-drama-neon-rain/final.mp4']) {
+    const flags = execFileSync('bash', ['-eu', '-c',
+      detect + '\ndetect_scope "$1"\necho "$run_core $run_desktop"', 'scope', path], { encoding: 'utf8' });
+    assert.equal(flags.trim(), 'true true', path);
+  }
+  const smoke = jobs.core.steps.find((step: { run?: string }) => step.run?.includes('packaged.spec.mjs'));
+  assert.ok(smoke);
+  assert.equal(smoke.if, "github.event_name == 'pull_request' && needs.scope.outputs.run_desktop != 'false'");
+  assert.ok(!smoke['continue-on-error']);
+  assert.match(smoke.run, /electron-builder --dir --publish never[\s\S]+linux-unpacked[\s\S]+OPENTV_E2E_EXE=[\s\S]+test:e2e -- packaged\.spec\.mjs/);
+  assert.doesNotMatch(JSON.stringify(smoke), /secrets\.|\|\| true/);
+  assert.ok(jobs.checks.needs.includes('core'));
+  assert.equal(jobs.checks.name, 'OpenTV checks');
+  assert.match(jobs.checks.steps[0].run, /"\$CORE" == success/);
+});
