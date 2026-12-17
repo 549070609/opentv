@@ -19,9 +19,9 @@ export async function studioPreview(
   dshOrigin?: string,
 ): Promise<string | undefined> {
   if (env.OPENTV_DESKTOP_APP === '1') return desktopLink(sessionProfile(undefined, env), opts);
-  const explicit = dshOrigin || env.OPENTV_SERVER_URL?.trim();
-  const runtime = explicit ? null : await readRuntimeState(resolveRuntimeStatePath(env));
-  if (runtime?.apiToken) return desktopLink(runtime.mcpProfile, opts);
+  const explicit = dshOrigin || env.OPENTV_SERVER_URL?.trim().replace(/\/+$/, '');
+  const runtime = dshOrigin ? null : await readRuntimeState(resolveRuntimeStatePath(env));
+  if (runtime?.apiToken && (!explicit || explicit === runtime.origin)) return desktopLink(runtime.mcpProfile, opts);
   const origin = (explicit || runtime?.origin)?.replace(/\/+$/, '') ||
     'http://127.0.0.1:' + (Number(env.PORT) || DEFAULT_OPENTV_PORT);
   if (opts.projectId) {

@@ -1027,7 +1027,10 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         ffmpegMedia.getMediaToolStatus(),
         deps.providers.listProviders(),
         deps.providers.getAccountStatus(true).catch(() => null),
-        readRuntimeState().catch(() => null),
+        deps.dshOrigin ? {
+          origin: deps.dshOrigin, port: Number(new URL(deps.dshOrigin).port || 80),
+          mcpUrl: deps.dshOrigin + '/mcp', managedBy: 'server', startedAt: undefined,
+        } : readRuntimeState().catch(() => null),
       ]);
       const sanitizedProviders = providerList.map((p) => ({
         id: p.id,

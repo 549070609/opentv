@@ -78,6 +78,12 @@ test('desktop binds separate REST and MCP credentials to each launch and support
     assert.equal(opened.studioUrl, 'opendesign-tv://open?project=test-project');
     const offline = await openStudioCanvas({ mode: 'local' } as CliClient, { env, launch: false, projectId: 'test-project' });
     assert.equal(offline.studioUrl, opened.studioUrl);
+    const { studioPreview } = await import('../server/mcp/preview.ts');
+    const target = { projectId: 'test-project' };
+    const explicit = { OPENTV_HOME: env.OPENTV_HOME, OPENTV_SERVER_URL: url + '/' };
+    assert.equal(await studioPreview(explicit, target), opened.studioUrl);
+    explicit.OPENTV_SERVER_URL = 'http://127.0.0.1:1';
+    assert.equal(await studioPreview(explicit, target), explicit.OPENTV_SERVER_URL + '/projects/test-project/canvas');
     const noTarget = await openStudioCanvas({ mode: 'local' } as CliClient, { env, launch: false });
     assert.equal(noTarget.studioUrl, undefined);
     assert.match(noTarget.hint ?? '', /desktop/i);
@@ -219,6 +225,11 @@ test('DSH uses panel previews when reusing a standalone Studio listener', async 
   assert.match(String(structuredContent.hint), /opentv_dsh_open_panel/);
   assert.ok('mode' in structuredContent && structuredContent.mode === 'url-only');
   assert.ok('studioUrl' in structuredContent && structuredContent.studioUrl === url + '/');
+  const doctor = await client.callTool({ name: 'opentv_doctor', arguments: {} });
+  const info = doctor.structuredContent;
+  assert.ok(info && typeof info === 'object' && 'runtime' in info);
+  assert.ok(info.runtime && typeof info.runtime === 'object' && 'origin' in info.runtime);
+  assert.equal(info.runtime.origin, url);
 });
 
 test('does not invent a desktop URL when runtime publication is late', async t => {
