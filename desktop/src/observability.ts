@@ -4,7 +4,7 @@ import { mkdirSync, watchFile, unwatchFile } from 'node:fs';
 import path from 'node:path';
 import type { OpenTvTracker } from '../../server/tracking.ts';
 import { faultSummary, rendererFaults, sidecarFaults, validatedFault } from '../../shared/desktop-fault.ts';
-import { createDesktopArchive, dumps, gpuSnapshot, incidentId } from './diagnostics.ts';
+import { consumeSoftwareRendering, createDesktopArchive, dumps, gpuSnapshot, incidentId } from './diagnostics.ts';
 import { nativeStrings, type NativeLocale } from './i18n.ts';
 import { DesktopLogger } from './logger.ts';
 import { createReporter, endpoints, type Role } from './sentry.ts';
@@ -31,6 +31,10 @@ export function startDiagnostics(options: {
   const { logs, crashDumps, config, channel, locale } = options;
   const id = incidentId();
   const logger = new DesktopLogger(logs, undefined, undefined, id);
+  if (consumeSoftwareRendering(logs)) {
+    app.disableHardwareAcceleration();
+    logger.log('main', 'info', 'software_rendering_once');
+  }
   const version = app.getVersion();
   const dsn = typeof __OPENTV_SENTRY_DSN__ === 'string' ? __OPENTV_SENTRY_DSN__ : '';
   const ids = readRecord(path.join(options.dist, 'debug-ids.json')) ?? {};
@@ -183,8 +187,26 @@ export function startDiagnostics(options: {
     }
     capture('renderer', details.reason, null, true, details.exitCode);
   });
+  let graphicsCrash: (() => Promise<void>) | undefined;
+  async function handleGraphicsCrash() {
+    const { graphicsRecovery, graphicsText } = await import('./graphics-recovery.ts');
+    graphicsCrash ??= graphicsRecovery(logs, async () => {
+      await app.whenReady();
+      if (ended || options.stopping()) return false;
+      const language = locale();
+      const [message, disable] = graphicsText[language];
+      const choice = await showMessage({
+        type: 'warning', message, buttons: [nativeStrings[language].cancel, disable], defaultId: 0, cancelId: 0,
+      });
+      return choice.response === 1;
+    });
+    await graphicsCrash();
+  }
   app.on('child-process-gone', (_event, details) => {
     if (options.stopping() || details.reason === 'clean-exit' || details.reason === 'killed') return;
+    if (details.type === 'GPU') {
+      void handleGraphicsCrash().catch(() => logger.log('main', 'warn', 'graphics_recovery_unavailable'));
+    }
     capture(details.type === 'GPU' ? 'gpu' : 'child', details.reason, null, true, details.exitCode);
   });
   app.on('will-quit', () => {
