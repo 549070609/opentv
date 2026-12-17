@@ -967,6 +967,7 @@ describe('desktop update entry points', () => {
         }
         async archive() { return undefined; }
         refreshProjects() {}
+        refreshProxy() { proxyCalls.push('refresh'); }
         async healthy() { return true; }
         isRunning() { return startup.exited !== true || starts > 1; }
         async start() {
@@ -998,7 +999,7 @@ describe('desktop update entry points', () => {
       try {
         const module = {};
         runInNewContext(code, {
-          module, require: id => mocks[id] ?? require(id), process: runtime, URL, setTimeout,
+          module, require: id => mocks[id] ?? require(id), process: runtime, URL, setTimeout, setInterval, clearInterval,
           setImmediate: entry === 'observability' ? callback => rethrows.push(callback) : setImmediate,
           ...entry === 'permissionGuide' && { setInterval, clearInterval, clearTimeout },
         });
@@ -1027,7 +1028,7 @@ describe('desktop update entry points', () => {
     if (platform === 'win32') assert.equal(await readFile(path.join(profile, 'Preferences'), 'utf8'), 'existing');
     assert.deepEqual(names, platform === 'win32' ? ['OpenDesign TV'] : [profileName, 'OpenDesign TV']);
     return {
-      launches, splashes, get starts() { return starts; },
+      launches, splashes, proxyCalls, get starts() { return starts; },
       handlers, event, bridge, dialogs, result, updater, updates, actions, sidecarDir,
       home, electron, pages, sidecarDiagnostics, runtime, rethrows, logs: paths.get('logs'),
       app: electron.app, window, navigations, healthEvents, errors, marker: path.join(profile, 'desktop-session.json'),
@@ -2059,7 +2060,7 @@ describe('desktop update entry points', () => {
   });
 
   test('a snoozed notice returns on Mac resume or window focus once 24 hours have passed', async t => {
-    for (const trigger of ['resume', 'focus']) {
+    for (const refresh of [f => f.electron.powerMonitor.emit('resume'), f => f.app.emit('browser-window-focus')]) {
       const f = await readyFixture(t, 'darwin', 'show');
       f.result.resolve(readyOffer);
       await f.updates.check('startup');
@@ -2069,12 +2070,11 @@ describe('desktop update entry points', () => {
       await f.bridge.updateReadyAction('later', '0.1.1');
       assert.deepEqual(f.states.at(-1), { version: '0.1.1', dismissed: true });
       t.mock.timers.tick(23 * 60 * 60 * 1000);
-      if (trigger === 'resume') f.electron.powerMonitor.emit('resume');
-      else f.app.emit('browser-window-focus');
+      refresh(f);
       assert.equal(f.states.at(-1).dismissed, true);
       t.mock.timers.tick(60 * 60 * 1000);
-      if (trigger === 'resume') f.electron.powerMonitor.emit('resume');
-      else f.app.emit('browser-window-focus');
+      refresh(f);
+      assert.deepEqual(f.proxyCalls.slice(1), ['refresh', 'refresh']);
       assert.deepEqual(f.states.at(-1), { version: '0.1.1', dismissed: false });
       t.mock.timers.reset();
     }
