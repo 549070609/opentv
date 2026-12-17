@@ -70,7 +70,7 @@ function releaseCard(mirrorBase?: string) {
   const manifest: Manifest = JSON.parse(readFileSync(latest, 'utf8'));
   const release: Release = JSON.parse(readFileSync(snapshot, 'utf8'));
   const rollbackFrom = env.ROLLBACK_TO ? readFileSync(join(dir, 'rollback-from'), 'utf8') : undefined;
-  const card = buildCard(manifest, env.SYNCED === 'true', release.body, rollbackFrom, mirrorBase);
+  const card = buildCard(manifest, env.SYNCED === 'true', release.body, rollbackFrom, mirrorBase, env);
   // Report only what this run did: dry runs preview the planned pointers, real
   // runs need confirmed pointer changes. Backfills of older releases keep them.
   const pointersChanged = dryRun ? env.LATEST_RELEASE !== 'false' : env.POINTERS_UPDATED === 'true';
