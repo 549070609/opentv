@@ -1285,3 +1285,18 @@ test('development browser blocks project draft IDs when the collector is product
   await api.createProject({ name: 'project', draftId: 'cbfc04a2-00c9-4e49-854d-af833af9a2fe' });
   assert.deepEqual(body, { name: 'project' });
 });
+
+test('clearing the last attachment ends only an otherwise empty draft', async t => {
+  const vite = await createTestViteModuleLoader(t);
+  const { createHomeDraftTracking } = await vite.ssrLoadModule('/src/tracking/homeDraft.ts');
+  const tracking = createHomeDraftTracking();
+  const id = tracking.id('team');
+  const otherId = tracking.id('personal');
+  tracking.filesChanged('team', ' ', 1);
+  assert.equal(tracking.id('team'), id);
+  tracking.filesChanged('team', 'new text', 0);
+  assert.equal(tracking.id('team'), id);
+  tracking.filesChanged('team', ' ', 0);
+  assert.notEqual(tracking.id('team'), id);
+  assert.equal(tracking.id('personal'), otherId);
+});

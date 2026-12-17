@@ -22,6 +22,9 @@ export function createHomeDraftTracking() {
       draft.edited = true;
       return draft.id;
     },
+    filesChanged(scope: string, text: string, count: number) {
+      if (!count && !text.trim()) drafts.delete(scope);
+    },
     id: (scope: string) => current(scope).id,
     reset: (scope: string) => drafts.delete(scope),
   };

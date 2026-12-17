@@ -31,6 +31,7 @@ interface MockVideoAttempt {
 interface QuotaFixtureOptions {
   videoQuota?: number;
   missingAssets?: boolean;
+  unpricedDownloadFailure?: boolean;
 }
 
 async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptions = {}) {
@@ -190,6 +191,13 @@ async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptions = {}
       return json({ ok: true });
     }
 
+    if (opts.unpricedDownloadFailure) {
+      if (url === '/api/v1/media/audio/sound-effects') return json({ task_id: 'sound-1' });
+      if (url === '/api/v1/media/audio/tasks/sound-1' || url.startsWith('/api/v1/media/images/tasks/')) {
+        return json({ status: 'succeeded', assets: [{ url: `${apiUrl}/unavailable` }] });
+      }
+      if (url === '/unavailable') return json({ error: 'missing' }, 404);
+    }
     if (opts.missingAssets && url === '/api/v1/media/audio/sound-effects') return json({ task_id: 'sound-1' });
     if (opts.missingAssets && url === '/api/v1/media/audio/tasks/sound-1') return json({ status: 'succeeded', actual_cost_usd: 0.03 });
     if (req.method === 'POST' && url === '/api/v1/media/images/generations') {
@@ -1249,3 +1257,23 @@ test('paid image and audio tasks retain charges when assets are missing', async 
   const costs = capture.mock.calls.filter(c => c.arguments[0] === 'generation_finished').map(c => c.arguments[1]?.estimated_cost_usd);
   assert.deepEqual(costs, [0.02, 0.03]);
 });
+
+for (const modality of ['image', 'audio'] as const) {
+  test('a failed platform download preserves the ' + modality + ' estimate without a settlement', async t => {
+    const { studio } = await createQuotaFixture(t, { unpricedDownloadFailure: true });
+    const capture = t.mock.method(studio.tracker, 'capture');
+    const trace = new GenerationTrace(studio.tracker, { nodeType: modality });
+    const resolved = await studio.providers.resolveModel('opendesign:nano-banana-3', 'image');
+    const id = modality === 'image' ? 'opendesign:nano-banana-3' : 'opendesign:elevenlabs-sound-v3';
+    t.mock.method(studio.providers, 'resolveModel', async () => ({
+      provider: resolved.provider,
+      model: { ...resolved.model, id, modality, priceUnit: 'request', priceUsd: 0.08 },
+    }));
+    await assert.rejects(trace.run(() => modality === 'image'
+      ? studio.providers.generateImage({ model: id, prompt: 'rain' })
+      : studio.providers.generateAudio({ model: id, prompt: 'rain' })), /404/);
+    trace.finish({ outcome: 'failure' });
+    const finished = capture.mock.calls.find(c => c.arguments[0] === 'generation_finished');
+    assert.equal(finished?.arguments[1]?.estimated_cost_usd, 0.08);
+  });
+}

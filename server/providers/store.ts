@@ -2896,17 +2896,18 @@ export class ProviderService {
         ...scope,
         signal: req.signal,
       });
+      const estimatedCostUsd = estimateModelGenerationCostUsd(model, {
+        actualCostUsd: res.actualCostUsd, count: res.urls.length,
+        resolution: res.resolution,
+      });
+      if (res.actualCostUsd === undefined && estimatedCostUsd > 0) currentGeneration()?.recordCharge(estimatedCostUsd);
       const downloaded = await Promise.all(res.urls.map((u) => downloadMediaOutput(u, { signal: req.signal })));
       const outputs = await saveOutputIfRequested(downloaded, req.saveToPath);
       return {
         modelId: model.id,
         providerId: provider.id,
         predictionId: res.taskId,
-        estimatedCostUsd: estimateModelGenerationCostUsd(model, {
-          actualCostUsd: res.actualCostUsd,
-          resolution: res.resolution,
-          count: outputs.length,
-        }),
+        estimatedCostUsd,
         outputs,
       };
     }
@@ -3284,6 +3285,11 @@ export class ProviderService {
         ...scope,
         signal: req.signal,
       });
+      const estimatedCostUsd = estimateModelGenerationCostUsd(model, {
+        actualCostUsd: res.actualCostUsd, count: res.urls.length,
+        durationSec: req.duration, charCount: Array.from(req.prompt.trim()).length,
+      });
+      if (res.actualCostUsd === undefined && estimatedCostUsd > 0) currentGeneration()?.recordCharge(estimatedCostUsd);
       const downloaded = await Promise.all(res.urls.map((u) => downloadMediaOutput(u, { signal: req.signal })));
       const outputs = await saveOutputIfRequested(downloaded, req.saveToPath);
       return {
@@ -3291,12 +3297,7 @@ export class ProviderService {
         voiceId: res.voiceId,
         providerId: provider.id,
         predictionId: res.taskId,
-        estimatedCostUsd: estimateModelGenerationCostUsd(model, {
-          actualCostUsd: res.actualCostUsd,
-          durationSec: req.duration,
-          charCount: Array.from(req.prompt.trim()).length,
-          count: outputs.length,
-        }),
+        estimatedCostUsd,
         outputs,
       };
     }

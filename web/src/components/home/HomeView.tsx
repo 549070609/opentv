@@ -132,6 +132,9 @@ export function HomeView() {
   };
   const [files, updateFiles] = useState<Record<string, StagedLocalFile[]>>({});
   const stagedFiles = files[scope] ?? [];
+  useEffect(() => {
+    draftTracking.filesChanged(scope, prompt, stagedFiles.length);
+  }, [draftTracking, scope, prompt, stagedFiles.length]);
   const setStagedFiles = useCallback((next: React.SetStateAction<StagedLocalFile[]>) => {
     updateFiles(prev => ({ ...prev, [scope]: typeof next === 'function' ? next(prev[scope] ?? []) : next }));
   }, [scope]);
