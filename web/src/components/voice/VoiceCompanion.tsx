@@ -2773,7 +2773,7 @@ export function VoiceCompanion() {
           writeOpenSkydivePrefs({ collapsed: false });
         }
         setOpen(true);
-        if (micOn) stopMic();
+        if (micOn || pendingMic.current) stopMic();
         else void startMic();
         return;
       }
@@ -3224,7 +3224,7 @@ export function VoiceCompanion() {
               variant="ghost"
               size="xs"
               className={`otv-sk-circle-btn otv-tip-below ${micOn ? 'is-stop' : 'is-mic'}`}
-              onClick={() => (micOn ? stopMic() : void startMic())}
+              onClick={() => (micOn || pendingMic.current ? stopMic() : void startMic())}
               data-tip={
                 micOn
                   ? isZh

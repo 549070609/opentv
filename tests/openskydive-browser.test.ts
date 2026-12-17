@@ -94,7 +94,8 @@ for (const hosted of [true, false]) {
         throw new Error('No microphone in this fixture');
       };
       if (hosted) window.hostVoice();
-      else window.fetch = async () => new Promise(resolve => {
+      else window.fetch = async (_url, init) => new Promise(resolve => {
+        init?.signal?.addEventListener('abort', () => { document.body.dataset.cancelled = 'yes'; });
         document.body.dataset.attempts = (document.body.dataset.attempts ?? '') + '1';
         window.releaseVoice = () => resolve(Response.json({ whisperReady: true }));
       });
@@ -108,13 +109,15 @@ for (const hosted of [true, false]) {
     } else {
       await page.click('.otv-sk-circle-btn.is-mic');
       const state = await page.evaluate(async () => {
+        const cancelledBeforeUnmount = document.body.dataset.cancelled;
         window.unmountVoice();
         window.releaseVoice();
         await new Promise(resolve => setTimeout(resolve, 50));
-        return { ...document.body.dataset };
+        return { ...document.body.dataset, cancelledBeforeUnmount };
       });
       assert.equal(state.capture, undefined);
       assert.equal(state.attempts, '1');
+      assert.equal(state.cancelledBeforeUnmount, 'yes');
     }
   });
 }

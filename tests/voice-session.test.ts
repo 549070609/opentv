@@ -77,3 +77,15 @@ test('speech readiness does not wait on the vision inventory', async () => {
   const status = await (await routes.request('/status?speech=1')).json();
   assert.deepEqual(Object.keys(status).sort(), ['sensevoiceReady', 'streamingAsrReady', 'whisperReady']);
 });
+
+test('explicit POST and streaming targets retain trailing slashes, while service bases accept suffixes', async () => {
+  const { voiceServices } = await import('../server/voice-services.ts');
+  const route = 'http://localhost:9012/speech/';
+  const services = voiceServices({
+    OPENTV_VOICE_WHISPER_URL: route, OPENTV_VOICE_SENSEVOICE_URL: route,
+    OPENTV_VOICE_STREAMING_ASR_URL: route, OPENTV_VOICE_LOCAL_MLX_URL: route,
+    OPENTV_VOICE_LIVEKIT_EOU_URL: route, OPENTV_VOICE_DEXTER_URL: route,
+  });
+  for (const url of [services.whisper, services.sensevoice, services.streaming, services.mlx]) assert.equal(url, route);
+  for (const base of [services.livekit, services.dexter]) assert.equal(base, route.slice(0, -1));
+});

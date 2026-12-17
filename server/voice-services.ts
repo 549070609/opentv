@@ -7,18 +7,18 @@ export function voiceServices(env: NodeJS.ProcessEnv) {
     const url = raw && URL.parse(raw);
     if (!url || url.username || url.password || url.hash) return;
     if (url.protocol === 'https:' || (url.protocol === 'http:' &&
-        ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))) return raw?.trim().replace(/\/+$/, '');
+        ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))) return raw?.trim();
   };
   // The desktop renderer permits WebSocket connections only to these loopback hosts.
   const raw = endpoint(env.OPENTV_VOICE_STREAMING_ASR_URL);
   const streaming = raw && new URL(raw);
   return {
     streaming: streaming && streaming.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(streaming.hostname)
-      ? streaming.href.replace(/\/+$/, '') : undefined,
+      ? raw : undefined,
     sensevoice: endpoint(env.OPENTV_VOICE_SENSEVOICE_URL),
     whisper: endpoint(env.OPENTV_VOICE_WHISPER_URL),
-    dexter: endpoint(env.OPENTV_VOICE_DEXTER_URL),
-    livekit: endpoint(env.OPENTV_VOICE_LIVEKIT_EOU_URL),
+    dexter: endpoint(env.OPENTV_VOICE_DEXTER_URL)?.replace(/\/+$/, ''),
+    livekit: endpoint(env.OPENTV_VOICE_LIVEKIT_EOU_URL)?.replace(/\/+$/, ''),
     mlx: endpoint(env.OPENTV_VOICE_LOCAL_MLX_URL),
   };
 }
