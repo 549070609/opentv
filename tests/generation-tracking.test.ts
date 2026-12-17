@@ -197,3 +197,38 @@ test('a successful video receipt retains its estimate if the download fails', as
   const event = capture.mock.calls.find(c => c.arguments[0] === 'generation_finished')!;
   assert.equal(event.arguments[1]?.estimated_cost_usd, 0.18);
 });
+
+for (const type of ['script', 'director', 'editor'] as const) {
+  test('workflow tracks ' + type + ' post-processing failures after generation', async t => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'tracking-output-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const tracker = new OpenTvTracker({ spmA: null });
+    const capture = t.mock.method(tracker, 'capture');
+    const store = new ProjectStore(dir);
+    const { project, canvas } = await store.createProject({ name: 'post-processing' });
+    const { VALID_PNG_BUFFER } = await import('./fixtures/media.ts');
+    const clip = await store.saveAssetBuffer(project.id, { filename: 'frame.png', buffer: VALID_PNG_BUFFER, kind: 'image' });
+    await store.updateCanvas(project.id, canvas.id, {
+      nodes: [
+        { id: 'input', type: 'image', position: { x: 0, y: 0 },
+          data: { nodeType: 'image', label: 'frame', status: 'completed', outputAssets: [clip] } },
+        { id: 'out', type, position: { x: 300, y: 0 },
+          data: { nodeType: type, label: type, prompt: 'test', status: 'idle' } },
+      ],
+      edges: type === 'editor' ? [{ id: 'edge', source: 'input', target: 'out' }] : [],
+    });
+    const { ffmpegMedia } = await import('../server/media/ffmpeg.ts');
+    t.mock.method(ffmpegMedia, 'stitchClips', async ({ outputPath }: { outputPath: string }) => ({ outputPath }));
+    t.mock.method(store, 'registerExistingAsset', async () => { await delay(20); throw new Error('asset save failed'); });
+    const unexpected = async (): Promise<never> => { throw new Error('unexpected provider'); };
+    const executor = new WorkflowExecutor(store, {
+      generateVideo: unexpected, generateImage: unexpected, generateAudio: unexpected,
+      generateText: async () => ({ text: '{"shots":[]}', model: 'test', costUsd: 0.08 }),
+    }, {}, tracker);
+    await assert.rejects(executor.runNode(project.id, canvas.id, 'out'), type === 'editor' ? /asset save failed/ : /No shots/);
+    const event = capture.mock.calls.find(c => c.arguments[0] === 'generation_finished')!;
+    assert.equal(event.arguments[1]?.outcome, 'failure');
+    if (type === 'editor') assert.ok(Number(event.arguments[1]?.t5_ms) >= 10);
+    else assert.equal(event.arguments[1]?.estimated_cost_usd, 0.08);
+  });
+}

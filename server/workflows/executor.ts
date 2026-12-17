@@ -2562,6 +2562,10 @@ export class WorkflowExecutor {
             responseFormatJson: true,
             signal: controller.signal,
           });
+          usedModel = res.model;
+          usedProviderId = res.providerId ?? usedProviderId;
+          costUsd = res.costUsd ?? computeEstimatedCostUsd(res.model);
+          trace.move('save');
           const parsed = parseShotsFromLlm(res.text);
           updatePatch.scriptShots = preserveShotNodeBindings(
             effectiveNode.data.scriptShots,
@@ -2574,9 +2578,6 @@ export class WorkflowExecutor {
                 `Shot ${s.index} [${s.title}] (${s.durationSec}s): ${s.scene}${s.dialogue ? ` | 台词: "${s.dialogue}"` : ''}`,
             )
             .join('\n');
-          usedModel = res.model;
-          usedProviderId = res.providerId ?? usedProviderId;
-          costUsd = res.costUsd ?? computeEstimatedCostUsd(res.model);
         }
       } else if (effectiveNode.type === 'director') {
         const nodesById = new Map(canvas.nodes.map((n) => [n.id, n]));
@@ -2616,6 +2617,10 @@ export class WorkflowExecutor {
           responseFormatJson: true,
           signal: controller.signal,
         });
+        usedModel = res.model;
+        usedProviderId = res.providerId ?? usedProviderId;
+        costUsd = res.costUsd ?? computeEstimatedCostUsd(res.model);
+        trace.move('save');
         const parsed = parseShotsFromLlm(res.text);
         const shouldAutoWire =
           options.autoCreateWorkflow ?? effectiveNode.data.autoCreateWorkflow ?? true;
@@ -2630,9 +2635,6 @@ export class WorkflowExecutor {
         updatePatch.outputText = parsed.shots
           .map((s) => `Shot ${s.index}: ${s.title} — ${s.scene}`)
           .join('\n');
-        usedModel = res.model;
-        usedProviderId = res.providerId ?? usedProviderId;
-        costUsd = res.costUsd ?? computeEstimatedCostUsd(res.model);
 
         if (shouldAutoWire && !options.authorizedNodeIds) {
           canvas = await this.autoWireDirectorShots(
@@ -3186,6 +3188,7 @@ export class WorkflowExecutor {
           keepClipAudio: effectiveNode.data.keepClipAudio,
           smoothClipAudio: adaptation,
         });
+        trace.move('save');
 
         // A shutdown or an external signal can still abort during the final mux.
         if (controller.signal.aborted) {
