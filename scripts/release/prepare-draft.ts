@@ -226,5 +226,5 @@ if (import.meta.main) {
     'Keep all GitHub assets for installed clients.', ''].join('\n');
   console.log(summary);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, summary);
-  if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `sha=${sha}\n`);
+  if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `sha=${sha}\nmain_candidate=${run.head_branch === 'main'}\n`);
 }

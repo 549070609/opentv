@@ -5,7 +5,7 @@ import { OpenTvTrackingClient } from '../../server/tracking.ts';
 
 // Never forward free-form prerelease/build labels from a manifest or local file.
 export function releaseVersion(value?: string) {
-  return typeof value === 'string' && /^v?\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(value) ? value.replace(/^v/, '') : undefined;
+  return typeof value === 'string' && /^v?\d{1,9}\.\d{1,9}\.\d{1,9}(?:-test\.\d{1,6})?$/.test(value) ? value.replace(/^v/, '') : undefined;
 }
 
 export function createDesktopTracker(appRoot: string, version: string, candidateHome?: string) {
