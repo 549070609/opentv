@@ -21,6 +21,40 @@ public static class UpgradeWindows {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int capacity);
 
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(IntPtr parent, Visit visit, IntPtr state);
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    private static extern int GetDlgCtrlID(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wParam,
+        StringBuilder text, uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    // Some UIA providers expose Win32 buttons as generic panes with no ID.
+    // Only use HWNDs inside the dialog whose expected message UIA already found.
+    public static bool ClickNativeButton(IntPtr dialog, uint appPid, string button) {
+        bool clicked = false;
+        EnumChildWindows(dialog, (child, state) => {
+            GetWindowThreadProcessId(child, out uint pid);
+            if (pid != appPid || !IsWindowVisible(child) || !IsWindowEnabled(child)) return true;
+            var name = new StringBuilder(256);
+            GetClassName(child, name, name.Capacity);
+            if (name.ToString() != "Button") return true;
+            const uint WM_GETTEXT = 0x000D, BM_CLICK = 0x00F5, SMTO_ABORTIFHUNG = 2;
+            var caption = new StringBuilder(256);
+            bool match = button == "OK" ? GetDlgCtrlID(child) == 1 :
+                SendMessageTimeout(child, WM_GETTEXT, (IntPtr)caption.Capacity, caption,
+                    SMTO_ABORTIFHUNG, 1000, out _) != IntPtr.Zero && caption.ToString() == button;
+            if (match && IsDialog(dialog, appPid))
+                clicked = PostMessage(child, BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+            return !clicked;
+        }, IntPtr.Zero);
+        return clicked;
+    }
+
     public static bool IsDialog(IntPtr hwnd, uint appPid) {
         GetWindowThreadProcessId(hwnd, out uint pid);
         if (pid != appPid || !IsWindowVisible(hwnd)) return false;
@@ -51,30 +85,17 @@ $action = [System.Windows.Automation.AndCondition]::new(
   }),
   $property::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
   $property::new($element::IsEnabledProperty, $true))
-$reported = @{}
-function Report-Once([string]$Reason) {
-  if (!$reported.ContainsKey($Reason)) {
-    [Console]::Error.WriteLine($Reason)
-    $reported[$Reason] = $true
-  }
-}
 while (!$app.HasExited) {
   try {
-    $dialogs = [UpgradeWindows]::Dialogs($AppPid)
-    if (!$dialogs.Count) { Report-Once 'Waiting for a visible native dialog' }
-    foreach ($handle in $dialogs) {
+    foreach ($handle in [UpgradeWindows]::Dialogs($AppPid)) {
       $window = $element::FromHandle($handle)
       # UIA providers can substitute their own class name. Check the HWND
       # again immediately before invoking to handle dialog replacement.
       $text = $window.FindFirst($scope::Descendants, $label)
+      if (!$text) { continue }
       $target = $window.FindFirst($scope::Descendants, $action)
-      if (!$text -or !$target) {
-        $items = $window.FindAll($scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-        Report-Once "Native dialog controls=$($items.Count) message=$([bool]$text) button=$([bool]$target)"
-        foreach ($item in $items) {
-          $info = $item.Current
-          Report-Once "type=$($info.ControlType.ProgrammaticName) enabled=$($info.IsEnabled) idOK=$($info.AutomationId -eq '1') message=$($info.Name -eq $Message) button=$($info.Name -eq $Button)"
-        }
+      if (!$target) {
+        if ([UpgradeWindows]::ClickNativeButton($handle, $AppPid, $Button)) { return }
         continue
       }
       if (![UpgradeWindows]::IsDialog($handle, $AppPid)) { continue }
@@ -82,7 +103,7 @@ while (!$app.HasExited) {
       return
     }
   } catch [System.Windows.Automation.ElementNotAvailableException], [System.Windows.Automation.ElementNotEnabledException] {
-    Report-Once 'Native dialog control became unavailable'
+    # The dialog may have been replaced between discovery and Invoke.
   }
   Start-Sleep -Milliseconds 250
 }

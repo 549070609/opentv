@@ -359,3 +359,10 @@ for (const [button, caption] of [['Later', 'Later'], ['OK', '确定']]) {
     assert.deepEqual(await exit, [0, null]);
   });
 }
+
+test('a missing UIA button provider still requires a visible enabled native button in the matching dialog', async () => {
+  const source = await readFile(new URL('./upgrade-dialog.ps1', import.meta.url), 'utf8');
+  assert.match(source, /EnumChildWindows\(dialog,[\s\S]*IsWindowVisible\(child\)[\s\S]*IsWindowEnabled\(child\)[\s\S]*"Button"/);
+  assert.match(source, /button == "OK" \? GetDlgCtrlID\(child\) == 1 :[\s\S]*== button/);
+  assert.match(source, /if \(!\$text\) \{ continue \}[\s\S]*if \(!\$target\)[\s\S]*ClickNativeButton\(\$handle, \$AppPid, \$Button\)/);
+});
