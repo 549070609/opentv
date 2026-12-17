@@ -45,7 +45,7 @@ import { trackDraftEdited, trackUiClick } from '../../tracking/tracert';
 import { useElementViewed } from '../../tracking/useElementViewed';
 import { spawnLocalFilesToCanvas } from '../../utils/importFilesToCanvas';
 import { needsProviderSetupForAgent } from '../../utils/providerReadiness';
-import { focusComposerExample } from '../common/composerMotion';
+import { useExampleReplacement } from '../common/useExampleReplacement';
 import { AgentModelPicker } from '../agent/AgentModelPicker';
 import { GenerationModelMentions } from '../agent/GenerationModelMentions';
 import { useProjectActions } from '../chrome/ProjectActions';
@@ -61,7 +61,7 @@ import {
   getFileVisualKind,
 } from '../../utils/composerFiles';
 import { FeaturedTemplateWall } from './FeaturedTemplateWall';
-import { PillRail } from './PillRail';
+import { HomeExamples } from './HomeExamples';
 import { RecentProjects } from './RecentProjects';
 
 interface StagedLocalFile extends ComposerAttachmentItem {
@@ -125,6 +125,7 @@ export function HomeView() {
     catch { /* Keep editing in memory if storage is full or disabled. */ }
     updateTexts(prev => ({ ...prev, [scope]: value }));
   }, [scope, storageKey, drafts, prompt]);
+  const example = useExampleReplacement(scope, { title: '', text: prompt }, next => setPrompt(next.text));
   const markDraftEditedIfNeeded = (value: string) => {
     if (composingRef.current) return;
     const draftId = draftTracking.edit(scope, value, stagedFiles.length);
@@ -733,14 +734,6 @@ export function HomeView() {
     }
   };
 
-  const quickStarters = [
-    { id: 'short-drama', ...t.home.quickPills.shortDrama },
-    { id: 'comic-drama', ...t.home.quickPills.comicDrama },
-    { id: 'product-promo', ...t.home.quickPills.productPromo },
-    { id: 'xianxia-opening', ...t.home.quickPills.xianxiaOpening },
-    { id: 'low-cost-video', ...t.home.quickPills.lowCostVideo },
-  ];
-
   return (
     <div className="otv-home-view" data-testid="home-view">
       <section className="otv-home-hero-grid" data-projects={projects.length} aria-label={t.app.home}>
@@ -954,6 +947,7 @@ export function HomeView() {
               }}
               onChange={(e) => {
                 const val = e.target.value;
+                example.recordEdit({ title: '', text: val });
                 setPrompt(val);
                 markDraftEditedIfNeeded(val);
                 if (val.endsWith('@')) {
@@ -982,6 +976,7 @@ export function HomeView() {
                 }
               }}
               onKeyDown={(e) => {
+                example.onKeyDown(e);
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   void handleComposerLaunch();
@@ -1400,41 +1395,7 @@ export function HomeView() {
             )}
           </div>
 
-          <PillRail>
-            <Button
-              type="button"
-              variant="plain"
-              className="otv-composer-query-pill"
-              data-testid="home-adapt-drama-btn"
-              disabled={busy}
-              onClick={() => void navigate('/remake')}
-            >
-              <RiFilmLine size={13} aria-hidden="true" className="otv-composer-query-pill-icon" />
-              <span>{t.home.quickPills.remake}</span>
-            </Button>
-            {quickStarters.map((item, idx) => {
-              const isSelected = prompt.trim() === item.prompt.trim();
-              return (
-                <Button
-                  key={item.id}
-                  type="button"
-                  variant="plain"
-                  className={`otv-composer-query-pill${isSelected ? ' active' : ''}`}
-                  aria-pressed={isSelected}
-                  onClick={() => {
-                    trackUiClick('home_composer', 'starter_pill', {
-                      option_value: item.id,
-                      position: idx + 1,
-                    });
-                    setPrompt(item.prompt);
-                    focusComposerExample(composerInputRef.current, !isSelected);
-                  }}
-                >
-                  <span>{item.label}</span>
-                </Button>
-              );
-            })}
-          </PillRail>
+          <HomeExamples prompt={prompt} inputRef={composerInputRef} example={example} busy={busy} />
         </div>
       </section>
 
