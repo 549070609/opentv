@@ -227,6 +227,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
   - `source`: `'blank' | 'home_prompt' | 'template' | 'link_folder' | 'import_zip' | 'remake' | 'adapt'`（必填；含项目模板、画布模板 `/canvases/from-template`、翻拍 Remake 与短剧改编 Adapt）
   - `caller`: `'ui' | 'agent' | 'external_mcp'`（必填）
   - `project_kind`: `string`（可选）；`template_id`: `string`（可选，官方原值 / 自建 `'custom'`）；`aspect_ratio`: `string`（可选）
+- **生成和导出的采样与节流**。每个服务端或 MCP 跟踪实例对 `generation_started` 和 `export_started` 分别计数。每个 60 秒窗口前 60 次全报，之后每 10 次取 1 次，每类最多 120 条。拒绝采集的请求不计入窗口。终态沿用全量口径，每次执行只记录首个终态。计算开始到完成的转化率时，按执行 ID 关联已采样的开始事件和对应终态。费用汇总使用全部终态。
 - **`generation_started` / `generation_finished`**（`WorkflowExecutor.runNode`、Sculta 3D 构建/渲染及 Remake/Retake）
   - `generation_id` 为单次执行 UUID。开始和终态均带执行 ID、节点类型、调用方、运行范围及可用关联键。工作流每个实际执行的节点单独计一次。命中缓存、仅取回已下单视频、启动前入参校验拒绝不另计。舞台预设实际构建 Sculta 模型时计一次，单改灯光、机位或复用现有模型不计。启动后的规格或版本冲突计失败。供应商预检异常沿用已有失败计数。
   - `work_id`: 项目 ID；`chat_id` / `turn_id`: 仅 Agent 触发时附带
@@ -234,7 +235,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
   - 以下字段仅终态上报。`task_id` 为最后一次接受的 OpenDesign 媒体任务 ID（1–120 位英数字、下划线、连字符），`task_id_source=platform`。无合法上游 ID 时用本次 `generation_id`，`task_id_source=local`。不上传自定义接口返回的预测 ID。
   - `http_status` 为结构化 HTTP 错误码或最后观测的 OpenDesign 媒体提交/轮询或主文本生成接口（含 AtlasCloud）状态码，未观测取 0。辅助审片不覆盖生成状态，图片提交重试前取消仍保留已观测的 503。HTTP 成功不等于生成成功，业务成功率用 `outcome`。`requeue_429_count` 只累计平台视频并发 429 确认重新入队的次数，排队通知、轮询重试及直接失败不计。
   - `t1_ms` 准备与上传、`t2_ms` 等待视频并发位、`t3_ms` 媒体提交、`t4_ms` 生成与轮询、`t5_ms` 结果下载与保存。使用单调时钟，各阶段多次进入累加，未进入记 0。无法拆分的直接调用计入 T4。五项取整之和为 `duration_ms`，终点为本次业务终态。
-  - `model`: 归一化模型 ID（自定义供应商归一 `'custom_model'`，Sculta 固定 `'sculta-3d'`）；`model_provider`: 白名单供应商 ID（自定义归一 `'custom_byok'`，Sculta 为 `'sculta'`）
+  - `model`: 归一化模型 ID（自定义供应商归一 `'custom_model'`，Sculta 固定 `'sculta-3d'`）；`model_provider`: 白名单供应商 ID（自定义 ID 按已解析的类型归类，`local-video` 记为 `local-minimax-h3`，`opendesign-account`、`openai-compatible` 等白名单类型沿用类型名，未知类型记为 `custom_byok`。Sculta 为 `'sculta'`）
   - `billing_route` 取 `platform | local | byok | unknown`。优先采用实际解析的供应商和模型，自定义 ID 的本地视频供应商按类型归入 `local`。画布本地编码 Agent 按 `local` 计费，保留明确的零费用，模型与供应商统一记 `local-agent`，不上传 Agent 名称。直接提取上一段尾帧时取 `local`，不沿用未调用的云供应商。缺失的 `model` / `model_provider` 取 `unknown`，对应 `model_unknown_reason` / `model_provider_unknown_reason` 取 `no_model_required | not_reported | failure | cancelled`，模型过滤另有 `redacted`。
   - `estimated_cost_usd` 有有效估值时为数字，免费或明确零费用保留 0。批量执行优先累计已结算金额（精确到小数点后六位），仅未报告金额的批次使用估值。Remake 同一关键帧多轮换角累计各轮费用，校验或保存失败仍保留已知费用。平台图片或音频生成成功且有结果链接时，在下载前保留可用估价，实际结算金额优先。视频成功回执的估价按批次去重，翻拍和补拍下载失败时也保留。未定价或未取得费用时取字符串 `unknown`，附 `estimated_cost_usd_unknown_reason=not_priced | failure | cancelled`。聚合费用使用 `TRY_CAST` 并单列未知占比，不用零补缺。
   - `attempt_no`: `number`（该节点第几次生成尝试，从 1 递增，便于区分首次生成与失败/不满意重试）
@@ -274,7 +275,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 
 主进程通过 [`updateTracking.ts`](../desktop/src/updateTracking.ts) 复用 `OpenTvTracker`，本机服务停止后仍能记录安装错误。仅打包的正式版启用。测试渠道可以检查更新，但和开发版一样不记录更新事件。主进程按本机服务的配置路径检查用户授权，沿用环境禁用、测试静默和配置损坏时停报的规则。
 
-所有更新事件均附带 `surface=desktop`、`current_version`、`target_version`、`platform`、`arch`、`update_source=stable`、`release_channel=stable`。版本只保留三段数字，去掉可选前缀 `v`，未知或不合规时填 `unknown`。错误仅传 `error_category`，取值限定为 `network`、`checksum`、`signature`、`disk`、`other`、`not_applied`（仅安装确认），以及 `notification_disabled`、`platform_unavailable`、`dropped`（仅就绪通知展示失败）。不传异常原文、日志、路径、用户名、URL 或查询参数。
+所有更新事件均附带 `surface=desktop`、`current_version`、`target_version`、`platform`、`arch`、`update_source=stable`、`release_channel=stable`。当前版本可带官方 `-test.N` 后缀，更新目标和安装确认只接受三段数字。去掉可选前缀 `v`，未知或不合规时填 `unknown`。错误仅传 `error_category`，取值限定为 `network`、`checksum`、`signature`、`disk`、`other`、`not_applied`（仅安装确认），以及 `notification_disabled`、`platform_unavailable`、`dropped`（仅就绪通知展示失败）。不传异常原文、日志、路径、用户名、URL 或查询参数。
 
 | 事件 | 计数与属性 |
 | --- | --- |
@@ -287,7 +288,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 
 ### 4.7 桌面启动与会话健康
 
-[主进程](../desktop/src/main.ts) 获得单实例锁后，启动、会话和原生更新共用一个 [OpenTvTracker](../desktop/src/desktopTracking.ts)。健康事件带 `surface=desktop`、`current_version`（三段数字，无法解析时为 `unknown`）、`release_channel`（`stable` 正式构建或 `candidate` 测试渠道、关闭更新或可切环境的候选构建）、`platform`、`arch`。分发来源另用已有的 `first_utm_source`。候选包只有使用 Prod API 时才可能记录健康事件。更新渠道独立选择，只有 stable 渠道上报更新事件。开发版、Test API、CI、环境禁用、缺少站点配置或配置损坏均停报。首次安装还没有 config.json 时沿用使用统计默认开启的规则，不另设诊断通道。
+[主进程](../desktop/src/main.ts) 获得单实例锁后，启动、会话和原生更新共用一个 [OpenTvTracker](../desktop/src/desktopTracking.ts)。健康事件带 `surface=desktop`、`current_version`（三段数字，可带官方 `-test.N` 后缀，无法解析时为 `unknown`）、`release_channel`（`stable` 正式构建或 `candidate` 测试渠道、关闭更新或可切环境的候选构建）、`platform`、`arch`。分发来源另用已有的 `first_utm_source`。候选包只有使用 Prod API 时才可能记录健康事件。更新渠道独立选择，只有 stable 渠道上报更新事件。开发版、Test API、CI、环境禁用、缺少站点配置或配置损坏均停报。首次安装还没有 config.json 时沿用使用统计默认开启的规则，不另设诊断通道。
 
 - `desktop_launch_finished` 每个主进程至多一次。首次 `loadURL` 成功且窗口已在 `ready-to-show` 显示后记 `outcome=success`。以进程启动为零点，`electron_ready_ms`、`sidecar_ready_ms`、`window_revealed_ms` 是各节点累计整数毫秒，`duration_ms` 为到终态的总耗时。该指标衡量窗口启动，不代表 React 已可交互。重开窗口不重复计数。
 - 启动异常记 `outcome=failure`、`failure_stage=electron / sidecar / window`、`classifyTrackingError` 分类的 `error_category` 和已到达节点耗时，退出前最多排空 1 秒。若进程消失且只留下启动阶段，下次启动补记 `error_category=interrupted`，不推测耗时。用户确认退出或关闭尚在加载的窗口后取消启动记录，不算失败。选择「留下」则继续记录启动结果。启动失败不再计入运行期会话。

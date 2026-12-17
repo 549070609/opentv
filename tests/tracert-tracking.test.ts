@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { startMockCollector } from './helpers/tracking-collector.ts';
+import { nativeTurnFixture } from './helpers/native-turn-tracking.ts';
+import { startMockCollector, waitForCondition } from './helpers/tracking-collector.ts';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -73,19 +74,6 @@ const WEB_DIST_DIR = path.join(REPO_ROOT, 'web', 'dist');
 const CHROME_PATH =
   process.env.CHROME_PATH ||
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-
-async function waitForCondition(
-  predicate: () => boolean,
-  timeoutMs = 8_000,
-  intervalMs = 50,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
-  }
-  assert.ok(predicate(), `Condition not met within ${timeoutMs}ms`);
-}
 
 describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
   it('reports one monotonic desktop launch and bounded memory totals, stopping on opt-out and quit', async t => {
@@ -1256,15 +1244,30 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     }
   });
 
-  it('reports one turn_finished per executed turn with its original attribution, including delayed queue drains', async (t) => {
-    const collector = await startMockCollector();
-    const dir = await makeTempDir('opentv-track-turns-');
+  function useNativeBackend(t: import('node:test').TestContext) {
     const previousBackend = process.env.OPENTV_PI_AGENT;
     process.env.OPENTV_PI_AGENT = '0';
     t.after(() => {
       if (previousBackend === undefined) delete process.env.OPENTV_PI_AGENT;
       else process.env.OPENTV_PI_AGENT = previousBackend;
     });
+  }
+
+  it('attributes bare native model IDs to the actual bound text target', async t => {
+    useNativeBackend(t);
+    const run = await nativeTurnFixture(t, await makeTempDir('opentv-turn-billing-'));
+    for (const [id, expected] of [['opendesign-account', 'platform'], ['private-provider', 'byok']]) {
+      const turns = await run(id);
+      assert.equal(turns.length, 1);
+      assert.equal(turns[0].properties?.outcome, 'success');
+      assert.equal(turns[0].properties?.billing_route, expected);
+    }
+  });
+
+  it('reports one turn_finished per executed turn with its original attribution, including delayed queue drains', async (t) => {
+    const collector = await startMockCollector();
+    const dir = await makeTempDir('opentv-track-turns-');
+    useNativeBackend(t);
     let account: string | null = 'account-first';
     const handle = await createServer({
       projectsDir: path.join(dir, 'projects'), configPath: path.join(dir, 'config.json'),

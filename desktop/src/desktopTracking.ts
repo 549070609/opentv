@@ -8,6 +8,13 @@ export function releaseVersion(value?: string) {
   return typeof value === 'string' && /^v?\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(value) ? value.replace(/^v/, '') : undefined;
 }
 
+// Keep the official candidate suffix for health attribution only. Update
+// targets and install confirmation still require a stable releaseVersion.
+export function desktopVersion(value?: string) {
+  return typeof value === 'string' && /^v?\d{1,9}\.\d{1,9}\.\d{1,9}(?:-test\.\d{1,9})?$/.test(value)
+    ? value.replace(/^v/, '') : undefined;
+}
+
 export function createDesktopTracker(appRoot: string, version: string, candidateHome?: string) {
   const env = { ...readLocalEnvValues(appRoot), ...process.env };
   // A recovered session can create the shared identity before the sidecar starts.
@@ -19,7 +26,7 @@ export function createDesktopTracker(appRoot: string, version: string, candidate
     ].find(file => existsSync(file));
   }
   return new OpenTvTrackingClient({
-    appVersion: releaseVersion(version) ?? 'unknown',
+    appVersion: desktopVersion(version) ?? 'unknown',
     configFilePath: resolveOpenTvConfigPath({ appRoot, candidateHome, env }),
     env,
     batchSize: 1,

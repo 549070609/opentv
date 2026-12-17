@@ -17,6 +17,7 @@ export class GenerationTrace {
   private readonly id = randomUUID();
   private readonly tracker?: OpenTvTracker;
   private input?: Start;
+  private finished = false;
   private stage: Stage = 'prepare';
   private last = performance.now();
   private readonly elapsed = { prepare: 0, queue: 0, submit: 0, generate: 0, save: 0 };
@@ -106,7 +107,8 @@ export class GenerationTrace {
   }
 
   finish(result: Result) {
-    if (!this.input || !this.tracker) return;
+    if (!this.input || !this.tracker || this.finished) return;
+    this.finished = true;
     this.move('save');
     const { prepare, queue, submit, generate, save } = this.elapsed;
     const stages = [prepare, queue, submit, generate, save].map(Math.round);
@@ -122,7 +124,7 @@ export class GenerationTrace {
     const unpriced = cost === 0 && model && this.actualCost === undefined &&
       billingRoute !== 'local' && !model.startsWith('local:');
     this.tracker.trackGenerationFinished({
-      ...this.input, ...result, model, modelProvider, generationId: this.id,
+      ...this.input, ...result, model, modelProvider, providerKind: this.providerKind, generationId: this.id,
       taskId: this.taskId, stages, requeues: this.requeues,
       httpStatus: status && Number.isInteger(status) && status >= 100 && status <= 599 ? status : this.status,
       durationMs: stages.reduce((sum, ms) => sum + ms, 0),

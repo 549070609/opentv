@@ -48,6 +48,7 @@ export interface GenerationFinished {
   nodeType?: string;
   model?: string;
   modelProvider?: string;
+  providerKind?: string;
   billingRoute?: TrackingBillingRoute;
   attemptNo?: number;
   caller?: TrackingCaller;

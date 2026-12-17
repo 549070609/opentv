@@ -8,7 +8,7 @@ import { currentGeneration, GenerationTrace } from '../server/generation-trackin
 import { createWorkflowProviderAdapter, ProviderService } from '../server/providers/store.ts';
 import { ProjectStore } from '../server/projects/store.ts';
 import { WorkflowExecutor } from '../server/workflows/executor.ts';
-import { OpenTvTracker } from '../server/tracking.ts';
+import { OpenTvTracker, OpenTvTrackingClient } from '../server/tracking.ts';
 
 function fixture(t: TestContext, nodeType: string) {
   const tracker = new OpenTvTracker({ spmA: null });
@@ -146,6 +146,8 @@ test('a custom local video provider ID still resolves to local billing and free 
   })), /stop before local execution/);
   trace.finish({ outcome: 'success', estimatedCostUsd: 0 });
   assert.equal(result().billing_route, 'local');
+  assert.equal(result().model_provider, 'local-minimax-h3');
+  assert.equal(result().model, 'custom_model');
   assert.equal(result().estimated_cost_usd, 0);
 });
 
@@ -321,4 +323,65 @@ test('a successful video estimate cannot be counted again when the workflow sees
   trace.videoReceipt({ ...receipt, actualCostUsd: 0.09 });
   trace.finish({ outcome: 'failure' });
   assert.equal(result().estimated_cost_usd, 0.27);
+});
+
+for (const [kind, provider, route] of [
+  ['opendesign-account', 'opendesign-account', 'platform'],
+  ['openai-compatible', 'openai-compatible', 'byok'],
+  ['unrecognized', 'custom_byok', 'byok'],
+]) {
+  test('custom provider IDs use the resolved kind without disclosing model names: ' + kind, t => {
+    const { trace, result } = fixture(t, 'text');
+    trace.resolved('private-model', 'private-provider', kind);
+    trace.finish({ outcome: 'success' });
+    assert.equal(result().model_provider, provider);
+    assert.equal(result().billing_route, route);
+    assert.equal(result().model, 'custom_model');
+  });
+}
+
+for (const type of ['generation', 'export']) {
+  test(type + ' records only the first outcome even when later cleanup fails', t => {
+    const tracker = new OpenTvTracker({ spmA: null });
+    const capture = t.mock.method(tracker, 'capture');
+    const trace = new GenerationTrace(tracker);
+    if (type === 'generation') trace.start({ nodeType: 'video' });
+    const finish = type === 'generation' ? trace.finish.bind(trace) : tracker.startExport({ exportKind: 'video_stitch' });
+    finish({ outcome: 'success' });
+    finish({ outcome: 'failure', error: new Error('cleanup failed') });
+    const calls = capture.mock.calls;
+    assert.deepEqual(calls.map(c => c.arguments[0]), [type + '_started', type + '_finished']);
+    const id = type + '_id';
+    assert.ok(calls[0].arguments[1]?.[id]);
+    assert.equal(calls[1].arguments[1]?.[id], calls[0].arguments[1]?.[id]);
+    assert.equal(calls[1].arguments[1]?.outcome, 'success');
+  });
+}
+
+test('generation and export starts sample bursts separately without dropping terminal facts', t => {
+  const tracker = new OpenTvTracker({ spmA: null });
+  const capture = t.mock.method(OpenTvTrackingClient.prototype, 'capture', () => {});
+  const active = t.mock.method(tracker, 'isActive', () => false);
+  let now = 100;
+  t.mock.method(performance, 'now', () => now);
+  const start = () => new GenerationTrace(tracker, { nodeType: 'video' });
+  start();
+  active.mock.mockImplementation(() => true);
+  new GenerationTrace(tracker, { nodeType: 'video', ctx: { dnt: true } });
+  assert.equal(capture.mock.callCount(), 0);
+  for (let i = 0; i < 60; i++) start();
+  assert.equal(capture.mock.callCount(), 60);
+  start().finish({ outcome: 'failure' });
+  assert.equal(capture.mock.callCount(), 61);
+  assert.equal(capture.mock.calls.at(-1)?.arguments[0], 'generation_finished');
+  for (let i = 62; i <= 70; i++) start();
+  assert.equal(capture.mock.callCount(), 62);
+  for (let i = 0; i < 700; i++) tracker.startExport({ exportKind: 'project_zip' });
+  assert.equal(capture.mock.calls.filter(c => c.arguments[0] === 'export_started').length, 120);
+  tracker.startExport({ exportKind: 'project_zip' })({ outcome: 'success' });
+  assert.equal(capture.mock.calls.at(-1)?.arguments[0], 'export_finished');
+  now += 60_000;
+  start();
+  tracker.startExport({ exportKind: 'project_zip' });
+  assert.deepEqual(capture.mock.calls.slice(-2).map(c => c.arguments[0]), ['generation_started', 'export_started']);
 });

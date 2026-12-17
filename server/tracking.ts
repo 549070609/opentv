@@ -1,3 +1,4 @@
+import { createStartSampler } from './tracking-starts.ts';
 import type { TurnFinished, ToolCallFinished, GenerationFinished, ExportFinished } from './tracking-inputs.ts';
 import { AUTH_STAGES, LOGIN_ERRORS, type AuthStage, type LoginError } from '../shared/account-login.ts';
 import { endpoints } from '../shared/api-environment.ts';
@@ -860,6 +861,15 @@ export class OpenTvTrackingClient {
 
 // Keep the event builders and their validation tables out of the desktop startup bundle.
 export class OpenTvTracker extends OpenTvTrackingClient {
+  private readonly starts = { generation_started: createStartSampler(), export_started: createStartSampler() };
+
+  override capture(event: string, properties?: Record<string, unknown>, ctx?: RequestTrackingContext): void {
+    if (event === 'generation_started' || event === 'export_started') {
+      if (ctx?.dnt || !this.isActive() || !this.starts[event](performance.now())) return;
+    }
+    super.capture(event, properties, ctx);
+  }
+
   trackAccountSignInFinished(input: {
     hookId?: OpenTvHookId | string;
     entryId?: string;
@@ -931,7 +941,8 @@ export class OpenTvTracker extends OpenTvTrackingClient {
 
   trackGenerationFinished(input: GenerationFinished): void {
     const workId = toTrackingWorkId(input.workId);
-    const provider = normalizeTrackingProvider(input.modelProvider);
+    const provider = normalizeTrackingProvider(input.modelProvider, input.providerKind);
+    // A known kind does not make a custom provider's model names public.
     const model = normalizeTrackingModelId(input.model, input.billingRoute, input.modelProvider);
     const reason = input.outcome !== 'success' ? input.outcome :
       !input.modelProvider && (!input.model || input.model === 'local:previous-frame') ? 'no_model_required' : 'not_reported';
@@ -1028,8 +1039,12 @@ export class OpenTvTracker extends OpenTvTrackingClient {
       format: input.exportKind === 'video_stitch' ? 'mp4' : 'zip',
       caller: input.caller ?? 'ui',
     }, input.ctx);
-    return (result: Pick<ExportFinished, 'outcome' | 'error' | 'clipCount' | 'hasSubtitles'>) =>
+    let finished = false;
+    return (result: Pick<ExportFinished, 'outcome' | 'error' | 'clipCount' | 'hasSubtitles'>) => {
+      if (finished) return;
+      finished = true;
       this.trackExportFinished({ ...input, ...result, durationMs: Date.now() - started }, exportId);
+    };
   }
 
   trackExportFinished(input: ExportFinished, exportId?: string): void {
