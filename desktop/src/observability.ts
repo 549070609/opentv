@@ -73,7 +73,7 @@ export function startDiagnostics(options: {
   let stability: ReturnType<typeof import('./stability.ts').monitorStability> | undefined;
   let ended = false;
   function refreshConsent() {
-    if (stability && !options.tracker?.isActive()) stability.forget();
+    stability?.syncConsent();
     if (uploading && (!gate?.isDiagnosticsActive() || !gate.isActive() || readRecord(config)?.settings?.telemetryEnabled !== true)) {
       try { crashReporter.setUploadToServer(false); uploading = false; }
       catch { logger.log('main', 'error', 'crashpad_opt_out_failed'); }
@@ -81,7 +81,7 @@ export function startDiagnostics(options: {
     reporter.sync();
   }
   refreshConsent();
-  if (gate) watchFile(config, { persistent: false, interval: 500 }, refreshConsent);
+  if (options.tracker) watchFile(config, { persistent: false, interval: 500 }, refreshConsent);
   let marker = previousMarker(readRecord(path.join(logs, 'crash-marker.json')));
   const last = readRecord(path.join(logs, 'session-state.json'));
   if (!last?.active && marker?.incidentId !== last?.incidentId) marker = undefined;
@@ -212,7 +212,7 @@ export function startDiagnostics(options: {
   app.on('will-quit', () => {
     process.removeListener('uncaughtException', uncaught);
     process.removeListener('unhandledRejection', rejection);
-    if (gate) unwatchFile(config, refreshConsent);
+    if (options.tracker) unwatchFile(config, refreshConsent);
     ended = true;
     if (stability) {
       powerMonitor?.off?.('resume', stability.resume);
@@ -289,6 +289,7 @@ export function startDiagnostics(options: {
         if (ended || options.stopping()) return;
         stability = monitorStability({
           tracker: channel === 'stable' ? options.tracker : undefined,
+          diagnosticsAllowed: () => gate?.isDiagnosticsActive() === true,
           log: (role, reason, durationMs) => logger.log(role, 'warn', reason, { durationMs }),
           report(role, reason) {
             if (gate?.isDiagnosticsActive()) reporter.capture(role, reason, faultSummary(null), id, false);

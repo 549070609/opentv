@@ -5,7 +5,7 @@ export const en = {
     basic: 'Basic diagnostics',
     basicHint: 'Send redacted desktop crash and freeze reports. Turn off both switches to stop all telemetry.',
     locked: 'Telemetry is disabled in this environment.',
-    dnt: 'Your browser’s privacy settings have paused telemetry.',
+    dnt: 'Your browser’s privacy settings have paused usage statistics.',
   },
   agentFeedback: {
     destinationChanged: 'The canvas or session changed. Return to the original conversation to continue.',

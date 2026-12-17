@@ -7,6 +7,7 @@ const windowMs = 300_000;
 
 export function monitorStability(options: {
   tracker?: DesktopTracker;
+  diagnosticsAllowed: () => boolean;
   log: (role: Role, reason: Reason, durationMs: number) => void;
   report: (role: Role, reason: Reason) => void;
 }, histogram: Pick<ReturnType<typeof monitorEventLoopDelay>, 'max' | 'reset' | 'enable' | 'disable'> = monitorEventLoopDelay({ resolution: 100 })) {
@@ -18,6 +19,15 @@ export function monitorStability(options: {
     pending = 0;
     outages = [];
   }
+  // A grant during an in-flight sampling interval applies only to future windows.
+  let usageSince = tracker?.isActive() ? -Infinity : Infinity;
+  let diagnosticsSince = options.diagnosticsAllowed() ? -Infinity : Infinity;
+  function syncConsent() {
+    const now = Date.now();
+    usageSince = tracker?.isActive() ? Math.min(usageSince, now) : Infinity;
+    diagnosticsSince = options.diagnosticsAllowed() ? Math.min(diagnosticsSince, now) : Infinity;
+    if (usageSince === Infinity) forget();
+  }
   let stopped = false;
   let resumed = -Infinity;
   function stall(role: Role, ms: number) {
@@ -28,10 +38,12 @@ export function monitorStability(options: {
     const reason = role === 'renderer' ? 'unresponsive' : 'event_loop_stall';
     options.log(role, reason, duration);
     if (now - (last.get(role) ?? -Infinity) < windowMs) return;
+    syncConsent();
+    const start = now - (role === 'renderer' ? ms : Math.max(ms, 30_000));
+    if (start < usageSince && start < diagnosticsSince) return;
     last.set(role, now);
-    // The two transports recheck their own permissions independently.
-    options.report(role, reason);
-    if (tracker?.isActive()) tracker.capture('desktop_stall', {
+    if (start >= diagnosticsSince) options.report(role, reason);
+    if (start >= usageSince) tracker?.capture('desktop_stall', {
       process_role: role, duration_ms: duration,
     }, { surface: 'desktop' });
   }
@@ -44,7 +56,7 @@ export function monitorStability(options: {
   }, 30_000);
   timer.unref?.();
   return {
-    stall,
+    stall, syncConsent,
     resume() { resumed = Date.now(); histogram.reset(); },
     forget,
     health(state: 'down' | 'recovered') {

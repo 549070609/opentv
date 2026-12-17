@@ -5,7 +5,7 @@ export const zh = {
     basic: '基础诊断',
     basicHint: '发送脱敏的桌面崩溃和卡顿报告。关闭这两个开关即可停止全部遥测。',
     locked: '当前环境已禁用遥测。',
-    dnt: '浏览器隐私设置已暂停遥测。',
+    dnt: '浏览器隐私设置已暂停使用统计。',
   },
   agentFeedback: {
     destinationChanged: '画布或会话已变更，请返回原对话后继续。',

@@ -15,13 +15,15 @@ export function TelemetrySettings() {
     getTrackingRuntimeStatus,
   );
 
-  const telemetryLocked = trackingStatus.locked || trackingStatus.dntBlocked;
+  const { locked, dntBlocked } = trackingStatus;
   const diagnosticsEnabled = userSettings.diagnosticsEnabled ?? Boolean(userSettings.telemetryEnabled);
   const channels = [
-    { id: 'telemetry-toggle', label: t.telemetry.usage, hint: t.telemetry.usageHint,
+    { id: 'telemetry-toggle', label: t.telemetry.usage, hint: dntBlocked ? t.telemetry.dnt : t.telemetry.usageHint,
+      disabled: locked || dntBlocked,
       checked: Boolean(userSettings.telemetryEnabled),
       patch: { telemetryEnabled: !userSettings.telemetryEnabled } },
     { id: 'diagnostics-toggle', label: t.telemetry.basic, hint: t.telemetry.basicHint,
+      disabled: locked,
       checked: diagnosticsEnabled, patch: { diagnosticsEnabled: !diagnosticsEnabled } },
   ];
   return (
@@ -31,17 +33,17 @@ export function TelemetrySettings() {
           <div className="otv-sc-row-info">
             <div className="otv-sc-row-label">{channel.label}</div>
             <div className="otv-sc-row-desc" id={channel.id + '-hint'}>
-              {trackingStatus.locked ? t.telemetry.locked : trackingStatus.dntBlocked ? t.telemetry.dnt : channel.hint}
+              {locked ? t.telemetry.locked : channel.hint}
             </div>
           </div>
           <Button
             type="button"
             variant="plain"
             role="switch"
-            aria-checked={!telemetryLocked && channel.checked}
+            aria-checked={!channel.disabled && channel.checked}
             aria-label={channel.label}
             aria-describedby={channel.id + '-hint'}
-            disabled={telemetryLocked || savingConsent}
+            disabled={channel.disabled || savingConsent}
             data-testid={channel.id}
             className="otv-sc-switch"
             onClick={async () => {

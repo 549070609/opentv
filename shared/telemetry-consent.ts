@@ -10,9 +10,12 @@ export function telemetryConsent(settings: unknown, unreadable = false) {
     return { telemetryEnabled: false, diagnosticsEnabled: false };
   }
   const prefs = settings as TelemetryPreferences | undefined;
-  const telemetryEnabled = prefs?.telemetryEnabled === undefined || prefs.telemetryEnabled === true;
+  if ([prefs?.telemetryEnabled, prefs?.diagnosticsEnabled].some(value => value !== undefined && typeof value !== 'boolean')) {
+    return { telemetryEnabled: false, diagnosticsEnabled: false };
+  }
+  const telemetryEnabled = prefs?.telemetryEnabled ?? true;
   return {
     telemetryEnabled,
-    diagnosticsEnabled: prefs?.diagnosticsEnabled === undefined ? telemetryEnabled : prefs.diagnosticsEnabled === true,
+    diagnosticsEnabled: prefs?.diagnosticsEnabled ?? telemetryEnabled,
   };
 }

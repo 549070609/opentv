@@ -11,7 +11,7 @@ test('main and sidecar stalls and renderer hangs are independently throttled and
   const histogram = { max: 2e9, enable: () => true, disable: () => true, reset() { this.max = 0; } };
   const monitor = monitorStability({
     tracker: { isActive: () => active, capture: (...args) => events.push(args) },
-    report: (...args) => errors.push(args),
+    diagnosticsAllowed: () => true, report: (...args) => errors.push(args),
     log: (...args) => local.push(args),
   }, histogram);
   t.mock.timers.tick(30_000);
@@ -46,7 +46,7 @@ test('sidecar flapping counts separate outages only while analytics is permitted
   let active = true;
   const monitor = monitorStability({
     tracker: { isActive: () => active, capture: (_, props) => events.push(props) },
-    report: assert.fail, log: assert.fail,
+    diagnosticsAllowed: () => false, report: assert.fail, log: assert.fail,
   });
   try {
     for (let i = 0; i < 3; i++) {
@@ -68,7 +68,7 @@ test('sidecar recovery stays paired across window expiry, throttling and revoked
   const events: unknown[] = [];
   const monitor = monitorStability({
     tracker: { isActive: () => true, capture: (_, props) => events.push(props) },
-    report: assert.fail, log: assert.fail,
+    diagnosticsAllowed: () => false, report: assert.fail, log: assert.fail,
   });
   t.after(monitor.stop);
   monitor.health('down');
@@ -89,4 +89,26 @@ test('sidecar recovery stays paired across window expiry, throttling and revoked
   monitor.forget();
   monitor.health('recovered');
   assert.equal(events.length, 13);
+});
+
+test('a new grant never releases a pending stall from an earlier sampling interval', t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: 1 });
+  let granted = false;
+  const sent: string[] = [];
+  const histogram = { max: 3e9, enable: () => true, disable: () => true, reset() { this.max = 0; } };
+  const monitor = monitorStability({
+    tracker: { isActive: () => granted, capture: event => sent.push(event) },
+    diagnosticsAllowed: () => granted, report: role => sent.push(role), log() {},
+  }, histogram);
+  t.after(monitor.stop);
+  t.mock.timers.tick(29_000);
+  granted = true;
+  t.mock.timers.tick(1000);
+  monitor.stall('sidecar', 3100);
+  monitor.stall('renderer', 10000);
+  assert.deepEqual(sent, []);
+  histogram.max = 3e9;
+  t.mock.timers.tick(30_000);
+  monitor.stall('sidecar', 3100);
+  assert.deepEqual(sent, ['main', 'desktop_stall', 'sidecar', 'desktop_stall']);
 });
