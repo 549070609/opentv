@@ -145,3 +145,21 @@ test('disconnecting one host preserves skills installed separately for an MCP-on
   assert.equal(result.keptSharedSkills, true);
   assert.ok(existsSync(path.join(skills, 'opentv-director', 'SKILL.md')));
 });
+
+test('individual disconnect retains cleanup responsibility without enabling sync for a declined sibling', async t => {
+  const { cleanupLocalIntegrations } = await import('../../server/mcp/cleanup.ts');
+  const { options, skills } = await fixture(t);
+  await mcp.setupMcpHost({ ...options, host: 'codex', installSkills: true, appVersion: '0.1.3' });
+  const cursor = path.join(options.env.HOME, '.cursor', 'mcp.json');
+  await mkdir(path.dirname(cursor));
+  await writeFile(cursor, '{}');
+  await mcp.bootstrapDetectedMcpHosts(options);
+  await mcp.setStartupSkillConsent(false, options);
+  const skill = path.join(skills, 'opentv-director', 'SKILL.md');
+  await mcp.uninstallMcpHost({ ...options, host: 'codex' });
+  assert.ok(existsSync(skill));
+  const sync = await mcp.syncInstalledMcpHosts({ ...options, appVersion: '0.1.4' });
+  assert.deepEqual(sync.updatedSkills, []);
+  assert.deepEqual(await cleanupLocalIntegrations(options.env), { ok: true, failedHosts: [] });
+  assert.ok(!existsSync(skill));
+});

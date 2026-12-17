@@ -20,13 +20,14 @@ test('the desktop skill prompt waits for an explicit decision and closes safely 
   const { url } = await server.listen(0, '127.0.0.1');
   const browser = await launchBrowser(t, { executablePath, args: ['--no-sandbox', '--disable-gpu'] });
   const decisions: unknown[] = [];
+  let pending = true;
   const page = await browser.newPage();
   await page.setViewport({ width: 1280, height: 800 });
   await page.setRequestInterception(true);
   page.on('request', request => {
     if (request.url() === url + '/api/mcp/config') {
       return request.respond({ contentType: 'application/json', body: JSON.stringify({
-        clients: [], pendingSkillHosts: ['codex', 'cursor'],
+        clients: [], pendingSkillHosts: pending ? ['codex', 'cursor'] : [],
       }) });
     }
     if (request.url() === url + '/api/mcp/startup-skills') {
@@ -46,4 +47,12 @@ test('the desktop skill prompt waits for an explicit decision and closes safely 
     assert.deepEqual(decisions.at(-1), { allow });
   }
   assert.deepEqual(decisions, [{ allow: false }, { allow: true }]);
+
+  pending = false;
+  await page.evaluateOnNewDocument(() => {
+    Object.assign(window, { __OPENTV_DESKTOP__: { platform: 'linux', getAppInfo: async () => ({ isPackaged: true }) } });
+  });
+  await page.goto(url + '/settings/general', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('[data-testid="settings-modal"]');
+  assert.match(await page.$eval('[data-testid="settings-modal"]', el => el.textContent ?? ''), /opentv install-shim/);
 });

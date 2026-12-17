@@ -1,5 +1,6 @@
 export const en = {
   startupSkills: {
+    cleanup: 'Remove managed MCP entries, skills, launchers and CLI links. Restore model settings and stop automatic connections and CLI installation. Projects and other agent settings stay in place. To restore the command, run opentv install-shim from a standalone CLI.',
     title: 'Install OpenDesign TV skills for local agents?',
     description: (hosts: string) => `OpenDesign TV will add and update skills in the local skill folders of ${hosts} and any agents it automatically connects in the future. You can skip this and still use MCP.`,
     install: 'Install skills',

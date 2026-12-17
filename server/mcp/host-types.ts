@@ -2,6 +2,8 @@ import type { SupportedMcpHost } from './hosts.ts';
 
 export interface HostInstallRecord {
   pendingSkills?: boolean;
+  // A sibling disconnected but left shared skills here. Cleanup only, never sync.
+  retainedSkillsDirectory?: string;
   snapshot?: string;
   createdConfig?: boolean;
   written?: string;

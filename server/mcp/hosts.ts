@@ -759,6 +759,7 @@ async function setupMcpHostUnlocked(
   const changes: Change[] = [];
   const now = new Date().toISOString();
   const record: HostInstallRecord = { transport: transportMode, skillsDirectory, launcherPath, endpoint, updatedAt: now };
+  if (!skillsDirectory) record.retainedSkillsDirectory = saved?.retainedSkillsDirectory;
   if (!skillsDirectory && (internalOpts.pendingSkills || (internalOpts.repair && saved?.pendingSkills))) {
     record.pendingSkills = true;
   }
@@ -1241,7 +1242,8 @@ async function uninstallMcpHostUnlocked(
     if (existing.invalid || entryReferencesPath(existing.raw, launcherPath)) launcherReferences.push(ref);
   }
 
-  const targetSkillsDir = saved?.skillsDirectory ? path.resolve(saved.skillsDirectory)
+  const recordedSkills = saved?.skillsDirectory ?? saved?.retainedSkillsDirectory;
+  const targetSkillsDir = recordedSkills ? path.resolve(recordedSkills)
     : prepared ? defaultHostSkillsDir(host, env) : undefined;
   delete hostsMap[host];
 
@@ -1261,10 +1263,14 @@ async function uninstallMcpHostUnlocked(
       otherDiskHostUsesLauncher = true;
       if (targetSkillsDir) {
         const otherSkillsDir = path.resolve(
-          otherSaved?.skillsDirectory ?? defaultHostSkillsDir(otherHost, env),
+          otherSaved?.skillsDirectory ?? otherSaved?.retainedSkillsDirectory ?? defaultHostSkillsDir(otherHost, env),
         );
         if (normalizeForMatch(otherSkillsDir) === normalizeForMatch(targetSkillsDir)) {
           otherDiskHostUsesSameSkillsDir = true;
+          // Keep a cleanup reference without granting consent to future sync.
+          if (removeSkills && otherSaved && !otherSaved.skillsDirectory) {
+            otherSaved.retainedSkillsDirectory = targetSkillsDir;
+          }
         }
       }
     }
@@ -1385,10 +1391,7 @@ async function cleanupQueuedHosts(env: NodeJS.ProcessEnv) {
     const failed: string[] = [];
     const registered = new Set([...Object.keys(state.hosts), ...normalizeHostList(state.preparedHosts)]);
     await tx.apply([{ file: tx.installState, before, after: jsonText({ ...state, autoConnectDisabled: true }) }]);
-    // During full cleanup, disconnect MCP-only hosts first. Otherwise their
-    // launcher references can keep the last skill owner's shared directory alive.
-    const ownsSkills = (host: string) => Boolean(state.hosts[host]?.skillsDirectory);
-    for (const host of [...registered].sort((a, b) => Number(ownsSkills(a)) - Number(ownsSkills(b)))) {
+    for (const host of registered) {
       try {
         await uninstallMcpHostUnlocked({ host, home, env }, true);
       } catch {
@@ -1856,6 +1859,7 @@ export function setStartupSkillConsent(allow: boolean, options: BootstrapMcpHost
       if (!allow) continue;
       const skillsDirectory = path.resolve(defaultHostSkillsDir(host, env));
       record.skillsDirectory = skillsDirectory;
+      delete record.retainedSkillsDirectory;
       const key = normalizeForMatch(skillsDirectory);
       if (dirs.has(key)) continue;
       dirs.add(key);
