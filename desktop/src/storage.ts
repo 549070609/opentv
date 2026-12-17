@@ -161,7 +161,7 @@ async function inspect(paths: Paths, group: StorageGroup, writable: boolean) {
 
 export function createInventory(paths: Paths) {
   ensureLayout(paths, true);
-  return {
+  const inventory = {
     async scan() {
       const writable = ensureLayout(paths);
       return Promise.all(storageGroups.map(async group => (await inspect(paths, group, writable)).row));
@@ -203,6 +203,16 @@ export function createInventory(paths: Paths) {
       } finally {
         await release?.();
       }
+    },
+  };
+  // Native prompts queue behind each other. Repeated requests join the open
+  // one, so a second click can never stack another confirmation.
+  let cleaning: Promise<void> | undefined;
+  return {
+    ...inventory,
+    clean(group: StorageGroup, confirm: (bytes: number) => Promise<boolean>) {
+      cleaning ??= inventory.clean(group, confirm).finally(() => { cleaning = undefined; });
+      return cleaning;
     },
   };
 }
