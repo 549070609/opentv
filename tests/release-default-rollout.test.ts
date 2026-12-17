@@ -166,11 +166,9 @@ test('only numeric stagingPercentage values from 0 to 100 are accepted from the 
   const raw = (value: string) => `stagingPercentage: ${value}\nversion: 0.1.4\nfiles:\n  - url: a.zip\npath: a.zip\n`;
   for (const value of ['', 'null', '~', 'false', 'true', '""', "'10'", '10.5', '-1', '101', '[10]']) {
     assert.throws(() => liveRollout('0.1.4', { mac: raw(value), windows: feed('0.1.4') }),
-      (error: Error & { cause?: Error }) => /latest-mac\.yml/.test(error.message + error.cause?.message) &&
-        /stagingPercentage/.test(error.message + error.cause?.message) && /staging_percentage/.test(error.message),
-      value);
+      /latest-mac\.yml has an invalid stagingPercentage.*Pass staging_percentage explicitly/, value);
     assert.throws(() => liveRollout('0.1.4', { mac: feed('0.1.4'), windows: raw(value) }),
-      (error: Error & { cause?: Error }) => /latest\.yml/.test(error.message + error.cause?.message), value);
+      /latest\.yml has an invalid stagingPercentage.*Pass staging_percentage explicitly/, value);
   }
   assert.equal(liveRollout('0.1.4', { mac: raw('0'), windows: raw('100') }) !== null, true);
 });
