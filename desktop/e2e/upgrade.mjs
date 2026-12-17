@@ -128,7 +128,10 @@ try {
   });
   await verifyProject(seed, config, updated.origin);
   if (win) windows('Verify');
-  const summary = { previous, version: feed.version, requestedMode, mode, dialogs, offlineChecks: feed.offlineChecks, ...feed.stats };
+  const summary = {
+    previous, version: feed.version, requestedMode, mode, dialogs, offlineChecks: feed.offlineChecks,
+    ...feed.stats, rangeBytes: feed.rangeBytes, size: feed.size,
+  };
   await writeFile(join(reports, 'upgrade.json'), JSON.stringify(summary));
   console.log(summary);
 } finally {

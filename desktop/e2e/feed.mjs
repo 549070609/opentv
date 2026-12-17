@@ -79,6 +79,7 @@ export async function serveUpdate(directory, previous, {
   const server = tls ? createSecureServer({ key: tls.key, cert: tls.cert }) : createServer();
   let offline = packaged;
   let offlineChecks = 0;
+  let rangeBytes = 0;
   server.on('request', async (req, res) => {
     try {
       let path = req.url.split('?')[0];
@@ -109,8 +110,10 @@ export async function serveUpdate(directory, previous, {
         res.setHeader('Content-Range', 'bytes ' + start + '-' + end + '/' + length);
       }
       if (target !== payload) stats.maps++;
-      else if (range) stats.ranges++;
-      else stats.full++;
+      else if (range) {
+        stats.ranges++;
+        rangeBytes += end - start + 1;
+      } else stats.full++;
       res.writeHead(range ? 206 : 200, { 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes' });
       createReadStream(target, { start, end }).on('error', () => res.destroy()).pipe(res);
     } catch { res.destroy(); }
@@ -120,6 +123,8 @@ export async function serveUpdate(directory, previous, {
   const address = '127.0.0.1:' + server.address().port;
   return {
     version, name: name(version), sha512, stats, url: (tls ? 'https://' : 'http://') + address + '/',
+    size,
+    get rangeBytes() { return rangeBytes; },
     requireRanges: windows && routes.has(previousMap),
     get offlineChecks() { return offlineChecks; },
     ...(tls && { cert: tls.cert, args: [

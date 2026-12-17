@@ -63,6 +63,8 @@ function verifyTransfer(feed) {
   assert.ok(feed.stats.manifests && (feed.stats.ranges || feed.stats.full), 'Expected a real payload transfer');
   if (feed.requireRanges) {
     assert.ok(feed.stats.ranges > 0 && feed.stats.full === 0, 'Expected differential download without full fallback');
+    // A plan with no matching blocks can transfer the entire file in a single 206.
+    assert.ok(feed.rangeBytes > 0 && feed.rangeBytes < feed.size, 'Expected differential reuse of baseline bytes');
   }
 }
 

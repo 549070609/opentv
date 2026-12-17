@@ -121,3 +121,38 @@ test('NSIS can request the older blockmap even for a release that shipped only a
   assert.equal(published.requireRanges, true);
   assert.equal(await (await fetch(published.url + '0.1.2/' + old + '.blockmap')).text(), 'published map');
 });
+
+test('a full installer sent as HTTP 206 is not evidence of differential reuse', async t => {
+  const { stageUpdate } = await import('./upgrade-driver.mjs');
+  const dir = await mkdtemp(join(tmpdir(), 'desktop-ranges-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const name = 'OpenDesign-TV-0.1.4-win-x64-setup.exe';
+  const path = join(dir, name);
+  await writeFile(path, 'candidate');
+  await writeFile(path + '.blockmap', 'map');
+  await writeFile(join(dir, name.replace('0.1.4-', '0.1.2-') + '.blockmap'), 'old map');
+  const file = { url: name, size: 9, sha512: await digest(path, 'sha512', 'base64') };
+  await writeFile(join(dir, 'latest.yml'), JSON.stringify({ version: '0.1.4', files: [file] }));
+  for (const ranges of [['0-'], ['0-3', '4-8'], ['0-2', '6-7']]) {
+    const feed = await serveUpdate(dir, '0.1.2', { platform: 'win32', oldDirectory: dir, work: dir });
+    t.after(() => feed.close());
+    feed.setOffline(true);
+    const page = {
+      async evaluate() {
+        const manifest = await fetch(feed.url + 'latest.yml');
+        if (manifest.status === 503) return;
+        const url = feed.url + (await manifest.json()).files[0].url;
+        for (const range of ranges) {
+          const response = await fetch(url, { headers: { Range: 'bytes=' + range } });
+          assert.equal(response.status, 206);
+          await response.arrayBuffer();
+        }
+      },
+    };
+    const staged = stageUpdate(page, '0.1.2', feed, async () => {});
+    if (ranges[0] === '0-2') await staged;
+    else await assert.rejects(staged, /differential/);
+    assert.equal(feed.stats.full, 0);
+    assert.equal(feed.stats.ranges, ranges.length);
+  }
+});
