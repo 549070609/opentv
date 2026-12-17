@@ -1,0 +1,6 @@
+{
+  "en-US": { "completed": "Task completed", "error": "Task failed" },
+  "zh-CN": { "completed": "任务已完成", "error": "任务失败" },
+  "ja-JP": { "completed": "タスクが完了しました", "error": "タスクが失敗しました" },
+  "ko-KR": { "completed": "작업 완료", "error": "작업 실패" }
+}

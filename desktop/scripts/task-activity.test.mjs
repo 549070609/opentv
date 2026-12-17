@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { test } from 'node:test';
+import * as startup from '../../server/desktop-startup.ts';
+
+test('sidecar activity strips job content, filters children and understands remake progress', () => {
+  const job = { id: 'one', status: 'running', progress: 20, message: 'private', kind: 'export' };
+  const activity = payload => startup.desktopActivity({ type: 'job:progress', payload });
+  assert.deepEqual(activity({ job }), { type: 'opentv:activity', id: 'one', status: 'running', progress: 20 });
+  assert.equal(activity({ job: { ...job, workflowJobId: 'workflow' } }), undefined);
+  assert.deepEqual(activity({ remakeJob: { ...job, completedUnits: 1, totalUnits: 4 } }),
+    { type: 'opentv:activity', id: 'one', status: 'running', progress: 25 });
+});
+
+async function fixture(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { watchTasks } = await import('../src/taskActivity.ts');
+  const child = new EventEmitter();
+  const actions = [];
+  const win = {
+    isFocused: () => false, isDestroyed: () => false,
+    setProgressBar: value => actions.push(value),
+  };
+  const notice = class extends EventEmitter {
+    static isSupported() { return true; }
+    constructor({ body }) { super(); this.body = body; }
+    show() { actions.push(this.body); this.emit('click'); }
+  };
+  const power = {
+    start: mode => { actions.push(mode); return 0; },
+    stop: id => actions.push('stop-' + id),
+  };
+  const send = (id, status, progress = 0) => child.emit('message', { type: 'opentv:activity', id, status, progress });
+  watchTasks(child, power, notice, () => win, () => actions.push('focus'), () => 'en-US');
+  return { actions, win, child, send };
+}
+
+test('parallel jobs share one blocker, report progress, notify in background and ignore duplicates', async t => {
+  const { actions, send } = await fixture(t);
+  send('one', 'running', 20);
+  send('two', 'running', 40);
+  send('one', 'completed');
+  send('one', 'completed');
+  send('two', 'cancelled');
+  assert.deepEqual(actions, ['prevent-app-suspension', 0.2, 0.3, 0.4, 'Task completed', 'focus', 'stop-0', -1]);
+});
+
+test('foreground, waiting, expired and disconnected tasks release without stale notifications', async t => {
+  const { actions, child, send, win } = await fixture(t);
+  win.isFocused = () => true;
+  send('one', 'running');
+  send('one', 'completed');
+  send('two', 'running');
+  send('two', 'waiting');
+  send('three', 'running');
+  t.mock.timers.tick(2 * 60 * 60 * 1000);
+  assert.equal(actions.at(-1), -1);
+  send('four', 'running');
+  child.emit('disconnect');
+  send('four', 'completed');
+  assert.deepEqual(actions, Array(4).fill(['prevent-app-suspension', 2, 'stop-0', -1]).flat());
+});

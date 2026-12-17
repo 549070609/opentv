@@ -7,7 +7,7 @@ import { uploadBundle } from './import-bundle.ts';
 import { API_ENV, desktopEnvironment } from '../../shared/api-environment.ts';
 import { buildWindowOptions, rememberWindow, restoreWindow } from './windowState.ts';
 import { isUiUrl, secureWindow } from './window-security.ts';
-import { app, screen, session, safeStorage, autoUpdater, BrowserWindow, Notification, dialog, ipcMain, Menu, nativeTheme, powerMonitor, shell, type MessageBoxOptions } from 'electron';
+import { app, screen, session, safeStorage, autoUpdater, BrowserWindow, Notification, dialog, ipcMain, Menu, nativeTheme, powerMonitor, powerSaveBlocker, shell, type MessageBoxOptions } from 'electron';
 import { existsSync, mkdirSync } from 'node:fs';
 import { flushCompileCache } from 'node:module';
 import os from 'node:os';
@@ -187,7 +187,17 @@ const sidecar: DesktopSidecarManager = new DesktopSidecarManager({
   diagnostics: diagnostics.sidecar,
   storage: safeStorage,
   cacheDir,
-  onSpawn: () => timing.mark('sidecar_spawn'),
+  onSpawn: child => {
+    timing.mark('sidecar_spawn');
+    void import('./taskActivity.ts').then(({ watchTasks }) => {
+      if (!child.connected) return;
+      watchTasks(child, powerSaveBlocker, Notification, () => mainWindow, () => {
+        if (shutdown.active) return;
+        if (mainWindow) focusMainWindow(mainWindow);
+        else void openMainWindow();
+      }, currentLocale);
+    }).catch(() => console.warn('Desktop task monitoring unavailable'));
+  },
   resolveProxy: async url => {
     // Port selection and OS proxy reads can start before Electron's session exists.
     await app.whenReady();

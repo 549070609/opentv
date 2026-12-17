@@ -1,3 +1,6 @@
+import type { AppEvent, WorkflowJob } from '../shared/types.ts';
+import type { RemakeJob } from '../shared/remake-types.ts';
+import { eventBus } from './events.ts';
 import { flushCompileCache } from 'node:module';
 import type { ProjectStore } from './projects/store.ts';
 import type { ProjectWatcher } from './projects/watcher.ts';
@@ -28,9 +31,27 @@ export function startupMaintenance(store: ProjectStore, watcher: ProjectWatcher 
   };
 }
 
+// Only activity metadata crosses the child IPC channel. Never forward the
+// event payload, which can contain project content or provider errors.
+export function desktopActivity(event: AppEvent) {
+  if (event.type !== 'job:progress') return;
+  const job = event.payload?.job as WorkflowJob | undefined;
+  const remake = event.payload?.remakeJob as RemakeJob | undefined;
+  if (job?.workflowJobId) return;
+  const task = job ?? remake;
+  if (!task) return;
+  const progress = remake ? 100 * remake.completedUnits / Math.max(1, remake.totalUnits) : job?.progress ?? 0;
+  return { type: 'opentv:activity', id: task.id, status: task.status, progress };
+}
+
 export function announceDesktopReady(url: string, shutdown: () => void) {
   if (!process.send) return;
   if (!process.connected) return shutdown();
+  const unsubscribe = eventBus.subscribe(event => {
+    const activity = desktopActivity(event);
+    if (activity && process.connected) process.send?.(activity, error => { if (error) unsubscribe(); });
+  });
+  process.once('disconnect', unsubscribe);
   process.send({ type: 'opentv:ready', url }, error => { if (error) shutdown(); });
   setImmediate(() => flushCompileCache());
 }
