@@ -117,6 +117,7 @@ test('Windows requires a matching WER helper when Electron ships it', async t =>
   await assert.rejects(security.checkWindowsWer(binary, '45.7.0'), /OpenTV_wer.dll/);
   await writeFile(join(dir, 'OpenTV_wer.dll'), 'paired');
   await security.checkWindowsWer(binary, '45.7.0');
+  await assert.rejects(security.checkWindowsWer(join(dir, 'OpenTV_wer.dll'), '45.7.0'), /exe/);
 });
 
 test('verify macOS plist and Windows PE integrity against the actual ASAR header', async t => {

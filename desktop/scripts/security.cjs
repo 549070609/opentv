@@ -50,6 +50,7 @@ async function checkIntegrity(binary, mac) {
 // the executable. Verify the pair both before signing and after NSIS install.
 async function checkWindowsWer(binary, version = require('electron/package.json').version) {
   if (parseInt(version, 10) < 45) return;
+  assert.match(binary, /\.exe$/i);
   const helper = binary.replace(/\.exe$/i, '_wer.dll');
   const info = await lstat(helper);
   assert.ok(info.isFile() && info.size > 0, 'Invalid Windows crash helper ' + helper);

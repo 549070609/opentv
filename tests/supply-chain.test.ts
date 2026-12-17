@@ -11,13 +11,22 @@ import { parse } from 'yaml';
 const read = (path: string) => readFileSync(path, 'utf8');
 const workflows = '.github/workflows/';
 
-const ephemeralPackage = /\b(?:npx(?:\s+\S+)*?\s+(?:--yes|-y)\b|npm(?:\s+--prefix\s+\S+)?\s+exec\b)/;
+const ephemeralPackage = /\b(?:npx(?:[ \t]+[^\s;&|]+)*?[ \t]+(?:--yes|-y)\b|npm(?:[ \t]+(?:--prefix(?:=|[ \t]+)|-C[ \t]+)(?:"[^"\r\n]+"|'[^'\r\n]+'|[^\s;&|]+))?[ \t]+exec\b)/;
 
 test('workflow guard rejects ad hoc packages and allows locked local tools', () => {
   for (const command of ['npx --yes cli', 'run && npx -y cli', 'npm exec -- cli', 'npm --prefix desktop exec cli']) {
     assert.match(command, ephemeralPackage);
   }
   assert.doesNotMatch('npx --no-install odui-lint', ephemeralPackage);
+});
+
+test('package guards respect shell command boundaries and npm directory flags', () => {
+  for (const separator of ['\n', ';', '&&', '||', '|']) {
+    assert.doesNotMatch('npx --no-install odui-lint ' + separator + ' apt-get install -y curl', ephemeralPackage);
+  }
+  for (const prefix of ['--prefix=desktop', '--prefix "Open TV"', "-C 'Open TV'", '-C desktop']) {
+    assert.match('npm ' + prefix + ' exec cli', ephemeralPackage);
+  }
 });
 
 test('workflows use ephemeral checkout credentials and skip dependency lifecycle scripts', () => {
@@ -53,6 +62,12 @@ test('Sentry symbols use the verified Linux CLI on main for both release channel
   assert.equal(enabled(false, false, 'true', 'refs/heads/main', ''), false);
   assert.match(upload.run, /https:\/\/github\.com\/getsentry\/sentry-cli\/releases\/download\/2\.58\.6\/sentry-cli-Linux-x86_64/);
   assert.match(upload.run, /36b689311b399d9332950d84f4299aee682d2d290a770a77372b30a74f7e7add/);
+  assert.match(upload.run, /curl .*--connect-timeout 15 --max-time 120\b/);
+  const unconfigured = spawnSync('bash', ['-e', '-c', 'curl() { exit 1; }\n' + upload.run], {
+    encoding: 'utf8', env: {},
+  });
+  assert.equal(unconfigured.status, 0);
+  assert.match(unconfigured.stdout, /::warning::Desktop symbol upload is not configured/);
   const dir = mkdtempSync(join(tmpdir(), 'desktop symbols-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const symbols = join(dir, 'candidates', 'desktop-symbols-Windows-x64');
