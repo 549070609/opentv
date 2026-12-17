@@ -26,11 +26,16 @@ export function checkPublication(run: Run, jobs: Job[], workflowRef: string, dry
     throw new Error('CI publication requires a main candidate and must run from main');
   }
   // A successful candidate alone can be unsigned or skip notarization.
-  const count = (name: string) => jobs.filter(job => job.conclusion === 'success' &&
-    job.steps.some(step => step.name === name && step.conclusion === 'success')).length;
-  if (count('Sign and notarize macOS app and DMG') !== 2 ||
-      count('Verify NSIS installer and every installed Windows executable and DLL') !== 1) {
+  const count = (...names: string[]) => jobs.filter(job => job.conclusion === 'success' &&
+    names.every(name => job.steps.some(step => step.name === name && step.conclusion === 'success'))).length;
+  const mac = 'Sign and notarize macOS app and DMG';
+  const windows = 'Verify NSIS installer and every installed Windows executable and DLL';
+  if (count(mac) !== 2 || count(windows) !== 1) {
     throw new Error('CI publication requires both notarized Macs and verified Windows signing');
+  }
+  if (!dryRun && (count(mac, 'Smoke test the packaged macOS UI') !== 2 ||
+      count(windows, 'Smoke test the installed Windows UI') !== 1)) {
+    throw new Error('Publication requires successful UI smoke tests on both notarized Macs and signed Windows');
   }
   if (!prerelease && !dryRun) {
     const packages = jobs.filter(job => job.steps.some(step =>

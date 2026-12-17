@@ -40,8 +40,8 @@ test('automatic publication requires a main candidate with signed Windows and tw
     steps: workflow.jobs.package.steps.filter((step: { name?: string }) => pattern.test(step.name ?? '') || /^(Attest desktop|Upload candidates)/.test(step.name ?? ''))
       .map(({ name }: { name: string }) => ({ name, conclusion: 'success' })),
   });
-  const mac = job(/^Sign and notarize/);
-  const win = job(/^Verify NSIS/);
+  const mac = job(/^Sign and notarize|^Smoke test the packaged macOS UI$/);
+  const win = job(/^Verify NSIS|^Smoke test the installed Windows UI$/);
   const jobs = [mac, mac, win];
   const main = 'refs/heads/main';
   checkPublication(run, jobs, main, false);
@@ -52,6 +52,16 @@ test('automatic publication requires a main candidate with signed Windows and tw
   const unsigned = { ...win, steps: win.steps.filter(({ name }: { name: string }) => !name.startsWith('Attest')) };
   assert.throws(() => checkPublication(run, [mac, mac, unsigned], main, false), /attestations/);
   checkPublication(run, [mac, mac, unsigned], main, false, true);
+  for (const platform of [mac, win]) {
+    const noSmoke = { ...platform, steps: platform.steps.filter(({ name }: { name: string }) => !name.startsWith('Smoke test')) };
+    const incomplete = platform === mac ? [mac, noSmoke, win] : [mac, mac, noSmoke];
+    assert.throws(() => checkPublication(run, incomplete, main, false), /UI smoke/);
+    for (const conclusion of ['skipped', 'failure', 'cancelled']) {
+      const failed = { ...platform, steps: platform.steps.map((step: { name: string }) =>
+        step.name.startsWith('Smoke test') ? { ...step, conclusion } : step) };
+      assert.throws(() => checkPublication(run, platform === mac ? [mac, failed, win] : [mac, mac, failed], main, false, true), /UI smoke/);
+    }
+  }
   win.steps[0].conclusion = 'skipped';
   assert.throws(() => checkPublication(run, jobs, main, false), /Windows/);
 });
