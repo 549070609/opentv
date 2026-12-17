@@ -40,7 +40,7 @@ export function createNativeWindow({
       item.setSaveDialogOptions({ title: strings().saveAs });
     }
   };
-  session.on('will-download', onDownload);
+  if (!process.argv.includes('--qa-before')) session.on('will-download', onDownload);
   win.once('closed', () => session.off('will-download', onDownload));
   let request = 0;
   win.webContents.on('context-menu', (_event, params) => {

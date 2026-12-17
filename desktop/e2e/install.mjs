@@ -51,7 +51,7 @@ export async function installation(installer, legacy = false) {
   return { work, get root() { return root; }, get executable() { return executable(); }, windows, install, remove };
 }
 
-export async function seedProject(origin, apiToken) {
+export async function seedProject(origin, apiToken, nodes) {
   async function save(path, method, data) {
     const result = await fetch(origin + '/api/projects' + path, {
       method, headers: { ...(apiToken && { 'X-OpenTV-Token': apiToken }), Origin: origin, 'Content-Type': 'application/json' },
@@ -62,7 +62,7 @@ export async function seedProject(origin, apiToken) {
   }
   const { project } = await save('', 'POST', { name: 'Install lifecycle' });
   const { canvas } = await save('/' + project.id + '/canvases/' + project.activeCanvasId, 'PUT',
-    { name: '编辑 last save', viewport: { x: 10, y: 20, zoom: 1.2 } });
+    { ...(nodes && { nodes, edges: [] }), name: '编辑 last save', viewport: { x: 10, y: 20, zoom: 1.2 } });
   assert.equal(canvas.name, '编辑 last save');
   return { project, canvas };
 }
@@ -80,6 +80,14 @@ export async function verifyProject({ project, canvas }, config, origin, apiToke
 async function smoke(installer) {
   const isPublic = process.argv.includes('--public');
   const target = await installation(installer);
+  if (win) {
+    await target.install();
+    const { capture } = await import('./capture-dialog.mjs');
+    for (const [label, locale] of [['before', 'zh-CN'], ['after', 'zh-CN'], ['after-en', 'en-US']]) {
+      await capture(target, label, locale);
+    }
+    return;
+  }
   const { work, install, remove } = target;
   const { config, ...options } = launchOptions(target.executable, join(work, 'profile'));
   const { env } = options;
