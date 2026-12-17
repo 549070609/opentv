@@ -1,3 +1,4 @@
+import { createStore } from 'zustand';
 import { MediaThumbnail } from '@/components/common/MediaThumbnail';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RiAddLine from 'open-design-ui/icons/add-line';
@@ -179,7 +180,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
 
   const [pastHistory, setPastHistory] = useState<EditorTimelineState[]>([]);
   const [futureHistory, setFutureHistory] = useState<EditorTimelineState[]>([]);
-  const [playheadSec, setPlayheadSec] = useState(0);
+  const [playhead] = useState(() => createStore<number>(() => 0));
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [selection, setSelection] = useState<EditorSelection>(() => {
@@ -475,8 +476,8 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
         e.stopPropagation();
         const total = computeActualContentEndSec(timelineRef.current);
         if (total <= 0) return;
-        if (!playing && playheadSec >= total - 0.05) {
-          setPlayheadSec(0);
+        if (!playing && playhead.getState() >= total - 0.05) {
+          playhead.setState(0);
         }
         setPlaying((p) => !p);
         return;
@@ -484,6 +485,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
 
       if (e.key.toLowerCase() === 's' && !e.metaKey && !e.ctrlKey) {
         const current = timelineRef.current;
+        const playheadSec = playhead.getState();
         const target = findSplittableClipAtTime(
           current.clips,
           playheadSec,
@@ -529,12 +531,12 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
         setPlaying(false);
-        setPlayheadSec((t) => Math.max(0, Number((t - 0.1).toFixed(2))));
+        playhead.setState((t) => Math.max(0, Number((t - 0.1).toFixed(2))));
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
         setPlaying(false);
         const total = computeActualContentEndSec(timelineRef.current);
-        setPlayheadSec((t) => Math.min(total, Number((t + 0.1).toFixed(2))));
+        playhead.setState((t) => Math.min(total, Number((t + 0.1).toFixed(2))));
       }
     };
 
@@ -546,7 +548,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     handleRedo,
     handleUndo,
     playing,
-    playheadSec,
+    playhead,
     rendering,
     selection,
     timeline,
@@ -727,7 +729,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
   const handleAddSubtitle = () => {
     setPlaying(false);
     setMediaTarget(null);
-    const startSec = roundSec(playheadSec);
+    const startSec = roundSec(playhead.getState());
     const created = {
       id: `sub-${Date.now().toString(36)}`,
       startSec,
@@ -827,7 +829,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     if (affected.length) {
       const first = affected[0];
       setSelection({ kind: 'clip', id: first.id });
-      setPlayheadSec(first.startSec);
+      playhead.setState(first.startSec);
       pushToast(missingClipMessage(affected, timeline.fps, isZh), 'error');
       return;
     }
@@ -1301,13 +1303,13 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
                             className={`otv-ve-sub-cue-card ${isSel ? 'is-selected' : ''}`}
                             onClick={() => {
                               setPlaying(false);
-                              setPlayheadSec(sub.startSec);
+                              playhead.setState(sub.startSec);
                               setSelection({ kind: 'subtitle', id: sub.id });
                             }}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter' || e.key === ' ') {
                                 e.preventDefault();
-                                setPlayheadSec(sub.startSec);
+                                playhead.setState(sub.startSec);
                                 setSelection({ kind: 'subtitle', id: sub.id });
                               }
                             }}
@@ -1351,13 +1353,12 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
           <EditorPreviewMonitor
             timeline={timeline}
             projectId={activeProjectId}
-            playheadSec={playheadSec}
+            playhead={playhead}
             playing={playing}
             muted={muted}
             isZh={isZh}
             subtitleStyles={subtitleStyles}
             defaultSubtitleStyle={defaultSubtitleStyle}
-            onPlayheadChange={setPlayheadSec}
             onPlayingChange={setPlaying}
             onToggleMute={() => setMuted((m) => !m)}
             onResolveClipSourceDuration={handleResolveClipSourceDuration}
@@ -1369,7 +1370,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
           <EditorInspector
             timeline={timeline}
             selection={selection}
-            playheadSec={playheadSec}
+            playhead={playhead}
             isZh={isZh}
             subtitleStyles={subtitleStyles}
             defaultSubtitleStyle={defaultSubtitleStyle}
@@ -1399,12 +1400,11 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
         <EditorTimeline
           missingClipIds={missingClipIds}
           timeline={timeline}
-          playheadSec={playheadSec}
+          playhead={playhead}
           selection={selection}
           canUndo={pastHistory.length > 0}
           canRedo={futureHistory.length > 0}
           isZh={isZh}
-          onPlayheadChange={setPlayheadSec}
           onSelect={setSelection}
           onChangeTimeline={handleChangeTimeline}
           onCommitSnapshot={handleCommitSnapshot}
