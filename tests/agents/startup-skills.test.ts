@@ -111,3 +111,12 @@ test('the first desktop config read sees pending skills even when the installer 
   assert.equal((await decide(true)).status, 200);
   assert.ok(!existsSync(skills));
 });
+
+test('standalone opt-in auto-connect still installs skills without waiting for a desktop dialog', async t => {
+  const { options, skills, pending } = await fixture(t);
+  const env = { ...options.env, OPENTV_AUTO_CONNECT_MCP: '1' };
+  assert.equal(mcp.shouldAutoConnectMcpOnStartup(env), true);
+  await mcp.bootstrapDetectedMcpHosts({ ...options, env });
+  assert.ok(existsSync(path.join(skills, 'opentv-director', 'SKILL.md')));
+  assert.deepEqual(await pending(), []);
+});

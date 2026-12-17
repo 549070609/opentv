@@ -77,3 +77,16 @@ test('cleanup disables startup sync even if CLI state was lost and leaves unknow
   await assert.rejects(installManagedCliShim({ ...opts, startup: true }), /disabled by cleanup/);
   assert.equal(await readFile(shim.shimPath, 'utf8'), 'mine');
 });
+
+test('source checkout cleanup also recognizes packaged launchers for both shells', async t => {
+  const opts = await fixture(t);
+  const shim = await installManagedCliShim({ ...opts, platform: 'win32' });
+  for (const file of [path.join(shim.binDir, 'opentv'), shim.shimPath]) {
+    const source = await readFile(file, 'utf8');
+    const packaged = source.replace(/['"]--experimental-strip-types['"] /, '').replace('index.ts', 'index.mjs');
+    assert.notEqual(source, packaged);
+    await writeFile(file, packaged);
+  }
+  assert.deepEqual(await cleanupLocalIntegrations(opts.env), { ok: true, failedHosts: [] });
+  assert.ok(!existsSync(shim.shimPath));
+});

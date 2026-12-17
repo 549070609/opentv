@@ -115,11 +115,12 @@ export function buildManagedCliPosixShim(options: {
   projectsDir: string;
   nodeCommand: string;
   nodeEnv?: Record<string, string>;
+  packaged?: boolean;
   appVersion?: string;
 }): string {
   const repoRoot = path.resolve(options.repoRoot);
   const projectsDir = path.resolve(options.projectsDir);
-  const entryArgs = cliArgs(repoRoot);
+  const entryArgs = cliArgs(repoRoot, options.packaged);
   const envLines: string[] = [];
   if (options.nodeEnv) {
     for (const [k, v] of Object.entries(options.nodeEnv)) {
@@ -151,11 +152,12 @@ export function buildManagedCliWindowsCmdShim(options: {
   projectsDir: string;
   nodeCommand: string;
   nodeEnv?: Record<string, string>;
+  packaged?: boolean;
   appVersion?: string;
 }): string {
   const repoRoot = path.resolve(options.repoRoot);
   const projectsDir = path.resolve(options.projectsDir);
-  const entryArgs = cliArgs(repoRoot);
+  const entryArgs = cliArgs(repoRoot, options.packaged);
   const lines = [
     '@echo off',
     'setlocal',
@@ -385,10 +387,11 @@ export async function uninstallManagedCliShim(env: NodeJS.ProcessEnv) {
     for (const file of files) {
       const current = await readBytes(file);
       if (!current) continue;
-      // Legacy state did not record whether the Electron fallback was used.
+      // Legacy state records neither the installer format nor the Electron fallback.
       const build = file === cmd ? buildManagedCliWindowsCmdShim : buildManagedCliPosixShim;
-      const matches = [undefined, { ELECTRON_RUN_AS_NODE: '1' }].some(nodeEnv =>
-        current.equals(Buffer.from(build({ repoRoot, projectsDir, nodeCommand, appVersion, nodeEnv }))));
+      const matches = [true, false].some(packaged =>
+        [undefined, { ELECTRON_RUN_AS_NODE: '1' }].some(nodeEnv =>
+          current.equals(Buffer.from(build({ repoRoot, projectsDir, nodeCommand, appVersion, nodeEnv, packaged })))));
       if (!matches) throw new Error('CLI shim has been modified');
     }
     for (const file of files) await rm(file, { force: true });

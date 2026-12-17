@@ -1993,8 +1993,11 @@ async function bootstrapDetectedMcpHostsUnlocked(
       : {};
   const dismissedHosts = normalizeHostList(rawState?.dismissedHosts);
   const consent = rawState?.startupSkillConsent;
-  const installSkills = options.installSkills ?? (consent === true);
-  const pendingSkills = options.installSkills === undefined && typeof consent !== 'boolean';
+  // A standalone server has no consent UI. Keep its explicit opt-in unless
+  // desktop cleanup or a previous refusal already disabled automatic writes.
+  const standalone = env.OPENTV_DESKTOP_APP !== '1' && env.OPENTV_AUTO_CONNECT_MCP === '1';
+  const installSkills = options.installSkills ?? (consent === true || (standalone && consent !== false));
+  const pendingSkills = !standalone && options.installSkills === undefined && typeof consent !== 'boolean';
   const dismissedSet = new Set(rawState?.autoConnectDisabled ? detectedHosts : dismissedHosts);
   const connectedHosts: SupportedMcpHost[] = [];
   const alreadyConnectedHosts: SupportedMcpHost[] = [];
