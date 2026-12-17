@@ -152,6 +152,8 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 
 ### 4.3 `draft_edited` 动笔事件
 
+首页按账号和工作区在内存中隔离草稿 ID。切换后再返回可继续使用原草稿 ID，进入供应商设置时保留发起提交的 ID。
+
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `area` | `string` | `'home_composer'` |
@@ -233,7 +235,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
   - `http_status` 为结构化 HTTP 错误码或最后观测的 OpenDesign 媒体提交/轮询或兼容文本接口状态码，未观测取 0。HTTP 成功不等于生成成功，业务成功率用 `outcome`。`requeue_429_count` 只累计平台视频并发 429 确认重新入队的次数，排队通知、轮询重试及直接失败不计。
   - `t1_ms` 准备与上传、`t2_ms` 等待视频并发位、`t3_ms` 媒体提交、`t4_ms` 生成与轮询、`t5_ms` 结果下载与保存。使用单调时钟，各阶段多次进入累加，未进入记 0。无法拆分的直接调用计入 T4。五项取整之和为 `duration_ms`，终点为本次业务终态。
   - `model`: 归一化模型 ID（自定义供应商归一 `'custom_model'`，Sculta 固定 `'sculta-3d'`）；`model_provider`: 白名单供应商 ID（自定义归一 `'custom_byok'`，Sculta 为 `'sculta'`）
-  - `billing_route` 取 `platform | local | byok | unknown`。优先采用实际解析的供应商和模型。缺失的 `model` / `model_provider` 取 `unknown`，对应 `model_unknown_reason` / `model_provider_unknown_reason` 取 `no_model_required | not_reported | failure | cancelled`，模型过滤另有 `redacted`。
+  - `billing_route` 取 `platform | local | byok | unknown`。优先采用实际解析的供应商和模型，自定义 ID 的本地视频供应商按类型归入 `local`。缺失的 `model` / `model_provider` 取 `unknown`，对应 `model_unknown_reason` / `model_provider_unknown_reason` 取 `no_model_required | not_reported | failure | cancelled`，模型过滤另有 `redacted`。
   - `estimated_cost_usd` 有有效估值时为数字，免费或明确零费用保留 0。Remake 同一关键帧多轮换角累计各轮费用，校验或保存失败仍保留已知费用。未定价或未取得费用时取字符串 `unknown`，附 `estimated_cost_usd_unknown_reason=not_priced | failure | cancelled`。聚合费用使用 `TRY_CAST` 并单列未知占比，不用零补缺。
   - `attempt_no`: `number`（该节点第几次生成尝试，从 1 递增，便于区分首次生成与失败/不满意重试）
   - `caller`: `'ui' | 'agent' | 'external_mcp'`（必填）

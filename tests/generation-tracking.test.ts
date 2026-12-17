@@ -133,3 +133,18 @@ test('agent export fails if the stitched asset could not be registered', async t
   assert.equal(events[0].arguments[1]?.export_id, events[1].arguments[1]?.export_id);
   assert.equal(events[1].arguments[1]?.outcome, 'failure');
 });
+
+test('a custom local video provider ID still resolves to local billing and free generation', async t => {
+  const { trace, result } = fixture(t, 'video');
+  const service = new ProviderService();
+  t.mock.method(service, 'resolveModel', async () => ({
+    provider: { id: 'studio', kind: 'local-video', enabled: true, name: 'Studio' },
+    model: { id: 'local-model', modality: 'video' },
+  }));
+  await assert.rejects(trace.run(() => service.generateVideo({
+    prompt: 'frame', beforeDispatch: async () => { throw new Error('stop before local execution'); },
+  })), /stop before local execution/);
+  trace.finish({ outcome: 'success', estimatedCostUsd: 0 });
+  assert.equal(result().billing_route, 'local');
+  assert.equal(result().estimated_cost_usd, 0);
+});

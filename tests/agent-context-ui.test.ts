@@ -1232,3 +1232,26 @@ test('opening a project or tab publishes the canvas before media validation and 
   await new Promise<void>(resolve => setImmediate(resolve));
   assert.deepEqual(store.getState().canvasMediaHealth['p:a'], { current: {} });
 });
+
+test('home tracking retains only the edited draft ID for each account and workspace', async t => {
+  const vite = await createTestViteModuleLoader(t);
+  const { agentDraftScope } = await vite.ssrLoadModule('/src/store/useAppStore.ts');
+  const { createHomeDraftTracking } = await vite.ssrLoadModule('/src/tracking/homeDraft.ts');
+  const tracking = createHomeDraftTracking();
+  const first = agentDraftScope({ signedIn: true, userId: 'a', workspaceId: 'team' });
+  const second = agentDraftScope({ signedIn: true, userId: 'b', workspaceId: 'team' });
+  const other = agentDraftScope({ signedIn: true, userId: 'a', workspaceId: 'personal' });
+  const submitted = tracking.edit(first, 'one');
+  assert.ok(submitted);
+  assert.equal(tracking.edit(first, 'one changed'), undefined);
+  assert.equal(tracking.id(first), submitted);
+  const next = tracking.edit(second, 'two');
+  const third = tracking.edit(other, 'three');
+  assert.equal(new Set([submitted, next, third]).size, 3);
+  tracking.reset(first);
+  assert.notEqual(tracking.id(first), submitted);
+  assert.equal(tracking.id(second), next);
+  assert.equal(tracking.id(other), third);
+  tracking.edit(second, '  ');
+  assert.notEqual(tracking.edit(second, 'new'), next);
+});
