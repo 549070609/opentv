@@ -553,8 +553,7 @@ export function FeaturedTemplateWall({
         onClose={() => setPreviewId(null)}
         onSelect={(next) => setPreviewId(next.id)}
         onSelectCategory={(nextCat) => setCategory(nextCat)}
-        onRemix={(target) => void cloneOrPrepareCanvas(target, true, 'detail_modal')}
-        onOpenCanvas={(target) => void cloneOrPrepareCanvas(target, false, 'detail_modal')}
+        onRemix={(target) => void cloneOrPrepareCanvas(target, false, 'detail_modal')}
       />
     </section>
   );
