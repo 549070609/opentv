@@ -62,7 +62,7 @@ function ensureLayout(paths: Paths, startup = false): boolean {
   }
 }
 
-function managed(group: StorageGroup, relative: string, index: number) {
+function managed(group: StorageGroup, relative: string, index: number, mtimeMs: number) {
   switch (group) {
     case 'projects': return false;
     case 'models': return managedNames.models.test(relative);
@@ -71,7 +71,12 @@ function managed(group: StorageGroup, relative: string, index: number) {
     case 'logs': return index === 0
       ? archivedLogFiles.includes(relative)
       : /^local-h3\.log(?:\.1)?$/.test(relative);
-    case 'crashes': return /^(?:upload-(?:stable|candidate-prod)\/)?(?:(?:reports|completed|pending)\/)?[a-f0-9-]{36}\.dmp$/i.test(relative);
+    case 'crashes': {
+      // Never touch pending/. Windows reports/ mixes queued and uploaded files,
+      // so keep a full week of dumps in both upload databases on every platform.
+      const dump = /^(upload-(?:stable|candidate-prod)\/)?(?:(?:reports|completed)\/)?[a-f0-9-]{36}\.dmp$/i.exec(relative);
+      return !!dump && (!dump[1] || mtimeMs <= Date.now() - 7 * 86400000);
+    }
   }
 }
 
@@ -130,7 +135,7 @@ async function inspect(paths: Paths, group: StorageGroup, writable: boolean) {
           const { ino, dev, size, mtimeMs } = stat;
           const item = { file, ino, dev, size, mtimeMs };
           if (group === 'models' && relative === '.fl2va-complete') marker = item;
-          else if (managed(group, relative, index)) candidates.push(item);
+          else if (managed(group, relative, index, mtimeMs)) candidates.push(item);
         }
       }
       if (group === 'models' && candidates.length) {
