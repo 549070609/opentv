@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { channelObjects, isLatestRelease, partial, rollout, setFloor } from './channel.ts';
 import { checkInstalledClients } from './compatibility.ts';
 import { buildCard, send } from './feishu-release-card.ts';
+import { withReleaseFacts } from './feishu-release-facts.ts';
 import { completeRelease, moveLatest, promotionTarget, repo, rollbackTag, updateNotes, type Release } from './github.ts';
 import { inspectRelease, versionOf, type Manifest } from './manifest.ts';
 import { updatePointers } from './pointers.ts';
@@ -56,7 +57,10 @@ function releaseCard(mirrorBase?: string) {
   const manifest: Manifest = JSON.parse(readFileSync(latest, 'utf8'));
   const release: Release = JSON.parse(readFileSync(snapshot, 'utf8'));
   const rollbackFrom = env.ROLLBACK_TO ? readFileSync(join(dir, 'rollback-from'), 'utf8') : undefined;
-  return buildCard(manifest, env.SYNCED === 'true', release.body, rollbackFrom, mirrorBase);
+  const card = buildCard(manifest, env.SYNCED === 'true', release.body, rollbackFrom, mirrorBase);
+  // Pointer-only runs act on an earlier publication, so their approval time is now.
+  const at = env.POINTERS_ONLY === 'true' ? new Date().toISOString() : manifest.publishedAt;
+  return withReleaseFacts(card, { rollout: percentage, actor: env.RELEASE_ACTOR, at, rollback: Boolean(rollbackFrom) });
 }
 
 switch (process.argv[2]) {
