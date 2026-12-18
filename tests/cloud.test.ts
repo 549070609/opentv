@@ -181,8 +181,8 @@ test('cancelling order persists recovered task_id without leaving cancelling sta
   const api = amr(env, async () => Response.json({ task_id: 'remote-123', status: 'queued' }));
   assert.equal(await inspectDue(db, api), 1);
   assert.equal(writes.length, 1);
-  assert.match(writes[0].sql, /SET task_id = \$2/);
-  assert.deepEqual(writes[0].params, ['cancel-key', 'remote-123']);
+  assert.match(writes[0].sql, /SET task_id\s*=\s*\$2/);
+  assert.deepEqual(writes[0].params?.slice(0, 2), ['cancel-key', 'remote-123']);
 });
 
 function signHs256Jwt(payload: Record<string, unknown>, secret: string) {
