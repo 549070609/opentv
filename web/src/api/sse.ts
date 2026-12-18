@@ -1,3 +1,5 @@
+import { isCloud, cloudSignal } from './cloud';
+import { workflowJob, type JobRow } from './cloudJobs';
 import { getHost } from '../host';
 import { connectJobEvents, notifyJobProgress } from './job-poll';
 import { EventSourceParserStream } from 'eventsource-parser/stream';
@@ -10,12 +12,15 @@ export function openApiEvents(projectId?: string | null): ApiEvents {
   if (!canOpenEvents()) {
     return Object.assign(new EventTarget(), { readyState: EventSource.CLOSED, close() {} });
   }
-  const path = projectId ? `/events?projectId=${encodeURIComponent(projectId)}` : '/events';
-  if (!isApiMounted()) return new EventSource(apiUrl(path));
+  const cloud = isCloud();
+  const base = cloud ? '/generation/events' : '/events';
+  const path = projectId ? `${base}?projectId=${encodeURIComponent(projectId)}` : base;
+  if (!cloud && !isApiMounted()) return new EventSource(apiUrl(path));
 
   // Native EventSource cannot use the shell's fetch or surface an HTTP status.
   const controller = new AbortController();
-  const { signal } = controller;
+  const workspace = cloudSignal();
+  const signal = workspace ? AbortSignal.any([workspace, controller.signal]) : controller.signal;
   const source = Object.assign(new EventTarget(), {
     readyState: EventSource.CONNECTING as number,
     close() {
@@ -34,6 +39,7 @@ export function openApiEvents(projectId?: string | null): ApiEvents {
     }
     if (signal.aborted) return;
     source.readyState = EventSource.OPEN;
+    if (workspace) source.dispatchEvent(new MessageEvent('connected', { data: JSON.stringify({ type: 'connected' }) }));
     await response.body
       .pipeThrough(new TextDecoderStream())
       .pipeThrough(new EventSourceParserStream())
@@ -78,6 +84,7 @@ export function subscribeEvents(
           failures = 0;
           if (parsed.type === 'connected' && projectId) releaseJobs ??= connectJobEvents(projectId);
           if (parsed.type === 'job:progress' && parsed.payload?.job) {
+            if (isCloud()) parsed.payload.job = workflowJob(parsed.payload.job as JobRow);
             notifyJobProgress(parsed.payload.job as WorkflowJob);
           }
           onEvent(parsed);
@@ -119,7 +126,7 @@ export function subscribeEvents(
       disconnect();
       if (!closed && reconnectTimer === null) {
         let delay = 2500;
-        if (isApiMounted() || getHost().surface === 'desktop') {
+        if (isCloud() || isApiMounted() || getHost().surface === 'desktop') {
           // Add jitter even at the cap so tabs do not resynchronize.
           const ceiling = Math.min(30_000, delay * 1.25 * 2 ** failures);
           delay = Math.round(ceiling * (0.8 + Math.random() * 0.2));
@@ -155,8 +162,9 @@ export function subscribeEvents(
     failures = 0;
     connect();
   };
+  const workspace = cloudSignal();
   const unwatch = watchApiSession((event) => {
-    if (event === 'dispose') return cleanup();
+    if (workspace?.aborted || event === 'dispose') return cleanup();
     reconnect();
   });
   if (!unwatch) return () => {};

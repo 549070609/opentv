@@ -10,7 +10,7 @@ import manifest from '@opendesignai/opentv/open-design.json' with { type: 'json'
 
 const prefix = productApiPrefix(manifest.name);
 
-function setupWindow(t, path) {
+function setupWindow(t, path, eventsPath = '/events') {
   const window = new Window({ url: `http://localhost${path}` });
   t.after(() => window.happyDOM.close());
   for (const key of [
@@ -35,7 +35,7 @@ function setupWindow(t, path) {
   globalThis.fetch = window.fetch = async (url, init) => {
     const headers = new Headers(init?.headers);
     requests.push({ url, release: headers.get('x-od-release') });
-    if (url !== prefix + '/events') return Response.json([]);
+    if (url !== prefix + eventsPath) return Response.json([]);
     const body = new ReadableStream({
       start(controller) {
         streams.add(controller);
@@ -87,6 +87,8 @@ test('the built product mounts twice below the supplied basename and releases it
       basePath,
       state: {
         locale: 'en-US',
+        // This fixture exercises the legacy mounted product without a cloud workspace.
+        account: { state: 'signed-in', user: { id: 'local' } },
         storage: { local: new Map([['opentv.theme', 'dark']]), session: new Map() },
       },
     },
@@ -128,7 +130,9 @@ test('the built product mounts twice below the supplied basename and releases it
   }
 
   const { mount } = await import('@opendesignai/opentv/App');
-  const shell = createFakeHost({ product: manifest.name, basePath });
+  const shell = createFakeHost({
+    product: manifest.name, basePath, state: { account: { state: 'signed-in', user: { id: 'local' } } },
+  });
   const context = shell.context();
   const el = window.document.createElement('div');
   await assert.rejects(mount(el, { ...context, basePath: '' }), /base path/);
@@ -391,4 +395,65 @@ test('resuming a guest home launch clears the mounted draft only after turn acce
   } finally {
     await handle.unmount();
   }
+});
+
+test('cloud mount keeps a single stream through navigation and clears the old workspace', async t => {
+  const basePath = '/studios/cloud';
+  const eventsPath = '/generation/events';
+  const { window, streams } = setupWindow(t, basePath + '/', eventsPath);
+  const account = id => ({
+    state: 'signed-in', user: { id: 'test' }, workspace: { id, name: id, role: 'owner' },
+  });
+  const host = createFakeHost({ product: manifest.name, basePath, state: { account: account('one') } });
+  const send = globalThis.fetch;
+  const opened = [];
+  const calls = [];
+  globalThis.fetch = window.fetch = async (url, init) => {
+    const workspace = new Headers(init.headers).get('x-od-workspace-id');
+    calls.push({ url, workspace });
+    if (url === prefix + '/features') return Response.json({
+      SingleMainShell: true, RemoteMcp: true, InteractiveStudio: true, Sculta3D: true, AdaptStudio: true,
+    });
+    if (url === prefix + eventsPath) opened.push(workspace);
+    if (url === prefix + '/projects') return Response.json({ projects: [
+      { id: workspace, name: 'Film-' + workspace, createdAt: '2026-01-01' },
+    ] });
+    if (url.endsWith('/mcp-tokens')) return Response.json({ credentials: [] });
+    if (url.endsWith('/projects/one')) return Response.json({
+      project: { id: 'one', name: 'Film-one', createdAt: '2026-01-01' },
+    });
+    const canvas = { id: 'c', revision: '1', graph: {}, nodePositions: {} };
+    if (url.endsWith('/canvases')) return Response.json({ canvases: [canvas] });
+    if (url.endsWith('/canvases/c')) return Response.json(canvas);
+    return send(url, init);
+  };
+  const { mount } = await import('@opendesignai/opentv/App');
+  const el = window.document.body.appendChild(window.document.createElement('div'));
+  const handle = await mount(el, host.context());
+  try {
+    await waitFor(() => el.querySelector('.otv-cloud-actions'));
+    assert.equal(el.querySelectorAll('.otv-home-sidebar,.otv-row1,[data-testid="home-composer-input"]').length, 0);
+    assert.equal(el.querySelectorAll('.otv-cloud-actions button').length, 6);
+    el.querySelector('.otv-cloud-nav button[aria-expanded]').click();
+    await waitFor(() => el.querySelector('.otv-cloud-thread'));
+    (await waitFor(() => el.querySelector('a.otv-recent-project'))).click();
+    await waitFor(() => el.querySelector('.otv-workspace'));
+    assert.ok(el.querySelector('.otv-cloud-thread'));
+    assert.equal(el.querySelectorAll('.otv-row1,.otv-home-sidebar,[data-agent-open="true"]').length, 0);
+    assert.deepEqual(opened, ['one']);
+    el.querySelector('.otv-cloud-nav button:last-child').click();
+    await waitFor(() => el.querySelector('option')?.textContent === 'Film-one');
+    assert.ok(el.querySelector('.otv-cloud-thread'));
+    assert.deepEqual(opened, ['one']);
+    host.state.account = account('two');
+    host.emit('session@1', 'accountChanged', host.state.account);
+    await waitFor(() => el.querySelector('option')?.textContent === 'Film-two');
+    assert.equal(el.querySelector('.otv-cloud-thread'), null);
+    assert.deepEqual(opened, ['one', 'two']);
+    assert.equal(streams.size, 1);
+    assert.ok(calls.every(({ workspace }) => workspace));
+  } finally {
+    await handle.unmount();
+  }
+  assert.equal(streams.size, 0);
 });
