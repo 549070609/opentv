@@ -656,11 +656,11 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     const action = store.slice(store.indexOf('openPricingPage: (hookId, viaLink'), store.indexOf('openModal: (kind, section'));
     assert.match(action, /if \(!showPricing\(get\(\)\)\) return;[\s\S]+trackUiClick/);
     assert.equal(action.match(/trackUiClick\(/g)?.length, 1);
-    assert.ok(action.includes("trackUiClick(area, 'open_pricing', { hook_id: hookId, nav_target: 'pricing' })"));
+    assert.ok(action.includes("trackUiClick(pricingPageAreas[hookId], 'open_pricing', { hook_id: hookId, nav_target: 'pricing', ...campaign })"));
     assert.equal(resolveTrackingPage('/pricing'), 'pricing');
     for (const [file, hook] of [
       ['home/HomeShell', 'sidebar_pricing'],
-      ['chrome/ProjectTabBar', 'home_banner_pricing'],
+      ['chrome/ProjectTabBar', 'home_banner_pricing'], ['chrome/ProjectTabBar', 'home_campaign_pricing'],
       ['chrome/GlobalAccountMenu', 'canvas_header_pricing'],
     ]) {
       const component = await source(`components/${file}.tsx`);

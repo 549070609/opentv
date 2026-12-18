@@ -167,7 +167,9 @@ OpenDesign 账号请求仅对正式 API 和 Link 两个精确 HTTPS origin 发�
 | `area` | `element` | `ui_tier` | 额外维度字段 | 触发条件 |
 | --- | --- | --- | --- | --- |
 | `desktop_update` | `prompt` | `utility` | `prompt_kind`、更新公参（见 4.6） | 原生对话框打开、静音通知触发 `show`，或应用内「新版本已就绪」卡片进入可见状态 |
-| `home_banner` | `promo_banner` / `seedance_banner` | `core` | `hook_id: 'home_banner_pricing'`（仅顶部公告）；`option_value: 'seedance_26_launch'`、`entry_id`（仅 `seedance_banner`，与点击和 `work_created` 共用） | 顶部 1/10 价模型推广公告横幅曝光，或首页 Seedance 2.6 动态视频宣传横幅进入视口曝光 |
+| `home_campaign` | `modal` | `core` | `hook_id: 'home_campaign_pricing'` | 首页活动弹窗实际打开，同一活动每天首次展示 |
+| `home_banner` | `promo_banner` | `core` | `hook_id: 'home_banner_pricing'` | 顶部活动或默认模型推广公告横幅曝光 |
+| `home_banner` | `seedance_banner` | `core` | `option_value: 'seedance_26_launch'`、`entry_id`（与点击和 `work_created` 共用） | 首页 Seedance 2.6 动态视频宣传横幅进入视口曝光 |
 | `home_composer` | `agent_picker` / `settings_popover` | `core` | — | 首页导演台智能体/模型选择器或执行设置浮层打开 |
 | `provider_setup` | `modal` | `core` | `trigger`（`home_launch \| agent_message \| run_node \| run_workflow \| manual`）、`hook_id: 'provider_setup_gate'`、`entry_id`、`work_id` | 冷启动未配置凭据引导弹窗打开 |
 | `pricing` | `membership` / `membership_campaign` | `core` | 会员上下文 | 会员方案及页面内活动横幅分别进入视口，活动需在有效期内 |
@@ -209,7 +211,10 @@ OpenDesign 账号请求仅对正式 API 和 Link 两个精确 HTTPS origin 发�
 | --- | --- | --- | --- | --- |
 | `desktop_update` | `prompt` | `utility` | `option_value`、`prompt_kind`、更新公参（见 4.6） | 原生更新对话框返回用户选择、用户点击就绪通知，或点击应用内卡片及设置里的重启按钮 |
 | `sidebar` | `brand_logo` / `nav_item` / `open_pricing` / `open_account_menu` / `switch_theme` / `switch_locale` / `open_settings` / `open_shortcuts` / `open_feedback` / `open_help` | `navigation` / `core` / `utility` | `option_value`（导航项/主题/语言）、`nav_target`、`hook_id` | 首页左侧栏全部导航、社区入口、会员/账户菜单与右下角帮助 |
-| `home_banner` | `open_pricing` / `dismiss` / `launch_seedance_banner` / `toggle_seedance_preview` | `core` / `utility` | `hook_id: 'home_banner_pricing'`（仅顶部公告）；`option_value: 'seedance_26_launch'`、`entry_id`、`nav_target: 'canvas'`（`launch_seedance_banner`）；`option_value: 'pause' \| 'play'`（`toggle_seedance_preview`） | 顶部 1/10 价模型推广横幅点击与关闭；首页 Seedance 2.6 动态横幅直达视频节点及预览暂停/播放切换 |
+| `home_campaign` | `open_pricing` / `dismiss` | `core` / `utility` | 打开套餐页携带 `hook_id: 'home_campaign_pricing'` | 首页活动弹窗进入套餐页或关闭 |
+| `home_banner` | `open_pricing` / `dismiss` | `core` / `utility` | 打开套餐页携带 `hook_id: 'home_banner_pricing'` | 顶部活动或默认模型推广横幅点击与关闭 |
+| `home_banner` | `launch_seedance_banner` | `core` | `option_value: 'seedance_26_launch'`、`entry_id`、`nav_target: 'canvas'` | 首页 Seedance 2.6 动态横幅直达视频节点 |
+| `home_banner` | `toggle_seedance_preview` | `utility` | `option_value: 'pause' \| 'play'` | 首页 Seedance 2.6 动态横幅预览暂停或播放 |
 | `project_tab_bar` | `back_home` / `switch_project_tab` / `close_project_tab` / `open_project_switcher` / `open_feedback` / `open_github` | `navigation` / `core` / `utility` | `work_id`、`trigger`（`tab \| project_switcher \| host_select`） | 顶部全局项目标签栏回首页、切/关项目标签、项目下拉、问题反馈与 GitHub Star |
 | `skill_marketplace` | `filter_category` | `core` | `category`（`'all'` 或分类组 ID） | 技能广场切换分类筛选 |
 | `skill_marketplace` | `view_detail` | `core` | `skill_id`（自定义本地导入统一脱敏为 `'custom'`）、`category`、`origin`（`'official' \| 'hosted' \| 'custom'`） | 打开技能详情弹窗 |
@@ -251,7 +256,9 @@ OpenDesign 账号请求仅对正式 API 和 Link 两个精确 HTTPS origin 发�
 
 会员页沿用 `pricing_modal_upgrade` 的云端来源，按 `od_placement_id` 区分 `tv_membership_subscribe` 和 `tv_membership_manage`。订阅的 `plan_action` 取报价动作 purchase / upgrade / switch_to_yearly，`target_plan` 保留子档（如 ultra_200），`recommended_plan` 保留基础档。管理动作为 manage，不计订阅。活动订阅把活动标识作为 `utm_campaign`。TV 点击 `entry_id` 与外链 `od_entry_id` 一致，关联 AMR `checkout_payment_started.entry_id` 后按 `operation_id` 匹配 `workspace_billing_payment_result` 的 success，按订单去重。实际购买的套餐、周期和支付结果以 AMR 为准。未授权统计时使用无归因链接。
 
-独立版 Pricing 入口使用 `element_clicked` 的 `open_pricing`，目标为 `nav_target=pricing`。侧栏链接和账号菜单使用 `sidebar_pricing`，首页横幅使用 `home_banner_pricing`，画布使用 `canvas_header_pricing`。每次点击只上报一次。直接访问页面、轮询余额和返回窗口不补发点击事件。事件不含金额、工作区、登录意图或支付地址。
+独立版 Pricing 入口使用 `element_clicked` 的 `open_pricing`，目标为 `nav_target=pricing`。侧栏链接和账号菜单使用 `sidebar_pricing`，首页横幅使用 `home_banner_pricing`，活动弹窗使用 `home_campaign_pricing`，画布使用 `canvas_header_pricing`。每次点击只上报一次。直接访问页面、轮询余额和返回窗口不补发点击事件。事件不含金额、工作区、登录意图或支付地址。
+
+Seedance 2.6 活动沿用本页的 `home_banner` 和 `home_campaign` 事件。仅当 Prism 的 `tracking.campaignId` 命中 `seedance_26_launch` 时，曝光、点击套餐和关闭操作增加 `option_value=seedance_26_launch`。统计本次活动时按此值筛选，避免计入默认模型推广条。其他活动标识、素材地址、链接和文案不透传。
 
 **Pricing 充值分析**（独立版，排除演示数据）
 
@@ -448,7 +455,7 @@ OpenDesign 账号请求仅对正式 API 和 Link 两个精确 HTTPS origin 发�
 - **曝光→点击→出站/登录 `entry_id` 三段精确对齐**：父组件生成受控 `entryId` 传入 `useElementViewed` 与 `AttributedOutboundLink`（或 `loginOpenDesign({ hookId, entryId })`），保证 `element_viewed.entry_id === element_clicked.entry_id === 出站 URL od_entry_id / account_sign_in_result.entry_id`，点击后通过 `onEntryIdRotated` 轮换新 UUID。
 - **隐私退化规则**：关闭遥测开关、开启 DNT/GPC 或环境强制关闭遥测时，外链退化为干净目标 URL（不含 `od_*` / `utm_*`），且点击零上报。
 - **闭集 `OPENTV_HOOK_IDS` 清单**：
-  - 定价入口：`home_banner_pricing`、`sidebar_pricing`、`canvas_header_pricing`、`settings_usage_pricing`
+  - 定价入口：`home_campaign_pricing`、`home_banner_pricing`、`sidebar_pricing`、`canvas_header_pricing`、`settings_usage_pricing`
   - 冷启动与登录触点：`provider_setup_gate`、`sidebar_signin`、`canvas_avatar_signin`、`model_manager_signin`、`session_expired_401`、`agent_auth_signin`、`mcp_account_signin`（`surface=external_mcp`；`opentv_account_login` 与 `opentv_account_status` 每次调用各记录一次 `tool_call_finished`，仅发起登录的调用绑定 `account_sign_in_result`，授权链接、凭据与 vela 输出不得上报）
   - 计费报错与弹窗转化：`pricing_modal_plans`、`pricing_modal_upgrade`、`pricing_modal_recharge`、`pricing_modal_signin`、`agent_topup`、`agent_upgrade`、`toast_billing_topup`、`toast_billing_upgrade`、`node_402_topup`、`node_403_upgrade`、`model_picker_upgrade`、`export_first_upgrade`（只接受校验通过的 OpenDesign HTTPS 地址，未登录独立版用户点击控制台升级或充值入口时打开公开价格页，确认工作区后才可跳转至计费控制台）
   - 设置中心账号与订阅：`settings_account_signin`、`settings_account_console`、`settings_subscription_manage`、`settings_subscription_recharge`
