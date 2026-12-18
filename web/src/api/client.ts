@@ -60,9 +60,9 @@ import type {
 } from '@shared/agent-models';
 import {
   detectClientSurface,
-  getTrackingAttributionHeaders,
+  getTrackingRequestHeaders,
   shouldCollectNow,
-  isBrowserDntEnabled,
+  shouldSuppressServerTracking,
 } from '../tracking/tracert';
 import { recordClientDiagnosticError, type ClientDiagnosticsPayload } from '../diagnostics/clientDiagnostics';
 
@@ -269,15 +269,15 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const surface = detectClientSurface();
-  const dnt = isBrowserDntEnabled();
-  const utmHeaders = dnt ? {} : getTrackingAttributionHeaders();
+  const suppressTracking = shouldSuppressServerTracking();
+  const trackingHeaders = suppressTracking ? {} : getTrackingRequestHeaders();
   const res = await apiFetch(path, {
     ...init,
     headers: {
       ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
       ...(surface === 'desktop' ? { 'X-OpenTV-Surface': 'desktop' } : {}),
-      ...(dnt ? { 'X-OpenTV-DNT': '1' } : {}),
-      ...utmHeaders,
+      ...(suppressTracking ? { 'X-OpenTV-DNT': '1' } : {}),
+      ...trackingHeaders,
       ...(init?.headers ?? {}),
     },
   });
