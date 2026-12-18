@@ -8,6 +8,7 @@ import { guardApiRequests } from '../../request-guard.ts';
 import type { Amr } from '../auth/amr.ts';
 import { registerOidc } from '../auth/oidc.ts';
 import { requireWorkspace, type CloudEnv } from '../auth/session.ts';
+import { pilot } from '../pilot/index.ts';
 import type { Storage } from '../storage/index.ts';
 import { projects } from './projects/index.ts';
 import { assets } from './assets/index.ts';
@@ -16,7 +17,7 @@ import { materials } from './materials/index.ts';
 import { adapt } from './adapt/index.ts';
 import { interactive, preview } from './interactive/index.ts';
 import { mcp } from './mcp/index.ts';
-import { pilot, quotes } from './pilot/index.ts';
+import { quotes as quoteStatus } from './pilot/index.ts';
 import { sculta } from './sculta/index.ts';
 
 // Cookies are scoped to hostnames, independent of the port.
@@ -58,6 +59,8 @@ export function cloudApp(
   registerOidc(app, db, amr, env, publicUrl.origin, oidcOptions);
   app.use(cloudPrefix + '/*', requireWorkspace(db, amr));
   app.get(cloudPrefix + '/features', c => c.json(cloudFeatures));
+  app.get(cloudPrefix + '/pilot/status', c =>
+    c.json({ ok: true, workspaceId: c.get('actor').workspaceId, issuer: 'opentv' }));
 
   const adaptRoutes = adapt(db);
   app.route(cloudPrefix + '/projects', projects(db));
@@ -67,9 +70,9 @@ export function cloudApp(
   app.route(cloudPrefix + '/adapt', adaptRoutes);
   app.route(cloudPrefix + '/remake', adaptRoutes);
   app.route(cloudPrefix + '/3d/sculta', sculta(db));
-  app.route(cloudPrefix + '/pilot', pilot(db, amr));
-  app.route(cloudPrefix + '/quotes', quotes(db));
+  app.route(cloudPrefix + '/quotes', quoteStatus(db));
   app.route(cloudPrefix + '/interactive', interactive(db, previewUrl.origin));
-  app.route(cloudPrefix + '/mcp', mcp());
+  app.route(cloudPrefix, mcp(db, env));
+  app.route(cloudPrefix, pilot(db, amr, env));
   return app;
 }
