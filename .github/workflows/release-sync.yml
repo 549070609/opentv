@@ -1,8 +1,6 @@
 name: Sync desktop release
 
 on:
-  release:
-    types: [published]
   workflow_call:
     inputs:
       tag:
@@ -23,23 +21,13 @@ on:
       notify:
         type: boolean
         default: false
-    secrets:
-      APPLE_TEAM_ID:
-        required: false
-      OPENTV_MIRROR_URL:
-        required: false
-      CLOUDFLARE_R2_RELEASES_AK:
-        required: false
-      CLOUDFLARE_R2_RELEASES_SK:
-        required: false
-      FEISHU_DESKTOP_NOTIFY_WEBHOOK:
-        required: false
-      FEISHU_DESKTOP_NOTIFY_SECRET:
-        required: false
   workflow_dispatch:
     inputs:
       tag:
         description: Published GitHub tag, or current R2 tag for feeds_only (leave empty for rollback)
+        type: string
+      published_sha:
+        description: Commit from release.published (leave empty for manual backfills)
         type: string
       from_version:
         description: Required current latest.json version for rollback
@@ -88,22 +76,31 @@ concurrency:
   queue: max
 
 jobs:
+  verify-environment:
+    permissions:
+      actions: read
+    uses: ./.github/workflows/verify-release-environment.yml
+    with:
+      environment: ${{ !inputs.dry_run && 'desktop-production-release' || '' }}
+
   sync:
+    needs: verify-environment
     if: >-
       github.repository_id == '1496612577' && (inputs.dry_run || github.ref == 'refs/heads/main' ||
-      (github.ref_type == 'tag' && github.ref_name == (github.event.release.tag_name || inputs.tag)))
+      (github.ref_type == 'tag' && github.ref_name == inputs.tag))
     # Real syncs write production R2 and send the Feishu card. Dry runs need no approval.
-    environment: ${{ !(inputs.dry_run || false) && 'desktop-production-release' || '' }}
+    environment: ${{ !inputs.dry_run && 'desktop-production-release' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       DRY_RUN: ${{ inputs.dry_run || false }}
-      REQUIRE_SYNC: ${{ inputs.require_sync || github.event_name == 'release' }}
+      REQUIRE_SYNC: ${{ inputs.require_sync || (github.event_name == 'workflow_dispatch' && !inputs.feeds_only && !inputs.rollback_to) }}
       FROM_VERSION: ${{ inputs.from_version }}
       MIN_VERSION: ${{ inputs.min_version }}
       MAC_PERCENTAGE: ${{ inputs.mac_percentage }}
       WINDOWS_PERCENTAGE: ${{ inputs.windows_percentage }}
-      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      PUBLISHED_SHA: ${{ inputs.published_sha }}
       PUBLIC_ORIGIN: ${{ vars.CLOUDFLARE_R2_RELEASES_PUBLIC_ORIGIN }}
       STAGING_PERCENTAGE: ${{ inputs.staging_percentage }}
       FEEDS_ONLY: ${{ inputs.feeds_only }}
@@ -114,8 +111,8 @@ jobs:
       # Backfills can target tags that predate the sync scripts.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ (inputs.dry_run || github.ref_type == 'tag' && github.event_name != 'release') && github.sha || 'main' }}
-          fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}
+          ref: ${{ github.sha }}
+          fetch-depth: ${{ (github.ref_type == 'tag' || inputs.published_sha) && '0' || '1' }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -123,17 +120,25 @@ jobs:
           package-manager-cache: false
 
       - name: Recheck the release tag before sync
-        if: github.ref_type == 'tag' && !inputs.dry_run
+        if: (github.ref_type == 'tag' || inputs.published_sha) && !inputs.dry_run
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          [[ "$GITHUB_REF" == "refs/tags/$RELEASE_TAG" ]]
-          [[ "$(git rev-parse --verify "$GITHUB_REF^{commit}")" == "$GITHUB_SHA" ]]
-          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+          # A release.published event forwards the tag commit to a main run.
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF" == "refs/tags/$RELEASE_TAG" && -z "$PUBLISHED_SHA" ]]
+            expected="$GITHUB_SHA"
+          else
+            [[ "$GITHUB_REF" == refs/heads/main && "$PUBLISHED_SHA" =~ ^[a-f0-9]{40}$ ]]
+            expected="$PUBLISHED_SHA"
+          fi
           node --input-type=module <<'JS'
           import { requireTagRules } from './scripts/release/tag.ts';
           requireTagRules(process.env.RELEASE_TAG, process.env.GITHUB_REPOSITORY);
           JS
+          [[ "$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")" == "$expected" ]]
+          git merge-base --is-ancestor "$expected" refs/remotes/origin/main
       - name: Install locked dependencies for YAML parsing
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
@@ -203,7 +208,7 @@ jobs:
           if-no-files-found: error
 
       - name: Notify Feishu if configured
-        if: env.DRY_RUN == 'false' && (github.event_name == 'release' || inputs.notify || inputs.rollback_to != '') && steps.upload.outputs.pointers_updated == 'true' && steps.verify.outcome == 'success' && vars.FEISHU_DESKTOP_NOTIFY_ENABLED == 'true'
+        if: env.DRY_RUN == 'false' && (inputs.notify || inputs.rollback_to != '') && steps.upload.outputs.pointers_updated == 'true' && steps.verify.outcome == 'success' && vars.FEISHU_DESKTOP_NOTIFY_ENABLED == 'true'
         env:
           OPENTV_MIRROR_URL: ${{ secrets.OPENTV_MIRROR_URL }}
           SYNCED: ${{ steps.upload.outputs.synced }}

@@ -52,7 +52,8 @@ test('Sentry symbols use the verified Linux CLI on main for both release channel
   const { steps } = parse(read(workflows + 'desktop-release.yml')).jobs.release;
   const upload = steps.find((step: { name?: string }) => step.name === 'Upload desktop sourcemaps to Sentry');
   const { candidate, release } = parse(read(workflows + 'desktop-release.yml')).jobs;
-  assert.equal(release.needs, 'candidate');
+  assert.deepEqual(release.needs, ['candidate', 'verify-environment']);
+  assert.match(release.environment, /desktop-production-release/);
   const target = candidate.steps.find((step: { id?: string }) => step.id === 'target');
   assert.ok(target.run.includes('git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main'));
   assert.ok(read('scripts/release/prepare-draft.ts').includes('if (sha !== env.GITHUB_SHA) throw'));
@@ -167,7 +168,7 @@ test('release preflight rejects self-hosted substitutes before checkout or signi
   const { jobs } = parse(read(workflows + 'desktop-candidate.yml'));
   const guard = jobs.release_package.steps[0];
   assert.equal(guard.id, 'attest_runner');
-  assert.equal(guard.if, "needs.validate.outputs.attest == 'true' || inputs.rehearsal_sha != ''");
+  assert.equal(guard.if, "needs.validate.outputs.attest == 'true' || inputs.rehearsal_sha != '' || (runner.os == 'macOS' && inputs.sign)");
   assert.equal(guard.shell, 'bash');
   assert.equal(guard['continue-on-error'], undefined);
   const blacksmith = 'blacksmith-6vcpu-macos-15';
@@ -491,54 +492,22 @@ test('signed candidates never plan a build on the persistent Mac mini', { skip: 
   });
   const signed = run({});
   assert.notEqual(signed.status, 0);
-  assert.match(signed.stderr, /persistent Mac mini/);
+  assert.match(signed.stderr, /Unsupported Apple silicon runner/);
   assert.notEqual(run({ PROFILE: 'test', TEST_PLATFORM: 'mac-arm64' }).status, 0);
-  // The host is irrelevant when the selected test platform does not build on it.
-  assert.equal(run({ PROFILE: 'test', TEST_PLATFORM: 'windows' }).status, 0);
-  const unsigned = run({ SIGN: 'false' });
-  assert.equal(unsigned.status, 0, unsigned.stderr);
-  assert.match(unsigned.stdout, /"host":"opentv-macos-arm64"/);
-  for (const host of ['blacksmith-6vcpu-macos-15', 'macos-15', 'macos-26']) {
-    assert.equal(run({ MAC_ARM64_RUNNER: host }).status, 0, host);
-  }
+  assert.notEqual(run({ SIGN: 'false' }).status, 0);
+  assert.notEqual(run({ MAC_ARM64_RUNNER: 'blacksmith-6vcpu-macos-15' }).status, 0);
+  for (const host of ['macos-15', 'macos-26']) assert.equal(run({ MAC_ARM64_RUNNER: host }).status, 0, host);
 });
 
-test('the persistent Mac mini cannot write release or GitHub Actions caches from candidate jobs', () => {
-  const pkg = parse(read(workflows + 'desktop-candidate.yml')).jobs.package;
-  const environment = (host: string) => runInNewContext(pkg.environment.slice(3, -2), {
-    matrix: { runner: 'macos-15', host, arch: 'arm64' },
-    needs: { validate: { outputs: { signing_ready: 'true' } } },
-    inputs: { profile: 'release' }, github: { ref: 'refs/heads/main' },
-  });
-  assert.equal(environment('blacksmith-6vcpu-macos-15'), 'ci-cache-write');
-  assert.equal(environment('opentv-macos-arm64'), '');
-  for (const name of ['Save native media tools to R2', 'Save Electron cache to R2']) {
-    const step = pkg.steps.find((s: { name?: string }) => s.name === name);
-    assert.match(step.if, /matrix\.host != 'opentv-macos-arm64'/, name);
+test('only maintenance can write the trusted native caches', () => {
+  const candidate = read(workflows + 'desktop-candidate.yml');
+  const maintenance = read(workflows + 'cache-maintenance.yml');
+  assert.doesNotMatch(candidate, /CI_CACHE_WRITE|ci-cache-write|opentv-macos-arm64/);
+  for (const kind of ['media', 'electron', 'npm']) {
+    assert.ok(candidate.includes('desktop-cache.ts" restore ' + kind));
+    assert.ok(maintenance.includes('desktop-cache.ts save ' + kind));
   }
-  // Unsigned Mac mini builds must not seed the GHA npm or media caches either.
-  const media = pkg.steps.find((s: { name?: string }) => s.name === 'Cache verified media before packaging (GHA fallback)');
-  assert.match(media.if, /matrix\.host != 'opentv-macos-arm64'/);
-  const setup = pkg.steps.find((s: { uses?: string }) => s.uses?.startsWith('actions/setup-node@'));
-  const npmCache = (host: string) => runInNewContext(setup.with.cache.slice(3, -2), {
-    inputs: { preview_sha: '', sign: false }, matrix: { certum: false, host }, runner: { os: 'macOS' },
-  });
-  assert.equal(npmCache('blacksmith-6vcpu-macos-15'), 'npm');
-  assert.equal(npmCache('opentv-macos-arm64'), '');
-});
-
-test('release cache readers and writers share keys that exclude entries written by the Mac mini', () => {
-  const keys: Record<string, Set<string>> = { MEDIA_KEY: new Set(), ELECTRON_KEY: new Set() };
-  for (const file of ['cache-maintenance.yml', 'desktop-candidate.yml']) {
-    for (const [, name, value] of read(workflows + file).matchAll(/^\s+(MEDIA_KEY|ELECTRON_KEY): (.+)$/gm)) {
-      keys[name].add(value);
-    }
-  }
-  for (const [name, values] of Object.entries(keys)) {
-    assert.equal(values.size, 1, name);
-    // Bumped once when the Mac mini stopped writing release/media; older entries are never read.
-    assert.match([...values][0], /^v2-\$\{\{ matrix\.runner \}\}-\$\{\{ matrix\.arch \}\}-/, name);
-  }
+  assert.match(read('scripts/ci/desktop-cache.ts'), /const target = .\$\{platform\}-\$\{arch\}/);
 });
 
 test('every npm project applies the same release-age cooldown and audit threshold', () => {
@@ -683,9 +652,8 @@ test('GitHub Actions cache hits never seed the trusted R2 release channel', () =
   const pkg = parse(read(workflows + 'desktop-candidate.yml')).jobs.package;
   const step = (name: string) => pkg.steps.find((s: { name?: string }) => s.name === name);
   // The old media-v1 GHA entries were writable by the Mac mini, so the fallback key rotates too.
-  assert.match(step('Restore native media tools (GHA fallback)').with.key, /^media-v2-/);
-  // Only media built from pinned sources on this runner may be promoted into R2.
-  assert.match(step('Save native media tools to R2').if, /steps\.media_gha\.outputs\.cache-hit != 'true'/);
+  assert.match(step('Restore native media tools (GHA fallback)').with.key, /^media-v3-/);
+  assert.doesNotMatch(JSON.stringify(pkg), /cache.ts save/);
 });
 
 test('dependency review gates development and unknown scopes as well as runtime', () => {

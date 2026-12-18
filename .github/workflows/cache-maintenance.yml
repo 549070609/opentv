@@ -6,6 +6,9 @@ on:
   push:
     branches: [main]
     paths:
+      - .github/workflows/cache-maintenance.yml
+      - scripts/ci/desktop-cache.ts
+      - desktop/scripts/warm-electron-cache.mjs
       - package-lock.json
       - desktop/package-lock.json
       - desktop/scripts/media.sh
@@ -84,7 +87,7 @@ jobs:
 
   warm-media-cache:
     if: >-
-      github.repository == 'nexu-io/opendesign-tv' && (
+      github.repository_id == '1496612577' && (
         github.event_name == 'push' ||
         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.warm_media_cache == true)
       )
@@ -170,7 +173,7 @@ jobs:
 
   warm-electron-cache:
     if: >-
-      github.repository == 'nexu-io/opendesign-tv' && (
+      github.repository_id == '1496612577' && (
         github.event_name == 'push' ||
         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.warm_electron_cache == true)
       )

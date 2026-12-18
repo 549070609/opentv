@@ -15,60 +15,32 @@
 | Windows | `windows-signing` Environment 需允许受保护的 `v*` 标签，审批人为 `@heggria`（以实时名单为准）。环境 Secrets 为 `CERTUM_EMAIL`、`CERTUM_OTP`。仓库变量 `WINDOWS_PUBLISHER` 匹配证书 Subject，`WINDOWS_SIGNER=ssign` | 审批人核对运行来源和 SHA。确认签名、会话清理和安装后验签均成功。配置顺序见 [Windows signing](../desktop/README.md#windows-signing) |
 | 测试包 | 仓库 Secret `OPENTV_TEST_ENDPOINTS` | 仅用于测试环境包，地址会打入包内，不能含凭据 |
 | 候选缓存 | `CLOUDFLARE_R2_CI_CACHE_` 前缀的 Secrets 包括 `BUCKET`、`URL`、`READ_AK`、`READ_SK`、可选 `PUBLIC_ORIGIN`。写缓存使用 `WRITE_AK`、`WRITE_SK` 和受保护的 `ci-cache-write` 环境 | 核对媒体缓存命中或本机构建工具可用。不要把缓存凭据与发布桶凭据混用 |
-| 发布桶 | 仓库 Secrets `CLOUDFLARE_R2_RELEASES_AK`、`CLOUDFLARE_R2_RELEASES_SK` 需有目标对象读写权限。仓库变量 `CLOUDFLARE_R2_RELEASES_BUCKET`、`CLOUDFLARE_R2_RELEASES_URL`（S3 端点），可选 `CLOUDFLARE_R2_RELEASES_PUBLIC_ORIGIN`（默认 `https://releases.open-design.ai`） | 确认公网域名、桶和渠道对应。托管 runner 只需访问公网，镜像由内网机器单独核对 |
+| 发布桶 | 发布环境 Secrets `CLOUDFLARE_R2_RELEASES_AK`、`CLOUDFLARE_R2_RELEASES_SK` 需有目标对象读写权限。仓库变量 `CLOUDFLARE_R2_RELEASES_BUCKET`、`CLOUDFLARE_R2_RELEASES_URL`（S3 端点），可选 `CLOUDFLARE_R2_RELEASES_PUBLIC_ORIGIN`（默认 `https://releases.open-design.ai`） | 确认公网域名、桶和渠道对应。托管 runner 只需访问公网，镜像由内网机器单独核对 |
 | 附件与通知 | GitHub 保留全部发布附件。飞书需要变量 `FEISHU_DESKTOP_NOTIFY_ENABLED=true` 和 Secret `FEISHU_DESKTOP_NOTIFY_WEBHOOK`，启用签名时另需 `FEISHU_DESKTOP_NOTIFY_SECRET`，镜像链接可选配 `OPENTV_MIRROR_URL` | 确认此前有无发送成功。正式版首发（默认 10%）自动发卡，之后的扩量和全量同步需选通知，回滚自动通知 |
 
 ### 审批环境
 
-下列作业声明受保护的 GitHub Environment，运行到该作业时暂停，等审批人在 Actions 运行页点 **Review deployments** 批准后才读取凭据。启用前由管理员核对审批人和部署策略。签名及发布环境都要允许 `v*` 标签，保留 main 的运维入口。运行时配置沿用原有策略。
+合并前，由仓库管理员在 **Settings → Environments** 核对以下环境的 Required reviewers 和 Selected branches and tags。前三个环境仅允许分支 `main` 和标签 `v*`，其余仅允许分支 `main`。预检核对规则数量、类型、大小写和审批人，任一缺失或无法读取都会阻止部署。审批人在 **Review deployments** 核对提交、标签、渠道和候选运行 ID，再批准对应作业。
 
-| 环境 | 何时等审批 | 不需要审批 |
+| 环境 | 使用时机 | 环境 Secret 与来源 |
 | --- | --- | --- |
-| `macos-signing` | `desktop-candidate.yml` 中 `profile=release`、`sign=true` 的 Apple 芯片和 Intel 打包作业，在签名、公证之前 | `profile=test` 的签名测试包（可从功能分支触发）、PR 预览和每日测试包、`sign=false` 的构建 |
-| `windows-signing` | `WINDOWS_SIGNER=ssign` 时正式候选的 Windows 签名作业 | 未签名 Windows 包和测试包 |
-| `desktop-production-release` | `desktop-release.yml` 公开 Release 前，以及 `release-sync.yml` 的每次非预演同步、调整灰度、全量、最低版本或回滚 | `dry_run=true` 的预演 |
-| `runtime-config-stable` | `desktop-signed-config.yml` 选 `channel=stable`，包括 `publish=false` 的预签 | `channel=test` |
+| `macos-signing` | GitHub 托管 Mac 的 Developer ID 签名，含 main 上手动签名的测试包 | Apple 签名管理员录入 `APPLE_SIGNING_CERTIFICATE_BASE64`、`APPLE_SIGNING_CERTIFICATE_PASSWORD`、`APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD` |
+| `windows-signing` | `WINDOWS_SIGNER=ssign` 的正式候选 | 保留 Certum 管理员配置的 `CERTUM_EMAIL`、`CERTUM_OTP` |
+| `desktop-production-release` | 正式版开包通知（启用时）、发布及 Sentry 上传、每次非预演同步（含灰度与回滚）分别审批 | 存储管理员提供 `CLOUDFLARE_R2_RELEASES_AK`、`CLOUDFLARE_R2_RELEASES_SK`。飞书机器人管理员提供 `FEISHU_DESKTOP_NOTIFY_WEBHOOK` 和启用签名时的 `FEISHU_DESKTOP_NOTIFY_SECRET`。Sentry 管理员提供 `SENTRY_AUTH_TOKEN`。发版人核对 `APPLE_TEAM_ID` 和可选 `OPENTV_MIRROR_URL` |
+| `runtime-config-stable` | 稳定渠道预签和发布 | 配置签名管理员录入 `OPENTV_RUNTIME_CONFIG_STABLE_KEY_PEM`、`OPENTV_RUNTIME_CONFIG_STABLE_CERT_JSON`，有吊销记录时加 `OPENTV_RUNTIME_CONFIG_STABLE_REVOCATIONS_JSON` |
+| `runtime-config-test` | 测试渠道预签和发布 | 同上，改用测试渠道独立的 `OPENTV_RUNTIME_CONFIG_TEST_KEY_PEM`、`OPENTV_RUNTIME_CONFIG_TEST_CERT_JSON` 和适用的 `OPENTV_RUNTIME_CONFIG_TEST_REVOCATIONS_JSON` |
+| `skills-production-release` | 技能目录实发，要求已预演的 main SHA | 存储管理员新发 `CLOUDFLARE_R2_SKILLS_AK`、`CLOUDFLARE_R2_SKILLS_SK`，仅限 `open-tv/skills/` |
+| `desktop-nightly` | 仅在开启每日包公开直链后审批上传 | 存储管理员新发 `CLOUDFLARE_R2_NIGHTLY_AK`、`CLOUDFLARE_R2_NIGHTLY_SK`，仅限 `opentv/desktop/test/nightly/` |
 
-签名阶段分别批准 Windows 和 macOS，两种 Mac 可在同一页批准。发布和同步分别等待 `desktop-production-release` 审批。拒绝后一次审批时，GitHub Release 已公开，R2 和飞书发布通知尚未执行。每次批准前核对目标 tag、SHA、渠道和候选 run ID。
+1. 从各保管人的安全存储重新录入，GitHub 只能列出名称。缺失的 Apple 或 Sentry 凭据由对应管理员补发。配置密钥丢失时，按[配置签发流程](runtime-config.md)由原离线根签发新的操作证书，根私钥不得进入 Actions。为两个配置环境分别新发同名的 `CLOUDFLARE_R2_CONFIG_AK`、`CLOUDFLARE_R2_CONFIG_SK`，每对只允许读写 `opentv/desktop/config/` 下本渠道的 JSON。若存储权限只能覆盖整个共享桶，先建立隔离写入路径，再启用对应发布功能。
+2. 保留组织级 `APPLE_TEAM_ID` 的仓库授权，供 Mac 验签使用。测试渠道安装脚本由同步作业生成，调用方不转交 Secret，须在发布环境另填一致的 Team ID。保留仓库级测试端点和只读缓存配置。PR 预览及每日构建使用临时签名，不使用 Apple 凭据。升级演练只读 GitHub 产物。
+3. 合并后等旧运行结束。另行取得授权后依次验证签名、公证、安装升级、各渠道配置预签、Sentry、通知和存储写入。预演不会验证发布凭据。拒绝同步审批时，GitHub Release 可能已公开，需单独核对 R2 状态。在 GitHub 手动公开 Release 会请求 main 上的独立同步，须检查下游运行结果。
+4. 同名环境 Secret 优先，但仓库和组织副本仍可绕过审批。验证通过并获批后轮换，清理已迁移的仓库副本，由组织管理员仅撤销本仓库对四项 Apple 签名、公证凭据的访问，清理旧 Mac 上的签名材料。不要重跑旧工作流。
+5. 回退时停止新发布并拒绝待批部署。优先在原环境恢复有效凭据，或提交修复 PR 保留审批边界。旧工作流依赖仓库和组织授权，清理后直接回退会失效，不要扩大凭据可见范围。已公开版本的指针回滚另行审批。
 
-- 管理员需核对覆盖 `refs/tags/v*` 的活动标签规则集。建议分两组，创建限制只允许授权发版人绕过，更新和删除限制不设绕过名单。工作流文件来自被标记的提交，发版人要先核对该提交包含本流程，且属于 main 历史。
-- 工作流通过只读 Rulesets API 核验当前标签是否同时受 `creation`、`update`、`deletion` 保护，计入继承的规则集。支持 `~ALL` 和 `refs/tags/` 下单层的简单通配符（`*`、`?`）。接口不可读、规则不全或无法确认当前标签受保护时会停止。只读接口无法保证返回绕过名单，该名单仍需管理员核对。
-- 一个作业只能声明一个环境。签名的 Mac 和 Windows 正式作业不进 `ci-cache-write`，只读 R2 候选缓存、不写回：
-  - `cache-maintenance.yml` 在 `media.sh`、`MEDIA.txt` 或该工作流变更时，为 `ubuntu-24.04`、`windows-2025`、`macos-15`、`macos-26`、`macos-15-intel` 预热媒体工具，签名作业照常命中，不用现场编译 FFmpeg。
-  - Electron 缓存没有预热，只由 main 上未签名正式构建写入，签名作业基本会未命中，改由 electron-builder 直接下载 Electron（每个平台约 120–145 MB）。
-  - 按近期正式候选实测，Electron 缓存命中与未命中时 Mac 签名步骤只差约 5–7 秒；以前未命中时回写缓存本身还要 11–29 秒。所以不写回不会让签名正式版变慢，暂不预热 Electron。
+标签触发的工作流来自被标记的提交。发版人需先确认属于 main 历史并核对标签规则集。工作流检查创建、更新、删除三类活动规则，包含继承规则。管理员仍需确认创建仅授权发版人可绕过，更新和删除无人可绕过。
 
-#### 后续把凭据迁到环境级
-
-目前这些凭据仍是仓库级 Secret（`APPLE_*` 是组织级 Secret，所有仓库共用）。声明环境后作业仍能读到，只是多了审批。
-
-在拆分测试和生产 R2 密钥之前，以下工作流不经任何审批就能读到同一对生产 R2 写密钥 `CLOUDFLARE_R2_RELEASES_AK/SK`，可以绕过 `desktop-production-release` 写生产 R2：
-- `pr-desktop-preview.yml` 的每日测试包
-- `desktop-signed-config.yml` 的 `channel=test` 发布
-- `publish-skill-catalog.yml` 在未配置 `CLOUDFLARE_R2_SKILLS_*` 时的回退
-
-`APPLE_SIGNING_*` 同样会被 PR 预览和签名测试包读取。下面第 1 步完成前，审批只是软门禁。
-
-迁移由仓库管理员按以下顺序进行，不在日志、截图或工单里写任何取值：
-
-1. **必须先闭环：拆分测试和生产 R2 密钥。**
-   - 为每日测试包和测试渠道运行时配置新建只能写 `opentv/desktop/test/` 等测试前缀的 R2 令牌。
-   - 为技能目录配置专用的 `CLOUDFLARE_R2_SKILLS_*`，并删除它对 `CLOUDFLARE_R2_RELEASES_*` 的回退。
-   - 相应修改这三个工作流读取的 Secret 名称。
-   - 这一步完成前，不要删除仓库级 `CLOUDFLARE_R2_RELEASES_*`。
-2. 在 **Settings → Environments** 中为每个环境添加同名 Secret。环境级与仓库级同名时环境级优先，直接读取 Secret 的工作流不用改。`desktop-release.yml` 调用 `release-sync.yml` 时按名称显式转交 6 项 Secret；被调的 `sync` 作业声明了 `desktop-production-release`，这些名称同样解析到环境级 Secret，且环境级优先，所以也不用改。
-   - `macos-signing`：`APPLE_SIGNING_CERTIFICATE_BASE64`、`APPLE_SIGNING_CERTIFICATE_PASSWORD`、`APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD`。
-   - `desktop-production-release` 使用 `CLOUDFLARE_R2_RELEASES_AK`、`CLOUDFLARE_R2_RELEASES_SK` 和 `OPENTV_MIRROR_URL`（如有）。开包通知在审批前读取仓库级 `FEISHU_DESKTOP_NOTIFY_WEBHOOK` 和 `FEISHU_DESKTOP_NOTIFY_SECRET`，这两项需保留仓库级可见性。
-   - `runtime-config-stable`：
-     - `OPENTV_RUNTIME_CONFIG_STABLE_KEY_PEM`、`OPENTV_RUNTIME_CONFIG_STABLE_CERT_JSON`，以及 `OPENTV_RUNTIME_CONFIG_STABLE_REVOCATIONS_JSON`（如有）；
-     - 稳定渠道 `publish=true` 要写 R2，所以这个环境也要有 `CLOUDFLARE_R2_RELEASES_AK`、`CLOUDFLARE_R2_RELEASES_SK`。
-3. 保留仓库级副本，用真正进入环境的运行验证。环境级 Secret 优先生效，所以以下运行在仓库级副本还在时读到的就是环境级取值。预演（`dry_run=true`）、测试档候选和测试渠道配置都不进环境，不能用来验证。
-   - `macos-signing`：在 main 上触发 `desktop-candidate.yml`，参数为 `profile=release`、`sign=true`、`notarize=true`、`api_env=test`、`update_channel=none`，批准后确认签名、公证和验签都成功。这个候选不会被发布。
-   - `runtime-config-stable`：在 main 上运行 `desktop-signed-config.yml`，参数为 `channel=stable`、`publish=false`，确认签名和验签成功。R2 写入在下一次稳定渠道 `publish=true` 时确认。
-   - `desktop-production-release`：没有无副作用的验证方式，用下一次测试渠道预发布（如 `v0.1.4-test.N`）的非预演同步确认 R2 写入：在 main 上手动运行 `release-sync.yml`，参数为 `dry_run=false`、`notify=false`。飞书通知在下一次需要发卡的同步时确认。页面发布触发的同步总会发卡。
-4. 以上都通过后，确认没有其他工作流还在用这些仓库级 Secret（`git grep -n "secrets\.<名称>" .github/workflows`），再删除仓库级副本。
-5. `APPLE_*` 是组织级 Secret，要由组织管理员把本仓库移出可见范围，或者在本仓库另建仓库级副本。PR 预览和签名测试包不进审批环境，仍需读取 `APPLE_SIGNING_*`，移除前要先给它们准备好替代来源。`APPLE_TEAM_ID` 不是密钥，验签和测试渠道安装脚本都要用，保持可见。
-6. 迁移完成后，再跑一次未签名候选、PR 预览和测试渠道运行时配置，确认它们仍然不需要审批，也能读到所需凭据。
+候选只读 R2 缓存。仅 main 上的 `cache-maintenance.yml` 使用 `ci-cache-write`，按平台和架构预热媒体工具、npm、Electron 和打包工具。macOS 15 和 26 共用 arm64 缓存，Intel 单独预热。签名作业不使用 GitHub Actions 的媒体缓存回退。
 
 用以下只读命令查找当前审批人和可见的配置名称。无权查看时请管理员核对组织授权及环境保护规则。
 
@@ -77,7 +49,7 @@ repo=nexu-io/opentv
 gh api "repos/$repo/environments/windows-signing" --jq '.protection_rules[].reviewers[]?.reviewer | .login // .slug'
 gh secret list -R "$repo"
 gh secret list -R "$repo" --env windows-signing
-for env in macos-signing desktop-production-release runtime-config-stable; do
+for env in macos-signing desktop-production-release runtime-config-stable runtime-config-test skills-production-release desktop-nightly; do
   gh api "repos/$repo/environments/$env" --jq '.protection_rules[].reviewers[]?.reviewer | .login // .slug'
 done
 gh api "repos/$repo/actions/variables" --jq '.variables[].name'
@@ -92,7 +64,7 @@ gh workflow run desktop-candidate.yml -R github.com/nexu-io/opentv --ref "$(git 
   -f profile=test -f test_platform=windows -f api_env=test
 ```
 
-在 Actions 运行页下载以 `test-` 开头的产物。Windows 测试包不签名、无需审批。Mac 测试包要求 `sign=true`，使用 Developer ID 签名，跳过公证。测试档忽略 `include_mac_x64`、`include_linux` 和 `notarize`。首次启动可能出现系统拦截提示，请参阅运行摘要。
+在 Actions 运行页下载以 `test-` 开头的产物。Windows 测试包不签名、无需审批。手动签名的 Mac 测试包须选择 main 并通过审批，要求 `sign=true`，使用 Developer ID 签名，跳过公证。测试档忽略 `include_mac_x64`、`include_linux` 和 `notarize`。首次启动可能出现系统拦截提示，请参阅运行摘要。
 
 `profile` 控制打包流程，`api_env` 独立控制应用连接的环境，默认仍为 `prod`。单平台测试包不能用于发布。以下步骤使用默认的 `profile=release`。
 
@@ -158,7 +130,7 @@ gh workflow run desktop-rehearsal.yml -R nexu-io/opentv --ref main \
 ```
 
 1. 在运行页核对标题中的版本和 SHA。`target` 要求该提交在 main 历史中，最近一次对应的 main 推送 `ci.yml` 和其中的 `OpenTV checks` 均成功，并在签名前检查该提交是否包含 Confirm 所需脚本、正式发布说明和有效的飞书摘要。main 可以继续前进，打包和升级始终检出输入的 SHA。
-2. 按原流程批准 `macos-signing`、`windows-signing`。检查 `candidate` 的 Apple 芯片、Intel 和 Windows 签名、两台 Mac 公证、三平台安装后的界面冒烟。打包使用目标版本、生产 API 和 stable 更新渠道。
+2. 预演只转交组织级 `APPLE_TEAM_ID` 和只读缓存配置。候选作业预检并分别进入 `macos-signing`、`windows-signing`，审批通过后从各自环境读取签名和公证凭据。缓存和临时钥匙串脚本取自本次预演的工作流提交，应用代码仍来自目标 SHA。检查 `candidate` 的 Apple 芯片、Intel 和 Windows 签名、两台 Mac 公证、三平台安装后的界面冒烟。打包使用目标版本、生产 API 和 stable 更新渠道。
 3. 确认 `upgrade` 的三个 Verify 作业从同一 GitHub Latest 安装包升级到本次候选，最后的 **Confirm** 复核签名、冒烟和升级结果并在临时目录组装校验。整次运行成功后才可推送相同版本和 SHA 的正式 tag。失败时先修复，提交或版本变化后重新预演。
 4. 预演只保留 Actions 产物，不创建 tag 或 Release，不写 R2、更新源或 Sentry，不发飞书，不签发构建来源或 SBOM 证明，不进入生产发布审批。正式 tag 会重新签名打包、演练升级并按原流程审批。测试版 `vX.Y.Z-test.N` 不需要这一步。
 
@@ -180,7 +152,7 @@ git merge-base --is-ancestor "$sha" origin/main &&
 ```
 
 1. [Publish desktop release](../.github/workflows/desktop-release.yml) 校验标签格式、保护状态和 main 祖先关系，按该 tag 调度 [Desktop candidates](../.github/workflows/desktop-candidate.yml)。后者在签名前重复检查。只接受无前导零的数字，测试序号可从 0 开始。
-2. 正式版在打包作业前读取该提交的说明。通知开关开启时，用现有发布机器人向 OpenTV 推进群发送浅蓝色开包卡片，含摘要和该 tag 下的完整说明链接。内容校验失败会停止，发送失败只告警。测试版和手动触发的非完整正式构建（如跳过公证、缺 Intel 包或使用自托管 Mac）不发开包卡片。重新构建完整正式包会再次通知，复用候选不会。
+2. 正式版在打包作业前读取该提交的说明。通知开关开启且发布环境审批通过后，用现有发布机器人向 OpenTV 推进群发送浅蓝色开包卡片，含摘要和该 tag 下的完整说明链接。内容校验失败会停止，发送失败只告警。测试版和手动触发的非完整正式构建（如跳过公证、缺 Intel 包或使用自托管 Mac）不发开包卡片。重新构建完整正式包会再次通知，复用候选不会。
 3. 两个渠道都使用 `profile=release`、`api_env=prod`、签名、公证和 Intel Mac。更新源分别为 stable 和 test。Apple 芯片的 `mac_arm64_runner` 默认使用 `macos-15`。仅正式版在 GitHub 托管运行器签发构建来源和 SBOM 证明。常驻的 `opentv-macos-arm64` Mac mini 拒绝签名、不签发证明，也不写入 R2 release 缓存。手动 main 候选不能用于 tag 发布。
 4. 构建将正式 tag 或预演目标标签传给 `RELEASE_TAG`，执行 `node scripts/release/sync-versions.ts "$RELEASE_TAG"` 去掉 v 并注入版本，只修改 runner 工作区。根目录和 desktop 各两份 npm 文件、packages/opentv 三份清单、三个插件清单和 Claude marketplace 同步更新。依赖和协议版本保持不变。组装时再次核对更新清单、文件名、渠道和 SBOM。
 5. 两个渠道都核对该 SHA 的 main 推送 CI、Windows 验签、两台 Mac 公证和对应的界面冒烟。正式版自动在同一 tag 运行 [Desktop install check](../.github/workflows/desktop-install-check.yml)，从同一 GitHub Latest 基线升级。核对候选 ID、基线安装包 ID 和摘要。若 Latest 改变，可用 `gh workflow run desktop-install-check.yml --ref "$tag" -f candidate_run="$RUN_ID"` 重新验证原候选。

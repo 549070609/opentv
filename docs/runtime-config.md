@@ -45,7 +45,7 @@ config issue-cert --root-key "$offline/root.pem" --passphrase-file "$offline/roo
   --key-id "$id" --daily-pub "$offline/$id.pub.pem" --ttl-hours 2160 --out "$offline/$id.cert.json"
 ```
 
-5. Set these repository Actions secrets from the corresponding files using secure file input. Keep the daily private key out of command arguments and logs. Remove temporary provisioning copies according to the key custody policy.
+5. Set these Actions secrets in the corresponding main-only environment (test in `runtime-config-test`, stable in `runtime-config-stable`). Require reviewers for both signing and publishing. Load the secrets from the corresponding files using secure file input. Keep the daily private key out of command arguments and logs. Remove temporary provisioning copies according to the key custody policy.
 
 | test | stable | File contents |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ config issue-cert --root-key "$offline/root.pem" --passphrase-file "$offline/roo
 | `OPENTV_RUNTIME_CONFIG_TEST_CERT_JSON` | `OPENTV_RUNTIME_CONFIG_STABLE_CERT_JSON` | Matching root-signed certificate JSON |
 | `OPENTV_RUNTIME_CONFIG_TEST_REVOCATIONS_JSON` | `OPENTV_RUNTIME_CONFIG_STABLE_REVOCATIONS_JSON` | Root-signed cumulative list, optional until the first revocation |
 
-Live writes use the existing `CLOUDFLARE_R2_RELEASES_AK` and `CLOUDFLARE_R2_RELEASES_SK` secrets and the `CLOUDFLARE_R2_RELEASES_BUCKET` (`open-design-releases`) and `CLOUDFLARE_R2_RELEASES_URL` (R2 S3 endpoint) variables. Only the publish step receives those credentials.
+Provision a separate pair for each channel, limited to its own config object. Live writes use the environment’s `CLOUDFLARE_R2_CONFIG_AK` and `CLOUDFLARE_R2_CONFIG_SK` secrets and the `CLOUDFLARE_R2_RELEASES_BUCKET` (`open-design-releases`) and `CLOUDFLARE_R2_RELEASES_URL` (R2 S3 endpoint) variables. Only the publish step receives those credentials.
 
 ## Sign, verify and publish
 

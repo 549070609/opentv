@@ -65,14 +65,10 @@ jobs:
       include_mac_x64: true
       sign: true
       notarize: true
+    # The matrix jobs obtain signing material from their own reviewed environments.
+    # Forward the shared team identifier for verification and read-only cache settings.
     secrets:
-      APPLE_SIGNING_CERTIFICATE_BASE64: ${{ secrets.APPLE_SIGNING_CERTIFICATE_BASE64 }}
-      APPLE_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_SIGNING_CERTIFICATE_PASSWORD }}
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      CERTUM_EMAIL: ${{ secrets.CERTUM_EMAIL }}
-      CERTUM_OTP: ${{ secrets.CERTUM_OTP }}
       CLOUDFLARE_R2_CI_CACHE_PUBLIC_ORIGIN: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_PUBLIC_ORIGIN }}
       CLOUDFLARE_R2_CI_CACHE_BUCKET: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_BUCKET }}
       CLOUDFLARE_R2_CI_CACHE_READ_AK: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_READ_AK }}

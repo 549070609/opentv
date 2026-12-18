@@ -34,7 +34,7 @@ if (import.meta.main) {
   try {
     writeFileSync(join(projectDir, 'package.json'), JSON.stringify({
       name: 'opentv-cache', version: '1.0.0', author: 'OpenTV <maintainers@opentv.dev>', description: 'Cache warmup',
-      homepage: 'https://github.com/nexu-io/opendesign-tv',
+      homepage: 'https://github.com/nexu-io/opentv',
     }));
     writeFileSync(join(projectDir, 'index.js'), 'process.exit(0)');
     await build({

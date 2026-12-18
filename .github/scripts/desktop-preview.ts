@@ -135,7 +135,7 @@ export function plan(event: Event, env: NodeJS.ProcessEnv, get = api) {
     }
   }
   if (target !== 'win' && !approvedForSigning(pr, get)) {
-    return skip('Mac signing requires approval of the current SHA by a maintainer or admin other than the PR author.');
+    return skip('Mac preview requires approval of the current SHA by a maintainer or admin other than the PR author.');
   }
   return {
     id: `pr-${pr.number}`, sha: pr.head.sha,
@@ -185,7 +185,7 @@ export function comment(number: number, sha: string, run: string, requested: Pla
       `Artifact ZIP ${file.digest}`,
       'Packaged UI smoke passed (launch, create, save, reopen, generate and export). Check the SHA before installing.',
       file.platform === 'windows' ? 'Unsigned NSIS. SmartScreen may require More info → Run anyway.'
-        : 'Developer ID signed, without notarization. Check System Settings → Privacy & Security → Open Anyway.',
+        : 'Ad hoc signature only, without notarization. Check System Settings → Privacy & Security → Open Anyway.',
     ].join('\n\n');
     get(previous ? `issues/comments/${previous.id}` : `issues/${number}/comments`,
       '--method', previous ? 'PATCH' : 'POST', '-f', `body=${body}`);

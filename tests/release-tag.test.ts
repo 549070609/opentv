@@ -1,7 +1,7 @@
 import { BRAND } from '../shared/brand.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -63,7 +63,7 @@ test('push and recovery require the same protected tag before dispatch and again
     assert.doesNotMatch(JSON.stringify(workflow(name)), /ref_protected/i);
   }
   assert.match(candidate.if, /github.event.created && !github.event.deleted && !github.event.forced/);
-  assert.equal(publish.needs, 'candidate');
+  assert.deepEqual(publish.needs, ['candidate', 'verify-environment']);
   assert.equal(publish.environment, "${{ !inputs.dry_run && 'desktop-production-release' || '' }}");
   assert.equal(publish.env.PRERELEASE, '${{ needs.candidate.outputs.prerelease }}');
   assert.equal(sync.needs, 'release');
@@ -77,7 +77,7 @@ test('push and recovery require the same protected tag before dispatch and again
   // Emulate the checkout without creating any tag or contacting a remote.
   writeFileSync(join(dir, 'git'), `#!/bin/sh
 case "$1" in
-  merge-base) [ "$*" = "merge-base --is-ancestor $GITHUB_SHA refs/remotes/origin/main" ] && [ "$ANCESTOR" = true ] ;;
+  merge-base) [ "$*" = "merge-base --is-ancestor \${PUBLISHED_SHA:-$GITHUB_SHA} refs/remotes/origin/main" ] && [ "$ANCESTOR" = true ] ;;
   rev-parse) echo "${sha}" ;;
   branch) echo "$COLLISION" ;;
   *) exit 1 ;;
@@ -93,6 +93,20 @@ esac
 `, { mode: 0o755 });
   const install = workflow('desktop-install-check').jobs;
   assert.equal(install.verify.needs, 'baseline');
+  const dispatch = workflow('dispatch-release-sync').jobs['dispatch-on-main'];
+  assert.match(dispatch.steps[0].run, /"published_sha=\$GITHUB_SHA"/);
+  assert.match(recheck.if, /inputs.published_sha/);
+  const syncCheck = (overrides: NodeJS.ProcessEnv) => spawnSync('bash', ['-eo', 'pipefail', '-c', recheck.run], {
+    env: { PATH: dir + ':' + dirname(process.execPath) + ':/usr/bin:/bin', GITHUB_REPOSITORY: 'owner/repo',
+      ANCESTOR: 'true', GITHUB_REF_TYPE: 'branch', GITHUB_REF: 'refs/heads/main', GITHUB_SHA: 'c'.repeat(40),
+      PUBLISHED_SHA: sha, RELEASE_TAG: 'v0.1.4', ...overrides },
+  });
+  assert.equal(syncCheck({}).status, 0);
+  assert.equal(syncCheck({ GITHUB_REF_TYPE: 'tag', GITHUB_REF: 'refs/tags/v0.1.4', GITHUB_SHA: sha, PUBLISHED_SHA: '' }).status, 0);
+  for (const invalid of [{ PUBLISHED_SHA: 'b'.repeat(40) }, { PUBLISHED_SHA: '' }, { ANCESTOR: 'false' },
+    { RULES: 'unavailable' }, { GITHUB_REF: 'refs/heads/dev' }, { RELEASE_TAG: 'invalid' }]) {
+    assert.notEqual(syncCheck(invalid).status, 0, JSON.stringify(invalid));
+  }
   for (const job of [candidate, validate, install.baseline]) {
     const checkout = job.steps.find((s: Step) => s.uses?.startsWith('actions/checkout@'));
     if (job === install.baseline) assert.match(checkout.with['fetch-depth'], /ref_type == 'tag' && '0'/);
@@ -110,6 +124,51 @@ esac
       { GITHUB_REF: 'refs/heads/v0.1.4' }, { REQUESTED_TAG: 'v0.1.5' }, { COLLISION: 'origin/v0.1.4' }, { CANDIDATE_CHANNEL: 'test' }]) {
       assert.notEqual(check(change).status, 0, JSON.stringify(change));
     }
+  }
+});
+
+test('sparse release and preview jobs run with only the declared directories', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'sparse-release-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const install = workflow('desktop-install-check').jobs;
+  assert.doesNotMatch(JSON.stringify(install), /secrets\.|"environment"/);
+  assert.deepEqual(Object.keys(install).sort(), ['baseline', 'verify']);
+  const preview = workflow('pr-desktop-preview').jobs;
+  const { announce } = workflow('desktop-candidate').jobs;
+  writeFileSync(join(dir, 'git'), `#!/bin/sh
+case "$1" in
+  rev-parse) echo "${sha}" ;;
+  branch|merge-base) exit 0 ;;
+  cat-file) cat "\${3#HEAD:}" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+  const assets = ['mac-arm64.dmg', 'mac-x64.dmg', 'win-x64-setup.exe'].map((name, id) =>
+    ({ name, id: id + 1, digest: 'sha256:' + 'a'.repeat(64), created_at: '2026-01-01' }));
+  writeFileSync(join(dir, 'gh'), `#!/bin/sh
+case "$2" in
+  ${rulesetCases}
+  */releases/latest) echo '${JSON.stringify({ id: 43, assets })}' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+  for (const [name, job] of Object.entries({ candidate, validate, announce, baseline: install.baseline,
+    request: preview.request, comment: preview.comment })) {
+    const cwd = join(dir, name);
+    const paths = job.steps.find((s: Step) => s.uses?.startsWith('actions/checkout@')).with['sparse-checkout'];
+    for (const path of paths.trim().split('\n')) cpSync(path, join(cwd, path), { recursive: true });
+    const env = { PATH: dir + ':' + dirname(process.execPath) + ':/usr/bin:/bin', GITHUB_SHA: sha,
+      GITHUB_REF: 'refs/tags/v0.1.4', GITHUB_REF_NAME: 'v0.1.4', SIGNING_READY: 'true',
+      GITHUB_OUTPUT: join(dir, 'output'), GITHUB_REPOSITORY: 'owner/repo' };
+    const run = (script: string) => {
+      const result = spawnSync('bash', ['-eo', 'pipefail', '-c', script], { cwd, env, encoding: 'utf8' });
+      assert.equal(result.status, 0, name + ': ' + result.stderr);
+    };
+    for (const step of job.steps) {
+      if (step.run?.includes('verifyTag') || step.id === 'latest' || step.id === 'changelog' ||
+          step.run?.includes('webhook: process.env.WEBHOOK')) run(step.run);
+    }
+    if (job === preview.request || job === preview.comment) run("node --input-type=module -e \"import './.github/scripts/desktop-preview.ts'\"");
   }
 });
 
@@ -159,7 +218,7 @@ test('each platform injects the tag into eleven manifests before building and re
     assert.deepEqual(JSON.parse(text), old, file);
   }
   for (const job of [regular, trusted]) {
-    assert.equal(job.needs, 'validate');
+    assert.deepEqual(job.needs, ['validate', 'verify-environment', 'verify-windows', 'announce']);
     assert.match(job.environment, /windows-signing/);
     assert.match(job.environment, /macos-signing/);
     const inject = job.steps.findIndex((s: Step) => s.run?.includes('sync-versions.ts "$RELEASE_TAG"'));
@@ -168,22 +227,26 @@ test('each platform injects the tag into eleven manifests before building and re
     assert.equal(job.steps[inject].env.RELEASE_TAG, '${{ inputs.rehearsal_tag || github.ref_name }}');
     const restore = job.steps.findIndex((s: Step) => s.id === 'electron_r2');
     assert.ok(restore >= 0 && restore < inject);
-    assert.ok(job.steps[restore].env.ELECTRON_KEY.includes("hashFiles('desktop/package-lock.json')"));
+    assert.match(job.steps[restore].run, /desktop-cache.ts" restore electron/);
+    assert.match(readFileSync('scripts/ci/desktop-cache.ts', 'utf8'), /: \['desktop\/package-lock.json'\]/);
   }
 });
 
 test('stable packaging requires curated notes before best-effort notification and both package jobs', () => {
   const check = validate.steps.find((step: Step) => step.id === 'changelog');
-  const notify = validate.steps.find((step: Step) => step.run?.includes('webhook: process.env.WEBHOOK'));
+  const { announce, 'verify-notify': gate } = workflow('desktop-candidate').jobs;
+  assert.deepEqual(announce.needs, ['validate', 'verify-notify']);
+  assert.equal(announce.environment, gate.with.environment);
+  assert.doesNotMatch(JSON.stringify(validate), /secrets\./);
+  const notify = announce.steps.find((step: Step) => step.run?.includes('webhook: process.env.WEBHOOK'));
   assert.equal(check.if, validate.outputs.attest);
   assert.match(check.if, /steps.tag.outcome == 'success'/);
   assert.equal(check['continue-on-error'], undefined);
-  assert.match(notify.if, /steps.changelog.outcome == 'success'.*FEISHU_DESKTOP_NOTIFY_ENABLED/);
+  assert.match(notify.if, /needs.validate.outputs.attest == 'true'.*FEISHU_DESKTOP_NOTIFY_ENABLED/);
   assert.equal(notify['continue-on-error'], true);
-  assert.equal(notify.env.WEBHOOK, sync.secrets.FEISHU_DESKTOP_NOTIFY_WEBHOOK);
-  assert.equal(notify.env.SIGNING_SECRET, sync.secrets.FEISHU_DESKTOP_NOTIFY_SECRET);
-  assert.ok(validate.steps.indexOf(check) < validate.steps.indexOf(notify));
-  for (const job of [regular, trusted]) assert.equal(job.needs, 'validate');
+  assert.equal(notify.env.WEBHOOK, '${{ secrets.FEISHU_DESKTOP_NOTIFY_WEBHOOK }}');
+  assert.equal(notify.env.SIGNING_SECRET, '${{ secrets.FEISHU_DESKTOP_NOTIFY_SECRET }}');
+  for (const job of [regular, trusted]) assert.ok(job.needs.includes('announce') && job.needs.includes('validate'));
 });
 
 test('start cards link to the tagged changelog, remove internal IDs and truncate safe summaries', () => {

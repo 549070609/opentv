@@ -23,10 +23,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify-environment:
+    permissions:
+      actions: read
+    uses: ./.github/workflows/verify-release-environment.yml
+    with:
+      environment: ${{ inputs.channel == 'stable' && 'runtime-config-stable' || 'runtime-config-test' }}
+
   sign:
+    needs: verify-environment
     if: github.repository_id == '1496612577' && github.ref == 'refs/heads/main'
-    # The stable signing key waits for approval. The test channel does not.
-    environment: ${{ inputs.channel == 'stable' && 'runtime-config-stable' || '' }}
+    environment: ${{ inputs.channel == 'stable' && 'runtime-config-stable' || 'runtime-config-test' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -100,7 +107,7 @@ jobs:
         env:
           BUCKET: ${{ vars.CLOUDFLARE_R2_RELEASES_BUCKET }}
           ENDPOINT: ${{ vars.CLOUDFLARE_R2_RELEASES_URL }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_RELEASES_AK }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_RELEASES_SK }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_CONFIG_AK }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_CONFIG_SK }}
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
         run: node --experimental-strip-types scripts/release/runtime-config.ts publish

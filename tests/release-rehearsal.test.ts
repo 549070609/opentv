@@ -4,6 +4,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { parse } from 'yaml';
 import { BRAND } from '../shared/brand.ts';
 import { installerKey } from '../scripts/release/installer-key.ts';
@@ -123,12 +124,11 @@ test('sparse stable tag gate matches a completed main run and its validated targ
   assert.match(readFileSync(summary, 'utf8'), new RegExp('EMERGENCY BYPASS.*v0.1.5.*' + sha));
 });
 
-test('rehearsal forwards only the declared signing and read-only cache secrets used by packaging', () => {
+test('rehearsal uses reviewed signing environments and only forwards Team ID and cache readers', () => {
   const { secrets } = rehearsal.jobs.candidate;
   const { on, jobs } = workflow('candidate');
   const allowed = [
-    'APPLE_SIGNING_CERTIFICATE_BASE64', 'APPLE_SIGNING_CERTIFICATE_PASSWORD', 'APPLE_TEAM_ID',
-    'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_ID', 'CERTUM_EMAIL', 'CERTUM_OTP',
+    'APPLE_TEAM_ID',
     'CLOUDFLARE_R2_CI_CACHE_PUBLIC_ORIGIN', 'CLOUDFLARE_R2_CI_CACHE_BUCKET', 'CLOUDFLARE_R2_CI_CACHE_URL',
     'CLOUDFLARE_R2_CI_CACHE_READ_AK', 'CLOUDFLARE_R2_CI_CACHE_READ_SK',
   ].sort();
@@ -138,10 +138,28 @@ test('rehearsal forwards only the declared signing and read-only cache secrets u
     assert.ok(Object.hasOwn(on.workflow_call.secrets, name), name);
     assert.equal(secrets[name], '${{ secrets.' + name + ' }}');
   }
-  // Signed production builds skip cache writes and test endpoint injection.
-  const used = new Set(Array.from(JSON.stringify(jobs.package.steps).matchAll(/secrets\.([A-Z0-9_]+)/g), m => m[1]));
-  for (const name of ['CLOUDFLARE_R2_CI_CACHE_WRITE_AK', 'CLOUDFLARE_R2_CI_CACHE_WRITE_SK', 'OPENTV_TEST_ENDPOINTS']) used.delete(name);
-  assert.deepEqual([...used].sort(), allowed);
+  const inputs = rehearsal.jobs.candidate.with;
+  const needs = { validate: { outputs: { signing_ready: 'true', attest: 'false' } } };
+  const evaluate = (expression: string, matrix = {}) => runInNewContext(expression.slice(3, -2), {
+    inputs, matrix, needs, startsWith: (value: string, prefix: string) => value.startsWith(prefix),
+  });
+  const pkg = jobs.package;
+  const signing = [
+    ['verify-environment', 'macos-signing', { runner: 'macos-15' }],
+    ['verify-environment', 'macos-signing', { runner: 'macos-15-intel' }],
+    ['verify-windows', 'windows-signing', { runner: 'windows-2025', certum: true }],
+  ] as const;
+  for (const [gate, environment, matrix] of signing) {
+    assert.ok(pkg.needs.includes(gate));
+    assert.equal(evaluate(jobs[gate].with.environment), environment);
+    assert.equal(evaluate(pkg.environment, matrix), environment);
+  }
+  assert.equal(evaluate(jobs.announce.environment), '');
+  assert.equal(evaluate(pkg.env.CI_TOOLS), '.workflow-tools/');
+  const used = new Set(Array.from(JSON.stringify(pkg.steps).matchAll(/secrets\.([A-Z0-9_]+)/g), m => m[1]));
+  used.delete('OPENTV_TEST_ENDPOINTS');
+  assert.deepEqual([...used].sort(), [...allowed, 'APPLE_SIGNING_CERTIFICATE_BASE64', 'APPLE_SIGNING_CERTIFICATE_PASSWORD',
+    'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_ID', 'CERTUM_EMAIL', 'CERTUM_OTP'].sort());
 });
 
 test('the same run signs and upgrades all three platforms without entering publication or a preview', () => {

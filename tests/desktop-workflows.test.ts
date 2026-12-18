@@ -25,7 +25,7 @@ test('live publishers select reviewed environments, previews use no environment 
     [sync.jobs, 'sync', 'desktop-production-release'],
     [skills.jobs, 'publish', 'skills-production-release'],
   ]) {
-    assert.equal(jobs[name].needs, 'verify-environment');
+    assert.ok([jobs[name].needs].flat().includes('verify-environment'));
     const gate = jobs['verify-environment'];
     assert.equal(gate.uses, './.github/workflows/verify-release-environment.yml');
     assert.equal(gate.with.environment, jobs[name].environment);
@@ -41,13 +41,14 @@ test('live publishers select reviewed environments, previews use no environment 
   assert.equal(sync.on.release, undefined);
 });
 
-test('environment preflight requires review and exactly one main branch rule before deployment', () => {
+test('environment preflight requires review and exact main and optional desktop tag policies before deployment', () => {
   const check = workflow('verify-release-environment').jobs.verify.steps[0];
   assert.equal(check.if, "inputs.environment != ''");
   const mainRule = { type: 'branch', name: 'main' };
+  const releaseTag = { type: 'tag', name: 'v*' };
   const run = ({
-    ref = 'refs/heads/main', reviewers = ['owner'], restricted = true, missing = '',
-    rules = [mainRule], total = 0,
+    environment = 'macos-signing', ref = 'refs/heads/main', reviewers = ['owner'], restricted = true, missing = '',
+    rules = [releaseTag, mainRule], total = 0,
   } = {}) => {
     const config = JSON.stringify({
       deployment_branch_policy: { custom_branch_policies: restricted },
@@ -56,10 +57,10 @@ test('environment preflight requires review and exactly one main branch rule bef
     const script = `
       gh() {
         case "$1 $2" in
-          "api repos/nexu-io/opendesign-tv/environments/macos-signing")
+          "api repos/nexu-io/opentv/environments/$ENVIRONMENT")
             [[ "$MISSING" != environment ]] || return 1
             echo "$CONFIG" ;;
-          "api repos/nexu-io/opendesign-tv/environments/macos-signing/deployment-branch-policies")
+          "api repos/nexu-io/opentv/environments/$ENVIRONMENT/deployment-branch-policies")
             [[ "$MISSING" != policies ]] || return 1
             echo "$POLICIES" ;;
           *) return 1 ;;
@@ -69,23 +70,31 @@ test('environment preflight requires review and exactly one main branch rule bef
     return spawnSync('bash', ['-eo', 'pipefail', '-c', script], {
       encoding: 'utf8',
       env: {
-        PATH: process.env.PATH, GITHUB_REPOSITORY: 'nexu-io/opendesign-tv', GITHUB_REF: ref,
-        ENVIRONMENT: 'macos-signing', CONFIG: config, MISSING: missing,
+        GITHUB_REPOSITORY: 'nexu-io/opentv', GITHUB_REF: ref,
+        ENVIRONMENT: environment, CONFIG: config, MISSING: missing,
         POLICIES: JSON.stringify({ total_count: total || rules.length, branch_policies: rules }),
       },
     });
   };
   assert.equal(run().status, 0);
-  for (const ref of ['refs/heads/Main', 'refs/heads/dev', 'refs/tags/main']) assert.equal(run({ ref }).status, 1);
+  for (const ref of ['refs/tags/v0.1.5', 'refs/tags/v0.1.5-test.0']) {
+    assert.equal(run({ ref }).status, 0);
+    assert.equal(run({ ref, environment: 'skills-production-release', rules: [mainRule] }).status, 1);
+  }
+  for (const environment of ['runtime-config-stable', 'runtime-config-test', 'skills-production-release', 'desktop-nightly']) {
+    assert.equal(run({ environment, rules: [mainRule] }).status, 0);
+    assert.equal(run({ environment }).status, 1);
+  }
+  for (const ref of ['refs/tags/v1', 'refs/tags/v0.1.5-rc', 'refs/heads/Main', 'refs/heads/dev', 'refs/tags/main']) assert.equal(run({ ref }).status, 1);
   assert.equal(run({ reviewers: [] }).status, 1);
   assert.equal(run({ restricted: false }).status, 1);
   const missing = run({ missing: 'environment' });
   assert.equal(missing.status, 1);
   assert.match(missing.stdout, /::error::.*macos-signing.*Settings.*Environments/);
   assert.equal(run({ missing: 'policies' }).status, 1);
-  assert.equal(run({ total: 2 }).status, 1, 'additional rules on another page');
+  assert.equal(run({ total: 3 }).status, 1, 'additional rules on another page');
   const tag = { type: 'tag', name: 'main' };
-  for (const rules of [[], [tag], [mainRule, tag], ...['*', 'dev', 'Main'].map(name => [{ type: 'branch', name }])]) {
+  for (const rules of [[], [mainRule], [mainRule, { type: 'tag', name: '*' }], [tag], [mainRule, tag], ...['*', 'dev', 'Main'].map(name => [{ type: 'branch', name }])]) {
     const invalid = run({ rules });
     assert.equal(invalid.status, 1, JSON.stringify(rules));
     assert.match(invalid.stdout, /::error::.*macos-signing.*main.*tag/);
@@ -94,7 +103,7 @@ test('environment preflight requires review and exactly one main branch rule bef
 
 test('the migration keeps the organization team ID available to Mac and test-channel sync', () => {
   const guide = readFileSync('docs/releasing-desktop.md', 'utf8');
-  assert.match(guide, /合并前.*三个.*环境/);
+  assert.match(guide, /合并前.*环境/);
   assert.match(guide, /保留组织级.*APPLE_TEAM_ID.*测试渠道/);
   assert.doesNotMatch(guide, /\| `macos-signing` \|.*APPLE_TEAM_ID/);
   assert.match(guide, /\| `desktop-production-release` \|.*APPLE_TEAM_ID/);
@@ -133,12 +142,9 @@ test('only hosted Macs may sign, including test jobs, and candidate jobs have no
   assert.match(pkg.environment, /macos-signing/);
   assert.doesNotMatch(JSON.stringify([candidate, maintenance]), /opentv-macos-arm64/);
   assert.doesNotMatch(JSON.stringify(candidate), /CI_CACHE_WRITE|ci-cache-write/);
-  const guard = pkg.steps[0];
-  for (const host of ['self-hosted', 'github-hosted']) {
-    const { status } = spawnSync('bash', ['-e', '-c', guard.run], {
-      env: { RUNNER_ENVIRONMENT: host, RUNNER_OS: 'macOS', GITHUB_REF: 'refs/heads/main' },
-    });
-    assert.equal(status === 0, host === 'github-hosted');
+  assert.match(pkg.steps[0].if, /runner.os == 'macOS' && inputs.sign/);
+  for (const job of [pkg, candidate.jobs.release_package]) {
+    assert.ok(job.needs.includes('verify-environment') && job.needs.includes('verify-windows'));
   }
   const tests = workflow('agent-models-test').jobs.test;
   assert.doesNotMatch(JSON.stringify(tests), /secrets\./);
@@ -147,9 +153,17 @@ test('only hosted Macs may sign, including test jobs, and candidate jobs have no
 });
 
 test('R2 restores precede npm ci and maintenance warms matching targets independently of signing', () => {
+  const helpers = pkg.steps.find((step: { with?: { path?: string } }) => step.with?.path === '.workflow-tools');
+  assert.equal(helpers.if, 'inputs.preview_sha || inputs.rehearsal_sha');
+  assert.equal(helpers.with.ref, '${{ github.sha }}');
+  assert.equal(helpers.with['sparse-checkout'], 'scripts/ci');
+  for (const inputs of [{ preview_sha: 'pr' }, { rehearsal_sha: 'main' }, {}]) {
+    const path = runInNewContext(pkg.env.CI_TOOLS.slice(3, -2), { inputs });
+    assert.equal(path, Object.keys(inputs).length ? '.workflow-tools/' : '');
+  }
   const install = pkg.steps.findIndex((s: { run?: string }) => s.run?.includes('npm --prefix desktop ci'));
-  const checks = workflow('ci').jobs.checks.steps.find((s: { name?: string }) => s.name === 'Desktop checks');
-  for (const step of [pkg.steps[install], checks]) assert.equal(step.env.ELECTRON_SKIP_BINARY_DOWNLOAD, '1');
+  assert.equal(pkg.steps[install].env.ELECTRON_SKIP_BINARY_DOWNLOAD, '1');
+  assert.match(pkg.steps[install].run, /--ignore-scripts/);
   const warm = maintenance.jobs['warm-electron-cache'];
   assert.equal(warm.environment, 'ci-cache-write');
   for (const kind of ['media', 'electron']) {
@@ -188,7 +202,7 @@ test('signing scratch directory and temporary keychains are cleaned after succes
     `;
     const result = spawnSync('bash', ['-c', script], {
       encoding: 'utf8',
-      env: { PATH: process.env.PATH, RUNNER_TEMP: dir, RUNNER_ENVIRONMENT: 'github-hosted', RUNNER_OS: 'macOS', GITHUB_REF: 'refs/heads/main' },
+      env: { RUNNER_TEMP: dir, RUNNER_ENVIRONMENT: 'github-hosted', RUNNER_OS: 'macOS', GITHUB_REF: 'refs/heads/main' },
     });
     assert.equal(result.status, code, result.stderr);
     assert.equal(result.stdout.trim(), 'delete-keychain\ndelete-keychain');
@@ -237,8 +251,8 @@ test('media cache verifies both archive contents and the source records against 
   const records = [...recipe.matchAll(/^fetch (\S+) (\S+)/gm)].map(([, name, sha]) => `${sha}  ${name}  https://example.org`);
   const sources = join(dir, '.media/SOURCES.txt');
   writeFileSync(sources, records.join('\n'));
-  const check = (hit: boolean) => spawnSync(process.execPath, [resolve('scripts/ci/verify-media-cache.ts')], {
-    cwd: dir, encoding: 'utf8', env: { CACHE_HIT: String(hit) },
+  const check = (hit: boolean) => spawnSync(process.execPath, [resolve('scripts/ci/verify-media-cache.ts'), String(hit)], {
+    cwd: dir, encoding: 'utf8', env: {},
   });
   assert.equal(check(false).status, 0);
   assert.equal(check(true).status, 0);

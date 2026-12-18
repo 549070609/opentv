@@ -69,7 +69,7 @@ test('release keeps both default platforms, optional architectures and signing c
   assert.deepEqual(full.map((job: { runner: string }) => job.runner),
     ['windows-2025', 'macos-26', 'macos-15-intel', 'ubuntu-24.04']);
   assert.equal(full[1].host, 'macos-26');
-  assert.equal(matrix({ MAC_ARM64_RUNNER: 'blacksmith-6vcpu-macos-15' })[1].host, 'blacksmith-6vcpu-macos-15');
+  assert.throws(() => matrix({ MAC_ARM64_RUNNER: 'blacksmith-6vcpu-macos-15' }));
   assert.equal(matrix({ MAC_ARM64_RUNNER: 'macos-15' })[1].host, 'macos-15');
   assert.throws(() => matrix({ MAC_ARM64_RUNNER: 'invalid' }));
   assert.throws(() => matrix({ SIGN: 'false' }));
@@ -79,7 +79,7 @@ test('release keeps both default platforms, optional architectures and signing c
 
 test('attested jobs use the selected Apple silicon host and the platform runner elsewhere', () => {
   const runsOn = workflow.jobs.release_package['runs-on'].slice(3, -2);
-  for (const host of ['blacksmith-6vcpu-macos-15', 'macos-15', 'macos-26']) {
+  for (const host of ['macos-15', 'macos-26']) {
     const jobs = matrix({ MAC_ARM64_RUNNER: host, INCLUDE_MAC_X64: 'true', INCLUDE_LINUX: 'true' });
     assert.deepEqual(jobs.map((job: object) => runInNewContext(runsOn, { matrix: job })),
       ['windows-2025', host, 'macos-15-intel', 'ubuntu-24.04']);
@@ -104,17 +104,17 @@ test('test builds exactly the selected platform without Certum, Intel or notariz
   assert.match(steps[index('Sign macOS app without notarization')].if, /inputs.sign && env.NOTARIZE != 'true'/);
   assert.match(steps[index('Sign and notarize macOS app and DMG')].if, /inputs.sign && env.NOTARIZE == 'true'/);
   const upload = index('Upload candidates and update metadata');
-  assert.ok(index('Verify candidate files and update metadata') < upload && upload < index('Save Electron cache to R2'));
+  assert.ok(index('Verify candidate files and update metadata') < upload);
 });
 
-test('preview jobs pin test mode and the hosted signing runner', () => {
+test('preview jobs pin test mode and use the hosted runner without signing credentials', () => {
   const preview = {
-    PREVIEW_ID: 'pr-32', PREVIEW_SHA: 'a'.repeat(40), PREVIEW_ENV: 'test', PROFILE: 'test',
+    SIGN: 'false', PREVIEW_ID: 'pr-32', PREVIEW_SHA: 'a'.repeat(40), PREVIEW_ENV: 'test', PROFILE: 'test',
     TEST_PLATFORM: 'mac-arm64', MAC_ARM64_RUNNER: 'macos-15', NOTARIZE: 'false',
   };
   assert.deepEqual(matrix(preview), [{ runner: 'macos-15', host: 'macos-15', arch: 'arm64' }]);
   assert.deepEqual(matrix({ ...preview, PREVIEW_ID: 'nightly' }), matrix(preview));
-  for (const invalid of [{ PREVIEW_ID: 'pr-0' }, { PREVIEW_ID: '../bad' }, { PREVIEW_ID: '' }, { PREVIEW_SHA: 'main' }, { PREVIEW_ENV: 'prod' },
+  for (const invalid of [{ SIGN: 'true' }, { PREVIEW_ID: 'pr-0' }, { PREVIEW_ID: '../bad' }, { PREVIEW_ID: '' }, { PREVIEW_SHA: 'main' }, { PREVIEW_ENV: 'prod' },
     { PROFILE: 'release' }, { MAC_ARM64_RUNNER: 'opentv-macos-arm64' }]) {
     assert.throws(() => matrix({ ...preview, ...invalid }));
   }
@@ -383,13 +383,13 @@ test('final package budgets block candidate upload and attestation on every runn
   assert.ok(gate < pkg.steps.findIndex((s: { uses?: string }) => s.uses?.startsWith('actions/attest@')));
 });
 
-test('production Mac signing waits for macos-signing approval while previews and test signing do not', () => {
+test('all Developer ID signing waits for approval while previews use no signing secrets', () => {
   const environment = (inputs: object, matrixEntry: object, ref = 'refs/heads/main') => runInNewContext(pkg.environment.slice(3, -2), {
     inputs: { profile: 'release', sign: true, preview_sha: '', ...inputs }, matrix: matrixEntry, github: { ref },
     needs: { validate: { outputs: { signing_ready: 'true' } } },
     startsWith: (value: string, prefix: string) => value.startsWith(prefix),
   });
-  const appleSilicon = { runner: 'macos-15', host: 'blacksmith-6vcpu-macos-15', arch: 'arm64' };
+  const appleSilicon = { runner: 'macos-15', host: 'macos-15', arch: 'arm64' };
   const intel = { runner: 'macos-15-intel', arch: 'x64' };
   const windows = { runner: 'windows-2025', arch: 'x64', certum: true };
   const linux = { runner: 'ubuntu-24.04', arch: 'x64' };
@@ -398,23 +398,18 @@ test('production Mac signing waits for macos-signing approval while previews and
   // Branch dispatches still declare it, so the main-only policy rejects them instead of skipping approval.
   assert.equal(environment({}, appleSilicon, 'refs/heads/topic'), 'macos-signing');
   assert.equal(environment({}, windows), 'windows-signing');
-  assert.equal(environment({}, linux), 'ci-cache-write');
-  // Unsigned release builds keep the cache writer, and test or preview signing needs no approval.
-  assert.equal(environment({ sign: false }, appleSilicon), 'ci-cache-write');
-  assert.equal(environment({ profile: 'test' }, appleSilicon), '');
-  assert.equal(environment({ profile: 'test', preview_sha: 'a'.repeat(40) }, { runner: 'macos-15', host: 'macos-15', arch: 'arm64' }), '');
+  assert.equal(environment({}, linux), '');
+  assert.equal(environment({ sign: false }, appleSilicon), '');
+  assert.equal(environment({ profile: 'test' }, appleSilicon), 'macos-signing');
+  assert.equal(environment({ profile: 'test', sign: false, preview_sha: 'a'.repeat(40) }, appleSilicon), '');
   assert.equal(environment({ profile: 'test' }, { ...windows, certum: false }), '');
   assert.equal(workflow.jobs.release_package.environment, pkg.environment);
 
-  // macos-signing has no cache write keys, so signed Mac jobs skip the R2 saves.
-  for (const name of ['Save native media tools to R2', 'Save Electron cache to R2']) {
-    const step = pkg.steps.find((s: { name?: string }) => s.name === name);
-    assert.match(step.if, /!\(inputs\.sign && startsWith\(matrix\.runner, 'macos'\)\)/, name);
-  }
+  assert.doesNotMatch(JSON.stringify(pkg), /CI_CACHE_WRITE|ci-cache-write/);
 });
 
 test('signed macOS release runners restore media that cache maintenance prewarms', () => {
-  // Signed Mac jobs never write R2, so every runner image they can use needs a warm entry.
+  // Hosted arm64 images share one darwin-arm64 cache per recipe.
   const maintenance = parse(readFileSync(new URL('../.github/workflows/cache-maintenance.yml', import.meta.url), 'utf8'));
   const warmed = maintenance.jobs['warm-media-cache'].strategy.matrix.include
     .map((entry: { runner: string; arch: string }) => entry.runner + '/' + entry.arch);
@@ -422,5 +417,5 @@ test('signed macOS release runners restore media that cache maintenance prewarms
   const runners = new Set(hosts.flatMap(host => matrix({ MAC_ARM64_RUNNER: host, SIGN: 'false', NOTARIZE: 'false', INCLUDE_MAC_X64: 'true' })
     .filter((job: { runner: string }) => job.runner.startsWith('macos'))
     .map((job: { runner: string; arch: string }) => job.runner + '/' + job.arch)));
-  for (const runner of runners) assert.ok(warmed.includes(runner), runner);
+  for (const runner of runners) assert.ok(warmed.includes(runner.replace('macos-26/', 'macos-15/')), runner);
 });

@@ -10,7 +10,7 @@ jobs:
   # release.published has a tag ref. Dispatch the approved workflow on main
   # without checking out tag code or attaching deployment secrets here.
   dispatch-on-main:
-    if: github.repository == 'nexu-io/opendesign-tv' && github.event_name == 'release'
+    if: github.repository_id == '1496612577' && github.event_name == 'release'
     permissions:
       actions: write
     runs-on: ubuntu-24.04
@@ -21,4 +21,4 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           gh workflow run release-sync.yml --repo "$GITHUB_REPOSITORY" --ref main \
-            -f "tag=$RELEASE_TAG" -f dry_run=false -f prune_github=true -f notify=true
+            -f "tag=$RELEASE_TAG" -f "published_sha=$GITHUB_SHA" -f dry_run=false -f notify=true

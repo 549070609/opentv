@@ -523,7 +523,7 @@
   },
   "scripts/ci/r2-cache.ts": {
     "od/no-process-env": {
-      "count": 10
+      "count": 9
     },
     "od/no-raw-fetch": {
       "count": 1

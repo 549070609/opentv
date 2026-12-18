@@ -16,17 +16,23 @@ jobs:
     timeout-minutes: 5
     steps:
       # Referencing a missing environment on a job would silently create it unprotected.
-      - name: Require main, deployment branch restrictions and required reviewers
+      - name: Check the exact ref, deployment policies and required reviewers
         if: inputs.environment != ''
         env:
           GH_TOKEN: ${{ github.token }}
           ENVIRONMENT: ${{ inputs.environment }}
         shell: bash
         run: |
-          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
-            echo "::error::Run from the main branch to use $ENVIRONMENT."
-            exit 1
-          fi
+          expected='[{"type":"branch","name":"main"}]'
+          case "$ENVIRONMENT" in
+            macos-signing|windows-signing|desktop-production-release)
+              expected=$(jq -c '. + [{"type":"tag","name":"v*"}]' <<< "$expected")
+              # Callers also verify tag rules, commit and main ancestry before deployment.
+              [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-test\.(0|[1-9][0-9]*))?$ ]] || exit 1 ;;
+            skills-production-release|runtime-config-stable|runtime-config-test|desktop-nightly)
+              [[ "$GITHUB_REF" == refs/heads/main ]] || exit 1 ;;
+            *) exit 1 ;;
+          esac
           endpoint="repos/$GITHUB_REPOSITORY/environments/$ENVIRONMENT"
           if ! config=$(gh api "$endpoint"); then
             echo "::error::Cannot read $ENVIRONMENT. Ask an administrator to check Settings > Environments and create or grant access to this environment before retrying."
@@ -39,8 +45,9 @@ jobs:
           fi
           # total_count also covers rules outside the first page.
           if ! gh api "$endpoint/deployment-branch-policies" |
-            jq -e '.total_count == 1 and (.branch_policies | length) == 1 and
-              .branch_policies[0].type == "branch" and .branch_policies[0].name == "main"' >/dev/null; then
-            echo "::error::Cannot verify $ENVIRONMENT. Allow only the main branch, with no tags, wildcards or other branches."
+            jq -e --argjson expected "$expected" '
+              .total_count == ($expected | length) and
+              ([.branch_policies[] | {type,name}] | sort_by(.type)) == $expected' >/dev/null; then
+            echo "::error::Cannot verify $ENVIRONMENT. Check main and tag policies against $expected."
             exit 1
           fi

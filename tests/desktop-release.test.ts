@@ -725,14 +725,8 @@ test('workflow requires an existing tag and waits for full promotion to set Late
     windows_percentage: '${{ inputs.windows_percentage }}', require_sync: true });
   const target = parse(readFileSync(new URL('../.github/workflows/release-sync.yml', import.meta.url), 'utf8'));
   assert.equal(target.on.workflow_call.inputs.dry_run.default, true);
-  // Pass only the six secrets the sync declares, by name. Named mappings still resolve
-  // desktop-production-release secrets, which take precedence over repository copies.
-  assert.notEqual(sync.secrets, 'inherit');
-  const declared = Object.keys(target.on.workflow_call.secrets).sort();
-  assert.deepEqual(declared, ['APPLE_TEAM_ID', 'CLOUDFLARE_R2_RELEASES_AK', 'CLOUDFLARE_R2_RELEASES_SK',
-    'FEISHU_DESKTOP_NOTIFY_SECRET', 'FEISHU_DESKTOP_NOTIFY_WEBHOOK', 'OPENTV_MIRROR_URL']);
-  assert.deepEqual(Object.keys(sync.secrets).sort(), declared);
-  for (const name of declared) assert.equal(sync.secrets[name], '${{ secrets.' + name + ' }}', name);
+  assert.equal(sync.secrets, undefined);
+  assert.equal(target.on.workflow_call.secrets, undefined);
 });
 
 test('real merged Mac and NSIS YAML must remain usable by the installed stable updater', async t => {

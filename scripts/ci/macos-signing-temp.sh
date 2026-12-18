@@ -1,8 +1,8 @@
 # Sourced only by Apple signing steps. electron-builder creates its temporary
 # keychain under APP_BUILDER_TMP_DIR and stages the certificate under TMPDIR.
 set -euo pipefail
-if [[ "$RUNNER_ENVIRONMENT" != github-hosted || "$RUNNER_OS" != macOS || "$GITHUB_REF" != refs/heads/main ]]; then
-  echo "::error::Refusing to sign outside main on a GitHub-hosted Mac."
+if [[ "$RUNNER_ENVIRONMENT" != github-hosted || "$RUNNER_OS" != macOS || ( "$GITHUB_REF" != refs/heads/main && "$GITHUB_REF" != refs/tags/v* ) ]]; then
+  echo "::error::Refusing to sign without an approved main or release tag build on a GitHub-hosted Mac."
   exit 1
 fi
 signing_dir=$(mktemp -d "$RUNNER_TEMP/opentv-signing.XXXXXXXX")

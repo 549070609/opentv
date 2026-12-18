@@ -138,12 +138,13 @@ test('preview workflow isolates signing, comment permissions and optional test-c
   assert.equal(candidate.on.workflow_call.inputs.api_env.default, 'test');
   assert.equal(candidate.on.workflow_call.inputs.mac_arm64_runner.default, 'macos-15');
   assert.deepEqual(Object.keys(jobs.build.secrets).sort(), [
-    'APPLE_SIGNING_CERTIFICATE_BASE64', 'APPLE_SIGNING_CERTIFICATE_PASSWORD', 'APPLE_TEAM_ID',
     'CLOUDFLARE_R2_CI_CACHE_PUBLIC_ORIGIN', 'OPENTV_TEST_ENDPOINTS',
   ]);
-  assert.match(jobs.build.secrets.APPLE_TEAM_ID, /matrix.platform == 'mac-arm64'/);
   assert.equal(jobs.build.secrets.OPENTV_TEST_ENDPOINTS, '${{ secrets.OPENTV_TEST_ENDPOINTS }}');
-  assert.match(jobs.build.secrets.APPLE_SIGNING_CERTIFICATE_BASE64, /matrix.platform == 'mac-arm64'/);
+  assert.equal(candidate.on.workflow_call.inputs.sign.default, false);
+  assert.equal(jobs.nightly.environment, 'desktop-nightly');
+  assert.ok(jobs.nightly.needs.includes('verify-nightly'));
+  assert.doesNotMatch(JSON.stringify(jobs), /APPLE_|secrets.CLOUDFLARE_R2_RELEASES_/);
   for (const job of [jobs.request, jobs.comment]) {
     assert.deepEqual(job.steps[0].with['sparse-checkout'].trim().split('\n'), ['.github/scripts', 'shared']);
     assert.equal(job.steps.at(-1).env.GITHUB_REPOSITORY_ID, '${{ github.repository_id }}');

@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { assertValidNamespace, runCacheCli, type CacheNamespace } from './r2-cache.ts';
+import { assertValidNamespace, cacheDirectories, resolveWriteBackend, runCacheCli, type CacheNamespace } from './r2-cache.ts';
 
 export function desktopCache(namespace: CacheNamespace, platform = process.platform, arch = process.arch,
-  home = homedir(), env = process.env) {
+  home = homedir(), env: NodeJS.ProcessEnv = cacheDirectories()) {
   // All candidates are native builds. macos-15 and macos-26 share the same deployment target.
   const target = `${platform}-${arch}`;
   const files = namespace === 'media' ? ['desktop/scripts/media.sh', 'desktop/scripts/MEDIA.txt']
@@ -43,8 +43,7 @@ if (import.meta.main) {
   const { key, baseDir } = layout;
   const args = [command, '--channel', 'release', '--namespace', namespace, '--key', key, '--base-dir', baseDir];
   if (command === 'save') {
-    if (!process.env.AWS_ACCESS_KEY_ID || !process.env.AWS_SECRET_ACCESS_KEY ||
-        !process.env.R2_CACHE_BUCKET || !process.env.R2_CACHE_ENDPOINT) throw new Error('Missing R2 cache write configuration');
+    if (!resolveWriteBackend()) throw new Error('Missing R2 cache write configuration');
     for (const path of cachePathsToSave(namespace, process.platform, layout)) {
       args.push('--path', path);
     }

@@ -383,10 +383,16 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
   };
 }
 
+// Only path settings are needed to locate the native desktop caches.
+export function cacheDirectories(env: NodeJS.ProcessEnv = process.env) {
+  const { RUNNER_TEMP, LOCALAPPDATA, XDG_CACHE_HOME } = env;
+  return { RUNNER_TEMP, LOCALAPPDATA, XDG_CACHE_HOME };
+}
+
 export async function runCacheCli(argv: string[]) {
   const args = parseCliArgs(argv);
   if (args.command === 'restore') {
-    const backend = resolveReadBackend(process.env);
+    const backend = resolveReadBackend();
     if (!backend) {
       console.log(`R2 cache restore skipped (${args.channel}/${args.namespace}/${args.key}): R2 cache not configured.`);
       writeGitHubOutput({ 'cache-hit': 'false', 'r2-configured': 'false' });
@@ -417,7 +423,7 @@ export async function runCacheCli(argv: string[]) {
   }
 
   // save
-  const backend = resolveWriteBackend(process.env);
+  const backend = resolveWriteBackend();
   if (!backend) {
     console.log(`R2 cache save skipped (${args.channel}/${args.namespace}/${args.key}): write credentials not configured.`);
     return;

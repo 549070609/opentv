@@ -97,9 +97,6 @@ jobs:
       test_platform: ${{ matrix.platform }}
     secrets:
       OPENTV_TEST_ENDPOINTS: ${{ secrets.OPENTV_TEST_ENDPOINTS }}
-      APPLE_TEAM_ID: ${{ matrix.platform == 'mac-arm64' && secrets.APPLE_TEAM_ID || '' }}
-      APPLE_SIGNING_CERTIFICATE_BASE64: ${{ matrix.platform == 'mac-arm64' && secrets.APPLE_SIGNING_CERTIFICATE_BASE64 || '' }}
-      APPLE_SIGNING_CERTIFICATE_PASSWORD: ${{ matrix.platform == 'mac-arm64' && secrets.APPLE_SIGNING_CERTIFICATE_PASSWORD || '' }}
       CLOUDFLARE_R2_CI_CACHE_PUBLIC_ORIGIN: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_PUBLIC_ORIGIN }}
 
   comment:
@@ -132,8 +129,15 @@ jobs:
           PLATFORMS: ${{ needs.request.outputs.platforms }}
         run: node .github/scripts/desktop-preview.ts comment
 
+  verify-nightly:
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && vars.DESKTOP_NIGHTLY_R2 == 'true'
+    uses: ./.github/workflows/verify-release-environment.yml
+    with:
+      environment: desktop-nightly
+
   nightly:
-    needs: [request, build]
+    needs: [request, build, verify-nightly]
+    environment: desktop-nightly
     if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && vars.DESKTOP_NIGHTLY_R2 == 'true'
     runs-on: ubuntu-24.04
     steps:
@@ -147,8 +151,8 @@ jobs:
           BUCKET: ${{ vars.CLOUDFLARE_R2_RELEASES_BUCKET }}
           ENDPOINT: ${{ vars.CLOUDFLARE_R2_RELEASES_URL }}
           ORIGIN: ${{ vars.CLOUDFLARE_R2_RELEASES_PUBLIC_ORIGIN }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_RELEASES_AK }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_RELEASES_SK }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_NIGHTLY_AK }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_NIGHTLY_SK }}
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
         run: |
           set -euo pipefail

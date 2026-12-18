@@ -125,7 +125,7 @@ switch (process.argv[2]) {
     versionOf(tag);
     const release: Release = JSON.parse(execFileSync('gh', ['api', `repos/${repo}/releases/tags/${tag}`], { encoding: 'utf8' }));
     if (release.tag_name !== tag) throw new Error('Release tag mismatch');
-    if (env.GITHUB_REF_TYPE === 'tag' && !dryRun && releaseTarget(tag).prerelease !== release.prerelease) {
+    if ((env.GITHUB_REF_TYPE === 'tag' || env.PUBLISHED_SHA) && !dryRun && releaseTarget(tag).prerelease !== release.prerelease) {
       throw new Error('Published channel does not match the release tag');
     }
     inspectRelease(release, env.PUBLIC_ORIGIN || undefined);

@@ -22,4 +22,4 @@ export function verifyMediaCache(hit: boolean) {
   if (!hit) writeFileSync('media.sha256', hashes);
 }
 
-if (import.meta.main) verifyMediaCache(process.env.CACHE_HIT === 'true');
+if (import.meta.main) verifyMediaCache(process.argv[2] === 'true');

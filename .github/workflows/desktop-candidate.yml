@@ -36,29 +36,24 @@ on:
         default: macos-15
       sign:
         type: boolean
-        default: true
+        default: false
     secrets:
-      APPLE_SIGNING_CERTIFICATE_BASE64:
-        required: false
-      APPLE_SIGNING_CERTIFICATE_PASSWORD:
-        required: false
-      CLOUDFLARE_R2_CI_CACHE_PUBLIC_ORIGIN:
-        required: false
-      APPLE_TEAM_ID: { required: false }
+      CLOUDFLARE_R2_CI_CACHE_PUBLIC_ORIGIN: { required: false }
       OPENTV_TEST_ENDPOINTS: { required: false }
-      # Preview callers do not forward these.
+      # Signing credentials resolve on the protected matrix job. Rehearsals pass only Team ID and cache readers.
       APPLE_APP_SPECIFIC_PASSWORD: { required: false }
       APPLE_ID: { required: false }
-      FEISHU_DESKTOP_NOTIFY_WEBHOOK: { required: false }
-      FEISHU_DESKTOP_NOTIFY_SECRET: { required: false }
+      APPLE_SIGNING_CERTIFICATE_BASE64: { required: false }
+      APPLE_SIGNING_CERTIFICATE_PASSWORD: { required: false }
+      APPLE_TEAM_ID: { required: false }
       CERTUM_EMAIL: { required: false }
       CERTUM_OTP: { required: false }
       CLOUDFLARE_R2_CI_CACHE_BUCKET: { required: false }
       CLOUDFLARE_R2_CI_CACHE_READ_AK: { required: false }
       CLOUDFLARE_R2_CI_CACHE_READ_SK: { required: false }
       CLOUDFLARE_R2_CI_CACHE_URL: { required: false }
-      CLOUDFLARE_R2_CI_CACHE_WRITE_AK: { required: false }
-      CLOUDFLARE_R2_CI_CACHE_WRITE_SK: { required: false }
+      FEISHU_DESKTOP_NOTIFY_SECRET: { required: false }
+      FEISHU_DESKTOP_NOTIFY_WEBHOOK: { required: false }
   workflow_dispatch:
     inputs:
       profile:
@@ -86,8 +81,6 @@ on:
         type: choice
         default: macos-15
         options:
-          - opentv-macos-arm64
-          - blacksmith-6vcpu-macos-15
           - macos-15
           - macos-26
       include_linux:
@@ -216,7 +209,7 @@ jobs:
         run: |
           if [[ -n "$PREVIEW_SHA" || -n "$PREVIEW_ID" ]]; then
             [[ "$PREVIEW_ID" =~ ^(nightly|pr-[1-9][0-9]*)$ ]]
-            [[ "$PREVIEW_SHA" =~ ^[0-9a-f]{40}$ && "$PROFILE" == test && "$PREVIEW_ENV" == test && "$MAC_ARM64_RUNNER" == macos-15 ]]
+            [[ "$PREVIEW_SHA" =~ ^[0-9a-f]{40}$ && "$PROFILE" == test && "$PREVIEW_ENV" == test && "$MAC_ARM64_RUNNER" == macos-15 && "$SIGN" == false ]]
           fi
           if [[ "$NOTARIZE" == "true" && "$SIGN" != "true" ]]; then
             echo "::error::Notarization requires sign=true."
@@ -225,7 +218,7 @@ jobs:
           matrix=$(node -e '
             const test = process.env.PROFILE === "test";
             if (!test && process.env.PROFILE !== "release") throw new Error("Invalid profile");
-            if (test && process.env.TEST_PLATFORM === "mac-arm64" && process.env.SIGN !== "true") {
+            if (test && !process.env.PREVIEW_SHA && process.env.TEST_PLATFORM === "mac-arm64" && process.env.SIGN !== "true") {
               throw new Error("Mac test builds require sign=true.");
             }
             const signer = !test && process.env.SIGN === "true" ? process.env.WINDOWS_SIGNER : "none";
@@ -233,7 +226,7 @@ jobs:
               throw new Error("WINDOWS_SIGNER must be none or ssign.");
             }
             const macHost = process.env.MAC_ARM64_RUNNER;
-            if (!["opentv-macos-arm64", "blacksmith-6vcpu-macos-15", "macos-15", "macos-26"].includes(macHost)) {
+            if (!["macos-15", "macos-26"].includes(macHost)) {
               throw new Error("Unsupported Apple silicon runner.");
             }
             // Keep artifact names and prewarmed R2 keys tied to the OS image.
@@ -251,10 +244,6 @@ jobs:
               if (process.env.INCLUDE_MAC_X64 === "true") include.push({ runner: "macos-15-intel", arch: "x64" });
               if (process.env.INCLUDE_LINUX === "true") include.push(platforms.linux);
             }
-            // The persistent Mac mini also runs tests, so it must never hold signing keys.
-            if (process.env.SIGN === "true" && include.some(entry => entry.host === "opentv-macos-arm64")) {
-              throw new Error("Signed builds cannot use the persistent Mac mini. Choose an ephemeral Apple silicon runner.");
-            }
             console.log(JSON.stringify({ include }));
           ')
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
@@ -267,8 +256,52 @@ jobs:
           import { announceBuild } from './scripts/release/build-start.ts';
           await announceBuild(process.env.GITHUB_REF_NAME);
           JS
+
+  verify-environment:
+    needs: validate
+    permissions:
+      actions: read
+    uses: ./.github/workflows/verify-release-environment.yml
+    with:
+      environment: ${{ inputs.sign && (inputs.profile == 'release' || inputs.test_platform == 'mac-arm64') && 'macos-signing' || '' }}
+
+  verify-windows:
+    needs: validate
+    permissions:
+      actions: read
+    uses: ./.github/workflows/verify-release-environment.yml
+    with:
+      environment: ${{ needs.validate.outputs.signing_ready == 'true' && 'windows-signing' || '' }}
+
+  verify-notify:
+    needs: validate
+    permissions:
+      actions: read
+    uses: ./.github/workflows/verify-release-environment.yml
+    with:
+      environment: ${{ needs.validate.outputs.attest == 'true' && vars.FEISHU_DESKTOP_NOTIFY_ENABLED == 'true' && 'desktop-production-release' || '' }}
+
+  announce:
+    needs: [validate, verify-notify]
+    environment: ${{ needs.validate.outputs.attest == 'true' && vars.FEISHU_DESKTOP_NOTIFY_ENABLED == 'true' && 'desktop-production-release' || '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: &notify ${{ needs.validate.outputs.attest == 'true' && vars.FEISHU_DESKTOP_NOTIFY_ENABLED == 'true' }}
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/release
+            docs/release-notes
+            shared
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: *notify
+        with:
+          node-version: '24'
+          package-manager-cache: false
       - name: Announce stable packaging to Feishu
-        if: steps.changelog.outcome == 'success' && vars.FEISHU_DESKTOP_NOTIFY_ENABLED == 'true'
+        if: *notify
         continue-on-error: true
         env:
           WEBHOOK: ${{ secrets.FEISHU_DESKTOP_NOTIFY_WEBHOOK }}
@@ -284,12 +317,10 @@ jobs:
       contents: read
     if: ${{ !inputs.validate_only && needs.validate.outputs.attest != 'true' }}
     name: package (${{ matrix.host || matrix.runner }}, ${{ matrix.arch }})
-    needs: validate
-    # One environment per job: production signing waits for approval, test and preview signing do not.
+    needs: [validate, verify-environment, verify-windows, announce]
     environment: &package_environment >-
       ${{ matrix.certum && needs.validate.outputs.signing_ready == 'true' && 'windows-signing' ||
-          inputs.profile == 'release' && inputs.sign && startsWith(matrix.runner, 'macos') && 'macos-signing' ||
-          inputs.profile == 'release' && !matrix.certum && matrix.host != 'opentv-macos-arm64' && github.ref == 'refs/heads/main' && 'ci-cache-write' || '' }}
+          inputs.sign && startsWith(matrix.runner, 'macos') && 'macos-signing' || '' }}
     concurrency: &package_concurrency
       group: ${{ matrix.certum && 'opentv-windows-signing' || format('desktop-{0}-{1}-{2}', github.run_id, github.run_attempt, matrix.runner) }}
       # Serialize Certum sessions without evicting other pending releases.
@@ -297,23 +328,20 @@ jobs:
     strategy: &package_strategy
       fail-fast: false
       matrix: ${{ fromJSON(needs.validate.outputs.matrix) }}
-    runs-on: >-
-      ${{
-        (matrix.host || matrix.runner) == 'opentv-macos-arm64' &&
-        ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'opentv-macos-arm64' || 'macos-15') ||
-        (matrix.host || matrix.runner)
-      }}
+    runs-on: ${{ matrix.host || matrix.runner }}
     timeout-minutes: 90
     env: &package_env
       OPENTV_TELEMETRY: '0'
       DO_NOT_TRACK: '1'
+      # A PR or historical rehearsal SHA can predate the workflow’s cache and signing helpers.
+      CI_TOOLS: ${{ (inputs.preview_sha || inputs.rehearsal_sha) && '.workflow-tools/' || '' }}
       OPENTV_E2E_SHUFFLE: ${{ inputs.preview_id == 'nightly' }}
       OPENTV_API_ENV: ${{ inputs.api_env }}
       OPENTV_UPDATE_CHANNEL: ${{ inputs.profile == 'release' && inputs.sign && (matrix.certum || !startsWith(matrix.runner, 'windows')) && needs.validate.outputs.update_channel || 'none' }}
     steps: &package_steps
       - name: Verify the release runner before checkout and signing
         id: attest_runner
-        if: needs.validate.outputs.attest == 'true' || inputs.rehearsal_sha != ''
+        if: needs.validate.outputs.attest == 'true' || inputs.rehearsal_sha != '' || (runner.os == 'macOS' && inputs.sign)
         shell: bash
         env:
           # Only GitHub-hosted runners, so attestations pass --deny-self-hosted-runners.
@@ -346,11 +374,19 @@ jobs:
         with:
           ref: ${{ inputs.rehearsal_sha || inputs.preview_sha }}
           persist-credentials: false
+      - name: Use helpers from the calling workflow commit
+        if: inputs.preview_sha || inputs.rehearsal_sha
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: .workflow-tools
+          sparse-checkout: scripts/ci
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           package-manager-cache: false
-          cache: ${{ !inputs.preview_sha && matrix.host != 'opentv-macos-arm64' && (!matrix.certum && (!inputs.sign || runner.os != 'macOS')) && 'npm' || '' }}
+          cache: ${{ !inputs.preview_sha && (!matrix.certum && (!inputs.sign || runner.os != 'macOS')) && 'npm' || '' }}
           cache-dependency-path: |
             package-lock.json
             desktop/package-lock.json
@@ -389,11 +425,35 @@ jobs:
       - name: Set build timestamp from the candidate commit
         shell: bash
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      - name: Restore Electron cache from R2
+        id: electron_r2
+        shell: bash
+        env:
+          R2_CACHE_PUBLIC_ORIGIN: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_PUBLIC_ORIGIN }}
+          R2_CACHE_BUCKET: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_BUCKET }}
+          R2_CACHE_ENDPOINT: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_URL }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_READ_AK }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_READ_SK }}
+        run: node "${CI_TOOLS}scripts/ci/desktop-cache.ts" restore electron
+      - name: Restore locked npm cache from R2 for signed builds
+        if: matrix.certum || (inputs.sign && runner.os == 'macOS')
+        shell: bash
+        env:
+          R2_CACHE_PUBLIC_ORIGIN: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_PUBLIC_ORIGIN }}
+          R2_CACHE_BUCKET: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_BUCKET }}
+          R2_CACHE_ENDPOINT: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_URL }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_READ_AK }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_READ_SK }}
+        run: |
+          node "${CI_TOOLS}scripts/ci/desktop-cache.ts" restore npm
+          echo "npm_config_cache=$RUNNER_TEMP/opentv-npm" >> "$GITHUB_ENV"
       - name: Install locked dependencies and check the desktop
         shell: bash
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
         run: |
-          npm ci --include=optional --ignore-scripts --no-audit --no-fund
-          npm --prefix desktop ci --ignore-scripts --no-audit --no-fund
+          npm ci --include=optional --ignore-scripts --no-audit --no-fund --prefer-offline
+          npm --prefix desktop ci --ignore-scripts --no-audit --no-fund --prefer-offline
           npm --prefix desktop run typecheck
           npm --prefix desktop run test:updates
       # Native media tools (ffmpeg + openh264 + zlib) are pinned by SHA-256 in
@@ -409,13 +469,7 @@ jobs:
           R2_CACHE_ENDPOINT: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_URL }}
           AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_READ_AK }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_READ_SK }}
-          MEDIA_KEY: v2-${{ matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('desktop/scripts/media.sh', 'desktop/scripts/MEDIA.txt') }}
-        run: |
-          node scripts/ci/r2-cache.ts restore \
-            --channel release \
-            --namespace media \
-            --key "$MEDIA_KEY" \
-            --base-dir .
+        run: node "${CI_TOOLS}scripts/ci/desktop-cache.ts" restore media
       - name: Restore native media tools (GHA fallback)
         id: media_gha
         if: steps.media_r2.outputs.cache-hit != 'true' && (!matrix.certum && (!inputs.sign || runner.os != 'macOS'))
@@ -424,8 +478,8 @@ jobs:
           path: |
             desktop/.media
             desktop/media.sha256
-          # v2: entries before the Mac mini was removed must not be restored.
-          key: media-v2-${{ matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('desktop/scripts/media.sh', 'desktop/scripts/MEDIA.txt') }}
+          # v3 uses the native checksum path format on Windows.
+          key: media-v3-${{ matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('desktop/scripts/media.sh', 'desktop/scripts/MEDIA.txt') }}
       - name: Prepare MinGW
         if: steps.media_r2.outputs.cache-hit != 'true' && steps.media_gha.outputs.cache-hit != 'true' && runner.os == 'Windows'
         uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
@@ -457,75 +511,17 @@ jobs:
           CACHE_HIT: ${{ steps.media_r2.outputs.cache-hit == 'true' || steps.media_gha.outputs.cache-hit == 'true' }}
         run: |
           set -euo pipefail
-          node --input-type=module <<'JS'
-          import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
-          import { createHash } from 'node:crypto';
-          import assert from 'node:assert/strict';
-          const files = readdirSync('.media', { recursive: true, withFileTypes: true });
-          const hashes = files.filter(file => !file.isDirectory()).map(file => {
-            assert(file.isFile());
-            const path = file.parentPath + '/' + file.name;
-            return createHash('sha256').update(readFileSync(path)).digest('hex') + '  ' + path;
-          }).sort().join('\n');
-          if (process.env.CACHE_HIT === 'true') {
-            assert.equal(hashes, readFileSync('media.sha256', 'utf8'), 'Media cache checksum mismatch');
-          } else {
-            writeFileSync('media.sha256', hashes);
-          }
-          assert.equal(readFileSync('.media/platform', 'utf8').trim(), process.platform + '-' + process.arch);
-          assert.deepEqual(readFileSync('.media/MEDIA.txt'), readFileSync('scripts/MEDIA.txt'));
-          assert.deepEqual(readFileSync('.media/sources/media.sh'), readFileSync('scripts/media.sh'));
-          JS
+          node "../${CI_TOOLS}scripts/ci/verify-media-cache.ts" "$CACHE_HIT"
           .media/ffmpeg -hide_banner -encoders | grep libopenh264
           .media/ffprobe -version
-      - name: Save native media tools to R2
-        # Only promote media built here from pinned sources, never a GitHub Actions cache hit.
-        if: inputs.profile == 'release' && github.ref == 'refs/heads/main' && !matrix.certum && matrix.host != 'opentv-macos-arm64' && !(inputs.sign && startsWith(matrix.runner, 'macos')) && steps.media_r2.outputs.cache-hit != 'true' && steps.media_gha.outputs.cache-hit != 'true'
-        shell: bash
-        env:
-          R2_CACHE_BUCKET: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_BUCKET }}
-          R2_CACHE_ENDPOINT: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_URL }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_WRITE_AK }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_WRITE_SK }}
-          MEDIA_KEY: v2-${{ matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('desktop/scripts/media.sh', 'desktop/scripts/MEDIA.txt') }}
-        run: |
-          node scripts/ci/r2-cache.ts save \
-            --channel release \
-            --namespace media \
-            --key "$MEDIA_KEY" \
-            --base-dir . \
-            --path desktop/.media \
-            --path desktop/media.sha256
       - name: Cache verified media before packaging (GHA fallback)
-        if: ${{ !inputs.preview_sha && matrix.host != 'opentv-macos-arm64' && (!matrix.certum && (!inputs.sign || runner.os != 'macOS')) && steps.media_r2.outputs.cache-hit != 'true' && steps.media_gha.outputs.cache-hit != 'true' }}
+        if: ${{ !inputs.preview_sha && (!matrix.certum && (!inputs.sign || runner.os != 'macOS')) && steps.media_r2.outputs.cache-hit != 'true' && steps.media_gha.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             desktop/.media
             desktop/media.sha256
           key: ${{ steps.media_gha.outputs.cache-primary-key }}
-      - name: Restore Electron cache from R2
-        id: electron_r2
-        shell: bash
-        env:
-          R2_CACHE_PUBLIC_ORIGIN: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_PUBLIC_ORIGIN }}
-          R2_CACHE_BUCKET: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_BUCKET }}
-          R2_CACHE_ENDPOINT: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_URL }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_READ_AK }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_READ_SK }}
-          ELECTRON_KEY: v2-${{ matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('desktop/package-lock.json') }}
-        run: |
-          case "$RUNNER_OS" in
-            Linux)   base_dir="$HOME/.cache" ;;
-            macOS)   base_dir="$HOME/Library/Caches" ;;
-            Windows) base_dir="$LOCALAPPDATA" ;;
-            *) echo "::error::Unsupported OS $RUNNER_OS"; exit 1 ;;
-          esac
-          node scripts/ci/r2-cache.ts restore \
-            --channel release \
-            --namespace electron \
-            --key "$ELECTRON_KEY" \
-            --base-dir "$base_dir"
       - name: Inject release version after restoring caches keyed by the original lockfile
         if: github.ref_type == 'tag' || inputs.rehearsal_sha != ''
         shell: bash
@@ -651,12 +647,12 @@ jobs:
           $installer = @(Get-ChildItem -File desktop/release/*-setup.exe)
           if ($installer.Count -ne 1) { throw 'Expected exactly one NSIS installer.' }
           node desktop/e2e/install.mjs $installer[0].FullName
-      - name: Package unsigned macOS app
+      - name: Package macOS app with an ad hoc signature
         if: runner.os == 'macOS' && !inputs.sign
         working-directory: desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: ./node_modules/.bin/electron-builder --mac --${{ matrix.arch }} -c.mac.identity=null -c.mac.notarize=false --publish never
+        run: ./node_modules/.bin/electron-builder --mac --${{ matrix.arch }} -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.notarize=false --publish never
       - name: Sign macOS app without notarization
         if: runner.os == 'macOS' && inputs.sign && env.NOTARIZE != 'true'
         working-directory: desktop
@@ -664,6 +660,7 @@ jobs:
           CSC_LINK: ${{ secrets.APPLE_SIGNING_CERTIFICATE_BASE64 }}
           CSC_KEY_PASSWORD: ${{ secrets.APPLE_SIGNING_CERTIFICATE_PASSWORD }}
         run: |
+          source "../${CI_TOOLS}scripts/ci/macos-signing-temp.sh"
           : "${CSC_LINK:?}" "${CSC_KEY_PASSWORD:?}"
           ./node_modules/.bin/electron-builder --mac --${{ matrix.arch }} -c.forceCodeSigning=true -c.mac.notarize=false --publish never
       - name: Sign and notarize macOS app and DMG
@@ -679,6 +676,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           MAC_APP_NAME: ${{ steps.brand.outputs.mac_app_name }}
         run: |
+          source "../${CI_TOOLS}scripts/ci/macos-signing-temp.sh"
           : "${CSC_LINK:?}" "${CSC_KEY_PASSWORD:?}" "${APPLE_ID:?}" "${APPLE_APP_SPECIFIC_PASSWORD:?}" "${APPLE_TEAM_ID:?}"
           # @electron/notarize appends the full Apple log to rejection errors.
           # Keep it local for ID lookup and print only the filtered issues below.
@@ -690,6 +688,7 @@ jobs:
           # avoiding two sequential Apple waits while keeping the ZIP as the updater payload.
           ./node_modules/.bin/electron-builder --mac dmg --${{ matrix.arch }} -c.forceCodeSigning=true \
             -c.mac.notarize=false -c.dmg.sign=true -c.dmg.writeUpdateInfo=false --publish never 2>&1 | capture_notarization
+          unset CSC_LINK CSC_KEY_PASSWORD
           shopt -s nullglob
           images=("$PWD"/release/*.dmg)
           if [[ ${#images[@]} -ne 1 || ! -s "${images[0]}" ]]; then
@@ -915,37 +914,6 @@ jobs:
             desktop/release/${{ steps.brand.outputs.artifact_prefix }}-*-setup.exe
             desktop/release/${{ steps.brand.outputs.artifact_prefix }}-*.blockmap
             desktop/release/latest*.yml
-      - name: Save Electron cache to R2
-        if: inputs.profile == 'release' && github.ref == 'refs/heads/main' && !matrix.certum && matrix.host != 'opentv-macos-arm64' && !(inputs.sign && startsWith(matrix.runner, 'macos')) && steps.electron_r2.outputs.cache-hit != 'true'
-        shell: bash
-        env:
-          R2_CACHE_BUCKET: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_BUCKET }}
-          R2_CACHE_ENDPOINT: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_URL }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_WRITE_AK }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_CI_CACHE_WRITE_SK }}
-          ELECTRON_KEY: v2-${{ matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('desktop/package-lock.json') }}
-        run: |
-          case "$RUNNER_OS" in
-            Linux)
-              base_dir="$HOME/.cache"
-              paths=(--path electron --path electron-builder)
-              ;;
-            macOS)
-              base_dir="$HOME/Library/Caches"
-              paths=(--path electron --path electron-builder)
-              ;;
-            Windows)
-              base_dir="$LOCALAPPDATA"
-              paths=(--path electron/Cache --path electron-builder/Cache)
-              ;;
-            *) echo "::error::Unsupported OS $RUNNER_OS"; exit 1 ;;
-          esac
-          node scripts/ci/r2-cache.ts save \
-            --channel release \
-            --namespace electron \
-            --key "$ELECTRON_KEY" \
-            --base-dir "$base_dir" \
-            "${paths[@]}"
       - name: Show first-launch instructions for internal testers
         shell: bash
         if: (runner.os == 'macOS' && env.NOTARIZE != 'true') || (runner.os == 'Windows' && inputs.profile == 'test')
@@ -965,7 +933,7 @@ jobs:
   release_package:
     if: ${{ !inputs.validate_only && needs.validate.outputs.attest == 'true' }}
     name: release package (${{ matrix.host || matrix.runner }}, ${{ matrix.arch }})
-    needs: validate
+    needs: [validate, verify-environment, verify-windows, announce]
     permissions:
       contents: read
       id-token: write

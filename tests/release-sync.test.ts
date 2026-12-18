@@ -51,7 +51,7 @@ test('desktop candidates default to signed and notarized Mac builds with Intel a
   assert.equal(inputs.sign.default, true);
   assert.equal(inputs.notarize.default, true);
   assert.equal(inputs.mac_arm64_runner.default, 'macos-15');
-  assert.deepEqual(inputs.mac_arm64_runner.options, ['opentv-macos-arm64', 'blacksmith-6vcpu-macos-15', 'macos-15', 'macos-26']);
+  assert.deepEqual(inputs.mac_arm64_runner.options, ['macos-15', 'macos-26']);
   assert.equal(inputs.include_mac_x64.default, false);
   assert.equal(inputs.include_linux.default, false);
 });
@@ -585,8 +585,8 @@ test('manual backfills are silent by default and previews use the requested comm
   assert.equal(inputs.dry_run.default, true);
   assert.equal(workflow.concurrency.queue, 'max');
   const steps = workflow.jobs.sync.steps;
-  assert.match(steps[0].with.ref, /inputs.dry_run .*github.ref_type == 'tag'.* && github.sha \|\| 'main'/);
-  assert.match(steps.at(-1).if, /env.DRY_RUN == 'false' && \(github.event_name == 'release' \|\| inputs.notify/);
+  assert.equal(steps[0].with.ref, '${{ github.sha }}');
+  assert.match(steps.at(-1).if, /env.DRY_RUN == 'false' && \(inputs.notify/);
 });
 
 test('a rebuilt v0.1.0 cannot replace immutable bytes even with equal file sizes', async t => {
