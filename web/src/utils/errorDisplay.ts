@@ -1,3 +1,4 @@
+import { localH3WeightMessage } from '../../../shared/media-limit.ts';
 import type { TranslationDict } from '../i18n/index.ts';
 import { DISPLAY_NAMES } from '../../../shared/brand.ts';
 import { contentPolicyCategory } from '../../../shared/content-policy.ts';
@@ -178,6 +179,8 @@ export function formatUserError(
 ): string {
   const isZh = locale === 'zh-CN';
   const raw = extractRawMessage(input);
+  const weights = localH3WeightMessage(raw, isZh);
+  if (weights) return weights;
   const context = opts?.context ?? 'general';
 
   if (opts?.errorCode) {
