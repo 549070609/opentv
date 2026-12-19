@@ -26,6 +26,7 @@ import {
   testTelaConnection,
   validateHttpEndpointUrl,
 } from './h3-tela.ts';
+import { matchingComfyMime } from './comfy-output.ts';
 import { buildLocalVideoModels } from './local-video-models.ts';
 export { buildH3NcnnArgs, computeH3NcnnDimensions, hasH3NcnnWeights, resolveH3NcnnConfig };
 export { DEFAULT_TELA_URL, isTelaEndpointUrl, pickTelaCheckpointId, validateHttpEndpointUrl };
@@ -385,18 +386,6 @@ async function resolveInputMedia(
   };
 }
 
-function inferMimeTypeFromFilename(filename: string, fallback = 'video/mp4'): string {
-  const ext = path.extname(filename).toLowerCase();
-  if (ext === '.mp4') return 'video/mp4';
-  if (ext === '.webm') return 'video/webm';
-  if (ext === '.mov') return 'video/quicktime';
-  if (ext === '.gif') return 'image/gif';
-  if (ext === '.png') return 'image/png';
-  if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
-  if (ext === '.webp') return 'image/webp';
-  return fallback;
-}
-
 async function uploadComfyImage(
   baseUrl: string,
   apiKey: string | undefined,
@@ -628,9 +617,6 @@ function extractComfyOutputs(
           found.push(item as ComfyHistoryOutputItem);
         }
       }
-      if (found.length > 0 && !preferImages && (k === 'videos' || k === 'video' || k === 'gifs')) {
-        return found;
-      }
     }
   }
   return found;
@@ -719,11 +705,8 @@ async function runComfyPromptAndDownload(opts: {
   }
 
   const outputItems = extractComfyOutputs(completedEntry, opts.preferImages);
-  if (!outputItems.length) {
-    throw new Error(`Local job ${promptId} completed without output media files`);
-  }
-
   const outputs: LocalMediaOutput[] = [];
+  let downloadFailure: Error | undefined;
   for (const item of outputItems) {
     const filename = item.filename!;
     const qs = new URLSearchParams({
@@ -732,23 +715,39 @@ async function runComfyPromptAndDownload(opts: {
       type: item.type || 'output',
     });
     const viewUrl = `${opts.baseUrl}/view?${qs.toString()}`;
-    const viewRes = await fetch(viewUrl, {
-      method: 'GET',
-      headers: buildAuthHeaders(opts.apiKey),
-      signal: withTimeout(opts.signal, 120_000),
-    });
-    if (!viewRes.ok) {
-      throw localResponseError(viewRes.status, `Failed to download local output ${filename} (HTTP ${viewRes.status})`, 'output');
+    let buffer: Buffer;
+    let header: string | null;
+    try {
+      const viewRes = await fetch(viewUrl, {
+        method: 'GET',
+        headers: buildAuthHeaders(opts.apiKey),
+        signal: withTimeout(opts.signal, 120_000),
+      });
+      if (!viewRes.ok) {
+        await viewRes.body?.cancel();
+        throw localResponseError(viewRes.status, `Failed to download local output (HTTP ${viewRes.status})`, 'output');
+      }
+      header = viewRes.headers.get('content-type');
+      buffer = Buffer.from(await viewRes.arrayBuffer());
+    } catch (error) {
+      // A temporary preview can expire or disconnect independently of the result.
+      opts.signal?.throwIfAborted();
+      if (!(error instanceof Error)) throw error;
+      downloadFailure ??= error;
+      continue;
     }
-    const buffer = Buffer.from(await viewRes.arrayBuffer());
-    const headerMime = viewRes.headers.get('content-type')?.split(';')[0]?.trim();
-    const mimeType =
-      headerMime && headerMime !== 'application/octet-stream'
-        ? headerMime
-        : inferMimeTypeFromFilename(filename, opts.preferImages ? 'image/png' : 'video/mp4');
+    const mimeType = matchingComfyMime(buffer, header, filename, opts.preferImages);
+    if (!mimeType) continue;
     outputs.push({ buffer, mimeType, sourceUrl: viewUrl });
   }
 
+  if (!outputs.length) {
+    if (downloadFailure) throw downloadFailure;
+    const kind = opts.preferImages ? 'image' : 'video';
+    throw Object.assign(new Error(`Local generation completed without usable ${kind} output`), {
+      code: 'LOCAL_OUTPUT_INVALID',
+    });
+  }
   await opts.onProgress?.('Local generation complete');
   return { outputs, predictionId: promptId };
 }
