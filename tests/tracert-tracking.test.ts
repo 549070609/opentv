@@ -9,6 +9,7 @@ import { after, describe, it } from 'node:test';
 import { assertDshTracking } from './helpers/dsh-tracking.ts';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import './helpers/connection-results.ts';
 import { assertTurnMetrics, startMockCollector, waitForCondition } from './helpers/tracking-collector.ts';
 import { assertLocalDiagnostics, assertExportPairs, assertNoModelGeneration, nodeAttempts } from './helpers/generation-events.ts';
 import { checkBrowserIdentity } from './helpers/tracking-identity.ts';
@@ -22,9 +23,7 @@ import { callOpenTvMcpTool, createDefaultMcpDeps } from '../server/mcp/tools.ts'
 import { RUNTIME_SESSIONS } from '../server/projects/session-files.ts';
 import { cancelPendingLogin, clearOpenDesignCaches, isLoginPending, startLogin } from '../server/providers/opendesign.ts';
 import { NodeValidationError, WorkflowExecutor } from '../server/workflows/executor.ts';
-import {
-  OpenTvTracker, extractRequestTrackingContext, readTrackingIdentitySync, saveInstallationAttribution,
-} from '../server/tracking.ts';
+import { OpenTvTracker, extractRequestTrackingContext, readTrackingIdentitySync, saveInstallationAttribution } from '../server/tracking.ts';
 import { publicSkillTrackingId } from '../shared/skill-catalog.ts';
 import {
   buildOpenDesignOutboundUrl,
