@@ -17,6 +17,7 @@ import { launchBrowser } from './helpers/browser.ts';
 import { reportHome } from '../desktop/src/firstFrame.ts';
 import { startupTiming } from '../desktop/src/startup.ts';
 import { startMemorySampler } from '../desktop/src/memory-sampler.ts';
+import './helpers/sidecar-tracking.ts';
 import { createSessionHealth } from '../desktop/src/sessionHealth.ts';
 import { createServer } from '../server/index.ts';
 import { callOpenTvMcpTool, createDefaultMcpDeps } from '../server/mcp/tools.ts';
@@ -26,8 +27,7 @@ import { NodeValidationError, WorkflowExecutor } from '../server/workflows/execu
 import { OpenTvTracker, extractRequestTrackingContext, readTrackingIdentitySync, saveInstallationAttribution } from '../server/tracking.ts';
 import { publicSkillTrackingId } from '../shared/skill-catalog.ts';
 import {
-  buildOpenDesignOutboundUrl,
-  buildUtmContextAttribution,
+  buildOpenDesignOutboundUrl, buildUtmContextAttribution,
   buildUtmEventProperties,
   buildUtmSnapshotHeaders,
   classifyTrackingError,
