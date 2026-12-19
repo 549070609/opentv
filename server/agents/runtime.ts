@@ -1,7 +1,7 @@
 import { BRAND } from '../../shared/brand.ts';
 import { codexBearer, registerTurn, turnEnvironment, turnHeaders } from '../local-auth.ts';
 import { buildExternalAgentEnv } from './environment.ts';
-import { spawnManaged as spawn, stopChild } from '../child-processes.ts';
+import { spawnManaged as spawn, stopChild, stopAndCloseChild } from '../child-processes.ts';
 import { currentTextTarget, describeTextTarget, type TextRoute } from './text-target.ts';
 import { hasTextHistory, type CreateSessionInput, type UpdateAgentSessionPatch } from '../../shared/agent-session-utils.ts';
 import { activeCharge, chargeDetail, chargeScope, chargeSnapshot, withOriginalSettings, type ChargeSnapshot } from './charge.ts';
@@ -4062,18 +4062,15 @@ ${choiceHint}
           timeout.unref();
           const onAbort = () => {
             clearTimeout(timeout);
-            try {
-              void stopChild(child);
-            } catch {
-              // ignore
-            }
-            if (!settled) {
-              settled = true;
-              reject(new Error('Agent conversation stopped'));
-            }
+            if (settled) return;
+            settled = true;
+            void stopAndCloseChild(child).then(
+              () => reject(new Error('Agent conversation stopped')), reject,
+            );
           };
           abortSignal.addEventListener('abort', onAbort, { once: true });
           const handleLine = (line: string) => {
+            if (settled) return;
             if (!dsh) {
               fullText += line + '\n';
               return;
