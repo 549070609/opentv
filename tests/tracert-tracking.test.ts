@@ -397,7 +397,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
 
     const sanitized = sanitizeTrackingProperties({
       product: 'opentv',
-      duration_ms: 120,
+      duration_ms: 120, install_evidence: 'reported_error', error_category: 'file_busy',
       badNum: Number.NaN,
       undefKey: undefined,
       prompt: 'secret story prompt',
@@ -411,7 +411,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     });
     assert.deepEqual(sanitized, {
       product: 'opentv',
-      duration_ms: 120,
+      duration_ms: 120, install_evidence: 'reported_error', error_category: 'file_busy',
       nested: { safe: 'ok' },
     });
 
