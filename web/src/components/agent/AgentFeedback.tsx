@@ -66,7 +66,7 @@ export function AgentErrorNotice({ error, partialAnswer }: { error: AgentTurnErr
     case 'dsh_nonzero_exit':
       return <div role="alert">{partial}{copy.dshFailed}</div>;
     case 'dsh_timeout':
-      return <div role="alert">{copy.dshTimeout}</div>;
+      return <div role="alert">{partial}{copy.dshTimeout}</div>;
     case 'dsh_cli_unavailable':
     case 'dsh_launch_error':
       return <div role="alert">{copy.dshUnavailable}</div>;

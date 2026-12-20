@@ -1,7 +1,7 @@
 import { BRAND } from '../../shared/brand.ts';
 import { codexBearer, registerTurn, turnEnvironment, turnHeaders } from '../local-auth.ts';
 import { buildExternalAgentEnv } from './environment.ts';
-import { spawnManaged as spawn, stopChild, stopAndCloseChild } from '../child-processes.ts';
+import { spawnManaged as spawn, stopAndCloseChild } from '../child-processes.ts';
 import { currentTextTarget, describeTextTarget, type TextRoute } from './text-target.ts';
 import { hasTextHistory, type CreateSessionInput, type UpdateAgentSessionPatch } from '../../shared/agent-session-utils.ts';
 import { activeCharge, chargeDetail, chargeScope, chargeSnapshot, withOriginalSettings, type ChargeSnapshot } from './charge.ts';
@@ -126,7 +126,6 @@ import { DshTurn } from './dsh-turn.ts';
 import { buildDshHeadlessArgs } from './dsh-recovery.ts';
 import { resolveTrackingBillingRoute, type TrackingBillingRoute } from '../../shared/tracking-config.ts';
 import type { OpenTvTracker, RequestTrackingContext } from '../tracking.ts';
-
 function parseAgentModelTracking(rawModelId?: string) {
   const trimmed = rawModelId?.trim();
   if (!trimmed || trimmed === 'default') return {};
@@ -136,14 +135,12 @@ function parseAgentModelTracking(rawModelId?: string) {
   const parsed = agentModelRequest(trimmed);
   return { modelId: parsed.model, modelProvider: parsed.providerId };
 }
-
 export class TurnInProgressError extends Error {}
 export class SessionProviderMismatchError extends Error {
   constructor() {
     super('Select the new model and open a blank conversation before sending.');
   }
 }
-
 function runKey(projectId: string, sessionId: string) {
   return JSON.stringify([projectId, sessionId]);
 }
@@ -1262,6 +1259,7 @@ export function buildAcpMcpServers(options: BuildAcpMcpServersOptions): AcpMcpSe
 
 type DeletedNode = { canvasId: string; node: CanvasNode; edges: CanvasEdge[] };
 
+let dshIdleTimeoutSecondsForTests: number | undefined; export function setDshIdleTimeoutForTests(seconds: number | undefined) { dshIdleTimeoutSecondsForTests = seconds; }
 export class AgentRuntime {
   private readonly autoDetect: () => boolean;
   readonly projectStore: ProjectStore;
@@ -4051,13 +4049,15 @@ ${choiceHint}
           let stderr = '';
           let hermesCredential = false;
           let settled = false;
-          const idleSeconds = DEFAULT_MCP_TOOL_TIMEOUT_SEC + 60;
+          const idleSeconds = dshIdleTimeoutSecondsForTests ?? (DEFAULT_MCP_TOOL_TIMEOUT_SEC + 60);
           const timeout = setTimeout(() => {
             if (settled) return;
             settled = true;
-            void stopChild(child);
-            const message = `No progress for ${idleSeconds}s. Check job status before retrying.`;
-            reject(dsh ? dshFailure('timeout', message) : new Error(message));
+            const message = `${dsh && fullText.trim() ? 'DSH response incomplete. ' : ''}No progress for ${idleSeconds}s. Check job status before retrying.`;
+            abortSignal.removeEventListener('abort', onAbort);
+            void stopAndCloseChild(child).then(
+              () => reject(dsh ? dshFailure('timeout', message) : new Error(message)), reject,
+            );
           }, idleSeconds * 1000);
           timeout.unref();
           const onAbort = () => {
