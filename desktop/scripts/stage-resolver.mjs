@@ -49,7 +49,8 @@ export async function resolverFile(cache, url, { sha256, size }, download = fetc
 export function resolverSourceUrl(version) {
   // 0.1.3 is the development package version used by non-tag builds. It
   // predates the bundled resolver and has no published source archive.
-  if (version === '0.1.3') return 'https://github.com/nexu-io/opentv/blob/main/desktop/scripts/release/resolver-sources.py';
+  if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(version)) throw new Error('Invalid desktop version');
+  if (version === '0.1.3') return 'https://github.com/nexu-io/opentv/blob/main/scripts/release/resolver-sources.py';
   const { updateFeedOrigin, updateFeedPrefix } = brand.internal;
   const channel = version.includes('-') ? 'test' : 'stable';
   return `${updateFeedOrigin}/${updateFeedPrefix}/${channel}/${version}/resolver-sources.tar`;
@@ -62,6 +63,7 @@ export async function stageResolver(platform, arch, desktop = path.resolve(impor
   }
   const asset = platform === 'darwin' ? baseline.darwinDesktop : baseline[platform];
   const desktopPackage = JSON.parse(await readFile(path.join(desktop, 'package.json'), 'utf8'));
+  const sourceUrl = resolverSourceUrl(desktopPackage.version);
   const release = 'https://github.com/yt-dlp/yt-dlp/releases/download/' + baseline.version;
   const cache = path.join(desktop, '.media-src');
   const dir = path.join(desktop, '.stage', 'resolver');
@@ -90,7 +92,7 @@ export async function stageResolver(platform, arch, desktop = path.resolve(impor
     'yt-dlp ' + baseline.version + ' (' + asset.name + ')',
     'Standalone PyInstaller distribution, GPL-3.0-or-later. See COPYING.txt, PyInstaller-COPYING.txt and THIRD_PARTY_LICENSES.txt.',
     'Corresponding source and build scripts for this OpenTV version:',
-    resolverSourceUrl(desktopPackage.version),
+    sourceUrl,
     'Upstream: https://github.com/yt-dlp/yt-dlp/tree/' + baseline.version,
     '',
   ].join('\n'));
