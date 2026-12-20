@@ -4055,9 +4055,11 @@ ${choiceHint}
           const timeout = setTimeout(() => {
             if (settled) return;
             settled = true;
-            void stopChild(child);
             const message = `No progress for ${idleSeconds}s. Check job status before retrying.`;
-            reject(dsh ? dshFailure('timeout', message) : new Error(message));
+            abortSignal.removeEventListener('abort', onAbort);
+            void stopAndCloseChild(child).then(
+              () => reject(dsh ? dshFailure('timeout', message) : new Error(message)), reject,
+            );
           }, idleSeconds * 1000);
           timeout.unref();
           const onAbort = () => {

@@ -203,6 +203,7 @@ else if (mode === 'tool') emit({type:'tool_result', callId:'x', status:'complete
 else if (mode === 'failedTool') emit({type:'tool_result', status:'error', result:'PRIVATE'});
 else if (mode === 'done') emit({type:'final',reason:{kind:'completed'},text:''});
 else if (mode === 'ok') console.log('recovered');
+else if (mode === 'preerror') { emit({type:'error',message:'PRIVATE'}); process.exit(); }
 else {
   if (mode === 'abort') {
     const pids = [process.pid];
@@ -305,21 +306,36 @@ test('DSH preserves plain multiline answers containing example diagnostics', asy
 
 for (const [mode, code] of [
   ['empty', 'dsh_empty_output'],
+  ['blank', 'dsh_empty_output'],
+  ['done', 'dsh_empty_output'],
+  ['tool', 'dsh_empty_output'],
   ['turn.failed', 'dsh_terminal_error'],
   ['bare', 'dsh_reported_error'],
 ]) {
   test(`DSH text nodes reject ${mode} with localized regeneration guidance`, async t => {
     const run = await textNodeRunner(t);
-    const message = mode === 'empty'
+    const message = ['empty', 'blank', 'done', 'tool'].includes(mode)
       ? 'DSH returned no text. Try generating again.'
       : 'DSH failed partway through text generation. Try generating again.';
     await assert.rejects(run(mode), { code, message });
     assert.equal(sanitizeUserErrorMessage(message, false), message);
-    assert.equal(sanitizeUserErrorMessage(message, true), mode === 'empty'
+    assert.equal(sanitizeUserErrorMessage(message, true), ['empty', 'blank', 'done', 'tool'].includes(mode)
       ? 'DSH 未返回文本，请重新生成。'
       : 'DSH 文本生成中途失败，请重新生成。');
   });
 }
+
+test('DSH text nodes localize failures before any text is emitted', async t => {
+  const run = await textNodeRunner(t);
+  for (const mode of ['preerror']) {
+    await assert.rejects(run(mode), error => {
+      assert.equal(error.code, 'dsh_reported_error');
+      assert.equal(error.message, 'DSH text generation failed. Try generating again.');
+      assert.equal(sanitizeUserErrorMessage(error.message, true), 'DSH 文本生成失败，请重新生成。');
+      return true;
+    });
+  }
+});
 
 async function textNodeRunner(t: TestContext) {
   const { dir } = await fixture(t, 'dsh', dshScript);
