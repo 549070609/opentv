@@ -3,7 +3,6 @@ import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import brand from '../../shared/brand.json' with { type: 'json' };
-import desktopPackage from '../package.json' with { type: 'json' };
 import baseline from '../../shared/yt-dlp.json' with { type: 'json' };
 
 export async function resolverFile(cache, url, { sha256, size }, download = fetch) {
@@ -59,6 +58,7 @@ export async function stageResolver(platform, arch, desktop = path.resolve(impor
     throw new Error('Unsupported video resolver target');
   }
   const asset = platform === 'darwin' ? baseline.darwinDesktop : baseline[platform];
+  const desktopPackage = JSON.parse(await readFile(path.join(desktop, 'package.json'), 'utf8'));
   const release = 'https://github.com/yt-dlp/yt-dlp/releases/download/' + baseline.version;
   const cache = path.join(desktop, '.media-src');
   const dir = path.join(desktop, '.stage', 'resolver');
