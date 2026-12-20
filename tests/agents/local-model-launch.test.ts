@@ -343,10 +343,26 @@ async function textNodeRunner(t: TestContext) {
   const { generateLocalAgentText, setLocalAgentBinaryResolverForTests } = await import('../../server/providers/local-agent-text.ts');
   setLocalAgentBinaryResolverForTests(() => path.join(dir, process.platform === 'win32' ? 'dsh.cmd' : 'dsh'));
   t.after(() => setLocalAgentBinaryResolverForTests(null));
-  return (mode: string) => generateLocalAgentText({
-    agentId: 'dsh', messages: [{ role: 'user', content: 'CASE:' + mode }],
+  const run = (mode: string, signal?: AbortSignal) => generateLocalAgentText({
+    agentId: 'dsh', messages: [{ role: 'user', content: 'CASE:' + mode }], signal,
   });
+  return Object.assign(run, { dir });
 }
+
+test('DSH text node cancellation waits for the child process to exit', { timeout: 15_000 }, async t => {
+  const run = await textNodeRunner(t);
+  const controller = new AbortController();
+  const pending = run('abort', controller.signal);
+  const pidsPath = path.join(run.dir, 'abort.pids');
+  for (let i = 0; i < 100; i++) {
+    try { await stat(pidsPath); break; } catch { await new Promise(resolve => setTimeout(resolve, 20)); }
+  }
+  controller.abort();
+  await assert.rejects(pending, /conversation stopped|aborted/i);
+  const pids: number[] = JSON.parse(await readFile(pidsPath, 'utf8'));
+  if (process.platform === 'win32') t.skip('Windows process-tree assertion requires a Windows runner');
+  for (const pid of pids) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+});
 
 test('DSH text nodes accept plain log examples', async t => {
   const run = await textNodeRunner(t);
