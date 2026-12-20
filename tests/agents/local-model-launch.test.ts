@@ -329,9 +329,10 @@ test('DSH text nodes localize failures before any text is emitted', async t => {
   const run = await textNodeRunner(t);
   for (const mode of ['preerror']) {
     await assert.rejects(run(mode), error => {
-      assert.equal(error.code, 'dsh_reported_error');
-      assert.equal(error.message, 'DSH text generation failed. Try generating again.');
-      assert.equal(sanitizeUserErrorMessage(error.message, true), 'DSH 文本生成失败，请重新生成。');
+      const agentError = error as { code?: string; message?: string };
+      assert.equal(agentError.code, 'dsh_reported_error');
+      assert.equal(agentError.message, 'DSH text generation failed. Try generating again.');
+      assert.equal(sanitizeUserErrorMessage(agentError.message ?? '', true), 'DSH 文本生成失败，请重新生成。');
       return true;
     });
   }
