@@ -50,13 +50,13 @@ export function resolverSourceUrl(version) {
   // 0.1.3 is the development package version used by non-tag builds. It
   // predates the bundled resolver and has no published source archive.
   if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(version)) throw new Error('Invalid desktop version');
-  if (version === '0.1.3') return 'https://github.com/nexu-io/opentv/blob/main/scripts/release/resolver-sources.py';
+  if (version === '0.1.3') return 'https://github.com/nexu-io/opentv/blob/92bc49488373c1c4c89c63882b45cfee0405fc00/scripts/release/resolver-sources.py';
   const { updateFeedOrigin, updateFeedPrefix } = brand.internal;
   const channel = version.includes('-') ? 'test' : 'stable';
   return `${updateFeedOrigin}/${updateFeedPrefix}/${channel}/${version}/resolver-sources.tar`;
 }
 
-export async function stageResolver(platform, arch, desktop = path.resolve(import.meta.dirname, '..')) {
+export async function stageResolver(platform, arch, desktop = path.resolve(import.meta.dirname, '..'), { download = fetch, file = resolverFile } = {}) {
   if (!['win32', 'darwin', 'linux'].includes(platform) ||
       !(arch === 'x64' || (platform === 'darwin' && arch === 'arm64'))) {
     throw new Error('Unsupported video resolver target');
@@ -71,11 +71,11 @@ export async function stageResolver(platform, arch, desktop = path.resolve(impor
   // Remove artifacts from earlier targets, including obsolete Python extensions.
   await rm(dir, { recursive: true, force: true });
   await mkdir(dir, { recursive: true });
-  const data = await resolverFile(cache, release + '/' + asset.name, asset);
-  const notices = await resolverFile(cache,
-    'https://raw.githubusercontent.com/yt-dlp/yt-dlp/' + baseline.version + '/THIRD_PARTY_LICENSES.txt', baseline.notices);
-  const pyinstaller = await resolverFile(cache,
-    'https://raw.githubusercontent.com/pyinstaller/pyinstaller/v' + baseline.pyinstaller.version + '/COPYING.txt', baseline.pyinstaller);
+  const data = await file(cache, release + '/' + asset.name, asset, download);
+  const notices = await file(cache,
+    'https://raw.githubusercontent.com/yt-dlp/yt-dlp/' + baseline.version + '/THIRD_PARTY_LICENSES.txt', baseline.notices, download);
+  const pyinstaller = await file(cache,
+    'https://raw.githubusercontent.com/pyinstaller/pyinstaller/v' + baseline.pyinstaller.version + '/COPYING.txt', baseline.pyinstaller, download);
   await writeFile(path.join(dir, 'PyInstaller-COPYING.txt'), pyinstaller);
   if (platform === 'darwin') {
     const { stageMacResolver } = await import('./mac-resolver.mjs');
