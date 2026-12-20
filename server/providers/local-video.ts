@@ -1,4 +1,4 @@
-import { probeH3cWeights, readH3Output } from './h3-cli.ts';
+import { probeH3cWeights, readH3Output, resolveH3cExecutable } from './h3-cli.ts';
 import { localFailure, localFileFailure, localResponseError } from './local-diagnostics.ts';
 import { BRAND } from '../../shared/brand.ts';
 import { reserveH3 } from '../storage-maintenance.ts';
@@ -913,7 +913,9 @@ async function generateViaSglangVideo(opts: LocalVideoGenerationOptions): Promis
 }
 
 async function generateViaH3cCli(opts: LocalVideoGenerationOptions): Promise<LocalGenerationResult> {
-  const { bin, modelDir } = resolveH3cPaths(opts.baseUrl, opts.notes);
+  const resolved = resolveH3cPaths(opts.baseUrl, opts.notes);
+  const bin = resolveH3cExecutable(resolved.bin);
+  const { modelDir } = resolved;
   if (bin === bundledH3) {
     await verifyBundledH3(opts.signal);
     if (!verifiedWeights(path.join(os.homedir(), '.opentv', 'local-h3'), modelDir)) {
