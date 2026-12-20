@@ -47,6 +47,9 @@ export async function resolverFile(cache, url, { sha256, size }, download = fetc
 }
 
 export function resolverSourceUrl(version) {
+  // 0.1.3 is the development package version used by non-tag builds. It
+  // predates the bundled resolver and has no published source archive.
+  if (version === '0.1.3') return 'https://github.com/nexu-io/opentv/blob/main/desktop/scripts/release/resolver-sources.py';
   const { updateFeedOrigin, updateFeedPrefix } = brand.internal;
   const channel = version.includes('-') ? 'test' : 'stable';
   return `${updateFeedOrigin}/${updateFeedPrefix}/${channel}/${version}/resolver-sources.tar`;
