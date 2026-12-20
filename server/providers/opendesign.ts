@@ -11,7 +11,7 @@ import {
 } from './vela-login.ts';
 import { DesktopAccount, desktopAccountDir } from './desktop-account.ts';
 import { desktopSecrets } from './desktop-secrets.ts';
-import { assertVelaProfileEndpoints, buildEndpointMismatchAccountStatus, isProfileEndpointMismatchError, readVelaProfile, recoverEndpointMismatch, resolveLegacyVelaIdentity, type VelaProfile } from './vela-profile.ts';
+import { refreshJoinedLogin } from './login-refresh.ts'; import { assertVelaProfileEndpoints, buildEndpointMismatchAccountStatus, isProfileEndpointMismatchError, readVelaProfile, recoverEndpointMismatch, resolveLegacyVelaIdentity, type VelaProfile } from './vela-profile.ts';
 export async function endpointMismatchAccountStatus(error: unknown): Promise<AccountStatus | null> { return isProfileEndpointMismatchError(error) ? buildEndpointMismatchAccountStatus({ connectorInstalled: Boolean(await resolveVelaBinary()), loginFields: pendingLogin ? loginFields(pendingLogin) : undefined, lastLoginError, errorMessage: error.message }) : null; }
 import { writePrivateConfig } from './private-config.ts';
 import { agentInvocation } from '../agents/invocation.ts';
@@ -1386,14 +1386,9 @@ async function beginLogin(options?: StartLoginOptions): Promise<AccountStatus> {
       mode: 'byok', signedIn: false, connectorInstalled: Boolean(await resolveVelaBinary()), checkedAt: new Date().toISOString(),
     })));
   if (joined) {
-    try {
-      const status = await refresh();
-      if (joined.exited) await joined.settled;
-      if (pendingLogin === joined) return status.signedIn ? status : { ...status, ...loginFields(joined) };
-    } catch (error) {
-      if (pendingLogin === joined || !(error instanceof SupersededRefresh)) throw error;
-    }
-    return refresh();
+    return refreshJoinedLogin({ refresh, isSuperseded:e=>e instanceof SupersededRefresh, isExited:()=>joined.exited,
+      settled:joined.settled, isCurrent:()=>pendingLogin===joined, isTerminal:s=>s.signedIn,
+      merge:s=>s.signedIn?s:{...s,...loginFields(joined)} });
   }
   if (hookId === 'session_expired_401' && !reauth) {
     const { profile } = await resolveActiveCredentials().catch(e => recoverEndpointMismatch(e, () => ({ profile: null })));
