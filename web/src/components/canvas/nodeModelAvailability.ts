@@ -1,4 +1,5 @@
 import { runwayDuration } from '../../../../shared/media-model.ts';
+import { describeCompatibleFailure, resolveProviderDisplayName } from '../../i18n/provider-failures.ts';
 import {
   accountModality,
   accountVideoMode,
@@ -6,7 +7,7 @@ import {
   requiresSpecializedModel,
 } from '../../../../shared/account-models.ts';
 import { compatibleImageCount } from '../../../../shared/compatible-image-inputs.ts';
-import { compatibleImageSpec } from '../../../../shared/ark-image.ts';
+import { compatibleFailure, type CompatibleFailure } from '../../../../shared/compatible-failure.ts';
 import {
   compatibleMediaFallback, compatibleVideoResolution,
   isArkMediaModel, isArkProvider,
@@ -63,6 +64,7 @@ export type NodeModelAvailability =
   | {
       ready: true;
       videoSpec?: VideoSpec;
+      inputIssue?: { code: 'missing_source'; message: string };
       catalogState: CatalogAvailabilityState;
     }
   | {
@@ -70,6 +72,7 @@ export type NodeModelAvailability =
       catalogState: CatalogAvailabilityState;
       kind: NodeModelUnavailableKind;
       reason: string;
+      failure?: CompatibleFailure;
       suggestedModel?: ModelDescriptor;
       canSwitchWorkspace?: boolean;
       requiresSignIn?: boolean;
@@ -278,30 +281,6 @@ function isByokProviderConfigured(provider: ProviderConfig | undefined): boolean
     return true;
   }
   return Boolean(provider.hasApiKey || provider.apiKey?.trim());
-}
-
-function resolveProviderDisplayName(
-  providerId: string,
-  provider: ProviderConfig | undefined,
-  isZh: boolean,
-): string {
-  const rawName = provider?.name?.trim();
-  if (isArkProvider(providerId, provider?.baseUrl ?? '')) {
-    if (!rawName || rawName === 'Volcengine Ark') {
-      return isZh ? '火山方舟（Volcengine Ark）' : 'Volcengine Ark';
-    }
-    return rawName;
-  }
-  if (rawName) return rawName;
-  if (providerId === 'atlascloud') return 'AtlasCloud';
-  if (providerId === 'fal') return 'fal.ai';
-  if (providerId === 'wavespeed') return 'WaveSpeedAI';
-  if (providerId === 'openai') return 'OpenAI';
-  if (providerId === 'openrouter') return 'OpenRouter';
-  if (providerId === 'gemini') return 'Gemini';
-  if (providerId === 'deepseek') return 'DeepSeek';
-  if (providerId === 'new-api') return 'New API';
-  return providerId;
 }
 
 interface ExplicitByokTarget {
@@ -569,12 +548,26 @@ export function evaluateNodeModelAvailability(
     return { ready: true, catalogState };
   }
 
-  const channel = providers.find((item) => item.id === node.data.providerId);
-  if (node.type === 'image' && currentModel?.providerKind === 'openai-compatible' && isModelAvailable(currentModel)) {
-    const baseUrl = providers.find(item => item.id === currentModel.providerId)?.baseUrl ?? '';
-    const { error } = compatibleImageSpec(currentModel.providerId, baseUrl, currentModel, node.data,
-      compatibleImageCount(node, input.canvas, input.plannedNodeIds, currentModel.supportsReferenceImages ? input.entities : undefined));
-    if (error) return { ready: false, catalogState, kind: 'model_disabled', reason: error };
+  const channel = providers.find(item => item.id === (node.data.providerId || currentModel?.providerId));
+  // Signed-out nodes without a catalog entry still open the existing provider setup flow.
+  if (nodeModality !== 'text' && channel?.kind === 'openai-compatible' &&
+      (currentModel || accountStatus?.signedIn || isByokProviderConfigured(channel)) &&
+      !(node.type === 'audio' && isArkProvider(channel.id, channel.baseUrl ?? ''))) {
+    const failure = compatibleFailure({
+      provider: channel, model: currentModel, modality: nodeModality, data: node.data,
+      images: compatibleImageCount(node, input.canvas, input.plannedNodeIds,
+        currentModel?.supportsReferenceImages ? input.entities : undefined),
+      warnings: modelWarnings, catalogError: modelsStatus === 'error' && Boolean(currentModel),
+    });
+    if (failure) {
+      const reason = describeCompatibleFailure(failure, channel, isZh);
+      if (failure.code === 'missing_source') return { ready: true, catalogState, inputIssue: { code: failure.code, message: reason } };
+      // A key added since the last catalog refresh supersedes its credential-only disable.
+      if (!(failure.code === 'disabled' && channel.enabled && /API key is missing/i.test(currentModel?.disabledReason ?? ''))) {
+        const kind = isByokProviderConfigured(channel) ? 'model_disabled' : 'byok_model_unavailable';
+        return { ready: false, catalogState, kind, reason, failure };
+      }
+    }
   }
   if (node.type === 'audio' && isArkProvider(node.data.providerId ?? '', channel?.baseUrl ?? '')) {
     return {

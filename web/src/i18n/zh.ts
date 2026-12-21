@@ -1,3 +1,4 @@
+import compatibleFailure from '../../../shared/compatible-failure.json' with { type: 'json' };
 import { zhRemakeInput } from './remake-input.ts';
 import { mcpZh } from './mcp-session.ts';
 import { zhTelemetry } from './telemetry.ts';
@@ -9,6 +10,7 @@ import { zhStageActors, zhStageRecording } from './stage3d.ts';
 import { openskydiveZh, voiceCompanionZh, voiceLauncherZh } from './openskydive.ts';
 import { BRAND } from '../../../shared/brand.ts';
 export const zh = {
+  compatibleFailure: compatibleFailure['zh-CN'],
   invalidScultaOutput: (format: string) => `生成的 ${format} 文件格式无效，未保存。请检查建模工具版本后重试。`,
   emptyScultaOutput: (format: string) => `生成的 ${format} 文件为空，未保存。请检查模型后重试。`,
   modelDeclaration: {

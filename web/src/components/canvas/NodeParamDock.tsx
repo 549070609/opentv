@@ -1184,15 +1184,9 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   const conflictAction = conflict?.code === 'video_lipsync_model_conflict'
     ? (isZh ? '请选择模型' : 'Choose model')
     : (isZh ? '请选择输入' : 'Choose inputs');
-  const mediaIssue = useMemo(
-    () =>
-      validateCanvasNodeMediaHealth(canvas, node, {
-        locale,
-        entities: activeProjectEntities,
-        mediaHealth: canvasMediaHealth,
-      }),
-    [canvas, node, locale, activeProjectEntities, canvasMediaHealth],
-  );
+  const mediaIssue = useMemo(() => validateCanvasNodeMediaHealth(canvas, node, {
+    locale, entities: activeProjectEntities, mediaHealth: canvasMediaHealth,
+  }), [canvas, node, locale, activeProjectEntities, canvasMediaHealth]);
   const isAudioNode = node.type === 'audio';
   const audioMode =
     node.data.mode === 'text-to-sfx' || node.data.mode === 'text-to-music'
@@ -3403,6 +3397,9 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
         )}
         {invalidUpscale && (
           <div role="alert" className="otv-muted">{upscaleWarning}</div>
+        )}
+        {nodeModelCheck.ready && nodeModelCheck.inputIssue && (
+          <div className="otv-dock-status-banner" role="status">{nodeModelCheck.inputIssue.message}</div>
         )}
         {!nodeModelCheck.ready && !catalogPending && (
           <div
