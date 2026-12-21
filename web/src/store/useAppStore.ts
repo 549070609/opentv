@@ -294,7 +294,7 @@ const STALE_TRIGGER_KEYS: ReadonlyArray<keyof CanvasNodeData> = [
   'audioTrackKind',
   'seed',
   'presets',
-  'inputAssets',
+  'inputAssets', 'imageMask',
   'scriptShots',
   'outputAssets',
   'outputText',
@@ -1417,9 +1417,8 @@ function createAppStore(
           doc.nodes.some(
             (n) =>
               n?.data &&
-              ((n.data.inputAssets?.length ?? 0) > 0 ||
-                (n.data.outputAssets?.length ?? 0) > 0 ||
-                (n.data.stage3d?.cameras?.length ?? 0) > 0),
+              (n.data.imageMask || n.data.inputAssets?.length ||
+                n.data.outputAssets?.length || n.data.stage3d?.cameras?.length),
           )),
     );
   async function probeCanvasMediaHealth(
@@ -2799,8 +2798,7 @@ function createAppStore(
         'info',
       );
     }
-    if (
-      dataPatch.inputAssets !== undefined ||
+    if (Object.hasOwn(dataPatch, 'imageMask') || dataPatch.inputAssets !== undefined ||
       dataPatch.outputAssets !== undefined ||
       dataPatch.stage3d !== undefined
     ) {
