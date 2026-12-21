@@ -446,8 +446,8 @@ const CanvasInner: React.FC = () => {
     let changed = false;
     const nodes = canvas.nodes.map(node => {
       if (node.type !== 'image' && node.type !== 'video' && node.type !== 'audio') return node;
-      if (modelWarnings.some(w => (w.code === 'media_catalog_failed' || w.code === 'provider_catalog_failed') &&
-          (!w.modality || w.modality === node.type))) return node;
+      if (modelWarnings.some(w => (!w.providerId || w.providerId === 'opendesign-account') && (!w.modality || w.modality === node.type) &&
+          (w.code === 'media_catalog_failed' || w.code === 'provider_catalog_failed'))) return node;
       const modelId = node.data.model?.trim();
       if (!modelId) return node;
       const key = `${activeProjectId}:${activeCanvasId}:${node.id}:${modelId}:${signedIn ? 'in' : 'out'}`;

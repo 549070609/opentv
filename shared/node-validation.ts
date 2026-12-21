@@ -5,7 +5,7 @@ import { getFrameReferenceConflictModel, isModelAvailable, matchOpenDesignModel,
 import { isSeedanceModel } from './compatible-provider.ts';
 import { atlasUpscalerForNode, findCuratedModel, resolveModelAlias, validUpscaleSpec } from './model-presets.ts';
 import {
-  collectCanvasMediaRefs, isWorkflowSource,
+  collectCanvasMediaRefs, isWorkflowSource, lockedImageEntries,
   isLocalRelativeMediaPath,
   mediaBaseName,
   mediaHealthKey,
@@ -951,7 +951,7 @@ function hasConsistencyPrompt(
 }
 
 export function getOrderedIncomingEntries(
-  canvas: CanvasDocument | undefined,
+  canvas: Pick<CanvasDocument, 'nodes' | 'edges'> | undefined,
   nodeId: string,
 ): Array<{ edge: CanvasDocument['edges'][number]; source: CanvasNode }> {
   if (!canvas) return [];
@@ -1190,33 +1190,7 @@ export function collectConsumedNodeMediaRefs(
     }
   }
 
-  const consistencyImageEntries: Array<{ key: string; sourceProjectId?: string; label: string }> = [];
-  const lock = canvas?.consistencyLock;
-  if (lock?.locked && (effectiveNode.type === 'image' || effectiveNode.type === 'video')) {
-    const entitiesById = new Map((options.entities ?? []).map((e) => [e.id, e]));
-    const nodesById = new Map((canvas?.nodes ?? []).map((n) => [n.id, n]));
-    for (const charId of lock.characterIds ?? []) {
-      const entity = entitiesById.get(charId);
-      if (!entity) continue;
-      if (entity.refAssetPath && isLocalRelativeMediaPath(entity.refAssetPath)) {
-        consistencyImageEntries.push({
-          key: entity.refAssetPath.trim(),
-          label: entity.name?.trim() || mediaBaseName(entity.refAssetPath),
-        });
-      }
-      if (entity.refNodeId && !planned?.has(entity.refNodeId)) {
-        const refNode = nodesById.get(entity.refNodeId);
-        for (const out of refNode?.data?.outputAssets ?? []) {
-          if (out.kind === 'image' && assetEntryKey(out)) {
-            consistencyImageEntries.push({
-              key: assetEntryKey(out),
-              sourceProjectId: out.sourceProjectId, label: refLabel(out),
-            });
-          }
-        }
-      }
-    }
-  }
+  const consistencyImageEntries = lockedImageEntries(canvas, effectiveNode, options.entities, planned);
 
   const consumed: ConsumedMediaRef[] = [];
   const seen = new Set<string>();
@@ -1336,28 +1310,11 @@ export function validateCanvasNodeMediaHealth(
   };
 }
 
-export function validateCanvasNodeInputs(
-  canvas: CanvasDocument | undefined,
-  node: CanvasNode,
-  options: {
-    overrides?: Record<string, unknown>;
-    locale?: NodeValidationLocale;
-    plannedUpstreamNodeIds?: ReadonlySet<string>;
-    entities?: readonly StoryEntity[];
-    models?: readonly ModelDescriptor[];
-    mediaHealth?: MediaHealthMap;
-  } = {},
-): NodeValidationIssue | null {
-  const effectiveNode = applyNodeOverrides(node, options.overrides);
-  const conflict = lipsyncInputConflict(canvas, effectiveNode, options.locale, options.plannedUpstreamNodeIds);
-  if (conflict) return conflict;
-
-  const incomingEntries = getOrderedIncomingEntries(canvas, effectiveNode.id);
-  const planned = options.plannedUpstreamNodeIds;
-
-  const promptParts = upstreamTextParts(incomingEntries, planned);
-  if (effectiveNode.data.prompt?.trim()) promptParts.unshift(effectiveNode.data.prompt.trim());
-
+export function canvasMediaInputs(
+  effectiveNode: CanvasNode,
+  incomingEntries: ReturnType<typeof getOrderedIncomingEntries>,
+  planned?: ReadonlySet<string>,
+) {
   const imageEntries: Array<{ key: string; role?: AssetRole; targetHandle?: string }> = [];
   const seenVideoKeys = new Set<string>();
   const seenAudioKeys = new Set<string>();
@@ -1436,6 +1393,33 @@ export function validateCanvasNodeInputs(
       directAudioCount += 1;
     }
   }
+
+  return { imageEntries, directVideoCount, directAudioCount };
+}
+
+export function validateCanvasNodeInputs(
+  canvas: CanvasDocument | undefined,
+  node: CanvasNode,
+  options: {
+    overrides?: Record<string, unknown>;
+    locale?: NodeValidationLocale;
+    plannedUpstreamNodeIds?: ReadonlySet<string>;
+    entities?: readonly StoryEntity[];
+    models?: readonly ModelDescriptor[];
+    mediaHealth?: MediaHealthMap;
+  } = {},
+): NodeValidationIssue | null {
+  const effectiveNode = applyNodeOverrides(node, options.overrides);
+  const conflict = lipsyncInputConflict(canvas, effectiveNode, options.locale, options.plannedUpstreamNodeIds);
+  if (conflict) return conflict;
+
+  const incomingEntries = getOrderedIncomingEntries(canvas, effectiveNode.id);
+  const planned = options.plannedUpstreamNodeIds;
+
+  const promptParts = upstreamTextParts(incomingEntries, planned);
+  if (effectiveNode.data.prompt?.trim()) promptParts.unshift(effectiveNode.data.prompt.trim());
+
+  const { imageEntries, directVideoCount, directAudioCount } = canvasMediaInputs(effectiveNode, incomingEntries, planned);
 
   if (effectiveNode.type !== 'audio' && hasAnyVisualPreset(effectiveNode)) {
     promptParts.push('__preset__');

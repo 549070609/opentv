@@ -129,3 +129,47 @@ export function collectCanvasMediaRefs(
 
   return refs;
 }
+
+export function lockedImageEntries(
+  canvas: Pick<CanvasDocument, 'nodes' | 'consistencyLock'> | undefined,
+  effectiveNode: CanvasNode,
+  entities?: readonly StoryEntity[],
+  planned?: ReadonlySet<string>,
+  includePlanned = false,
+) {
+  const consistencyImageEntries: Array<{ key: string; sourceProjectId?: string; label: string }> = [];
+  const lock = canvas?.consistencyLock;
+  if (lock?.locked && (effectiveNode.type === 'image' || effectiveNode.type === 'video')) {
+    const entitiesById = new Map((entities ?? []).map((e) => [e.id, e]));
+    const nodesById = new Map((canvas?.nodes ?? []).map((n) => [n.id, n]));
+    for (const charId of lock.characterIds ?? []) {
+      const entity = entitiesById.get(charId);
+      if (!entity) continue;
+      if (entity.refAssetPath && isLocalRelativeMediaPath(entity.refAssetPath)) {
+        consistencyImageEntries.push({
+          key: entity.refAssetPath.trim(),
+          label: entity.name?.trim() || mediaBaseName(entity.refAssetPath),
+        });
+      }
+      if (entity.refNodeId) {
+        const refNode = nodesById.get(entity.refNodeId);
+        if (planned?.has(entity.refNodeId)) {
+          if (includePlanned && refNode?.type === 'image') {
+            consistencyImageEntries.push({ key: `__planned_image__:${refNode.id}`, label: entity.name });
+          }
+          continue;
+        }
+        for (const out of refNode?.data?.outputAssets ?? []) {
+          if (out.kind === 'image' && out.relativePath?.trim()) {
+            consistencyImageEntries.push({
+              key: out.relativePath?.trim(),
+              sourceProjectId: out.sourceProjectId, label: out.name?.trim() || mediaBaseName(out.relativePath),
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return consistencyImageEntries;
+}

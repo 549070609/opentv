@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { resolveNodeModeSwitchPatch } from '../web/src/components/canvas/nodeModeSelection.ts';
+import { alternativeModelPatch, findCurrentModelForNode, resolveNodeModeSwitchPatch } from '../web/src/components/canvas/nodeModeSelection.ts';
 import type { AccountStatus, CanvasNodeData, ModelDescriptor, ProviderConfig } from '../shared/types.ts';
 
 function makeModel(overrides: Partial<ModelDescriptor>): ModelDescriptor {
@@ -386,5 +386,22 @@ describe('resolveNodeModeSwitchPatch', () => {
     assert.equal(ttsPatch.model, 'google/gemini-2.5-flash-tts');
     assert.equal(ttsPatch.voiceId, 'Zephyr');
     assert.equal(ttsPatch.speakerVoice, 'Zephyr');
+  });
+});
+
+it('an explicit alternative preserves the node payload and never resolves a pin against a namesake', () => {
+  const node = {
+    model: 'same', providerId: 'one', mode: 'image-to-image', prompt: 'keep', outscale: 3,
+    inputAssets: [{ kind: 'image', relativePath: 'lake.png' }], dialogueText: 'keep this too',
+  } as CanvasNodeData;
+  const other = makeModel({ id: 'same', providerId: 'two', modality: 'image' });
+  assert.equal(findCurrentModelForNode('image', node, [other]), undefined);
+  const patch = alternativeModelPatch({ ...other, providerName: 'Two', billing: 'provider' }, node);
+  assert.deepEqual(patch, { model: 'same', providerId: 'two', outscale: 3 });
+  assert.deepEqual({ ...node, ...patch }, { ...node, providerId: 'two' });
+  const video = { ...node, mode: 'upscale', outscale: undefined, resolution: '2k' };
+  const target = { id: 'atlascloud/video-upscaler', providerId: 'atlascloud', providerName: 'Atlas', displayName: 'Upscaler' };
+  assert.deepEqual(alternativeModelPatch({ ...target, billing: 'provider' }, video), {
+    model: target.id, providerId: target.providerId, resolution: '2k',
   });
 });

@@ -1,11 +1,14 @@
+import { alternativeInputs } from '../../../../shared/alternative-inputs.ts';
+import { pickAvailableByokModel } from './nodeModeSelection.ts';
 import {
   accountModality,
   accountVideoMode,
   missingAccountRequirement,
   requiresSpecializedModel,
 } from '../../../../shared/account-models.ts';
-import { compatibleImageCount } from '../../../../shared/compatible-image-inputs.ts';
-import { compatibleImageSpec } from '../../../../shared/ark-image.ts';
+import { catalogFailed, compatibleModelAdvice, type ModelAdvice } from '../../../../shared/model-alternatives.ts';
+import { formatModelAdvice } from '../../../../shared/model-advice-copy.ts';
+import { modelAdviceForLocale } from '../../i18n/node-modes.ts';
 import {
   compatibleMediaFallback,
   isArkMediaModel,
@@ -28,9 +31,6 @@ import {
 import { findCuratedModel, resolveModelAlias } from '../../../../shared/model-presets.ts';
 import {
   connectedImageAssets,
-  normalizeAudioMode,
-  normalizeImageMode,
-  normalizeVideoMode,
   resolveCanvasVideoMode,
 } from '../../../../shared/node-validation.ts';
 import type {
@@ -71,14 +71,19 @@ export type NodeModelAvailability =
       kind: NodeModelUnavailableKind;
       reason: string;
       suggestedModel?: ModelDescriptor;
+      advice?: ModelAdvice;
       canSwitchWorkspace?: boolean;
       requiresSignIn?: boolean;
     };
 
-export interface EvaluateNodeModelAvailabilityInput {
+interface CanvasInputs {
   canvas?: CanvasDocument;
-  plannedNodeIds?: ReadonlySet<string>;
   entities?: readonly StoryEntity[];
+  plannedNodeIds?: ReadonlySet<string>;
+  preferredModelId?: string;
+}
+
+export interface EvaluateNodeModelAvailabilityInput extends CanvasInputs {
   node: CanvasNode;
   nodeModality: ModelModality;
   modelId?: string;
@@ -215,48 +220,6 @@ export function shouldShowCatalogErrorNotice(params: {
 function isLocalVideoModelId(modelId: string): boolean {
   const lower = modelId.trim().toLowerCase();
   return lower.startsWith('local/') || lower.startsWith('local-') || lower === 'minimax-h3-local';
-}
-
-function byokModelMatchesNodeMode(
-  model: ModelDescriptor,
-  node: CanvasNode,
-  modality: ModelModality,
-): boolean {
-  if (!model.supportedModes?.length) return true;
-  if (modality === 'audio') {
-    const requested = normalizeAudioMode(node.data.mode, node.data.audioTrackKind, node.data.model);
-    return model.supportedModes.some((sm) => normalizeAudioMode(sm) === requested);
-  }
-  if (modality === 'image') {
-    if (!node.data.mode) return true;
-    const requested = normalizeImageMode(node.data.mode);
-    return model.supportedModes.some((sm) => normalizeImageMode(sm) === requested);
-  }
-  if (modality === 'video') {
-    if (!node.data.mode) return true;
-    const requested = normalizeVideoMode(node.data.mode);
-    return model.supportedModes.some((sm) => normalizeVideoMode(sm) === requested);
-  }
-  return true;
-}
-
-function pickAvailableByokModel(
-  models: readonly ModelDescriptor[],
-  node: CanvasNode,
-  modality: ModelModality,
-  opts?: { excludeModelId?: string; requireModeMatch?: boolean },
-): ModelDescriptor | undefined {
-  const available = models.filter(
-    (m) =>
-      m.modality === modality &&
-      m.providerKind !== 'opendesign-account' &&
-      isModelAvailable(m) &&
-      (!opts?.excludeModelId || m.id !== opts.excludeModelId),
-  );
-  if (available.length === 0) return undefined;
-  const matchingMode = available.find((m) => byokModelMatchesNodeMode(m, node, modality));
-  if (matchingMode) return matchingMode;
-  return opts?.requireModeMatch ? undefined : available[0];
 }
 
 function hasConfiguredCompatibleTextProvider(providers: readonly ProviderConfig[]): boolean {
@@ -569,12 +532,33 @@ export function evaluateNodeModelAvailability(
     return { ready: true, catalogState };
   }
 
-  const channel = providers.find((item) => item.id === node.data.providerId);
-  if (node.type === 'image' && currentModel?.providerKind === 'openai-compatible' && isModelAvailable(currentModel)) {
-    const baseUrl = providers.find(item => item.id === currentModel.providerId)?.baseUrl ?? '';
-    const { error } = compatibleImageSpec(currentModel.providerId, baseUrl, currentModel, node.data,
-      compatibleImageCount(node, input.canvas, input.plannedNodeIds, currentModel.supportsReferenceImages ? input.entities : undefined));
-    if (error) return { ready: false, catalogState, kind: 'model_disabled', reason: error };
+  const channel = providers.find((item) => item.id === (node.data.providerId || currentModel?.providerId));
+  if (nodeModality !== 'text' && channel?.kind === 'openai-compatible' && isByokProviderConfigured(channel) &&
+      ((modelsStatus === 'error' && currentModel && currentModel.compatible?.source !== 'manual') ||
+       catalogFailed(channel.id, nodeModality, modelWarnings, currentModel))) {
+    const advice: ModelAdvice = { failure: { code: 'stale_catalog' } };
+    return { ready: false, catalogState, kind: 'model_disabled', advice,
+      reason: formatModelAdvice(modelAdviceForLocale(isZh), advice, channel) };
+  }
+  if (nodeModality !== 'text' && currentModel?.providerKind === 'openai-compatible' &&
+      !(currentModel.available === false && /API key is missing/i.test(currentModel.disabledReason ?? ''))) {
+    const provider = providers.find(p => p.id === currentModel.providerId);
+    if (provider?.kind === 'openai-compatible') {
+      const advice = compatibleModelAdvice(currentModel, provider, {
+        modality: nodeModality, data: node.data,
+        ...alternativeInputs(node, input.canvas, input.plannedNodeIds, input.entities, currentModel.supportsReferenceImages),
+      }, {
+        models, providers, incomplete: !modelsLoaded || (modelsStatus !== undefined && modelsStatus !== 'ready'),
+        signedIn: Boolean(accountStatus?.signedIn && !accountStatus.workspaceConfirmationRequired),
+        warnings: modelWarnings, preferredModelId: input.preferredModelId,
+      });
+      if (advice) {
+        const copy = modelAdviceForLocale(isZh);
+        const kind = isByokProviderConfigured(provider) ? 'model_disabled' : 'byok_model_unavailable';
+        return { ready: false, catalogState, kind, advice,
+          reason: formatModelAdvice(copy, advice, provider) };
+      }
+    }
   }
   if (node.type === 'audio' && isArkProvider(node.data.providerId ?? '', channel?.baseUrl ?? '')) {
     return {
@@ -900,7 +884,7 @@ export function evaluateNodeModelAvailability(
         ready: false,
         catalogState,
         kind: 'byok_model_unavailable',
-        suggestedModel: pickSuggestedModel({ includeByokFallback: true }),
+        suggestedModel: target.provider?.kind === 'openai-compatible' ? undefined : pickSuggestedModel({ includeByokFallback: true }),
         canSwitchWorkspace: false,
         reason: hadPriorAtlasCloudTake
           ? isZh
@@ -992,10 +976,7 @@ export function confirmVideoSettings(nodes: CanvasNode[], specs: ExpectedVideoSp
   return confirm([message, ...changes].join('\n'));
 }
 
-export function evaluateCanvasNodeAvailability(params: {
-  canvas?: CanvasDocument;
-  plannedNodeIds?: ReadonlySet<string>;
-  entities?: readonly StoryEntity[];
+export function evaluateCanvasNodeAvailability(params: CanvasInputs & {
   preferredVideoModelId?: string;
   forExecution?: boolean;
   node: CanvasNode;

@@ -121,6 +121,7 @@ import { modelKey, nodeModelId } from '../../platform/models';
 import { useAgentTextModels } from '../../store/useAgentTextModels';
 import { canvasKey, planLabel, selectAudioNodeModel, showPricing, useAppStore } from '@/store/useAppStore';
 import {
+  alternativeModelPatch,
   buildModeSwitchAutoModelToast,
   countNodeMediaInputs,
   findCurrentModelForNode,
@@ -3421,25 +3422,21 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 >
                   {isZh ? '登录 OpenDesign' : 'Sign in'}
                 </Button>
+              ) : nodeModelCheck.advice?.alternatives?.[0] ? (
+                <Button type="button" variant="primary" size="xs" onClick={() => {
+                  const target = nodeModelCheck.advice?.alternatives?.[0];
+                  if (target) updateNode(node.id, alternativeModelPatch(target, node.data), true, true);
+                }}>
+                  {translations.modelAdvice.select}
+                </Button>
               ) : nodeModelCheck.suggestedModel ? (
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="xs"
-                  onClick={() => {
-                    const target = nodeModelCheck.suggestedModel!;
-                    // An automatic model suggestion never confirms a carried speech ID.
-                    const reconciled = node.type === 'audio' ? {} : reconcileNodeParamsForModel(node.type, node.data, target);
-                    updateNode(node.id, {
-                      model: target.id,
-                      providerId: target.providerId,
-                      ...reconciled,
-                    });
-                  }}
-                >
-                  {isZh
-                    ? `切换为 ${nodeModelCheck.suggestedModel.displayName}`
-                    : `Switch to ${nodeModelCheck.suggestedModel.displayName}`}
+                <Button type="button" variant="primary" size="xs" onClick={() => {
+                  const target = nodeModelCheck.suggestedModel!;
+                  // An automatic model suggestion never confirms a carried speech ID.
+                  const params = node.type === 'audio' ? {} : reconcileNodeParamsForModel(node.type, node.data, target);
+                  updateNode(node.id, { model: target.id, providerId: target.providerId, ...params });
+                }}>
+                  {isZh ? `切换为 ${nodeModelCheck.suggestedModel.displayName}` : `Switch to ${nodeModelCheck.suggestedModel.displayName}`}
                 </Button>
               ) : (
                 <Button
@@ -3456,9 +3453,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
               )}
               {nodeModelCheck.canSwitchWorkspace && (
                 <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
+                  type="button" variant="outline" size="xs"
                   data-testid="dock-switch-workspace-btn"
                   onClick={() => openSettings('account')}
                 >

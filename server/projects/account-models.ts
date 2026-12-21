@@ -9,8 +9,10 @@ import {
   templateReferenceCount,
 } from '../../shared/account-models.ts';
 import { isArkProvider, missingArkKey, requiresCompatibleKey } from '../../shared/compatible-provider.ts';
-import { compatibleImageCount } from '../../shared/compatible-image-inputs.ts';
-import { compatibleImageSpec } from '../../shared/ark-image.ts';
+import { isWorkflowSource } from '../../shared/media-refs.ts';
+import { alternativeInputs, type AlternativeGraph } from '../../shared/alternative-inputs.ts';
+import { compatibleModelAdvice, type ModelAdvice } from '../../shared/model-alternatives.ts';
+import { bilingualModelAdvice } from '../../shared/model-advice-copy.ts';
 import {
   canonicalizeAudioRequest,
   getSpeechVoices,
@@ -33,6 +35,7 @@ export interface BlockedNode {
   label: string;
   modality: ModelModality;
   reason: string;
+  advice?: ModelAdvice;
 }
 
 async function loadMedia(service: ProviderService, providers: ProviderConfig[], inputs: Partial<CanvasNodeData>[], account?: ModelDescriptor[]) {
@@ -89,7 +92,7 @@ export async function loadGraphModels(
   const hasCatalogFailureForModality = (modality: ModelModality) =>
     warnings.some(
       w =>
-        (w.code === 'provider_catalog_failed' ||
+        (!w.providerId || w.providerId === 'opendesign-account') && (w.code === 'provider_catalog_failed' ||
           (modality === 'text' ? w.code === 'text_catalog_failed' : w.code === 'media_catalog_failed')) &&
         (!w.modality || w.modality === modality),
     );
@@ -195,8 +198,13 @@ export async function loadGraphModels(
     return changed;
   }
 
-  function report(nodes: CanvasNode[], canvas?: Pick<CanvasDocument, 'nodes' | 'edges'>) {
+  function report(nodes: CanvasNode[], canvas?: AlternativeGraph) {
     const blockedNodes: BlockedNode[] = [];
+    const planned = new Set(canvas?.nodes.filter(node =>
+      ['image', 'video', 'audio', 'editor'].includes(node.type) &&
+      !node.data.outputAssets?.length && !isWorkflowSource(canvas, node),
+    ).map(node => node.id));
+    const snapshot = service.alternativeCatalog?.();
     function checkVoice(nodeId: string, data: CanvasNodeData, model: ModelDescriptor) {
       if (model.modality !== 'audio' || !model.categories.includes('TEXT-TO-SPEECH')) return;
       if (speechVoiceState(model, data).blocked) {
@@ -210,7 +218,25 @@ export async function loadGraphModels(
       const { id, type, data } = node;
       const request = (type === 'image' || type === 'video' || type === 'audio') && mediaRequest(providers, type, data.model, data.providerId);
       if (request) {
-        const media = select(type, request);
+        const media = select(type, request, canonicalizeAudioRequest(data.mode, data.audioTrackKind));
+        const provider = providers.find(p => p.id === media.entry?.providerId);
+        if (provider?.kind === 'openai-compatible' && media.entry &&
+            (type === 'image' || type === 'audio' || type === 'video')) {
+          const inputs = alternativeInputs(node, canvas, planned);
+          const advice = compatibleModelAdvice(media.entry, provider, {
+            modality: type, data, ...inputs,
+          }, {
+            models: snapshot?.models ?? models, providers, warnings: snapshot?.warnings ?? warnings,
+            signedIn: signedIn || Boolean(snapshot?.models.some(item => item.providerKind === 'opendesign-account')),
+            incomplete: !canvas || Boolean(canvas.consistencyLock?.locked) || (!snapshot && !opts.allowFallbackOnly),
+            preferredModelId: defaults?.[type],
+          });
+          if (advice) {
+            blockedNodes.push({ nodeId: id, label: data.label, modality: type,
+              reason: bilingualModelAdvice(advice, provider), advice });
+            continue;
+          }
+        }
         if (!isModelAvailable(media.entry)) {
           // For signed-in OpenDesign accounts with a bare (provider-less) template image/video model,
           // let unresolved preset/template models fall through to the OpenDesign catalog guidance below.
@@ -242,15 +268,8 @@ export async function loadGraphModels(
           });
           continue;
           }
-        } else if (type === 'audio' && media.entry) {
-          checkVoice(id, data, media.entry);
-          continue;
-        } else if (type === 'image' && media.entry?.providerKind === 'openai-compatible') {
-          const baseUrl = providers.find(provider => provider.id === media.providerId)?.baseUrl ?? '';
-          const { error } = compatibleImageSpec(media.entry.providerId, baseUrl, media.entry, data, compatibleImageCount(node, canvas));
-          if (error) blockedNodes.push({ nodeId: id, label: data.label, modality: type, reason: error });
-          continue;
         } else {
+          if (type === 'audio' && media.entry) checkVoice(id, data, media.entry);
           continue;
         }
       }

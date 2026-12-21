@@ -346,3 +346,66 @@ test('OPEND-7499: template routes mixed legacy and frame inputs by actual refere
   graph.bindTemplate({ nodes, edges: nodes.slice(0, 2).map(n => ({ id: n.id, source: n.id, target: 'v' })) });
   assert.equal(nodes[2].data.mode, 'image-to-video');
 });
+
+test('graph report returns a scoped proposal without rebinding the requested model or dropping the input', async () => {
+  const relay: ProviderConfig = { id: 'relay', kind: 'openai-compatible', baseUrl: 'https://relay.invalid', name: 'Relay', enabled: true };
+  const entry: ModelDescriptor = {
+    ...OD_MODELS[0], id: 'photo', providerKind: relay.kind, providerId: relay.id,
+    compatible: { source: 'catalog', protocol: 'images', declared: { supportsImageEdits: false } },
+    supportedModes: ['text-to-image'], categories: ['TEXT-TO-IMAGE'],
+  };
+  const service = {
+    listProviders: async () => [OD_PROVIDER, relay],
+    getAccountStatus: async () => ({ signedIn: true }),
+    getUserSettings: async () => ({}),
+    listModelsWithWarnings: async () => ({ models: OD_MODELS, warnings: [] }),
+    alternativeCatalog: () => ({ models: OD_MODELS, warnings: [] }),
+    mediaCatalog: async () => () => ({ model: entry.id, providerId: relay.id, entry }),
+  } as unknown as ProviderService;
+  const node: CanvasNode = { id: 'n', type: 'image', position: { x: 0, y: 0 }, data: { nodeType: 'image', label: 'Image', status: 'idle', model: entry.id, providerId: relay.id,
+    mode: 'image-to-image', inputAssets: [{ id: 'asset', name: 'Photo', createdAt: '', kind: 'image', relativePath: 'a.png' }] } };
+  const before = structuredClone(node);
+  const graph = await loadGraphModels(service, [node.data]);
+  const blocked = graph?.report([node], { nodes: [node], edges: [] }).blockedNodes?.[0];
+  assert.equal(blocked?.advice?.failure.code, 'editing_unsupported');
+  assert.equal(blocked?.advice?.alternatives?.[0].providerId, OD_PROVIDER.id);
+  assert.deepEqual(node, before);
+  const target = { ...node, data: { ...node.data, inputAssets: [] } };
+  const source = { ...node, id: 'source', data: { ...node.data, mode: 'text-to-image', inputAssets: [], prompt: 'Lake' } };
+  const canvas = { nodes: [source, target], edges: [{ id: 'edge', source: source.id, target: node.id }] };
+  const partial = graph?.report([target]).blockedNodes?.[0];
+  assert.equal(partial?.advice?.alternatives, undefined);
+  assert.doesNotMatch(partial!.reason, /No available model/);
+  assert.equal(graph?.report([target], canvas).blockedNodes?.[0].advice?.alternatives?.[0].providerId, OD_PROVIDER.id);
+  const implicit = { ...target, data: { ...target.data, mode: 'text-to-image' } };
+  assert.equal(graph?.report([implicit], canvas).blockedNodes?.[0].advice?.failure.code, 'editing_unsupported');
+  const mixed = await loadGraphModels({
+    ...service, listProviders: async () => [OD_PROVIDER, relay, { ...ATLAS_NO_KEY, hasApiKey: true }],
+  } as ProviderService, [node.data]);
+  assert.equal(mixed?.report([target], canvas).blockedNodes?.[0].advice?.alternatives?.[0].providerId, OD_PROVIDER.id);
+  entry.available = false;
+  entry.compatible!.declared = { available: false };
+  assert.deepEqual(graph?.report([target], canvas).blockedNodes?.[0].advice, { failure: { code: 'disabled' } });
+  entry.compatible = { source: 'catalog', protocol: 'unsupported', declared: {} };
+  entry.modality = 'video';
+  const video: CanvasNode = { ...target, type: 'video', data: { ...target.data, mode: 'image-to-video' } };
+  const failure = graph?.report([video], { ...canvas, nodes: [source, video] }).blockedNodes?.[0];
+  assert.equal(failure?.advice?.failure.code, 'missing_endpoint');
+  assert.equal(failure?.advice?.alternatives?.[0].providerId, OD_PROVIDER.id);
+});
+
+test('an unrelated provider discovery failure does not block account template substitution', async () => {
+  const graph = await loadGraphModels({
+    listProviders: async () => [OD_PROVIDER, ATLAS_NO_KEY],
+    getAccountStatus: async () => ({ signedIn: true }),
+    listModelsWithWarnings: async () => ({ models: OD_MODELS, warnings: [
+      { providerId: 'atlascloud', code: 'provider_catalog_failed', message: 'unavailable' },
+    ] }),
+    mediaCatalog: async () => () => ({}),
+    getUserSettings: async () => ({}),
+  } as unknown as ProviderService, [], { allowFallbackOnly: true });
+  const node: CanvasNode = { id: 'image', type: 'image', position: { x: 0, y: 0 },
+    data: { nodeType: 'image', label: 'Image', status: 'idle', model: 'libtv/image' } };
+  assert.equal(graph?.bindTemplate({ nodes: [node], edges: [] }), true);
+  assert.equal(node.data.providerId, OD_PROVIDER.id);
+});

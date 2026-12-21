@@ -1,3 +1,5 @@
+import { assertCompatibleImage, ModelUnavailableError, isByokProviderReady, providerNeedsApiKey } from './model-availability.ts';
+export { ModelUnavailableError, isByokProviderReady, providerNeedsApiKey };
 import { configuredModelDefaults, effectiveModelDefaults, recordModelChoices } from './model-preferences.ts';
 import { currentGeneration } from '../generation-tracking.ts';
 import type { CatalogQuery } from './catalog-query.ts';
@@ -15,9 +17,9 @@ import {
 } from '../../shared/ui-preferences.ts';
 import { graphVideoDefault } from './graph-video-policy.ts';
 import { videoChoices } from '../../shared/run-review.ts';
-import { compatibleMediaFallback, isArkMediaModel, isArkProvider, isArkVideoModel, missingArkKey, requiresCompatibleKey } from '../../shared/compatible-provider.ts';
 import { compatibleSfxDefault } from './compatible-sfx.ts';
 import { editInputs } from './compatible-image.ts';
+import { compatibleMediaFallback, isArkMediaModel, isArkProvider, isArkVideoModel, missingArkKey } from '../../shared/compatible-provider.ts';
 import { compatibleImageSpec } from '../../shared/ark-image.ts';
 import { accountModality, missingAccountModelMessage, requiresSpecializedModel } from '../../shared/account-models.ts';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -330,25 +332,6 @@ const MODALITY_ZH: Record<ModelModality, string> = {
   audio: '音频',
 };
 
-export function providerNeedsApiKey(provider: ProviderConfig): boolean {
-  if (provider.kind === 'atlascloud' || provider.kind === 'fal' || provider.kind === 'wavespeed') {
-    return !provider.apiKey?.trim();
-  }
-  if (provider.kind === 'openai-compatible' && requiresCompatibleKey(provider.id, provider.baseUrl)) {
-    return !provider.apiKey?.trim();
-  }
-  return false;
-}
-
-export function isByokProviderReady(provider: ProviderConfig): boolean {
-  if (!provider.enabled || provider.kind === 'opendesign-account') return false;
-  if (provider.kind === 'local-video') return Boolean(provider.baseUrl?.trim());
-  if (provider.kind === 'openai-compatible') {
-    return Boolean(provider.baseUrl?.trim()) && !providerNeedsApiKey(provider);
-  }
-  return !providerNeedsApiKey(provider);
-}
-
 function getProviderMissingCredentialReason(provider: ProviderConfig): string | undefined {
   if (!providerNeedsApiKey(provider)) return undefined;
   return `${provider.name} API key is missing (未配置 ${provider.name} API Key)`;
@@ -443,17 +426,6 @@ export class NoAccountModelError extends Error {
   }
 }
 
-export class ModelUnavailableError extends Error {
-  readonly modelId: string;
-  readonly alternatives: string[];
-  constructor(modelId: string, message: string, alternatives: string[] = []) {
-    super(message);
-    this.name = 'ModelUnavailableError';
-    this.modelId = modelId;
-    this.alternatives = alternatives;
-  }
-}
-
 class UnavailableSessionModelError extends ModelUnavailableError {
   readonly code = 'model_unavailable';
 
@@ -516,7 +488,7 @@ function buildMissingWorkspaceModelError(
           allowUnadvertisedImageModes: true,
         }),
       );
-  const picked = (compatible.length > 0 ? compatible : availableInModality).slice(0, 3);
+  const picked = compatible.slice(0, 3);
   const suggestionsEn = picked.map((m) => `${m.displayName} (${m.id})`).join(', ');
   const suggestionsZh = picked.map((m) => `${m.displayName} (${m.id})`).join('、');
   const enHint = suggestionsEn ? ` (available: ${suggestionsEn})` : '';
@@ -1431,6 +1403,16 @@ export class ProviderService {
 
   async estimateMediaCostUsd(body: unknown, scope?: string) {
     return estimateTextToMediaUsd(body, scope, await this.getOpenDesignScopeOptions());
+  }
+
+  // Suggestions must never trigger discovery, reuse another workflow's account or revive stale rows.
+  alternativeCatalog(): ModelCatalog | undefined {
+    if (this.lastOpenDesignCacheEpoch !== getOpenDesignCacheEpoch()) return;
+    const snapshot = this.modelCatalogCache.get('||');
+    if (!snapshot || Date.now() - snapshot.fetchedAt >= MODEL_CATALOG_CACHE_TTL_MS ||
+        snapshot.retries.some(deadline => Date.now() >= deadline())) return;
+    if (!hasWorkflowAccount()) return snapshot.result;
+    return { ...snapshot.result, models: snapshot.result.models.filter(model => model.providerKind !== 'opendesign-account') };
   }
 
   async listModelsWithWarnings(opts: CatalogQuery = {}): Promise<ModelCatalog> {
@@ -3510,9 +3492,9 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
           if (binding.provider.kind === 'openai-compatible') {
             const paths = withConsistencyImages(binding.model, binding.provider, context.imagePaths, context.consistencyImagePaths);
             if (context.missingImageInput) throw new ModelUnavailableError(binding.model.id, 'Missing source image. 请检查原图文件或先生成上游图片。');
-            const { error, edit } = compatibleImageSpec(binding.provider.id, binding.provider.baseUrl ?? '', binding.model,
-              { ...data, aspectRatio: context.aspectRatio ?? data.aspectRatio }, paths?.length);
-            if (error) throw new ModelUnavailableError(binding.model.id, error);
+            const params = { ...data, aspectRatio: context.aspectRatio ?? data.aspectRatio };
+            const edit = assertCompatibleImage(binding.model, binding.provider, params, paths?.length,
+              providers, service.alternativeCatalog?.(), context.imagePaths?.length ?? (paths ? 0 : undefined));
             const existing = paths?.filter(path => !path.startsWith('__planned_image__:')) ?? [];
             if (edit) await editInputs(existing, edit === 'json', signal);
             else for (const path of existing) await arkImageInput(path, true);

@@ -1,3 +1,6 @@
+import { getGenerationModeLabel, modeSwitchCopy, videoModeCopy } from '../../i18n/node-modes.ts';
+export { getGenerationModeLabel };
+import type { ModelAlternative } from '../../../../shared/model-alternatives.ts';
 import { atlasUpscaler } from '../../../../shared/atlas-upscaler.ts';
 import {
   isModelAvailable,
@@ -19,7 +22,7 @@ import type {
   CanvasDocument,
   CanvasNode,
   CanvasNodeData,
-  ModelDescriptor,
+  ModelDescriptor, ModelModality,
   NodeType,
   ProviderConfig,
 } from '../../../../shared/types.ts';
@@ -56,6 +59,17 @@ function hasAtlasCloudApiKey(providers: readonly ProviderConfig[]): boolean {
   );
 }
 
+// An edit-only target needs the implicit edit made explicit. Never reconcile away user inputs.
+export function alternativeModelPatch(target: ModelAlternative, data: CanvasNodeData): Partial<CanvasNodeData> {
+  return {
+    model: target.id, providerId: target.providerId,
+    ...(target.editModeRequired ? { mode: 'image-to-image' } : {}),
+    // updateNode would otherwise reset video upscaling to 1080p on a model change.
+    ...(data.resolution === undefined ? {} : { resolution: data.resolution }),
+    ...(data.outscale === undefined ? {} : { outscale: data.outscale }),
+  };
+}
+
 export function findCurrentModelForNode(
   modality: 'image' | 'video' | 'audio',
   nodeData: Pick<CanvasNodeData, 'model' | 'providerId'>,
@@ -70,7 +84,7 @@ export function findCurrentModelForNode(
 
   if (nodeData.providerId) {
     const scoped = modalityModels.find((m) => m.providerId === nodeData.providerId && matches(m));
-    if (scoped) return scoped;
+    return scoped;
   }
   return modalityModels.find(matches);
 }
@@ -142,28 +156,6 @@ export function countNodeMediaInputs(
   }
 
   return { imageCount, videoCount, audioCount };
-}
-
-const GENERATION_MODE_LABELS: Record<string, { zh: string; en: string }> = {
-  'text-to-video': { zh: '文生视频', en: 'Text to Video' },
-  'image-to-video': { zh: '首帧生视频', en: 'First Frame' },
-  'first-last-frame': { zh: '首尾帧', en: 'First & Last' },
-  'reference-to-video': { zh: '全能参考', en: 'Reference' },
-  'video-to-video': { zh: '视频编辑', en: 'Video Edit' },
-  'video-extend': { zh: '视频续写', en: 'Extend' },
-  lipsync: { zh: '唇形同步', en: 'Lip-Sync' },
-  upscale: { zh: '高清放大', en: 'Upscale' },
-  'text-to-image': { zh: '文生图', en: 'Text to Image' },
-  'image-to-image': { zh: '参考编辑', en: 'Image Edit' },
-  'text-to-speech': { zh: '语音配音', en: 'Voiceover' },
-  'text-to-sfx': { zh: '场景音效', en: 'SFX' },
-  'text-to-music': { zh: '背景音乐', en: 'BGM' },
-};
-
-export function getGenerationModeLabel(modeId: string, isZh: boolean): string {
-  const entry = GENERATION_MODE_LABELS[modeId];
-  if (entry) return isZh ? entry.zh : entry.en;
-  return modeId;
 }
 
 export interface VideoModelSelectionPlan {
@@ -275,65 +267,12 @@ export function resolveVideoModelSelectionPlan({
     ) ??
     (model.supportedModes?.[0] ? normalizeVideoMode(model.supportedModes[0]) : currentMode);
 
-  const currentLabel = getGenerationModeLabel(currentMode, isZh);
-  const targetLabel = getGenerationModeLabel(targetMode, isZh);
-  const switchActionLabel = isZh ? `切为${targetLabel}` : `Use ${targetLabel}`;
-
-  let incompatibilityNote: string;
-  let toastMessage: string;
-
-  if (targetMode === 'image-to-video' && media.imageCount === 1) {
-    incompatibilityNote = isZh
-      ? `不支持${currentLabel}，可将当前图片用作首帧`
-      : `${currentLabel} unsupported; uses current image as first frame`;
-    toastMessage = isZh
-      ? `已切换至 ${model.displayName} 并改为「${targetLabel}」，当前图片已作为首帧`
-      : `Switched to ${model.displayName} (${targetLabel}); current image is now the first frame`;
-  } else if (targetMode === 'image-to-video' && media.imageCount >= 2) {
-    incompatibilityNote = isZh
-      ? `不支持${currentLabel}，仅支持单张首帧`
-      : `${currentLabel} unsupported; supports a single first frame`;
-    toastMessage = isZh
-      ? `已切换至 ${model.displayName} 并改为「${targetLabel}」，首张图片已作为首帧`
-      : `Switched to ${model.displayName} (${targetLabel}); first image assigned as first frame`;
-  } else if (targetMode === 'first-last-frame' && media.imageCount >= 2) {
-    incompatibilityNote = isZh
-      ? `不支持${currentLabel}，可将当前图片用作首尾帧`
-      : `${currentLabel} unsupported; uses current images as first & last frames`;
-    toastMessage = isZh
-      ? `已切换至 ${model.displayName} 并改为「${targetLabel}」，已按顺序分配首尾帧`
-      : `Switched to ${model.displayName} (${targetLabel}); images assigned in order`;
-  } else if (targetMode === 'first-last-frame' && media.imageCount === 1) {
-    incompatibilityNote = isZh
-      ? `不支持${currentLabel}，当前图片作首帧（需补尾帧）`
-      : `${currentLabel} unsupported; sets current image as first frame (add last frame)`;
-    toastMessage = isZh
-      ? `已切换至 ${model.displayName} 并改为「${targetLabel}」，当前图片已作为首帧`
-      : `Switched to ${model.displayName} (${targetLabel}); current image set as first frame`;
-  } else if (targetMode === 'text-to-video' && (media.imageCount > 0 || media.videoCount > 0)) {
-    incompatibilityNote = isZh
-      ? `不支持${currentLabel}，切为文生视频后将不使用当前素材`
-      : `${currentLabel} unsupported; Text to Video ignores current media`;
-    toastMessage = isZh
-      ? `已切换至 ${model.displayName} 并改为「${targetLabel}」，当前素材不会参与生成`
-      : `Switched to ${model.displayName} (${targetLabel}); connected media will not be used`;
-  } else {
-    incompatibilityNote = isZh
-      ? `不支持${currentLabel}，需切换为${targetLabel}`
-      : `${currentLabel} unsupported; requires ${targetLabel}`;
-    toastMessage = isZh
-      ? `已切换至 ${model.displayName} 并改为「${targetLabel}」`
-      : `Switched to ${model.displayName} (${targetLabel})`;
-  }
-
   return {
     compatible: false,
     currentMode,
     targetMode,
     modeChanged: targetMode !== currentMode,
-    incompatibilityNote,
-    switchActionLabel,
-    toastMessage,
+    ...videoModeCopy(currentMode, targetMode, model, media, isZh),
   };
 }
 
@@ -374,14 +313,8 @@ export function buildModeSwitchAutoModelToast({
   const nextName = nextModel?.displayName ?? nextModelId;
   const modeLabel = getGenerationModeLabel(normalizedMode, isZh);
 
-  if (previousModel && modelSupportsMode(previousModel, nodeType, normalizedMode)) {
-    return isZh
-      ? `已切换到「${modeLabel}」并匹配可用模型 ${nextName}`
-      : `Switched to ${modeLabel} with ${nextName}`;
-  }
-  return isZh
-    ? `「${prevName}」不支持${modeLabel}，已自动切换至 ${nextName}`
-    : `"${prevName}" does not support ${modeLabel}; switched to ${nextName}`;
+  return modeSwitchCopy(modeLabel, prevName, nextName,
+    Boolean(previousModel && modelSupportsMode(previousModel, nodeType, normalizedMode)), isZh);
 }
 
 export function resolveNodeModeSwitchPatch({
@@ -526,4 +459,46 @@ export function resolveNodeModeSwitchPatch({
   }
 
   return { mode: modeId };
+}
+
+function byokModelMatchesNodeMode(
+  model: ModelDescriptor,
+  node: CanvasNode,
+  modality: ModelModality,
+): boolean {
+  if (!model.supportedModes?.length) return true;
+  if (modality === 'audio') {
+    const requested = normalizeAudioMode(node.data.mode, node.data.audioTrackKind, node.data.model);
+    return model.supportedModes.some((sm) => normalizeAudioMode(sm) === requested);
+  }
+  if (modality === 'image') {
+    if (!node.data.mode) return true;
+    const requested = normalizeImageMode(node.data.mode);
+    return model.supportedModes.some((sm) => normalizeImageMode(sm) === requested);
+  }
+  if (modality === 'video') {
+    if (!node.data.mode) return true;
+    const requested = normalizeVideoMode(node.data.mode);
+    return model.supportedModes.some((sm) => normalizeVideoMode(sm) === requested);
+  }
+  return true;
+}
+
+export function pickAvailableByokModel(
+  models: readonly ModelDescriptor[],
+  node: CanvasNode,
+  modality: ModelModality,
+  opts?: { excludeModelId?: string; requireModeMatch?: boolean },
+): ModelDescriptor | undefined {
+  const available = models.filter(
+    (m) =>
+      m.modality === modality &&
+      m.providerKind !== 'opendesign-account' &&
+      isModelAvailable(m) &&
+      (!opts?.excludeModelId || m.id !== opts.excludeModelId),
+  );
+  if (available.length === 0) return undefined;
+  const matchingMode = available.find((m) => byokModelMatchesNodeMode(m, node, modality));
+  if (matchingMode) return matchingMode;
+  return opts?.requireModeMatch ? undefined : available[0];
 }
