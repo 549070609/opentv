@@ -58,7 +58,7 @@ import {
   reconcileNodeParamsForModel,
   speechVoiceState,
 } from '../../shared/model-capabilities.ts';
-import { imageReferenceModelError, NodeValidationError, normalizeVideoMode } from '../../shared/node-validation.ts';
+import { explicitFrameIssue, imageReferenceModelError, NodeValidationError, normalizeVideoMode } from '../../shared/node-validation.ts';
 import { buildProviderConnectionFailure, classifyProviderConnectionError } from '../../shared/provider-errors.ts';
 import { validateProviderMediaInput } from '../media/validate-media.ts';
 import type {
@@ -116,7 +116,7 @@ import { matchMedia, mediaRequest, missingMediaModel, type MediaRequest } from '
 import { DEFAULT_FAL_QUEUE_URL, falCatalogUrl, generateFalMedia, listFalModels } from './fal.ts';
 import { LOCAL_CODING_AGENT_PROVIDER_ID, parseLocalCodingAgentId } from '../../shared/local-agent-models.ts';
 import type { VideoReceipt, VideoOrderUpdate } from './media-recovery.ts';
-import { generateCompatibleVideo, recoverCompatibleVideo } from './compatible-video.ts';
+import { assertCompatibleFrameMode, generateCompatibleVideo, recoverCompatibleVideo } from './compatible-video.ts';
 import { canResolveCompatibleVideo, checkCompatibleLimits, checkProviderSupport, localFallback, pinnedCompatibleVideo } from './provider-support.ts';
 import { localH3Model, routedH3Model } from './local-video-models.ts';
 import { localFailure } from './local-diagnostics.ts';
@@ -212,6 +212,7 @@ export interface ImageGenerationRequest {
 
 export interface VideoGenerationRequest {
   useModelResolution?: boolean;
+  useModelDuration?: boolean;
   beforeDispatch?: BeforeVideoDispatch;
   onDispatchRejected?: () => void;
   onTerminalError?: (error: unknown) => void;
@@ -224,6 +225,7 @@ export interface VideoGenerationRequest {
   providerId?: string;
   prompt: string;
   image?: string | Buffer;
+  frameIssue?: ReturnType<typeof explicitFrameIssue>;
   lastImage?: string | Buffer;
   referenceImages?: Array<string | Buffer>;
   video?: string | Buffer;
@@ -1575,7 +1577,7 @@ export class ProviderService {
             providerId: p.id,
             baseUrl: p.baseUrl,
             apiKey: p.apiKey,
-            customModels: p.customModels,
+            customModels: p.customModels, defaultVideoModel: p.defaultVideoModel,
             retry: opts.retry === 'manual' && opts.retryProvider && opts.retryProvider !== p.id ? 'automatic' : opts.retry,
             forceRefresh: opts.refresh,
             signal: opts.signal,
@@ -3502,14 +3504,19 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
           }
           continue;
         }
-        const checkVideoSpecs = rawModel && modeLower !== 'upscale' && (data.durationSec !== undefined || data.resolution);
+        const checkVideoSpecs = modeLower !== 'upscale' && (data.durationSec !== undefined || data.resolution);
         const inputs = context.videoInputs;
-        if (type === 'video' && (checkVideoSpecs || (checkCompatible &&
-            (inputs?.image || inputs?.lastImage || inputs?.referenceImages.length || inputs?.video)))) {
+        if (type === 'video' && ((rawModel && checkVideoSpecs) || (checkCompatible &&
+            (rawModel || data.providerId || inputs?.image || inputs?.lastImage || inputs?.referenceImages.length || inputs?.video)))) {
           const { model, provider } = await resolveBinding();
+          if (provider.kind === 'openai-compatible') assertCompatibleFrameMode(model, {
+            mode: context.mode, aspectRatio: data.aspectRatio ?? context.aspectRatio,
+            frameIssue: context.frameIssue ?? (inputs ? undefined : explicitFrameIssue(data.inputAssets?.filter(a => a.kind === 'image') ?? [])),
+          });
           if (inputs) checkCompatibleLimits(model, inputs);
           // Account requests validate the confirmed settings against the final gateway payload.
-          if (checkVideoSpecs && provider.kind !== 'opendesign-account' && videoChoices(data, model).length) {
+          if (checkVideoSpecs && (rawModel || provider.kind === 'openai-compatible') &&
+              provider.kind !== 'opendesign-account' && videoChoices(data, model).length) {
             throw new ModelUnavailableError(model.id, '当前镜头的时长或分辨率不受支持，请先选择兼容规格。 Choose a supported duration and resolution.');
           }
           continue;
@@ -3677,21 +3684,11 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
         return false;
       }
     },
-    async generateVideo(input: {
-      beforeDispatch?: BeforeVideoDispatch;
-      useModelResolution?: boolean;
-      onDispatchRejected?: () => void;
-      onTerminalError?: (error: unknown) => void;
-      onQueueState?: (state: VideoQueueStateEvent) => Promise<void> | void;
-      requiredProviderId?: string;
-      onReceipt?: VideoGenerationRequest['onReceipt'];
+    async generateVideo(input: Pick<VideoGenerationRequest,
+      'beforeDispatch' | 'useModelDuration' | 'useModelResolution' | 'onDispatchRejected' | 'onTerminalError' |
+      'onQueueState' | 'requiredProviderId' | 'onReceipt' | 'frameIssue' | 'model' | 'providerId' | 'prompt' | 'aspectRatio' | 'resolution'> & {
       onProgress?: (progress: number, message?: string) => void;
-      model?: string;
-      providerId?: string;
-      prompt: string;
       negativePrompt?: string;
-      aspectRatio?: string;
-      resolution?: string;
       durationSec?: number;
       generateAudio?: boolean;
       firstFramePath?: string;
@@ -3714,6 +3711,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
       const vidStartedAt = Date.now();
       const res = await service.generateVideo({
         useModelResolution: input.useModelResolution,
+        useModelDuration: input.useModelDuration,
         beforeDispatch: input.beforeDispatch,
         onDispatchRejected: input.onDispatchRejected,
         onTerminalError: input.onTerminalError,
@@ -3740,6 +3738,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
         nodeMode: input.nodeMode,
         providerId: input.providerId,
         prompt: input.prompt,
+        frameIssue: input.frameIssue,
         image: input.firstFramePath,
         lastImage: input.lastFramePath,
         referenceImages: input.referenceImagePaths,
