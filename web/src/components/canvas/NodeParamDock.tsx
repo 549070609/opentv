@@ -1,5 +1,5 @@
+import { LoginButton } from '../common/LoginButton';
 import { MediaThumbnail } from '@/components/common/MediaThumbnail';
-import { use } from 'react';
 import { PortalContainer } from '../../productRoot';
 import { isArkVideoModel } from '@shared/compatible-provider';
 import { useNodeRunAvailability } from './useMissingAccountModel';
@@ -7,7 +7,7 @@ import {
   resolveMappedOpenDesignModel,
   shouldShowCatalogErrorNotice,
 } from './nodeModelAvailability';
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { animateSpinner } from '@/utils/animateSpinner';
 import RiAddLine from 'open-design-ui/icons/add-line';
@@ -3412,7 +3412,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
             <div className="otv-muted">{nodeModelCheck.reason}</div>
             <div className="otv-dock-status-banner-actions">
               {nodeModelCheck.requiresSignIn && canLogin ? (
-                <Button
+                <LoginButton
                   type="button"
                   variant="primary"
                   size="xs"
@@ -3420,7 +3420,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                   onClick={() => void loginOpenDesign({ hookId: 'model_manager_signin' })}
                 >
                   {isZh ? '登录 OpenDesign' : 'Sign in'}
-                </Button>
+                </LoginButton>
               ) : nodeModelCheck.suggestedModel ? (
                 <Button
                   type="button"

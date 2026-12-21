@@ -24,6 +24,7 @@
 }
 
 .otv-login-actions {
+  flex-wrap: wrap;
   display: flex;
   justify-content: flex-end;
   gap: var(--od-space-8);

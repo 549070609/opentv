@@ -714,7 +714,8 @@ export interface OpenDesignWorkspaceSummary {
 import type { OpenDesignBillingOverview } from './workspace-billing.ts';
 export type { OpenDesignBillingOverview } from './workspace-billing.ts';
 
-export interface AccountStatus {
+import type { AccountLoginStatus } from './account-login.ts';
+export interface AccountStatus extends AccountLoginStatus {
   credentialError?: 'KEYCHAIN_UNAVAILABLE';
   mode: 'opendesign' | 'byok' | 'hybrid';
   signedIn: boolean;
@@ -738,12 +739,6 @@ export interface AccountStatus {
   billingSyncWarning?: string;
   connectorInstalled: boolean;
   connectorVersion?: string;
-  loginPending?: boolean;
-  loginId?: string;
-  loginError?: import('./account-login.ts').LoginError;
-  browserOpenFailed?: boolean;
-  reauthRequired?: boolean;
-  authUrl?: string;
   error?: string;
   checkedAt: string;
 }

@@ -9,6 +9,30 @@ import { enStageActors, enStageRecording } from './stage3d.ts';
 import { openskydiveEn, voiceCompanionEn, voiceLauncherEn } from './openskydive.ts';
 import { BRAND } from '../../../shared/brand.ts';
 export const en = {
+  login: {
+    starting: 'Connecting to OpenDesign…',
+    pending: 'Signing in. Confirm access in your browser.',
+    cancelled: 'Sign-in cancelled.',
+    timeout: 'Sign-in timed out. Please try again.',
+    network_error: 'Cannot reach the sign-in service. Check your network or proxy.',
+    browser_open_error: 'Browser unavailable. Retry and open the link manually.',
+    credential_persist_error: 'Could not save credentials. Check keychain or file permissions.',
+    vela_binary_missing: 'Sign-in connector missing or unavailable. Reinstall @powerformer/vela-cli.',
+    invalid_authorization_url: 'Invalid sign-in link. Update the connector and try again.',
+    invalid_state: 'Authorization is no longer valid. Please sign in again.',
+    runtime: 'Sign-in incomplete. Check the connector and try again.',
+    busy: 'Signing in…',
+    create_failed: 'Could not create an authorization link. Check your connection and try again.',
+    browserFailed: 'Your browser did not open.',
+    reopen: 'Reopen browser',
+    copy: 'Copy authorization link',
+    copied: 'Link copied',
+    copyFailed: 'Copy failed. Right-click the link to copy it.',
+    cancel: 'Cancel',
+    dismiss: 'Dismiss',
+    retry: 'Retry',
+    restart: 'Restart sign-in',
+  },
   invalidScultaOutput: (format: string) => `The modeling tool produced an invalid ${format} file. Nothing was saved. Check the tool version and try again.`,
   emptyScultaOutput: (format: string) => `The generated ${format} file is empty. Nothing was saved. Check the model and try again.`,
   modelDeclaration: {

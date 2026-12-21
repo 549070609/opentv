@@ -240,6 +240,70 @@ test('OPEND-7290: Pro login resolves all four keyless presets to available works
   assert.deepEqual(state().userSettings.defaultModels, DEFAULT_MODEL_BY_MODALITY);
 });
 
+test('OPEND-7633: standalone callers share one login result, including failure, until a fresh retry', async t => {
+  const { store, timers, apiUrl } = await storeFixture(t);
+  const state = store.useAppStore.getState;
+  const first = Promise.withResolvers<Response>();
+  const hooks: string[] = [];
+  const pending = { ...signedOut, loginPending: true, loginId: 'shared' };
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (url === apiUrl('/account/login')) {
+      hooks.push(JSON.parse(String(init.body)).hookId);
+      return hooks.length === 1 ? first.promise : Response.json({ account: pending });
+    }
+    if (url.startsWith(apiUrl('/models'))) return Response.json({ models: [] });
+    if (url.startsWith(apiUrl('/account/status'))) {
+      return Response.json({ account: { ...signedOut, loginError: 'runtime', loginCreateFailed: true } });
+    }
+    throw new Error('Unexpected request');
+  });
+  const a = state().loginOpenDesign({ hookId: 'sidebar_signin' });
+  const b = state().loginOpenDesign({ hookId: 'canvas_avatar_signin' });
+  first.resolve(Response.json({}, { status: 503 }));
+  assert.deepEqual(await Promise.all([a, b]), [false, false]);
+  assert.deepEqual(hooks, ['sidebar_signin']);
+  assert.equal(await state().retryLogin(), true);
+  assert.equal(await state().loginOpenDesign(), true);
+  assert.deepEqual(hooks, ['sidebar_signin', 'sidebar_signin']);
+  assert.equal(timers.length, 1);
+  await timers.pop()!();
+  assert.equal(state().loginNotice, 'create_failed');
+  assert.equal(state().loginPolling, false);
+  assert.equal(await state().retryLogin(), true);
+  assert.equal(hooks.length, 3);
+});
+
+test('OPEND-7633: an account refresh during login keeps the guard until the current status arrives', async t => {
+  const { store, apiUrl } = await storeFixture(t);
+  const state = store.useAppStore.getState;
+  const login = Promise.withResolvers<Response>();
+  const refresh = Promise.withResolvers<Response>();
+  const reading = Promise.withResolvers<void>();
+  let requests = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === apiUrl('/account/login')) {
+      requests++;
+      return login.promise;
+    }
+    if (url.startsWith(apiUrl('/account/status'))) {
+      reading.resolve();
+      return refresh.promise.then(response => response.clone());
+    }
+    throw new Error('Unexpected request');
+  });
+  const started = state().loginOpenDesign();
+  const otherTab = state().syncAccountOnReturn(true);
+  login.resolve(Response.json({ account: { ...signedOut, loginPending: true } }));
+  await reading.promise;
+  assert.equal(state().loginNotice, 'starting');
+  const duplicate = state().loginOpenDesign();
+  refresh.resolve(Response.json({ account: { ...signedOut, loginError: 'network_error', loginCreateFailed: true } }));
+  await otherTab;
+  assert.deepEqual(await Promise.all([started, duplicate]), [false, false]);
+  assert.equal(state().loginNotice, 'create_failed');
+  assert.equal(requests, 1);
+});
+
 test('web sign-in only opens a fallback once for the login started in this tab', async t => {
   const { store, timers, apiUrl } = await storeFixture(t);
   const opened: string[] = [];
@@ -262,6 +326,10 @@ test('web sign-in only opens a fallback once for the login started in this tab',
   assert.equal(state().accountStatus.loginId, 'other-tab');
   assert.deepEqual(opened, []);
 
+  await state().loginOpenDesign();
+  assert.equal(state().accountStatus.loginId, 'other-tab');
+  account = { ...signedOut, loginError: 'cancelled' };
+  await timers.pop()!();
   account = { ...pending, loginId: 'retry' };
   await state().loginOpenDesign();
   assert.deepEqual(opened, []);
