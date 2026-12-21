@@ -310,7 +310,7 @@ export interface MediaGenerationResult {
   modelId: string;
   providerId: string;
   predictionId?: string;
-  estimatedCostUsd: number;
+  estimatedCostUsd?: number;
   outputs: MediaAssetBuffer[];
 }
 
@@ -3075,7 +3075,7 @@ export class ProviderService {
         onQueueState: req.onQueueState,
         onProgress: req.onProgressUpdate,
         onReceipt: async (receipt, spec) => {
-          const event = { ...receipt, estimatedCostUsd: estimateModelGenerationCostUsd(model, { ...spec, count: 1 }) };
+          const event = { ...receipt, estimatedCostUsd: estimateModelGenerationCostUsd(model, spec) || undefined };
           currentGeneration()?.videoReceipt(event);
           return req.onReceipt?.(event);
         },
@@ -3107,12 +3107,9 @@ export class ProviderService {
         modelId: model.id,
         providerId: provider.id,
         predictionId: res.taskId,
-        estimatedCostUsd: estimateModelGenerationCostUsd(model, {
-          actualCostUsd: res.actualCostUsd,
-          resolution: res.resolution,
-          durationSec: res.duration,
-          count: outputs.length,
-        }),
+        estimatedCostUsd: res.actualCostUsd ?? (estimateModelGenerationCostUsd(model, {
+          resolution: res.resolution, durationSec: res.duration, count: outputs.length,
+        }) || undefined),
         outputs,
       };
     }

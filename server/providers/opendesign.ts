@@ -1,3 +1,4 @@
+import { parseVideoTokenRates, withoutPrice } from './catalog-pricing.ts';
 import { confirmedMediaQuote } from '../../shared/media-estimate.ts';
 import { draftScope } from '../../shared/canvas-drafts.ts';
 import { currentGeneration } from '../generation-tracking.ts';
@@ -1886,7 +1887,7 @@ function buildOpenDesignParamSpecs(
   return specs;
 }
 
-type CatalogPrice = Pick<ModelDescriptor, 'priceUsd' | 'priceUnit' | 'priceUsdByResolution'>;
+type CatalogPrice = Pick<ModelDescriptor, 'priceUsd' | 'priceUnit' | 'priceUsdByResolution' | 'videoTokenRatesUsd'>;
 
 function audioDescriptionPrice(description: string, expectedUnit?: string): CatalogPrice {
   if (description.indexOf('$') !== description.lastIndexOf('$')) return {};
@@ -1924,8 +1925,9 @@ function parseMediaPrice(pricing: unknown, modality: ModelModality, resolutions?
   if (!pricing || typeof pricing !== 'object') return {};
   const { unit, display, tiers = [] } = pricing as Record<string, unknown>;
   const priceUnit = modality === 'image' ? 'image' : 'second';
-  if (unit !== `per_${priceUnit}` || !Array.isArray(tiers)) return {};
   if (Object.keys(pricing).some(key => !['unit', 'display', 'tiers'].includes(key))) return {};
+  if (modality === 'video' && unit === '1m_tokens') return parseVideoTokenRates(tiers, resolutions);
+  if (unit !== `per_${priceUnit}` || !Array.isArray(tiers)) return {};
   if (!tiers.length) {
     if (typeof display !== 'string' || !/^\s*\$\d+(?:\.\d+)?\s*\/\s*(?:image|img|s|sec|second)\s*$/i.test(display)) return {};
     const parsed = parseOpenDesignDescriptionPrice(display, modality);
@@ -2053,7 +2055,7 @@ export function normalizeOpenDesignRow(row: Record<string, unknown>): ModelDescr
     ...(summary ? { description: summary.slice(0, 500) } : {}),
     costTier: 'standard',
     ...price,
-    priceLabel: modality !== 'audio' && !price.priceUnit ? 'TBD' : 'OpenDesign Cloud',
+    priceLabel: modality !== 'audio' && (!price.priceUnit || price.priceUnit === '1m-tokens') ? 'TBD' : 'OpenDesign Cloud',
     supportedModes,
     ...(capabilities ? { capabilities } : {}),
     ...(defaultParams ? { defaultParams } : {}),
@@ -2235,11 +2237,6 @@ const FIXED_LITE_MODELS = new Map([
   ['opendesign:nano-banana-3-lite', 'image'],
   ['opendesign:nano-banana-2-lite', 'image'],
 ]);
-
-function withoutPrice(model: ModelDescriptor): ModelDescriptor {
-  const { priceUsd, priceUnit, priceUsdByResolution, ...rest } = model;
-  return { ...rest, priceLabel: 'TBD' };
-}
 
 async function fillFixedLitePrice(model: ModelDescriptor, auth: { apiUrl: string; token: string; workspaceId?: string }) {
   const { resolutions, durations } = model.capabilities ?? {};

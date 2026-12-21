@@ -3,6 +3,7 @@ import { buildMediaEstimateRequest, isVideoConditionedEstimate } from '@shared/m
 import { computeEstimatedCostUsd, isLiteModelId, quoteModelGenerationCostUsd } from '@shared/model-presets';
 import { isLocalCodingAgentModel } from '@shared/local-agent-models';
 import type { CanvasDocument, CanvasNode, ModelDescriptor } from '@shared/types';
+import { useI18n } from '@/store/useI18n';
 import { tvMembership } from '@/i18n/tvMembership';
 import { apiFetch } from '@/api/transport';
 import { useAppStore } from '@/store/useAppStore';
@@ -101,6 +102,7 @@ export function useDockCostLabel({
   const lite = isLiteModelId(modelId ?? '');
   const media = node.type === 'image' || node.type === 'video';
   const online = useMediaEstimate(node, media && cloud && !blocked && catalogReady && !lite ? model : undefined, canvas);
+  const { usage } = useI18n();
   const text = tvMembership[useAppStore(s => s.locale)];
   if (blocked || node.type === 'editor') return '';
   if (isLocalCodingAgentModel(modelId, model?.providerId)) return '';
@@ -114,6 +116,7 @@ export function useDockCostLabel({
     const prefix = count > 1 ? text.costEach : text.cost;
     return online.concurrency ? prefix + ' $0 · ' + text.concurrent(online.concurrency) : prefix + ' $0';
   }
+  if (cloud && node.type === 'video' && model?.priceUnit === '1m-tokens' && !online) return usage.unknownCost;
   // Never fall back to catalog per-output-second rates when a cloud video-conditioned node has no live estimate.
   if (cloud && !lite && !online && isVideoConditionedEstimate(node, canvas)) return '';
   const unitCost = model
