@@ -56,7 +56,6 @@ import {
   inferModeFromModelId,
   isModelAvailable,
   matchOpenDesignModel,
-  modelMatchesMediaMode,
   openDesignModelSupportsRequest,
   pickPreferredOpenDesignModel,
   reconcileNodeParamsForModel,
@@ -120,7 +119,7 @@ import { matchMedia, mediaRequest, missingMediaModel, usesCompatibleVideo, video
 import { DEFAULT_FAL_QUEUE_URL, falCatalogUrl, generateFalMedia, listFalModels } from './fal.ts';
 import { LOCAL_CODING_AGENT_PROVIDER_ID, parseLocalCodingAgentId } from '../../shared/local-agent-models.ts';
 import type { VideoOrderUpdate } from './media-recovery.ts';
-import { canResolveCompatibleVideo, checkCompatibleLimits, checkProviderSupport, localFallback, pinnedCompatibleVideo } from './provider-support.ts';
+import { preflightSyncVideo, confirmedSyncRequest, assertLipsyncAudioSupport, canResolveCompatibleVideo, checkCompatibleLimits, checkProviderSupport, localFallback, pinnedCompatibleVideo } from './provider-support.ts';
 import { localH3Model, routedH3Model } from './local-video-models.ts';
 import { unavailableLocalImage } from './local-image.ts';
 import { localFailure } from './local-diagnostics.ts';
@@ -445,15 +444,6 @@ function assertCompatibleAudioBinding(model: ModelDescriptor | undefined, id: st
   assertCompatibleMusicMode(model, mode ?? 'text-to-speech', id);
   if (model.compatible?.protocol === 'elevenlabs-music' && !isMusicTrack(context)) {
     throw new ModelUnavailableError(model.id, 'Music models require a music track.');
-  }
-}
-
-function assertLipsyncAudioSupport(model: ModelDescriptor, provider: ProviderConfig) {
-  if (provider.kind !== 'atlascloud') {
-    throw new ModelUnavailableError(model.id, '当前视频通道无法提交唇形同步配音，请切换到支持音频输入的 AtlasCloud 模型。');
-  }
-  if (!modelMatchesMediaMode(model, 'video', 'lipsync')) {
-    throw new ModelUnavailableError(model.id, '当前模型不支持唇形同步，请选择支持唇形同步的模型。');
   }
 }
 
@@ -2967,6 +2957,7 @@ export class ProviderService {
     checkCompatibleLimits(model, req);
     const videoMode = normalizeVideoMode(req.mode, model.id);
     if (req.audio && videoMode === 'lipsync') assertLipsyncAudioSupport(model, provider);
+    const confirmed = confirmedSyncRequest(req, model, provider, () => this.listProviders());
     const referenceOnly = videoMode === 'reference-to-video';
     const engine = provider.kind === 'local-video' ? detectLocalVideoEngine(provider) : undefined;
     if (engine && model.id === 'local/minimax-h3-ref2va' && !req.image && !req.referenceImages?.length) {
@@ -2988,7 +2979,7 @@ export class ProviderService {
 
     if (compatibleVideo && provider.baseUrl) {
       const result = await compatibleVideo.generateCompatibleVideo({
-        ...req, channel: provider, providerId: provider.id, baseUrl: provider.baseUrl, apiKey: provider.apiKey, model: model.id, descriptor: model,
+        ...req, beforeDispatch: confirmed, channel: provider, providerId: provider.id, baseUrl: provider.baseUrl, apiKey: provider.apiKey, model: model.id, descriptor: model,
       }, this.compatibleVideoTasks);
       const outputs = await saveOutputIfRequested(result.outputs, req.saveToPath);
       return { modelId: model.id, providerId: provider.id, predictionId: result.predictionId, estimatedCostUsd: 0, outputs };
@@ -3354,6 +3345,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
   };
   return {
     checksDispatch: true,
+    preflightSyncVideo: preflightSyncVideo.bind(null, service),
     usesCompatibleVideo: (node: CanvasNode) => usesCompatibleVideo(service, node),
     withWorkflowAccount: <T>(run: () => Promise<T>) => service.withWorkflowAccount(undefined, run),
     listModels: service.listModels.bind(service),
@@ -3427,10 +3419,10 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
           if (state.pendingVerification) await service.validateSpeechVoice(model, state.requested, signal);
           continue;
         }
-        if (type === 'video' && context.mode === 'lipsync' && context.hasAudioInput) {
+        if (type === 'video' && context.mode === 'lipsync' && (context.hasAudioInput || workflowPreflight)) {
           const binding = await service.resolveModel(rawModel || undefined, type, data.providerId, signal, context);
           if (context.videoInputs) checkCompatibleLimits(binding.model, context.videoInputs);
-          assertLipsyncAudioSupport(binding.model, binding.provider);
+          assertLipsyncAudioSupport(binding.model, binding.provider, workflowPreflight ? { data, syncBinding: context.syncBinding } : undefined);
           continue;
         }
         const upscaler = atlasUpscalerForNode(type, data);
@@ -3700,14 +3692,15 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
         image: input.firstFramePath,
         lastImage: input.lastFramePath,
         referenceImages: input.referenceImagePaths,
+        syncBinding: input.syncBinding,
         videoEditInputs: input.videoEditInputs,
         video: input.videoPath,
         audio: input.audioPath,
         duration: input.durationSec,
         resolution: input.resolution,
         aspectRatio: input.aspectRatio,
-        generateAudio: input.generateAudio,
-        extraParams: {
+        generateAudio: input.syncBinding ? false : input.generateAudio,
+        extraParams: input.syncBinding ? undefined : {
           ...(input.negativePrompt ? { negative_prompt: input.negativePrompt } : {}),
           ...(input.seed !== undefined ? { seed: input.seed } : {}),
         },

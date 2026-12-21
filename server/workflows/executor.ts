@@ -99,6 +99,7 @@ export interface ProviderGatewayLike extends AudioModelSource {
   withWorkflowAccount?<T>(run: () => Promise<T>): Promise<T>;
   reviewFrames?: FrameReviewer;
   reviewVideo?: TakeReviewer;
+  preflightSyncVideo?(node: CanvasNode, context: NodeModelValidationContext, signal?: AbortSignal): Promise<void>;
   preflightAdaptationMedia?(nodes: CanvasNode[], signal?: AbortSignal): Promise<void>;
   validateMediaBindings?(
     nodes: CanvasNode[],
@@ -2061,22 +2062,22 @@ export class WorkflowExecutor {
     const { canvasId, nodeId, take: { durationSec, resolution } } = order;
     const projectId = project.id;
     const receipt = new ExecutionReceipt(project.rootDir, canvasId, nodeId);
-    const buffer = await this.providers.recoverVideo(order, async (status, cost, upscaleNeedsReview) => {
+    let failureMessage: string | undefined;
+    const buffer = await this.providers.recoverVideo(order, async (status, cost, upscaleNeedsReview, message) => {
       if (upscaleNeedsReview) order.take.upscaleNeedsReview = true;
+      failureMessage = message;
       order.status = status;
       order.actualCostUsd = cost;
       order.take.costUsd = cost ?? order.take.costUsd;
       await this.recordVideoOrder(projectId, order);
     }, signal);
-    if (!buffer) {
-      if (order.status === 'failed') {
-        const canvas = await this.setNodeStatus(projectId, canvasId, nodeId, 'error', {
-          errorMessage: `Cloud video task ${order.taskId} failed. / 云端视频任务（${order.taskId}）未成功。`,
-        }, order.jobId ?? order.id, revision);
-        return { status: order.status, canvas };
-      }
-      return { status: order.status, waitTimedOut: order.waitTimedOut };
+    if (!buffer && order.status === 'failed') {
+      const canvas = await this.setNodeStatus(projectId, canvasId, nodeId, 'error', {
+        errorMessage: failureMessage ?? `Cloud video task ${order.taskId} failed. / 云端视频任务（${order.taskId}）未成功。`,
+      }, order.jobId ?? order.id, revision);
+      return { status: order.status, canvas };
     }
+    if (!buffer) return { status: order.status, waitTimedOut: order.waitTimedOut };
     signal?.throwIfAborted();
     const current = await this.store.getCanvas(projectId, canvasId);
     const node = current.nodes.find(item => item.id === nodeId && item.type === 'video');
@@ -2758,8 +2759,7 @@ export class WorkflowExecutor {
               if (!spec) {
                 return beforeDispatch(submission);
               }
-              // The catalog can change between confirmation and the actual gateway request.
-              if (!videoReview && options.expectedVideoSpecs) {
+              if (!videoReview && options.expectedVideoSpecs && !spec.syncBinding) {
                 const expected = options.expectedVideoSpecs[nodeId];
                 if (!expected || expected.durationSec !== spec.durationSec ||
                     typeof expected.resolution !== 'string' ||
@@ -2880,6 +2880,7 @@ export class WorkflowExecutor {
             firstFramePath: validationContext.videoInputs?.image,
             lastFramePath: validationContext.videoInputs?.lastImage,
             referenceImagePaths: validationContext.videoInputs?.referenceImages,
+            syncBinding: batchCount === 1 ? options.expectedVideoSpecs?.[nodeId]?.syncBinding : undefined,
             videoEditInputs: validationContext.videoEditInputs,
             videoReview, outscale: videoReview ? effectiveNode.data.outscale : undefined,
             videoPath: videoReview?.sourceHost ? effectiveNode.data.videoUpscaleUrl : validationContext.videoInputs?.video,
@@ -3899,8 +3900,7 @@ export class WorkflowExecutor {
     for (const node of levels.flat()) if (!restoreOnlyVideoOrder(project, initialCanvas, node)) requireUpscaleReview(node, options);
     const stopOnError = guarded || (options.stopOnError ?? !isAdaptation);
 
-    // A stale selection can invalidate every take. Refresh once for this run's
-    // scope, including downstream video, before charging for any upstream asset.
+    // Check downstream consent even in workflows that continue after individual errors.
     const recovering = (node: CanvasNode) => restoreOnlyVideoOrder(project, initialCanvas,
       applyNodeOverrides(node, { ...options.reviewedOverrides?.get(node.id) }));
     if (isAdaptation && totalNodes && this.providers.preflightAdaptationMedia) {
@@ -3910,7 +3910,7 @@ export class WorkflowExecutor {
     }
 
     const editSources = new Map<string, Blob>();
-    if (totalNodes > 0 && stopOnError) {
+    if (totalNodes > 0) {
       const planned = new Set<string>();
       const validatedNodes: CanvasNode[] = [];
       const validationContexts = new Map<string, NodeModelValidationContext>();
@@ -3918,21 +3918,21 @@ export class WorkflowExecutor {
         (_, index) => level.slice(index * concurrency, (index + 1) * concurrency)));
       for (const batch of batches) {
         for (const original of batch) {
-          if (recovering(original)) continue;
           const requested = applyNodeOverrides(original, { ...options.reviewedOverrides?.get(original.id) });
+          if (!stopOnError && requested.type !== 'video') continue;
+          if (restoreOnlyVideoOrder(project, initialCanvas, requested)) continue;
           const { node, requiredProviderId } = bindExecutionProvider(requested, options);
+          const syncBinding = options.expectedVideoSpecs?.[node.id]?.syncBinding;
+          if (!stopOnError) {
+            await this.providers.preflightSyncVideo?.(node, { mode: resolveCanvasVideoMode(initialCanvas, node),
+              requireProvider: !!requiredProviderId, syncBinding }, options.signal);
+            continue;
+          }
           try {
-            const { context } = await this.prepareAndValidateNodeInputs(
-              project,
-              initialCanvas,
-              node,
-              planned,
-              options.signal,
-              options.canAccessProject,
-            );
+            const { context } = await this.prepareAndValidateNodeInputs(project, initialCanvas, node, planned, options.signal, options.canAccessProject);
             validatedNodes.push(node);
             if (requiredProviderId) context.requireProvider = true;
-            validationContexts.set(node.id, context);
+            validationContexts.set(node.id, { ...context, syncBinding });
           } catch (error) {
             if (error instanceof NodeValidationError) {
               const formatted = formatWorkflowValidationIssue(
