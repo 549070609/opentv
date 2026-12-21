@@ -1124,7 +1124,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   const [openedForPreflight] = useState(() => useAppStore.getState().workflowErrors?.numbers.has(node.id));
 
   function reconcileDockParams(data: CanvasNode['data'], model?: ModelDescriptor) {
-    return reconcileDockSelection({ ...node, data }, model, effectiveModel, canvas, activeProjectEntities);
+    return reconcileDockSelection(node, model, effectiveModel, data, canvas, activeProjectEntities);
   }
 
   useEffect(() => {
