@@ -87,8 +87,8 @@ for (const mode of ['image-to-image', 'upscale']) {
     if (mode === 'upscale') params.node.data.outscale = 3;
     const result = evaluateCanvasNodeAvailability(params);
     assert.equal(result.ready, true);
-    assert.equal(result.inputIssue?.code, 'missing_source');
-    assert.match(result.inputIssue.message, /source image/);
+    assert.equal(result.notice?.code, 'missing_source');
+    assert.match(result.notice.message, /source image/);
     assert.match(validateCanvasNodeInputs(params.canvas, params.node)!.code, /missing_source/);
   });
 }
@@ -166,4 +166,18 @@ test('a failed pinned catalog is reported without retrying or exposing the gatew
   assert.equal(issue?.failure?.code, 'stale_catalog');
   assert.doesNotMatch(issue!.reason, /private details/);
   assert.equal(calls.mock.callCount(), 1);
+});
+
+test('a stale keyless catalog row explains the key without blocking signed-out provider setup', () => {
+  const provider = { ...relay, id: 'openai', name: 'OpenAI', hasApiKey: false };
+  const params = request({ ...limited, providerId: provider.id, available: false, disabledReason: 'OpenAI API key is missing.' });
+  params.providers = [provider];
+  params.accountStatus = { signedIn: false, mode: 'byok', connectorInstalled: false, checkedAt: '' };
+  const result = evaluateCanvasNodeAvailability(params);
+  assert.equal(result.ready, true);
+  assert.equal(result.notice?.code, 'missing_key');
+  assert.match(result.notice.message, /OpenAI API key/);
+  const restored = evaluateCanvasNodeAvailability({ ...params, providers: [{ ...provider, hasApiKey: true }] });
+  assert.equal(restored.ready, true);
+  assert.equal(restored.notice, undefined);
 });

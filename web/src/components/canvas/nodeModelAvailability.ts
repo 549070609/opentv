@@ -64,7 +64,7 @@ export type NodeModelAvailability =
   | {
       ready: true;
       videoSpec?: VideoSpec;
-      inputIssue?: { code: 'missing_source'; message: string };
+      notice?: { code: 'missing_source' | 'missing_key'; message: string };
       catalogState: CatalogAvailabilityState;
     }
   | {
@@ -548,6 +548,7 @@ export function evaluateNodeModelAvailability(
     return { ready: true, catalogState };
   }
 
+  const confirmedSignedOut = accountStatus != null && !accountStatus.signedIn && !accountStatus.error;
   const channel = providers.find(item => item.id === (node.data.providerId || currentModel?.providerId));
   // Signed-out nodes without a catalog entry still open the existing provider setup flow.
   if (nodeModality !== 'text' && channel?.kind === 'openai-compatible' &&
@@ -561,7 +562,11 @@ export function evaluateNodeModelAvailability(
     });
     if (failure) {
       const reason = describeCompatibleFailure(failure, channel, isZh);
-      if (failure.code === 'missing_source') return { ready: true, catalogState, inputIssue: { code: failure.code, message: reason } };
+      // The Run action opens setup for signed-out BYOK users, including credential-gated rows.
+      if (failure.code === 'missing_source' ||
+          (failure.code === 'missing_key' && confirmedSignedOut && !isByokProviderConfigured(channel))) {
+        return { ready: true, catalogState, notice: { code: failure.code, message: reason } };
+      }
       // A key added since the last catalog refresh supersedes its credential-only disable.
       if (!(failure.code === 'disabled' && channel.enabled && /API key is missing/i.test(currentModel?.disabledReason ?? ''))) {
         const kind = isByokProviderConfigured(channel) ? 'model_disabled' : 'byok_model_unavailable';
@@ -581,7 +586,6 @@ export function evaluateNodeModelAvailability(
   }
 
   const signedIn = Boolean(accountStatus?.signedIn);
-  const confirmedSignedOut = accountStatus != null && !accountStatus.signedIn && !accountStatus.error;
   const odProvider = providers.find((p) => p.kind === 'opendesign-account');
   const odEnabled = signedIn && Boolean(odProvider?.enabled);
   const atlasHasApiKey = providers.some((p) => p.kind === 'atlascloud' && p.enabled && p.hasApiKey);

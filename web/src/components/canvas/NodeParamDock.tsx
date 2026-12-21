@@ -3398,8 +3398,8 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
         {invalidUpscale && (
           <div role="alert" className="otv-muted">{upscaleWarning}</div>
         )}
-        {nodeModelCheck.ready && nodeModelCheck.inputIssue && (
-          <div className="otv-dock-status-banner" role="status">{nodeModelCheck.inputIssue.message}</div>
+        {nodeModelCheck.ready && nodeModelCheck.notice && (
+          <div className="otv-dock-status-banner" role="status">{nodeModelCheck.notice.message}</div>
         )}
         {!nodeModelCheck.ready && !catalogPending && (
           <div
