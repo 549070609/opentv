@@ -3,7 +3,7 @@ import { open } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readBoundedResponse } from '../projects/prism-templates.ts';
 import { lookupVideoJob } from './video-lookup.ts';
-import { isSubmissionRejected, submitVideoOnce, type VideoSubmissions } from './video-submission.ts';
+import { isSubmissionRejected, submitVideoOnce, videoForm, type VideoSubmissions } from './video-submission.ts';
 import { compatibleVideoProtocol, compatibleVideoResolution } from '../../shared/compatible-provider.ts';
 import type { ModelDescriptor } from '../../shared/types.ts';
 import { canonicalizeVideoMode } from '../../shared/model-capabilities.ts';
@@ -61,8 +61,11 @@ async function sourceVideo(input: string | Buffer, ffmpeg: string, signal: Abort
       !/^(iso.|mp4.|avc1|M4V |dash)$/.test(bytes.toString('latin1', 8, 12))) {
     throw new Error('Select a source MP4 up to 256 MiB.');
   }
-  await validateMp4Buffer(bytes, ffmpeg, signal);
-  return new Blob([new Uint8Array(bytes)], { type: 'video/mp4' });
+  await validateMp4Buffer(bytes, ffmpeg, signal).catch(cause => {
+    signal.throwIfAborted();
+    throw new Error('Invalid source MP4. FFmpeg could not decode the input video.', { cause });
+  });
+  return bytes;
 }
 
 function videoInputs(opts: Options) {
@@ -103,7 +106,7 @@ async function videoPayload(opts: Options, ffmpeg: string, signal: AbortSignal) 
   if (Object.values(opts.extraParams ?? {}).some(value => value !== undefined)) {
     throw new Error('Compatible video does not support extra parameters such as seed or negative prompt.');
   }
-  if (!opts.prompt.trim() || (opts.duration !== undefined && (!Number.isInteger(opts.duration) || opts.duration <= 0))) {
+  if (!opts.prompt.trim() || (!inputs?.video && opts.duration !== undefined && (!Number.isInteger(opts.duration) || opts.duration <= 0))) {
     throw new Error('Compatible video requires a prompt and a positive whole number of seconds.');
   }
   // Edits inherit the clip's timing and dimensions. Creation-only controls do not belong on this route.
@@ -113,10 +116,13 @@ async function videoPayload(opts: Options, ffmpeg: string, signal: AbortSignal) 
     size: videoSize(opts.aspectRatio, opts.resolution),
     generate_audio: opts.descriptor?.compatible?.audioControl === 'toggle' ? opts.generateAudio : undefined,
   };
-  if (!inputs) return JSON.stringify(fields);
-  const form = new FormData();
-  for (const [name, value] of Object.entries(fields)) if (value !== undefined) form.set(name, value);
-  if (inputs.video) form.set('video', await sourceVideo(inputs.video, ffmpeg, signal), 'source.mp4');
+  if (!inputs) {
+    const body = JSON.stringify(fields);
+    return { body, identity: body };
+  }
+  const form = videoForm();
+  for (const [name, value] of Object.entries(fields)) if (value !== undefined) form.append(name, value);
+  if (inputs.video) form.append('video', await sourceVideo(inputs.video, ffmpeg, signal), 'source.mp4', 'video/mp4');
   let total = 0;
   for (const [index, input] of inputs.images.entries()) {
     signal.throwIfAborted();
@@ -131,10 +137,9 @@ async function videoPayload(opts: Options, ffmpeg: string, signal: AbortSignal) 
     if (!['jpeg', 'png', 'webp'].includes(format)) throw new Error('Use JPEG, PNG or WebP video inputs.');
     total += bytes.length;
     if (total > 64 * 1024 * 1024) throw new Error('Compatible video inputs exceed 64 MiB.');
-    const file = new Blob([new Uint8Array(bytes)], { type: `image/${format}` });
-    form.append(inputs.field, file, `input-${index + 1}.${format}`);
+    form.append(inputs.field, bytes, `input-${index + 1}.${format}`, `image/${format}`);
   }
-  return form;
+  return form.payload();
 }
 
 async function readJob(response: Response, opts: Options, rejected?: () => void): Promise<Job> {
@@ -211,7 +216,7 @@ export async function generateOpenAIVideo(opts: Options, tasks: VideoSubmissions
   signal.throwIfAborted();
   const { ffmpeg } = await resolveMediaBinaries();
   if (!ffmpeg) throw new Error('Install FFmpeg before generating compatible videos.');
-  const body = await videoPayload(opts, ffmpeg, signal);
+  const { body, identity } = await videoPayload(opts, ffmpeg, signal);
   const url = opts.baseUrl.trim().replace(/\/+$/, '') + '/videos';
   const headers = compatHeaders(opts.apiKey, typeof body === 'string' ? { 'Content-Type': 'application/json' } : {});
   if (opts.idempotencyKey) headers['Idempotency-Key'] = createHash('sha256').update(opts.idempotencyKey).digest('hex');
@@ -219,10 +224,10 @@ export async function generateOpenAIVideo(opts: Options, tasks: VideoSubmissions
   await opts.beforeDispatch?.();
   signal.throwIfAborted();
   let job: Job | undefined;
-  const id = await submitVideoOnce(tasks, opts, 'openai-videos', body, async rejected => {
-    const endpoint = canonicalizeVideoMode(opts.mode) === 'video-to-video' ? url + '/edits' : url;
-    job = await readJob(await compatibleFetch(endpoint, {
-      method: 'POST', headers, body, redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+  const id = await submitVideoOnce(tasks, opts, 'openai-videos', identity, async rejected => {
+    const edit = canonicalizeVideoMode(opts.mode) === 'video-to-video';
+    job = await readJob(await compatibleFetch(edit ? url + '/edits' : url, {
+      method: 'POST', headers, body, redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(edit ? 300_000 : 60_000)]),
     }), opts, rejected);
     const id = job.id;
     if (typeof id !== 'string' || !id.trim() || id === '.' || id === '..') throw new Error('Missing or invalid video job ID.');

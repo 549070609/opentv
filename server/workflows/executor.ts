@@ -1286,6 +1286,7 @@ export class WorkflowExecutor {
         if (entity.visualPrompt?.trim()) {
           promptSnippets.push(`${entity.name}: ${entity.visualPrompt.trim()}`);
         }
+        if (node.type === 'video' && resolveCanvasVideoMode(canvas, node) === 'video-to-video') continue;
         await pushAssetPath(entity.refAssetPath, entity.name);
         if (entity.refNodeId) {
           const refNode = canvasNodesById.get(entity.refNodeId);

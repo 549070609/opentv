@@ -1,4 +1,4 @@
-import { getAllowedDurations, getAllowedResolutions, isModelAvailable } from './model-capabilities.ts';
+import { canonicalizeVideoMode, getAllowedDurations, getAllowedResolutions, isModelAvailable } from './model-capabilities.ts';
 import { findCuratedModel } from './model-presets.ts';
 import { validateCanvasNodeInputs } from './node-validation.ts';
 import type { CanvasDocument, CanvasNode, ModelDescriptor } from './types.ts';
@@ -40,6 +40,7 @@ export function reviewModel(node: CanvasNode, models: readonly ModelDescriptor[]
 export function videoChoices(data: CanvasNode['data'], model?: ModelDescriptor): RunChoice[] {
   const caps = model?.capabilities;
   if (!caps || data.mode === 'upscale') return [];
+  if (model?.compatible?.protocol === 'openai-videos' && canonicalizeVideoMode(data.mode) === 'video-to-video') return [];
   const { durationSec, resolution } = data;
   const durations = caps.durations?.length ? getAllowedDurations(model) : [];
   const resolutions = caps.resolutions?.length ? getAllowedResolutions('video', model, data.aspectRatio) : [];

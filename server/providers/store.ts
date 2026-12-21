@@ -3506,10 +3506,14 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
             (inputs?.image || inputs?.lastImage || inputs?.referenceImages.length || inputs?.video)))) {
           const { model, provider } = await resolveBinding();
           if (inputs) checkCompatibleLimits(model, inputs);
-          if (edit && provider.kind === 'openai-compatible' && contexts?.has(id)) {
-            if (!context.videoEditInputs) throw new ModelUnavailableError(model.id, 'Conflicting video edit mode.');
+          if (edit && provider.kind === 'openai-compatible') {
+            if ((modeLower && canonicalizeVideoMode(modeLower) !== 'video-to-video') ||
+                (contexts?.has(id) && !context.videoEditInputs)) {
+              throw new ModelUnavailableError(model.id, 'Conflicting video edit mode.');
+            }
             if (context.missingImageInput) throw new ModelUnavailableError(model.id, 'Missing source image.');
-            checkVideoEdit(model, context.videoEditInputs);
+            if (context.videoEditInputs) checkVideoEdit(model, context.videoEditInputs);
+            continue;
           }
           // Account requests validate the confirmed settings against the final gateway payload.
           if (checkVideoSpecs && provider.kind !== 'opendesign-account' && videoChoices(data, model).length) {

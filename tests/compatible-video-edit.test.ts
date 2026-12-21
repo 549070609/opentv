@@ -3,6 +3,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { generateOpenAIVideo } from '../server/providers/compatible-video.ts';
+import { collectConsumedNodeMediaRefs } from '../shared/node-validation.ts';
+import { videoChoices } from '../shared/run-review.ts';
 import { ProjectStore } from '../server/projects/store.ts';
 import { createWorkflowProviderAdapter, ProviderService } from '../server/providers/store.ts';
 import { WorkflowExecutor } from '../server/workflows/executor.ts';
@@ -28,6 +31,7 @@ async function setup(t: TestContext, uncertain = false) {
   const posts: FormData[] = [];
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     if (url === baseUrl + '/models') return Response.json({ data: [
+      { ...row, id: 'studio/video-to-video' },
       row, { ...row, id: 'studio/video-extend' }, { id: 'plain', type: 'video-to-video' }, { id: 'generate', type: 'video' },
       { id: 'no-styles', type: 'video', capabilities: { ...capabilities, edit_reference_images: false, reference_images: true } },
     ] });
@@ -36,7 +40,7 @@ async function setup(t: TestContext, uncertain = false) {
       if (uncertain) throw new Error('timeout');
       assert.ok(init.body instanceof FormData);
       posts.push(init.body);
-      return Response.json({ id: 'take/one', status: 'queued' });
+      return Response.json({ id: 'take/one', status: posts.length === 1 && init.body.has('reference_images') ? 'queued' : 'completed' });
     }
     return url.endsWith('/content') ? new Response(video) : Response.json({ id: 'take/one', status: 'completed' });
   });
@@ -131,4 +135,102 @@ test('uncertain edit acceptance never falls back or creates a second job', async
   await assert.rejects(service.generateVideo(edit), /timeout/);
   await assert.rejects(service.generateVideo(edit), /outcome unknown/);
   assert.deepEqual(calls, [baseUrl + '/videos/edits']);
+});
+
+test('workflow rejects a conflicting raw edit mode before generating any paid upstream clip', async t => {
+  const { service, calls, root } = await setup(t);
+  const store = new ProjectStore(root);
+  const executor = new WorkflowExecutor(store, createWorkflowProviderAdapter(service));
+  for (const mode of ['image-to-video', 'extend']) {
+    const { project, canvas } = await store.createProject({ name: mode });
+    const ids = [project.id, canvas.id] as const;
+    const { node: upstream } = await store.addNode(...ids, { type: 'video', data: {
+      model: 'generate', providerId, mode: 'text-to-video', prompt: 'Ocean',
+    } });
+    const { node: edit } = await store.addNode(...ids, { type: 'video', data: {
+      model: 'studio/video-to-video', providerId, mode, prompt: request.prompt,
+    } });
+    await store.connectNodes(...ids, { source: upstream.id, target: edit.id });
+    await assert.rejects(executor.runWorkflow(...ids, { all: true, concurrency: 1 }), /Conflicting video edit mode/);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test('edits get a longer POST timeout and fingerprint the original bytes without rereading files', async t => {
+  const { service, posts } = await setup(t);
+  const deadlines = t.mock.method(AbortSignal, 'timeout');
+  const reads = t.mock.method(File.prototype, 'arrayBuffer');
+  const edit = { ...request, idempotencyKey: 'large-source' };
+  await service.generateVideo(edit);
+  assert.equal(posts.length, 1);
+  assert.equal(reads.mock.callCount(), 0);
+  assert.ok(deadlines.mock.calls.some(call => call.arguments[0] === 300_000));
+  const changed = Buffer.from(video);
+  changed[15] ^= 1; // Change only the MP4 minor version, keeping all streams intact.
+  await assert.rejects(service.generateVideo({ ...edit, video: changed }), /different request/);
+  assert.equal(posts.length, 1);
+});
+
+test('a corrupt source MP4 is identified as an input failure before submission', async t => {
+  const { service, calls } = await setup(t);
+  const { model: descriptor } = await service.resolveModel(model, 'video', providerId);
+  await assert.rejects(generateOpenAIVideo({ ...request, baseUrl, descriptor, video: video.subarray(0, 28) }), /source MP4/i);
+  assert.deepEqual(calls, []);
+});
+
+test('consistency images do not occupy style slots, reorder direct inputs or block a plain edit', async t => {
+  const { service, root, posts } = await setup(t);
+  const store = new ProjectStore(root);
+  const { project, canvas } = await store.createProject({ name: 'Style' });
+  const ids = [project.id, canvas.id] as const;
+  const source = await store.saveAssetBuffer(project.id, { kind: 'video', buffer: video, filename: 'clip.mp4' });
+  const [locked, ...direct] = await Promise.all([makeValidPng(9), ...styles].map((buffer, i) =>
+    store.saveAssetBuffer(project.id, { kind: 'image', buffer, filename: i + '.png' })));
+  const actor = { id: 'actor', name: 'Actor', kind: 'character' as const, description: '', visualPrompt: 'blue scarf' };
+  await store.updateProject(project.id, { entities: [{ ...actor, refAssetPath: locked.relativePath }] });
+  await store.updateCanvas(...ids, { consistencyLock: { locked: true, characterIds: ['actor'] } });
+  const executor = new WorkflowExecutor(store, createWorkflowProviderAdapter(service));
+  const run = async (id: string, images: typeof direct) => {
+    const { node } = await store.addNode(...ids, { type: 'video', data: {
+      model: id, providerId, mode: request.mode, prompt: request.prompt, inputAssets: [source, ...images],
+    } });
+    const refs = collectConsumedNodeMediaRefs(await store.getCanvas(...ids), node, {
+      entities: [{ ...actor, refAssetPath: locked.relativePath }],
+    });
+    assert.deepEqual(refs.filter(ref => ref.kind === 'image').map(ref => ref.relativePath), images.map(img => img.relativePath));
+    await executor.runNode(...ids, node.id, { requiredProviderId: providerId });
+  };
+  await run('plain', []);
+  assert.equal(posts[0].has('reference_images'), false);
+  await run(model, direct);
+  const files = posts[1].getAll('reference_images') as File[];
+  assert.deepEqual(await Promise.all(files.map(async file => Buffer.from(await file.arrayBuffer()))), styles);
+  await store.updateProject(project.id, { entities: [{ ...actor, refAssetPath: 'assets/images/missing.png' }] });
+  await run('plain', []);
+  assert.equal(posts[2].has('reference_images'), false);
+});
+
+test('generation-only specifications do not block workflow edits or enter the multipart request', async t => {
+  const { service, root, posts } = await setup(t);
+  const { model: descriptor } = await service.resolveModel(model, 'video', providerId);
+  const custom = { ...descriptor, capabilities: { ...descriptor.capabilities, durations: [5], resolutions: ['720p'] } };
+  await service.upsertProvider({ id: providerId, customModels: [custom] });
+  const store = new ProjectStore(root);
+  const { project, canvas } = await store.createProject({ name: 'Source dimensions' });
+  const source = await store.saveAssetBuffer(project.id, { kind: 'video', buffer: video, filename: 'clip.mp4' });
+  const { node } = await store.addNode(project.id, canvas.id, { type: 'video', data: {
+    providerId, model, mode: request.mode, prompt: request.prompt, inputAssets: [source], durationSec: 3.5, resolution: '1080p',
+  } });
+  const executor = new WorkflowExecutor(store, createWorkflowProviderAdapter(service));
+  await executor.runNode(project.id, canvas.id, node.id, { requiredProviderId: providerId });
+  assert.deepEqual(videoChoices(node.data, custom), []);
+  assert.ok(videoChoices({ ...node.data, mode: 'text-to-video' }, custom).length);
+  assert.deepEqual([...posts[0].keys()], ['model', 'prompt', 'video']);
+});
+
+test('the edit sender accepts fractional source timing, while creation still requires whole seconds', async t => {
+  const { service, posts } = await setup(t);
+  await service.generateVideo({ ...request, duration: 3.5 });
+  assert.equal(posts[0].has('seconds'), false);
+  await assert.rejects(service.generateVideo({ ...request, video: undefined, model: 'generate', mode: 'text-to-video', duration: 3.5 }), /whole number/);
 });

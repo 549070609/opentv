@@ -1272,7 +1272,7 @@ export function collectConsumedNodeMediaRefs(
     if (videoMode === 'first-last-frame' && lastFrame && !lastFrame.planned) {
       push('image', lastFrame.key, lastFrame.label, lastFrame.sourceProjectId);
     }
-    for (const img of consistencyImageEntries) {
+    if (videoMode !== 'video-to-video') for (const img of consistencyImageEntries) {
       push('image', img.key, img.label, img.sourceProjectId);
     }
     for (const img of imageEntries) {
