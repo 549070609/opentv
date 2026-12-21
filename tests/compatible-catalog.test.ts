@@ -124,3 +124,25 @@ test('edit-only output metadata cannot fall back to text-to-image on a generatio
   assert.equal(isModelAvailable(entry), false);
   assert.deepEqual(entry.supportedModes, []);
 });
+
+test('a manual declaration cannot raise gateway limits or enable a disabled edit route', () => {
+  const customModels = [manual('studio', 'video', { compatible: {
+    source: 'manual', protocol: 'openai-videos',
+    declared: { protocol: 'openai-videos', maxInputImages: 7, maxInputVideos: 0 },
+  } })];
+  const [model] = compatibleCatalog({ ...relay, customModels }, readCompatibleCatalog([
+    { id: 'studio', capabilities: { max_input_images: 2, max_input_videos: 3 } },
+  ]));
+  assert.equal(model.compatible?.declared.maxInputImages, 2);
+  assert.equal(model.compatible?.declared.maxInputVideos, 0);
+  const custom = manual('studio', 'image', { compatible: {
+    source: 'manual', protocol: 'openai-images-edit',
+    declared: { protocol: 'openai-images-edit', supportsImageEdits: true, maxInputImages: 1 },
+  } });
+  const [image] = compatibleCatalog({ ...relay, customModels: [custom] }, readCompatibleCatalog([
+    { id: 'studio', capabilities: { max_input_images: 4, image_edits: false } },
+  ]));
+  assert.equal(image.compatible?.declared.maxInputImages, 1);
+  assert.equal(image.compatible?.declared.supportsImageEdits, false);
+  assert.equal(modelMatchesMediaMode(image, 'image', 'edit'), false);
+});

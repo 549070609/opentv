@@ -1,0 +1,133 @@
+import { useEffect, useId, useRef, useState } from 'react';
+import { Button } from 'open-design-ui/button';
+import { readCompatibleDeclaration } from '@shared/compatible-capabilities';
+import type { CompatibleModelDeclaration, CompatibleProtocol, ModelDescriptor, ModelModality, ProviderConfig } from '@shared/types';
+import { useI18n } from '../../store/useI18n';
+import { SelectDropdown } from '../common/SelectDropdown';
+
+const protocols: Record<ModelModality, CompatibleProtocol[]> = {
+  text: ['chat-completions'],
+  image: ['images', 'openai-images-edit', 'openai-images-edit-json'],
+  video: ['openai-videos', 'agnes-video'],
+  audio: ['openai-speech', 'elevenlabs-music', 'elevenlabs-sfx', 'openai-transcription'],
+};
+
+const audioTasks: Partial<Record<CompatibleProtocol, CompatibleModelDeclaration['audioTask']>> = {
+  'openai-speech': 'speech', 'elevenlabs-music': 'music', 'elevenlabs-sfx': 'sound-effects',
+  'openai-transcription': 'transcription',
+};
+
+interface Props {
+  provider: ProviderConfig;
+  models: ModelDescriptor[];
+  initialId: string;
+  busy: boolean;
+  onSave: (models: ModelDescriptor[]) => void;
+  onClose: () => void;
+}
+
+export function CompatibleModelEditor(props: Props) {
+  const t = useI18n().modelDeclaration;
+  const list = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const [value, setValue] = useState(props.initialId);
+  const id = value.trim();
+  const saved = props.provider.customModels ?? [];
+  const ids = new Set([...saved, ...props.models].map(m => m.id));
+  useEffect(() => {
+    input.current?.focus();
+    input.current?.scrollIntoView({ block: 'center' });
+  }, []);
+  return (
+    <div className="otv-sc-card otv-sc-card-pad" data-testid="model-declaration">
+      <label className="otv-sc-field">
+        <span className="otv-sc-field-label">{t.id}</span>
+        <input ref={input} className="otv-sc-input" list={list} placeholder={t.placeholder} disabled={props.busy}
+          value={value} onChange={e => setValue(e.target.value)} />
+        <datalist id={list}>{Array.from(ids, key => <option key={key} value={key} />)}</datalist>
+      </label>
+      <DeclarationFields {...props} key={id} id={id} />
+    </div>
+  );
+}
+
+function DeclarationFields({ provider, models, id, busy, onSave, onClose }: Props & { id: string }) {
+  const { app, modelDeclaration: t } = useI18n();
+  const saved = provider.customModels ?? [];
+  const old = saved.find(row => row.id.trim() === id);
+  const prior = old?.compatible?.declared ?? readCompatibleDeclaration(old);
+  const [type, setType] = useState<ModelModality>(old?.modality ?? models.find(m => m.id === id)?.modality ?? 'text');
+  const [protocol, setProtocol] = useState<CompatibleProtocol | undefined>(prior.protocol);
+  const [images, setImages] = useState(String(old?.capabilities?.maxInputImages ?? prior.maxInputImages ?? ''));
+  const [videos, setVideos] = useState(String(old?.capabilities?.maxInputVideos ?? prior.maxInputVideos ?? ''));
+  const limit = (label: string, value: string, change: (v: string) => void) => (
+    <label className="otv-sc-field">
+      <span className="otv-sc-field-label">{label}</span>
+      <input className="otv-sc-input" inputMode="numeric" pattern="[0-9]+" placeholder={t.auto}
+        value={value} onChange={e => change(e.target.value)} disabled={busy} />
+    </label>
+  );
+  const others = saved.filter(row => row.id.trim() !== id);
+  const submit = () => {
+    const sameType = old?.modality === type;
+    const declared: CompatibleModelDeclaration = {
+      ...(sameType ? prior : {}), modality: type, protocol,
+      maxInputImages: images === '' ? undefined : Number(images),
+      maxInputVideos: videos === '' ? undefined : Number(videos),
+    };
+    if (type === 'image' && protocol !== prior.protocol) {
+      declared.supportsImageEdits = protocol ? protocol !== 'images' : undefined;
+    }
+    if (type === 'audio' && protocol !== prior.protocol) declared.audioTask = protocol && audioTasks[protocol];
+    // Older files store limits directly on the model. Keep unrelated metadata,
+    // but never let an old limit shadow an edited or cleared declaration.
+    const capabilities = sameType && old.capabilities ? { ...old.capabilities } : undefined;
+    if (capabilities) {
+      delete capabilities.maxInputImages;
+      delete capabilities.maxInputVideos;
+      delete capabilities.supportsImageEdits;
+    }
+    const row: ModelDescriptor = {
+      ...(sameType ? old : {}), id, name: old?.name || id, displayName: old?.displayName || id,
+      aliases: old?.aliases, costTier: old?.costTier ?? 'standard', available: old?.available,
+      providerId: provider.id, providerKind: provider.kind, modality: type,
+      capabilities, categories: sameType ? old.categories ?? [] : [],
+      compatible: { source: 'manual', protocol: protocol ?? 'unsupported', declared },
+    };
+    onSave([...others, row]);
+  };
+  const invalid = [images, videos].some(value => value !== '' && (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))));
+  return (
+    <>
+      <div className="otv-sc-form-grid">
+        <div className="otv-sc-field">
+          <span className="otv-sc-field-label">{t.type}</span>
+          <SelectDropdown ariaLabel={t.type} testId="declaration-type" value={type} disabled={busy}
+            options={Object.keys(protocols).map(value => ({ value, label: t.types[value as ModelModality] }))}
+            onValueChange={value => {
+              setType(value as ModelModality);
+              setProtocol(undefined);
+              setImages('');
+              setVideos('');
+            }} />
+        </div>
+        <div className="otv-sc-field">
+          <span className="otv-sc-field-label">{t.protocol}</span>
+          <SelectDropdown ariaLabel={t.protocol} testId="declaration-protocol" value={protocol ?? ''} disabled={busy}
+            options={[{ value: '', label: t.auto }, ...protocols[type].map(value => ({ value, label: value }))]}
+            onValueChange={value => setProtocol(value ? value as CompatibleProtocol : undefined)} />
+        </div>
+        {(type === 'image' || type === 'video') && limit(t.images, images, setImages)}
+        {type === 'video' && limit(t.videos, videos, setVideos)}
+      </div>
+      <div className="otv-sc-connection">{invalid ? t.invalid : t.hint}</div>
+      <div className="otv-sc-row-actions" style={{ justifyContent: 'flex-end' }}>
+        {old && <Button type="button" variant="secondary" size="sm" disabled={busy}
+          data-testid="remove-declaration" onClick={() => onSave(others)}>{t.remove}</Button>}
+        <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={onClose}>{app.cancel}</Button>
+        <Button type="button" variant="primary" size="sm" disabled={!id || busy || invalid}
+          data-testid="save-declaration" onClick={submit}>{app.save}</Button>
+      </div>
+    </>
+  );
+}

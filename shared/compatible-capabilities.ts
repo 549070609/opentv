@@ -118,6 +118,11 @@ function classify(id: string, arkVideo: boolean, manual?: ModelDescriptor, row?:
   return ['text', 'fallback'];
 }
 
+function inputLimit(manual?: number, catalog?: number): number | undefined {
+  if (manual === undefined || catalog === undefined) return manual ?? catalog;
+  return Math.min(manual, catalog);
+}
+
 function mergeDeclaration(manual?: ModelDescriptor, row?: CompatibleModelDeclaration): CompatibleModelDeclaration {
   const caps = manual?.capabilities;
   const declared = manual?.compatible?.declared;
@@ -134,8 +139,8 @@ function mergeDeclaration(manual?: ModelDescriptor, row?: CompatibleModelDeclara
     supportsFirstLastFrame: flag(manual?.supportsFirstLastFrame, declared?.supportsFirstLastFrame, row?.supportsFirstLastFrame),
     supportsReferenceImages: flag(manual?.supportsReferenceImages, declared?.supportsReferenceImages, row?.supportsReferenceImages),
     supportsAudioOutput: flag(manual?.supportsAudioOutput, declared?.supportsAudioOutput, row?.supportsAudioOutput),
-    maxInputImages: row?.maxInputImages === 0 ? 0 : images ?? row?.maxInputImages,
-    maxInputVideos: row?.maxInputVideos === 0 ? 0 : videos ?? row?.maxInputVideos,
+    maxInputImages: inputLimit(images, row?.maxInputImages),
+    maxInputVideos: inputLimit(videos, row?.maxInputVideos),
     audioTask: declared?.audioTask ?? row?.audioTask,
   };
 }

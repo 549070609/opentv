@@ -607,6 +607,41 @@ describe('OPEND-7355 & OPEND-7357: provider save responsiveness and friendly con
       await page.waitForSelector('.otv-sc-detail-inner .otv-go-success');
       const gateway = async () => (await handle.providers.listProviders()).find(p => p.name === `Slow Gateway ${theme}`);
       assert.equal((await gateway())?.enabled, false);
+      // A disabled gateway can be configured without probing or enabling it.
+      const click = async (id: string) => {
+        const button = await page.waitForSelector(`[data-testid="${id}"]`, { visible: true });
+        await button!.click();
+      };
+      const editor = '[data-testid="model-declaration"]';
+      const alias = editor + ' input[list]';
+      const limit = editor + ' input[inputmode="numeric"]';
+      await click('declare-model');
+      await page.type(alias, 'slow-model-2');
+      await click('declaration-type');
+      await click('declaration-type-option-image');
+      await click('declaration-protocol');
+      await click('declaration-protocol-option-openai-images-edit');
+      await page.type(limit, '-1');
+      assert.ok(await page.$('[data-testid="save-declaration"]:disabled'));
+      await page.keyboard.press('Backspace');
+      await page.keyboard.press('Backspace');
+      await page.keyboard.type('4');
+      assert.ok(await page.$('[data-testid="save-declaration"]:enabled'));
+      await click('save-declaration');
+      await page.waitForSelector(editor, { hidden: true, timeout: 5000 });
+      const saved = (await gateway())?.customModels?.[0];
+      assert.equal(saved?.id, 'slow-model-2');
+      assert.equal(saved?.modality, 'image');
+      assert.equal(saved?.compatible?.declared.protocol, 'openai-images-edit');
+      assert.equal(saved?.compatible?.declared.maxInputImages, 4);
+      await click('declare-model');
+      await page.type(alias, 'slow-model-2');
+      assert.equal(await page.$eval(limit, el => (el as HTMLInputElement).value), '4');
+      await click('remove-declaration');
+      await page.waitForSelector(editor, { hidden: true, timeout: 5000 });
+      assert.deepEqual((await gateway())?.customModels, []);
+      assert.equal((await gateway())?.enabled, false);
+
       const remove = '[data-testid="settings-provider-delete"]';
       await page.click(remove);
       await page.waitForSelector('[data-testid="delete-provider-dialog-cancel"]:focus', { timeout: 3000 });
