@@ -12,6 +12,7 @@ import { appendTextPath } from './text-url.ts';
 import { resolveMediaBinaries, validateMp4Buffer } from '../media/ffmpeg.ts';
 import { validateProviderMediaInput } from '../media/validate-media.ts';
 import { readErrorBody } from './error-body.ts';
+import { referenceProtocol } from '../../shared/video-references.ts';
 import { compatibleVideoModel } from '../../shared/media-model.ts';
 import { arkVideoModes, isArkProvider, isRunwayEndpoint } from '../../shared/compatible-provider.ts';
 import { compatibleCatalog, readCompatibleCatalog } from '../../shared/compatible-capabilities.ts';
@@ -65,6 +66,7 @@ function requestCompatibleApi(
 
 type CatalogRequest = {
   providerId?: string;
+  customModels?: ModelDescriptor[];
   baseUrl: string;
   apiKey?: string;
   signal?: AbortSignal;
@@ -105,7 +107,9 @@ function readCatalog(key: string, opts: CatalogRequest): CatalogFlight | undefin
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
   const endpoint = URL.parse(opts.baseUrl);
-  if (!endpoint || endpoint.username || endpoint.password || /[?#]/.test(endpoint.href)) {
+  const reference = endpoint?.hostname === 'api.dev.runwayml.com' || endpoint?.hostname === 'openrouter.ai' ||
+    opts.customModels?.some(m => referenceProtocol(m.compatible?.declared.protocol));
+  if (reference && (!endpoint || endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || /[?#]/.test(endpoint.href))) {
     throw new Error('Invalid compatible catalog endpoint.');
   }
   const request = requestCompatibleApi({ ...opts, signal }, '/models').then(async res => {
@@ -216,7 +220,6 @@ export function clearCompatibleModelsCache(providerId?: string): void {
 
 export async function listCompatibleModels(opts: CatalogRequest & {
   providerId: string;
-  customModels?: ModelDescriptor[];
   defaultVideoModel?: string;
   onCatalogFailure?: (error?: unknown, retryAt?: () => number) => void;
 }): Promise<ModelDescriptor[]> {

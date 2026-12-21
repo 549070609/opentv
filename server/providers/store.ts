@@ -1329,7 +1329,7 @@ export class ProviderService {
         }
       } else if (provider.kind === 'openai-compatible') {
         if (!baseUrl) return { ok: false, message: 'Base URL is required.' };
-        if (!input.catalogOnly) return testCompatibleConnection({ providerId: id, baseUrl, apiKey });
+        if (!input.catalogOnly) return testCompatibleConnection({ providerId: id, baseUrl, apiKey, customModels: provider.customModels });
         let failed = false;
         models = await listCompatibleModels({
           providerId: id, baseUrl, apiKey, preview: true,

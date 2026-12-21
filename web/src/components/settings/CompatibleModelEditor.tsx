@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
+import { referenceProtocol } from '@shared/video-references';
 import { compatibleVideoProtocol, isManualCompatibleModel } from '@shared/compatible-provider';
 import { compatibleInputLimit, readCompatibleDeclaration } from '@shared/compatible-capabilities';
 import type { CompatibleModelDeclaration, CompatibleProtocol, ModelDescriptor, ModelModality, ProviderConfig } from '@shared/types';
@@ -63,6 +64,8 @@ function DeclarationFields({ provider, models, id, busy, onSave, onClose }: Prop
   const [protocol, setProtocol] = useState<CompatibleProtocol | undefined>(prior.protocol);
   const showImages = type === 'image' || type === 'video';
   const showVideos = type === 'video';
+  const automatic = type === 'video' ? compatibleVideoProtocol(provider.id, provider.baseUrl ?? '', id) : 'unsupported';
+  const showAudio = showVideos && referenceProtocol(protocol ?? automatic);
   const initialLimit = (key: 'maxInputImages' | 'maxInputVideos' | 'maxInputAudio') =>
     String(compatibleInputLimit(old?.capabilities?.[key], prior[key]) ?? '');
   const [images, setImages] = useState(() => showImages ? initialLimit('maxInputImages') : '');
@@ -80,11 +83,10 @@ function DeclarationFields({ provider, models, id, busy, onSave, onClose }: Prop
     const sameType = old?.modality === type;
     // Legacy custom entries predate compatible metadata and carry modes directly on the row.
     const sameProtocol = sameType && protocol === prior.protocol;
-    const automatic = type === 'video' ? compatibleVideoProtocol(provider.id, provider.baseUrl ?? '', id) : 'unsupported';
     const declared: CompatibleModelDeclaration = {
       ...(sameProtocol ? prior : { available: prior.available }), modality: type, protocol,
       maxInputImages: showImages && images ? Number(images) : undefined,
-      maxInputAudio: showVideos && audio ? Number(audio) : undefined,
+      maxInputAudio: showAudio && audio ? Number(audio) : undefined,
       maxInputVideos: showVideos && videos ? Number(videos) : undefined,
     };
     if (sameProtocol && !old.compatible && old.supportsAudioOutput !== undefined) {
@@ -126,7 +128,7 @@ function DeclarationFields({ provider, models, id, busy, onSave, onClose }: Prop
     onSave([...others, row]);
   };
   const invalidLimit = (value: string) => value !== '' && (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)));
-  const invalid = (showImages && invalidLimit(images)) || (showVideos && (invalidLimit(videos) || invalidLimit(audio)));
+  const invalid = (showImages && invalidLimit(images)) || (showVideos && invalidLimit(videos)) || (showAudio && invalidLimit(audio));
   return (
     <>
       <div className="otv-sc-form-grid">
@@ -153,7 +155,7 @@ function DeclarationFields({ provider, models, id, busy, onSave, onClose }: Prop
         </div>
         {showImages && limit(t.images, images, setImages)}
         {showVideos && limit(t.videos, videos, setVideos)}
-        {showVideos && limit(t.audio, audio, setAudio)}
+        {showAudio && limit(t.audio, audio, setAudio)}
       </div>
       <div className="otv-sc-connection">{invalid ? t.invalid : t.hint}</div>
       <div className="otv-sc-row-actions" style={{ justifyContent: 'flex-end' }}>
