@@ -7,7 +7,7 @@ import {
   requiresSpecializedModel,
 } from '../../../../shared/account-models.ts';
 import { compatibleImageCount } from '../../../../shared/compatible-image-inputs.ts';
-import { compatibleFailure, type CompatibleFailure } from '../../../../shared/compatible-failure.ts';
+import { compatibleFailure, isCompatibleKeyDisable, type CompatibleFailure } from '../../../../shared/compatible-failure.ts';
 import {
   compatibleMediaFallback, compatibleVideoResolution,
   isArkMediaModel, isArkProvider,
@@ -563,15 +563,12 @@ export function evaluateNodeModelAvailability(
     if (failure) {
       const reason = describeCompatibleFailure(failure, channel, isZh);
       // The Run action opens setup for signed-out BYOK users, including credential-gated rows.
-      if (failure.code === 'missing_source' ||
-          (failure.code === 'missing_key' && confirmedSignedOut && !isByokProviderConfigured(channel))) {
+      if (failure.code === 'missing_source' || (failure.code === 'missing_key' && confirmedSignedOut)) {
         return { ready: true, catalogState, notice: { code: failure.code, message: reason } };
       }
-      // A key added since the last catalog refresh supersedes its credential-only disable.
-      if (!(failure.code === 'disabled' && channel.enabled && /API key is missing/i.test(currentModel?.disabledReason ?? ''))) {
-        const kind = isByokProviderConfigured(channel) ? 'model_disabled' : 'byok_model_unavailable';
-        return { ready: false, catalogState, kind, reason, failure };
-      }
+      const kind = failure.code === 'missing_key' || !isByokProviderConfigured(channel)
+        ? 'byok_model_unavailable' : 'model_disabled';
+      return { ready: false, catalogState, kind, reason, failure };
     }
   }
   if (node.type === 'audio' && isArkProvider(node.data.providerId ?? '', channel?.baseUrl ?? '')) {
@@ -834,7 +831,7 @@ export function evaluateNodeModelAvailability(
         (currentModel.providerKind === 'openai-compatible' &&
           (!currentModelDisabledReason || /API key/i.test(currentModelDisabledReason)) &&
           (!isByokProviderConfigured(currentModelProvider) ||
-            /API key is missing/i.test(currentModelDisabledReason)))),
+            isCompatibleKeyDisable(currentModelDisabledReason)))),
   );
   if (currentModel && !isModelAvailable(currentModel) && !isCredentialGatedByokModel) {
     return {

@@ -345,7 +345,8 @@ test('a keyless video is disabled in canvas preflight even on a keyless-ready te
     accountStatus: null, modelsLoaded: true, modelWarnings: [], forExecution: true, isZh: false,
   });
   assert.ok(!result.ready);
-  assert.equal(result.kind, 'model_disabled');
+  assert.equal(result.kind, 'byok_model_unavailable');
+  assert.equal(result.failure?.code, 'missing_key');
 });
 
 test('an offline keyless catalog cannot block an unbound keyed video route', async t => {

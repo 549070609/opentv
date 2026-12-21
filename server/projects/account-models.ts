@@ -224,7 +224,7 @@ export async function loadGraphModels(
           if (failure?.code === 'missing_source') continue;
           if (failure) {
             const reason = (['en-US', 'zh-CN'] as const)
-              .map(locale => compatibleFailureMessage(failure, compatibleFailureCopy[locale], targetProvider.name)).join(' ');
+              .map(locale => compatibleFailureMessage(failure, compatibleFailureCopy[locale], targetProvider.name?.trim() || targetProvider.id)).join(' ');
             blockedNodes.push({ nodeId: id, label: data.label, modality: type, failure, reason });
             continue;
           }

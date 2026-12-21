@@ -1,6 +1,6 @@
 import { arkImageFeatures, compatibleImageSpec } from './ark-image.ts';
 import copy from './compatible-failure.json' with { type: 'json' };
-import { isArkProvider, requiresCompatibleKey } from './compatible-provider.ts';
+import { compatibleVideoProtocol, isArkProvider, requiresCompatibleKey } from './compatible-provider.ts';
 import { canonicalizeAudioRequest, canonicalizeImageMode, canonicalizeVideoMode } from './model-capabilities.ts';
 import type { CanvasNodeData, ModelCatalogWarning, ModelDescriptor, ModelModality, ProviderConfig } from './types.ts';
 
@@ -32,6 +32,11 @@ export function editFailure(model: ModelDescriptor): CompatibleFailure {
   return { code: 'unconfirmed' };
 }
 
+// Both messages are produced by catalog discovery before a key is saved.
+export function isCompatibleKeyDisable(reason?: string) {
+  return /API key is missing|require an API key/i.test(reason ?? '');
+}
+
 export function compatibleFailure(input: {
   provider: ProviderConfig;
   model?: ModelDescriptor;
@@ -50,19 +55,23 @@ export function compatibleFailure(input: {
   if (provider.credentialError || (needsKey && !provider.hasApiKey && !provider.apiKey?.trim())) return { code: 'missing_key' };
   if (info?.source !== 'manual' && (input.catalogError || warnings.some(w => w.providerId === id &&
       (!w.modality || w.modality === modality) && (w.code === 'provider_catalog_failed' || w.code === 'media_catalog_failed')))) {
+    // Match pinnedCompatibleVideo: native video senders can resolve an exact ID without discovery.
+    if (modality === 'video' && !model && data.providerId === id && data.model) {
+      const protocol = compatibleVideoProtocol(id, baseUrl, data.model);
+      if (protocol === 'ark-video' || protocol === 'agnes-video') return;
+    }
     return { code: 'stale_catalog' };
   }
   if (!model) return;
   if (info?.declared.available === false) return { code: 'disabled' };
+  if (info && (info.protocol === 'unsupported' || !model.supportedModes?.length)) return { code: 'missing_endpoint' };
+  if (model.available === false && !isCompatibleKeyDisable(model.disabledReason)) return { code: 'disabled' };
   const mode = canonicalizeImageMode(data.mode);
   if (modality === 'image' && images === 0 && (mode === 'image-to-image' || mode === 'upscale')) {
     return { code: 'missing_source' };
   }
-  if (info?.protocol === 'unsupported') return { code: 'missing_endpoint' };
   if (modality === 'image' && mode !== 'upscale' && (images || mode === 'image-to-image') &&
       info && !model.supportedModes?.includes('image-to-image')) return editFailure(model);
-  if (info && !model.supportedModes?.length) return { code: 'missing_endpoint' };
-  if (model.available === false) return { code: 'disabled' };
 
   if (modality !== 'image') {
     // Do not guess a video mode from an incomplete graph.
@@ -73,12 +82,15 @@ export function compatibleFailure(input: {
     if (requested === 'reference-to-video' && images && limit && images > limit) return { code: 'image_limit', limit };
     return;
   }
-  if (mode === 'upscale' && data.outscale !== undefined && !model.capabilities?.outscales?.includes(data.outscale)) {
+  const ark = isArkProvider(id, baseUrl);
+  const scales = model.capabilities?.outscales;
+  if (mode === 'upscale' && data.outscale !== undefined && (!ark || scales?.length) && !scales?.includes(data.outscale)) {
     return { code: 'unsupported_scale', scale: data.outscale };
   }
-  const { error } = compatibleImageSpec(id, baseUrl, model, data, images);
+  // Ignore only the stale credential flag. The sender still checks mode, image count and size.
+  const entry = model.available === false ? { ...model, available: true } : model;
+  const { error } = compatibleImageSpec(id, baseUrl, entry, data, images);
   if (!error) return;
-  const ark = isArkProvider(id, baseUrl);
   const limit = mode === 'upscale' ? 1 : ark ? arkImageFeatures(model.id, model)?.capabilities.maxInputImages
     : Math.min(16, model.capabilities?.maxInputImages ?? 16);
   if (images && limit && images > limit) return { code: 'image_limit', limit };

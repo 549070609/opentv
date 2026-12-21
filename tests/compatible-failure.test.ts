@@ -181,3 +181,123 @@ test('a stale keyless catalog row explains the key without blocking signed-out p
   assert.equal(restored.ready, true);
   assert.equal(restored.notice, undefined);
 });
+
+const signedOut = { signedIn: false, mode: 'byok' as const, connectorInstalled: false, checkedAt: '' };
+const ark = { ...relay, id: 'volcengine-ark', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3' };
+const [seedream] = compatibleCatalog({ providerId: ark.id, baseUrl: ark.baseUrl },
+  readCompatibleCatalog([{ id: 'doubao-seedream-5-0-pro-260915' }]));
+const [clip, effect, editOnly] = compatibleCatalog({ providerId: relay.id, baseUrl: relay.baseUrl! }, readCompatibleCatalog([
+  { id: 'studio-clip', modality: 'video' },
+  { id: 'eleven_text_to_sound_v2' },
+  { id: 'edit-only-alias', modality: 'image', capabilities: { supported_modes: ['image-to-image'] } },
+]));
+
+async function projectIssue(params: Params) {
+  const entry = params.models[0];
+  const service = {
+    listProviders: async () => params.providers,
+    mediaCatalog: async () => () => ({ entry, model: entry.id, providerId: entry.providerId }),
+  } as unknown as ProviderService;
+  const routing = await loadGraphModels(service, [{ ...params.node.data, type: params.node.type }]);
+  assert.ok(routing);
+  return routing.report([params.node], params.canvas).blockedNodes?.[0];
+}
+
+for (const [entry, mode, reason] of [
+  [clip, 'text-to-video', 'Compatible videos require an API key.'],
+  [effect, 'text-to-sfx', 'Sound effects require an API key.'],
+] as const) {
+  const stale = { ...entry, available: false, disabledReason: reason };
+  test(mode + ' keeps signed-out setup reachable and classifies the missing key as BYOK', () => {
+    const params = request(stale, mode, 0);
+    params.providers = [{ ...relay, hasApiKey: false }];
+    const setup = evaluateCanvasNodeAvailability({ ...params, accountStatus: signedOut });
+    assert.equal(setup.ready, true);
+    assert.equal(setup.notice?.code, 'missing_key');
+    const blocked = evaluateCanvasNodeAvailability({ ...params, accountStatus: { ...signedOut, signedIn: true } });
+    assert.equal(blocked.ready, false);
+    assert.equal(blocked.kind, 'byok_model_unavailable');
+    assert.equal(blocked.failure?.code, 'missing_key');
+  });
+
+  test(mode + ' recovers after key setup while the old catalog row is still present', () => {
+    const params = request(stale, mode, 0);
+    assert.equal(evaluateCanvasNodeAvailability(params).ready, true);
+    assert.equal(stale.available, false);
+    params.node.data.mode = entry === clip ? 'video-extend' : 'text-to-speech';
+    blocked(params, { code: 'missing_endpoint' }, /endpoint/, /接口/);
+  });
+}
+
+test('a credential read error keeps setup reachable even when the relay normally accepts keyless images', () => {
+  const params = request(limited);
+  params.providers = [{ ...relay, credentialError: 'API_KEY_UNREADABLE' }];
+  const setup = evaluateCanvasNodeAvailability({ ...params, accountStatus: signedOut });
+  assert.equal(setup.ready, true);
+  assert.equal(setup.notice?.code, 'missing_key');
+  const pending = evaluateCanvasNodeAvailability(params);
+  assert.equal(pending.ready, false);
+  assert.equal(pending.kind, 'byok_model_unavailable');
+});
+
+test('restored keys do not bypass image count and size checks on stale entries', () => {
+  const stale = { ...limited, providerId: 'openai', available: false, disabledReason: 'OpenAI API key is missing.' };
+  const params = request(stale, 'edit', 2);
+  params.providers = [{ ...relay, id: 'openai' }];
+  blocked(params, { code: 'image_limit', limit: 1 }, /at most 1 input image/, /最多.*1 张/);
+  params.node.data.inputAssets?.pop();
+  assert.equal(evaluateCanvasNodeAvailability(params).ready, true);
+  const invalid = request({ ...seedream, available: false, disabledReason: 'Ark API key is missing.' });
+  invalid.providers = [ark];
+  invalid.node.data.resolution = '4K';
+  blocked(invalid, { code: 'unsupported_spec' }, /resolution/, /分辨率/);
+});
+
+test('Seedream uses resolution for upscaling unless explicit scales are declared', async () => {
+  const params = request(seedream, 'upscale');
+  params.providers = [ark];
+  Object.assign(params.node.data, { outscale: 2, resolution: '2K' });
+  assert.equal(evaluateCanvasNodeAvailability(params).ready, true);
+  assert.equal(await projectIssue(params), undefined);
+  const restricted = { ...seedream, capabilities: { ...seedream.capabilities, outscales: [4] } };
+  blocked({ ...params, models: [restricted] }, { code: 'unsupported_scale', scale: 2 }, /2×/, /2 倍/);
+});
+
+for (const [provider, id] of [
+  [ark, 'doubao-seedance-2-5-flash-261115'],
+  [{ ...relay, id: 'agnes', baseUrl: 'https://api.agnes-ai.cn/v1' }, 'agnes-video-2.5-flash'],
+] as const) {
+  test('a pinned native video remains usable during failed discovery on ' + provider.id, () => {
+    const params = request({ ...clip, id, providerId: provider.id }, 'text-to-video', 0);
+    params.models = [];
+    params.providers = [provider];
+    params.modelWarnings = [{ providerId: provider.id, code: 'provider_catalog_failed', message: 'offline' }];
+    assert.equal(evaluateCanvasNodeAvailability(params).ready, true);
+    const keyless = { ...params, providers: [{ ...provider, hasApiKey: false }], accountStatus: { ...signedOut, signedIn: true } };
+    blocked(keyless, { code: 'missing_key' }, /API key/, /API Key/);
+    params.node.data.model = 'unknown-clip';
+    blocked(params, { code: 'stale_catalog' }, /catalog/, /目录/);
+  });
+}
+
+for (const [entry, code] of [
+  [editOnly, 'missing_endpoint'],
+  [{ ...limited, compatible: { ...limited.compatible!, protocol: 'unsupported' } }, 'missing_endpoint'],
+  [{ ...limited, available: false, disabledReason: 'Disabled by policy.' }, 'disabled'],
+] as const) {
+  test('an unwired model still reports ' + code + ' for ' + (entry.disabledReason ?? entry.id), async () => {
+    for (const mode of ['image-to-image', 'upscale']) {
+      const params = request(entry, mode, 0);
+      assert.equal((await projectIssue(params))?.failure?.code, code);
+      const result = evaluateCanvasNodeAvailability(params);
+      assert.equal(result.ready, false);
+      assert.equal(result.failure?.code, code);
+    }
+  });
+}
+
+test('the project report uses the provider ID when the display name is blank', async () => {
+  const params = request(limited);
+  params.providers = [{ ...relay, enabled: false, name: '' }];
+  assert.match((await projectIssue(params))!.reason, /studio.*studio/);
+});
