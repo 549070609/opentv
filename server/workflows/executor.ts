@@ -1302,6 +1302,7 @@ export class WorkflowExecutor {
     plannedUpstreamNodeIds?: ReadonlySet<string>,
     canAccessProject?: ProjectAccess,
     signal?: AbortSignal,
+    model?: ModelDescriptor,
   ): Promise<{
     promptParts: string[];
     shots: EditorShot[];
@@ -1333,7 +1334,7 @@ export class WorkflowExecutor {
     }>;
   }> {
     const projectId = project.id;
-    canvas = await localizeTemplateInputs(this.store, project, canvas, node, plannedUpstreamNodeIds, canAccessProject, signal);
+    canvas = await localizeTemplateInputs(this.store, project, canvas, node, plannedUpstreamNodeIds, canAccessProject, signal, model);
     const byId = new Map(canvas.nodes.map((n) => [n.id, n]));
     const incomingEntries = canvas.edges
       .filter((e) => e.target === node.id)
@@ -1929,10 +1930,7 @@ export class WorkflowExecutor {
     const upstream = await this.collectUpstreamInputs(
       project, canvas, effectiveNode, plannedUpstreamNodeIds, canAccessProject, signal,
     );
-    const combinedPrompt = await this.composePrompt(
-      effectiveNode,
-      upstream.promptParts,
-    );
+    const combinedPrompt = await this.composePrompt(effectiveNode, upstream.promptParts);
     const hasDirectOrMissingImage =
       upstream.directImagePaths.length > 0 || upstream.missingDirectImages.length > 0;
     const videoMode = effectiveNode.type === 'video'
@@ -1967,13 +1965,21 @@ export class WorkflowExecutor {
       });
       if (issue) throw new NodeValidationError(issue.message, issue.code);
     };
-    // The catalog may resolve an alias or provider default to an edit. Keep both
-    // sets of inputs until the existing preflight lookup chooses the actual mode.
-    if (!effectiveNode.data.mode?.trim() && (videoMode === 'text-to-video' || videoMode === 'image-to-video')) {
-      context.inferredEdit = this.buildModelValidationContext(effectiveNode, upstream, project, 'video-to-video');
-      if (upstream.videoClipPaths.length || upstream.missingVideos.length) context.validateVideoInputs = validate;
+    // Only fetch an otherwise unused template video once preflight resolves an edit.
+    const mayInferEdit = !effectiveNode.data.mode?.trim() && (videoMode === 'text-to-video' || videoMode === 'image-to-video');
+    const deferred = mayInferEdit && (upstream.videoClipPaths.length || upstream.missingVideos.length);
+    if (!deferred) await validate(false);
+    if (mayInferEdit) {
+      context.validateVideoInputs = async edit => {
+        if (!edit && !deferred) return;
+        if (edit && upstream.missingVideos.some(item => item.relativePath?.startsWith('remote/'))) {
+          Object.assign(upstream, await this.collectUpstreamInputs(
+            project, canvas, effectiveNode, plannedUpstreamNodeIds, canAccessProject, signal, edit));
+        }
+        await validate(Boolean(edit));
+        if (edit) Object.assign(context, this.buildModelValidationContext(effectiveNode, upstream, project, 'video-to-video'));
+      };
     }
-    if (!context.validateVideoInputs) await validate(false);
     return { upstream, combinedPrompt, videoMode, firstFramePath, lastFramePath, context };
   }
 
@@ -2212,12 +2218,7 @@ export class WorkflowExecutor {
     const accepted = switched ? undefined : outstanding;
     let invalidInputs: unknown;
     const inputs = accepted ? undefined : await this.prepareAndValidateNodeInputs(
-      project,
-      canvas,
-      effectiveNode,
-      undefined,
-      options.signal,
-      options.canAccessProject,
+      project, canvas, effectiveNode, undefined, options.signal, options.canAccessProject,
     ).catch(error => { // Changed settings still check the original order. Only a new order needs valid inputs.
       if (!switched) throw error;
       invalidInputs = error;
@@ -2229,7 +2230,7 @@ export class WorkflowExecutor {
       ? priorState(canvas, nodeId) : undefined;
     const plannedPrompt = inputs?.combinedPrompt ?? accepted?.take.prompt ?? '';
     const combinedPrompt = state ? plannedPrompt + '\n' + state.prompt : plannedPrompt;
-    let validationContext: NodeModelValidationContext = inputs?.context ?? {};
+    const validationContext: NodeModelValidationContext = inputs?.context ?? {};
     const startGeneration = () => trace.start({
       workId: project.id, nodeType: effectiveNode.type,
       chatId: options.tracking?.chatId, turnId: options.tracking?.turnId,
@@ -2248,8 +2249,11 @@ export class WorkflowExecutor {
     try {
       if (inputs) {
         const contexts = new Map([[effectiveNode.id, validationContext]]);
-        editModel = (await validateBindings(this.providers, [effectiveNode], options.signal, contexts))?.get(effectiveNode.id);
-        if (editModel && validationContext.inferredEdit) validationContext = validationContext.inferredEdit;
+        const bindings = await validateBindings(this.providers, [effectiveNode], options.signal, contexts).catch(error => {
+          if (!switched || !(error instanceof NodeValidationError)) throw error;
+          invalidInputs = error;
+        });
+        editModel = bindings?.get(effectiveNode.id);
       }
     } catch (error) {
       const terminalError = options.externalMcp && options.signal?.aborted ? new CancelledNodeRun('Node run cancelled', { cause: error }) : error;
@@ -2425,7 +2429,7 @@ export class WorkflowExecutor {
           throw new NodeValidationError('Confirm a new order on the video node. Another charge may apply. / 请在视频节点确认重新下单，可能重复扣费。');
         }
       }
-      if (!inputs && invalidInputs) throw invalidInputs;
+      if (invalidInputs) throw invalidInputs;
       if (!inputs) throw new NodeValidationError('Video order unavailable / 视频订单不可用');
       const { upstream } = inputs;
       const videoMode = editModel ? 'video-to-video' : inputs.videoMode;
@@ -2764,7 +2768,7 @@ export class WorkflowExecutor {
             : combinedPrompt ||
               'smooth cinematic camera movement, natural atmospheric motion';
 
-        const inputKey = videoOrderInputKey(project, canvas, requestedNode);
+        const inputKey = videoOrderInputKey(project, canvas, requestedNode, editModel);
         const batchCount = supersededOrder ? 1 : Math.max(1, Math.min(4, Math.round(effectiveNode.data.batchCount ?? 1)));
         const savedRefs: AssetRef[] = [];
         let totalVideoCost = 0;

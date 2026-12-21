@@ -3477,9 +3477,10 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
             (rawModel || data.providerId || inputs?.image || inputs?.lastImage || inputs?.referenceImages.length || inputs?.video)))) {
           const { model, provider } = await resolveBinding();
           if (provider.kind === 'openai-compatible') {
-            const selected = context.inferredEdit && isCompatibleVideoEdit(data, model) ? context.inferredEdit : context;
+            // Validate the actual source before enforcing the sender's one-video contract.
+            if (isCompatibleVideoEdit(data, model)) await context.validateVideoInputs?.(model);
             const edit = compatibleEditRequest(model, {
-              ...selected.videoInputs, mode: selected.mode, nodeMode: data.mode, videoEditInputs: selected.videoEditInputs, prompt: data.prompt ?? '',
+              ...context.videoInputs, mode: context.mode, nodeMode: data.mode, videoEditInputs: context.videoEditInputs, prompt: data.prompt ?? '',
               extraParams: { seed: data.seed, negative_prompt: data.negativePrompt || undefined },
             });
             if (edit) {

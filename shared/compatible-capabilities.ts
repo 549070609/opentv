@@ -122,6 +122,8 @@ export function readCompatibleCatalog(data: readonly unknown[]) {
     if (!prior) rows.set(key, declaration);
     else {
       if (declaration.available === false) prior.available = false;
+      if (declaration.supportsVideoEdits === false) prior.supportsVideoEdits = false;
+      if (declaration.supportsVideoEditImages === false) prior.supportsVideoEditImages = false;
       if (declaration.supportsReferenceImages === false) prior.supportsReferenceImages = false;
       prior.maxInputImages = compatibleInputLimit(prior.maxInputImages, declaration.maxInputImages);
       prior.maxInputVideos = compatibleInputLimit(prior.maxInputVideos, declaration.maxInputVideos);

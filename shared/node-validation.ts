@@ -978,12 +978,16 @@ export function connectedImageAssets(source: CanvasNode, targetType: NodeType, h
   }
 }
 
-export function isCompatibleVideoEdit(data: CanvasNodeData, model?: ModelDescriptor) {
+// An accepted order retains the resolved ID and protocol even when the catalog is offline.
+export type VideoInputModel = Pick<ModelDescriptor, 'id' | 'providerKind'> & {
+  compatible?: Pick<NonNullable<ModelDescriptor['compatible']>, 'protocol'>;
+};
+export function isCompatibleVideoEdit(data: CanvasNodeData, model?: VideoInputModel) {
   return model?.compatible?.protocol === 'openai-videos' &&
     (data.mode?.trim() ? canonicalizeVideoMode(data.mode) : normalizeVideoMode(undefined, model.id)) === 'video-to-video';
 }
 
-export function resolveCanvasVideoMode(canvas: CanvasDocument | undefined, node: CanvasNode, hasImage = false, resolved?: ModelDescriptor) {
+export function resolveCanvasVideoMode(canvas: CanvasDocument | undefined, node: CanvasNode, hasImage = false, resolved?: VideoInputModel) {
   if (isCompatibleVideoEdit(node.data, resolved) && !node.data.mode?.trim()) return 'video-to-video';
   const { mode, model, inputAssets } = node.data;
   const seedance = isSeedanceModel(model ?? '');
@@ -1041,7 +1045,7 @@ export function collectConsumedNodeMediaRefs(
     overrides?: Record<string, unknown>;
     plannedUpstreamNodeIds?: ReadonlySet<string>;
     entities?: readonly StoryEntity[];
-    model?: ModelDescriptor;
+    model?: VideoInputModel;
   } = {},
 ): ConsumedMediaRef[] {
   const effectiveNode = applyNodeOverrides(node, options.overrides);

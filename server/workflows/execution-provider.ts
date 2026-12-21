@@ -1,7 +1,7 @@
 import type { ProviderGatewayLike } from './executor.ts';
 import { assertValidMediaInputs, type MediaInputCheckItem } from '../media/validate-media.ts';
 import { NodeValidationError, type explicitFrameIssue } from '../../shared/node-validation.ts';
-import type { AspectRatio, CanvasNode } from '../../shared/types.ts';
+import type { AspectRatio, CanvasNode, ModelDescriptor } from '../../shared/types.ts';
 import type { ExecutionOptions } from './execution-guard.ts';
 
 // Use the same provider for preflight and generation without mutating the stored node.
@@ -53,8 +53,7 @@ export interface NodeModelValidationContext {
   hasLastFrame?: boolean;
   hasReferenceImages?: boolean;
   videoEditInputs?: VideoEditInputs;
-  inferredEdit?: NodeModelValidationContext;
-  validateVideoInputs?: (inferred: boolean) => Promise<void>;
+  validateVideoInputs?: (edit?: ModelDescriptor) => Promise<void>;
   lockChecks?: MediaInputCheckItem[];
   hasVideoInput?: boolean;
   hasAudioInput?: boolean;
@@ -73,7 +72,7 @@ export async function validateBindings(gateway: ProviderGatewayLike, nodes: Canv
   const bindings = await gateway.validateMediaBindings?.(nodes, signal, contexts);
   for (const [id, context] of contexts) {
     const edit = bindings?.get(id);
-    await context.validateVideoInputs?.(Boolean(edit));
+    if (!edit) await context.validateVideoInputs?.();
     if (context.lockChecks?.length && !edit) {
       await assertValidMediaInputs(context.lockChecks, { signal });
     }

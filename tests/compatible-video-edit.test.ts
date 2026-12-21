@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { videoOrderInputsChanged } from '../shared/video-order-inputs.ts';
+import { VideoPendingError } from '../server/providers/errors.ts';
 import fs from 'node:fs';
 import { evaluateCanvasNodeAvailability } from '../web/src/components/canvas/nodeModelAvailability.ts';
 import { matchMedia } from '../server/providers/media-model.ts';
@@ -9,10 +11,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { generateOpenAIVideo } from '../server/providers/compatible-video.ts';
-import { collectConsumedNodeMediaRefs, mediaHealthKey, validateCanvasNodeMediaHealth } from '../shared/node-validation.ts';
+import { collectConsumedNodeMediaRefs, mediaHealthKey, NodeValidationError, validateCanvasNodeMediaHealth } from '../shared/node-validation.ts';
 import { captureRunInputs, reviewRun } from '../server/workflows/run-review.ts';
 import { reviewModel, reviewRow, videoChoices } from '../shared/run-review.ts';
-import { ProjectStore } from '../server/projects/store.ts';
+import { clientProject, ProjectStore } from '../server/projects/store.ts';
 import { createWorkflowProviderAdapter, ProviderService } from '../server/providers/store.ts';
 import { WorkflowExecutor } from '../server/workflows/executor.ts';
 import { compatibleCatalog, readCompatibleCatalog } from '../shared/compatible-capabilities.ts';
@@ -20,6 +22,7 @@ import { modelMatchesMediaMode } from '../shared/model-capabilities.ts';
 import { makeValidPng, VALID_MP4_BUFFER as video, VALID_WAV_BUFFER as audio } from './fixtures/media.ts';
 
 const providerId = 'edit-studio';
+const templateUrl = 'https://files.tapnow.art/clip.mp4';
 const baseUrl = 'https://edit.example.invalid/v1';
 const model = 'studio-v1';
 const request = { providerId, model, mode: 'video-to-video', prompt: 'Make it snow', video };
@@ -35,6 +38,7 @@ async function setup(t: TestContext, uncertain = false) {
   await service.upsertProvider({ id: providerId, kind: 'openai-compatible', baseUrl, apiKey: 'fixture' });
   const calls: string[] = [];
   const posts: FormData[] = [];
+  const responses: { onPost?: () => void; pending?: boolean } = {};
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     if (url === baseUrl + '/models') return Response.json({ data: [
       { ...row, id: 'studio/video-to-video' },
@@ -43,16 +47,19 @@ async function setup(t: TestContext, uncertain = false) {
       { id: 'no-styles', type: 'video', capabilities: { ...capabilities, edit_reference_images: false, reference_images: true } },
     ] });
     calls.push(url);
+    if (url === templateUrl) return new Response(video);
+    if (init.method !== 'POST' && responses.pending) return Response.json({ id: 'take/one', status: 'queued' });
     if (init.method === 'POST') {
       if (uncertain) throw new Error('timeout');
       assert.ok(init.body instanceof FormData);
       posts.push(init.body);
+      responses.onPost?.();
       const id = posts.length === 1 ? 'take/one' : 'take/' + posts.length;
       return Response.json({ id, status: posts.length === 1 && init.body.has('reference_images') ? 'queued' : 'completed' });
     }
     return url.endsWith('/content') ? new Response(video) : Response.json({ id: 'take/one', status: 'completed' });
   });
-  return { service, calls, posts, root };
+  return { service, calls, posts, root, responses };
 }
 
 test('edits require an explicit mode and a sender, never imply extension or frame generation', () => {
@@ -576,3 +583,115 @@ test('a source header read error does not expose the file path', async t => {
   assert.equal(read.mock.callCount(), 1);
   assert.deepEqual(calls, []);
 });
+
+for (const phase of ['review', 'execution']) {
+  test(phase + ' localizes an inferred edit template video without modifying the graph', async t => {
+    const { store, ids, node, service, source, models, posts, calls } = await inferredEdit(t, phase === 'review' ? 'SnowCut' : undefined);
+    const ref = { ...source, url: templateUrl, relativePath: 'remote/clip.mp4' };
+    const upstream = { ...node, id: 'template', data: { ...node.data, inputAssets: [], outputAssets: [ref] } };
+    const edit = { ...node, data: { ...node.data, inputAssets: [] } };
+    await store.updateCanvas(...ids, { nodes: [upstream, edit], edges: [{ id: 'source', source: upstream.id, target: edit.id }] });
+    const canvas = await store.getCanvas(...ids);
+    if (phase === 'review') {
+      const snapshot = await captureRunInputs(store, await store.getProject(ids[0]), canvas, edit, undefined, undefined, reviewModel(edit, models));
+      assert.equal(snapshot.files.length, 1);
+    } else {
+      await new WorkflowExecutor(store, createWorkflowProviderAdapter(service)).runNode(...ids, node.id);
+      assert.deepEqual(Buffer.from(await (posts[0].get('video') as File).arrayBuffer()), video);
+    }
+    assert.equal(calls.filter(url => url === templateUrl).length, 1);
+    assert.equal((await store.getCanvas(...ids)).nodes[0].data.outputAssets?.[0].relativePath, ref.relativePath);
+  });
+}
+
+async function pendingEdit(t: TestContext, explicit = false) {
+  const fixture = await inferredEdit(t, explicit ? model : 'SnowCut');
+  const { store, ids, node, service, responses } = fixture;
+  if (explicit) {
+    await store.updateCanvas(...ids, { nodes: [{ ...node, data: { ...node.data, mode: 'video-to-video' } }] });
+  }
+  const executor = new WorkflowExecutor(store, createWorkflowProviderAdapter(service));
+  const controller = new AbortController();
+  responses.onPost = () => controller.abort();
+  await assert.rejects(executor.runNode(...ids, node.id, { signal: controller.signal }));
+  responses.onPost = undefined;
+  responses.pending = true;
+  const project = await store.getProject(ids[0]);
+  const order = project.videoOrders![0];
+  assert.equal(order.status, 'pending');
+  await store.addProjectCost(ids[0], 0, { ...order, waitTimedOut: true });
+  return { ...fixture, executor, project, order };
+}
+
+test('switching an inferred source is visible to client and server while the original order remains pending', async t => {
+  const { store, ids, node, executor, project, posts } = await pendingEdit(t);
+  const replacement = await store.saveAssetBuffer(ids[0], { kind: 'video', buffer: video, filename: 'new.mp4' });
+  const changed = { ...node, data: { ...node.data, inputAssets: [replacement] } };
+  await store.updateCanvas(...ids, { nodes: [changed] });
+  const canvas = await store.getCanvas(...ids);
+  const receipt = clientProject(project).videoOrders![0];
+  assert.equal(videoOrderInputsChanged(receipt, project, canvas, node), false);
+  assert.equal(videoOrderInputsChanged(receipt, project, canvas, changed), true);
+  await assert.rejects(executor.runNode(...ids, node.id), e => e instanceof VideoPendingError && e.inputsChanged);
+  assert.equal(posts.length, 1);
+});
+
+test('a failed timed-out edit can use a replacement source without confirming a duplicate order', async t => {
+  const { store, ids, node, executor, order, posts, responses } = await pendingEdit(t);
+  await store.addProjectCost(ids[0], 0, { ...order, status: 'failed', waitTimedOut: true });
+  const replacement = await store.saveAssetBuffer(ids[0], { kind: 'video', buffer: video, filename: 'new.mp4' });
+  await store.updateCanvas(...ids, { nodes: [{ ...node, data: { ...node.data, inputAssets: [replacement] } }] });
+  responses.pending = false;
+  await executor.runNode(...ids, node.id);
+  assert.equal(posts.length, 2);
+});
+
+test('adding a lock image does not switch an explicit compatible edit order', async t => {
+  const { store, ids, order } = await pendingEdit(t, true);
+  await store.updateProject(ids[0], { entities: [{
+    id: 'actor', kind: 'character', name: 'Actor', description: '', visualPrompt: 'silver', refAssetPath: 'assets/actor.png',
+  }] });
+  await store.updateCanvas(...ids, { consistencyLock: { locked: true, characterIds: ['actor'] } });
+  const canvas = await store.getCanvas(...ids);
+  assert.equal(videoOrderInputsChanged(order, await store.getProject(ids[0]), canvas, canvas.nodes[0]), false);
+});
+
+test('an inferred edit without a source reports the missing video instead of a synthetic mode conflict', async t => {
+  const { store, ids, node, service, posts } = await inferredEdit(t, 'SnowCut');
+  await store.updateCanvas(...ids, { nodes: [{ ...node, data: { ...node.data, inputAssets: [] } }] });
+  await assert.rejects(new WorkflowExecutor(store, createWorkflowProviderAdapter(service)).runNode(...ids, node.id),
+    e => e instanceof NodeValidationError && e.code === 'video_v2v_missing_video');
+  assert.equal(posts.length, 0);
+});
+
+test('an inferred edit with a missing source fails as media validation before submission', async t => {
+  const { store, ids, node, service, source, posts } = await inferredEdit(t);
+  await rm(path.join((await store.getProject(ids[0])).rootDir, source.relativePath));
+  await assert.rejects(new WorkflowExecutor(store, createWorkflowProviderAdapter(service)).runNode(...ids, node.id),
+    e => e instanceof NodeValidationError && e.code === 'media_input_missing');
+  assert.equal(posts.length, 0);
+});
+
+test('a switched draft with a corrupt source still checks the original order first', async t => {
+  const { store, ids, node, executor, project, source, posts, order } = await pendingEdit(t);
+  await writeFile(path.join(project.rootDir, source.relativePath), 'invalid');
+  await store.updateCanvas(...ids, { nodes: [{ ...node, data: { ...node.data, durationSec: 8 } }] });
+  await assert.rejects(executor.runNode(...ids, node.id), e => e instanceof VideoPendingError && e.inputsChanged);
+  await assert.rejects(executor.runNode(...ids, node.id, { confirmedVideoOrderId: order.id }),
+    e => e instanceof NodeValidationError && e.code === 'media_input_corrupt');
+  assert.equal(posts.length, 1);
+});
+
+for (const denial of [{ video_edits: false }, { protocol: 'ark-video' }, { edit_reference_images: false }]) {
+  test('duplicate catalog rows respect ' + JSON.stringify(denial), () => {
+    const duplicate = { id: model, type: 'video', capabilities: denial };
+    const [entry] = compatibleCatalog({ providerId, baseUrl }, readCompatibleCatalog([row, duplicate]));
+    if ('edit_reference_images' in denial) {
+      assert.ok(entry.supportedModes?.includes('video-to-video'));
+      assert.equal(entry.compatible?.declared.supportsVideoEditImages, false);
+      assert.ok(!entry.supportsReferenceImages);
+    } else {
+      assert.ok(!entry.supportedModes?.includes('video-to-video'));
+    }
+  });
+}

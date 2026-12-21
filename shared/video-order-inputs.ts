@@ -1,4 +1,4 @@
-import { collectConsumedNodeMediaRefs } from './node-validation.ts';
+import { collectConsumedNodeMediaRefs, type VideoInputModel } from './node-validation.ts';
 import type { CanvasDocument, CanvasNode, ProjectMetadata, VideoOrder } from './types.ts';
 
 type ProjectInputs = Pick<ProjectMetadata, 'aspectRatio' | 'entities'>;
@@ -31,9 +31,9 @@ function modelKey(model?: string) {
  * The prompt is excluded, so a rerun with an edited prompt still only checks the
  * original order. The key is stored on the order and compared on the next run.
  */
-export function videoOrderInputKey(project: ProjectInputs, canvas: CanvasDocument | undefined, node: CanvasNode): string {
+export function videoOrderInputKey(project: ProjectInputs, canvas: CanvasDocument | undefined, node: CanvasNode, resolved?: VideoInputModel): string {
   const { model, mode, durationSec, resolution, aspectRatio, generateAudio } = node.data;
-  const media = collectConsumedNodeMediaRefs(canvas, node, { entities: project.entities })
+  const media = collectConsumedNodeMediaRefs(canvas, node, { entities: project.entities, model: resolved })
     .map(ref => [ref.sourceProjectId ?? '', ref.kind, ref.relativePath]);
   return JSON.stringify([
     modelKey(model) ?? '', mode?.trim().toLowerCase() ?? '', durationSec ?? 5, resolution?.trim().toLowerCase() ?? '',
@@ -46,13 +46,19 @@ export function videoOrderInputKey(project: ProjectInputs, canvas: CanvasDocumen
  * before the key was stored only compare an explicitly selected model.
  */
 export function videoOrderInputsChanged(
-  order: Pick<VideoOrder, 'inputKey' | 'take' | 'compatible'>,
+  order: Pick<VideoOrder, 'inputKey' | 'compatible'> & { take: Pick<VideoOrder['take'], 'modelId'> },
   project: ProjectInputs,
   canvas: CanvasDocument | undefined,
   node: CanvasNode,
 ): boolean {
   if (order.compatible && node.data.providerId && node.data.providerId !== order.compatible.providerId) return true;
-  if (order.inputKey) return order.inputKey !== videoOrderInputKey(project, canvas, node);
+  if (order.inputKey) {
+    // Compare against the submitted route on both client and server. Recovery
+    // must work before discovery and after the channel default has changed.
+    const resolved: VideoInputModel | undefined = order.compatible?.protocol === 'openai-videos' && order.take?.modelId
+      ? { id: order.take.modelId, providerKind: 'openai-compatible', compatible: order.compatible } : undefined;
+    return order.inputKey !== videoOrderInputKey(project, canvas, node, resolved);
+  }
   const current = modelKey(node.data.model);
   return Boolean(current && current !== modelKey(order.take?.modelId));
 }
