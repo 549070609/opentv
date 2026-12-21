@@ -1,3 +1,4 @@
+import { isSubmissionRejected, submitVideoOnce, type VideoSubmissions } from './video-submission.ts';
 import { currentGeneration } from '../generation-tracking.ts';
 import { dispatcher, initializeCompatibleProxy, proxyOptions } from './compatible-proxy.ts';
 export { configureCompatibleProxy } from './compatible-proxy.ts';
@@ -27,7 +28,7 @@ function cleanBaseUrl(baseUrl: string): string {
   return trimmed;
 }
 
-function compatHeaders(apiKey?: string, extra: Record<string, string> = {}): Record<string, string> {
+export function compatHeaders(apiKey?: string, extra: Record<string, string> = {}): Record<string, string> {
   const headers: Record<string, string> = {
     'User-Agent': 'OpenTV/1.0',
     ...extra,
@@ -38,7 +39,7 @@ function compatHeaders(apiKey?: string, extra: Record<string, string> = {}): Rec
   return headers;
 }
 
-async function compatibleFetch(url: string | URL, init: RequestInit): Promise<Response> {
+export async function compatibleFetch(url: string | URL, init: RequestInit): Promise<Response> {
   if (!proxyOptions) return fetch(url, init);
   if (!dispatcher) initializeCompatibleProxy((await import('undici')).default);
   const options = dispatcher ? { ...init, dispatcher } : init;
@@ -207,9 +208,11 @@ export async function listCompatibleModels(opts: CatalogRequest & {
     const models = compatibleCatalog(opts, rows);
     if (!opts.apiKey?.trim()) {
       for (const model of models) {
-        if (model.compatible?.protocol !== 'elevenlabs-sfx' || model.available === false) continue;
+        if (model.available === false) continue;
+        const video = model.modality === 'video';
+        if (!video && model.compatible?.protocol !== 'elevenlabs-sfx') continue;
         model.available = false;
-        model.disabledReason = model.unavailableReason = 'Sound effects require an API key.';
+        model.disabledReason = model.unavailableReason = video ? 'Compatible videos require an API key.' : 'Sound effects require an API key.';
       }
     }
     return models;
@@ -451,7 +454,7 @@ export async function generateCompatibleText(opts: CompatibleTextOptions, reques
   };
 }
 
-function compatibleErrorDetail(body: unknown, apiKey?: string) {
+export function compatibleErrorDetail(body: unknown, apiKey?: string) {
   const error = (body as ArkTask | null)?.error ?? body as ArkTask['error'];
   const message = typeof error === 'string' ? error :
     [error?.code, error?.message].filter(value => typeof value === 'string').join(' ');
@@ -462,20 +465,26 @@ function compatibleErrorDetail(body: unknown, apiKey?: string) {
 const maxImageBytes = 30 * 1024 * 1024;
 
 export async function arkImageInput(input: string | Buffer, validateOnly = false) {
+  const source = await readCompatibleImage(input, validateOnly);
+  if (typeof source === 'string') return source;
+  return validateOnly ? source.format : toAtlasMediaInput(source.bytes, `image/${source.format}`);
+}
+
+export async function readCompatibleImage(input: string | Buffer, validateOnly = false) {
   let bytes: Buffer;
   if (typeof input === 'string') {
     const value = input.trim();
     if (/^https?:\/\//i.test(value) && URL.canParse(value)) return value;
     if (/^data:/i.test(value)) {
       if (!/^data:image\/(?:png|jpeg|webp|gif|bmp|tiff|heic|heif);base64,[a-z0-9+/]+=*$/i.test(value)) {
-        throw new Error('Invalid Ark source image data URL.');
+        throw new Error('Invalid source image data URL.');
       }
       bytes = Buffer.from(value.slice(value.indexOf(',') + 1), 'base64');
     } else {
-      const file = await open(value, 'r').catch(() => { throw new Error('Cannot read Ark source image. 请检查原图文件。'); });
+      const file = await open(value, 'r').catch(() => { throw new Error('Cannot read source image. 请检查原图文件。'); });
       try {
         const info = await file.stat();
-        if (!info.isFile() || info.size > maxImageBytes) throw new Error('Invalid Ark source image. 请选择不超过 30 MB 的图片。');
+        if (!info.isFile() || info.size > maxImageBytes) throw new Error('Invalid source image. 请选择不超过 30 MB 的图片。');
         bytes = validateOnly ? (await file.read(Buffer.alloc(Math.min(info.size, 12)))).buffer : await file.readFile();
       } finally {
         await file.close();
@@ -489,8 +498,8 @@ export async function arkImageInput(input: string | Buffer, validateOnly = false
     : header.startsWith('RIFF') && header.endsWith('WEBP') ? 'webp' : header.startsWith('GIF8') ? 'gif'
     : header.startsWith('BM') ? 'bmp' : /^(II\x2a\x00|MM\x00\x2a)/.test(header) ? 'tiff'
     : /ftyp(heic|heix)/.test(header) ? 'heic' : /ftyp(mif1|heif)/.test(header) ? 'heif' : undefined;
-  if (!format || bytes.length > maxImageBytes) throw new Error('Invalid or oversized Ark source image. 请选择不超过 30 MB 的有效图片。');
-  return validateOnly ? format : toAtlasMediaInput(bytes, `image/${format}`);
+  if (!format || bytes.length > maxImageBytes) throw new Error('Invalid or oversized source image. 请选择不超过 30 MB 的有效图片。');
+  return { bytes, format };
 }
 
 export async function generateCompatibleImage(opts: ImageGenerationRequest & {
@@ -606,21 +615,16 @@ async function arkVideoContent(opts: ArkVideoOptions) {
   ];
 }
 
-function rememberArkTask(accepted: Map<string, Promise<string>>, key: string, pending: Promise<string>) {
-  accepted.set(key, pending);
-  const forget = () => accepted.delete(key);
-  void pending.then(() => setTimeout(forget, 60 * 60_000).unref(), forget);
-}
-
-export async function generateArkVideo(opts: ArkVideoOptions, accepted: Map<string, Promise<string>>) {
+export async function generateArkVideo(opts: ArkVideoOptions, accepted: VideoSubmissions) {
   const tasks = '/contents/generations/tasks';
   const timeout = AbortSignal.timeout(20 * 60_000);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
   signal.throwIfAborted();
   const { ffmpeg } = await resolveMediaBinaries();
   if (!ffmpeg) throw new Error('Install FFmpeg before generating Ark videos.');
-  const taskRequest = async (endpoint: string, body?: Record<string, unknown>): Promise<ArkTask> => {
+  const taskRequest = async (endpoint: string, body?: Record<string, unknown>, rejected?: () => void): Promise<ArkTask> => {
     const response = await requestCompatibleApi({ ...opts, signal }, endpoint, body);
+    if (isSubmissionRejected(response.status)) rejected?.();
     const task = (response.ok ? await response.json().catch(() => {
       throw new Error('Ark returned invalid video task JSON.');
     }) : await readErrorBody(response)) as ArkTask | undefined;
@@ -640,17 +644,15 @@ export async function generateArkVideo(opts: ArkVideoOptions, accepted: Map<stri
     generate_audio: opts.model.includes('-1-0-') ? undefined : opts.generateAudio,
     seed: opts.extraParams?.seed,
   };
-  const submit = async () => {
-    const { id } = await taskRequest(tasks, payload);
+  const submit = async (rejected: () => void) => {
+    const { id } = await taskRequest(tasks, payload, rejected);
     if (typeof id !== 'string' || !id.trim()) throw new Error('Ark did not return a video task ID.');
     return id;
   };
-  const key = opts.idempotencyKey && createHash('sha256')
-    .update(JSON.stringify([opts.baseUrl, opts.apiKey, opts.idempotencyKey, payload])).digest('hex');
   signal.throwIfAborted();
   await opts.beforeDispatch?.();
-  if (key && !accepted.has(key)) rememberArkTask(accepted, key, submit());
-  const id = await (key ? accepted.get(key)! : submit());
+  signal.throwIfAborted();
+  const id = await submitVideoOnce(accepted, opts, 'ark-video', JSON.stringify(payload), submit);
   for (;;) {
     const task = await taskRequest(`${tasks}/${encodeURIComponent(id)}`);
     if (task.status === 'succeeded') {
