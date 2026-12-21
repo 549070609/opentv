@@ -3870,25 +3870,25 @@ function createAppStore(
     stopLoginPoll?.();
     fallbackLoginId = undefined;
     set({ loginNotice: 'starting' });
-    try {
-      await api.cancelAccountLogin(id);
-    } catch {
-      if (attempt === loginAttempt) {
-        set({ loginNotice: 'network_error' });
-        void get().refreshAccount(true, { skipModels: true });
-      }
-      return;
-    }
+    const cancelled = await api.cancelAccountLogin(id).then(() => true, () => false);
     if (attempt !== loginAttempt) return;
     const current = get().accountStatus;
-    if (current?.loginId === id) {
-      stopLoginPoll?.(); // A refresh may have restarted this poll during cancellation.
-      set({ accountStatus: { ...current, loginPending: false, loginId: undefined, authUrl: undefined },
-        loginNotice: 'cancelled', loginIncomplete: true });
-    } else if (get().loginNotice === 'starting') {
-      set({ loginNotice: current?.signedIn ? undefined : 'cancelled', loginIncomplete: !current?.signedIn });
+    if (current?.loginPending && current.loginId && current.loginId !== id) return;
+    // A refresh can restart polling before a second refresh clears the login ID.
+    ++loginAttempt;
+    ++accountRequest;
+    stopLoginPoll?.();
+    if (current?.signedIn) {
+      set({ loginNotice: undefined, loginIncomplete: false });
+    } else if (!cancelled) {
+      set({ loginNotice: 'network_error' });
+      void get().refreshAccount(true, { skipModels: true });
+    } else {
+      const accountStatus = current?.loginId === id
+        ? { ...current, loginPending: false, loginId: undefined, authUrl: undefined } : current;
+      set({ accountStatus, loginNotice: 'cancelled', loginIncomplete: true });
+      if (restart) await get().loginOpenDesign({ hookId: lastLoginHook });
     }
-    if (restart && !current?.signedIn) await get().loginOpenDesign({ hookId: lastLoginHook });
   },
 
   loginOpenDesign: shareLogin<Parameters<AppState['loginOpenDesign']>[0]>(get, async (opts) => {
