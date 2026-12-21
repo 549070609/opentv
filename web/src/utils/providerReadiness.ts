@@ -51,6 +51,28 @@ function isRemoteByokReady(provider: ProviderConfig): boolean {
   return Boolean(provider.hasApiKey || provider.apiKey?.trim());
 }
 
+// A literal catalog ID such as vendor/model takes precedence over provider/model shorthand.
+export function bindVideoPrefix(node: CanvasNode, providers: readonly ProviderConfig[], models?: readonly ModelDescriptor[]) {
+  const id = node.data.model?.trim();
+  if (node.type !== 'video' || !id?.includes('/')) return node;
+  const prefix = id.slice(0, id.indexOf('/'));
+  const provider = providers.find(p => p.id === prefix && p.kind === 'openai-compatible');
+  const pin = node.data.providerId;
+  if (!provider || (pin && pin !== prefix) || models?.some(m => m.id === id && (!pin || m.providerId === pin))) return node;
+  return { ...node, data: { ...node.data, providerId: prefix, model: id.slice(prefix.length + 1) } };
+}
+
+export function awaitsVideoCatalog(node: CanvasNode, providers: readonly ProviderConfig[], models: readonly ModelDescriptor[]) {
+  const id = node.data.model?.trim();
+  if (node.type !== 'video' || !id || !node.data.providerId) return false;
+  if (models.some(model => model.providerId === node.data.providerId)) return false;
+  const p = providers.find(provider => provider.id === node.data.providerId);
+  if (p?.kind !== 'openai-compatible' || !p.enabled || !p.baseUrl?.trim() || !(p.hasApiKey || p.apiKey?.trim())) return false;
+  const bare = id.startsWith(p.id + '/') ? id.slice(p.id.length + 1) : id;
+  return compatibleVideoProtocol(p.id, p.baseUrl, bare) === 'openai-videos' && !p.customModels?.some(model =>
+    model.id === id || model.id === bare || model.aliases?.some(a => a.toLowerCase() === bare.toLowerCase()));
+}
+
 function isCompatibleVideoReady(
   provider: ProviderConfig,
   node?: CanvasNode,
@@ -126,7 +148,10 @@ function isCoveredByRemoteProviderForNode(
   accountStatus: AccountStatus | null | undefined,
   providers: readonly ProviderConfig[],
   models?: readonly ModelDescriptor[],
+  modelsLoaded = models?.length !== 0,
 ): boolean {
+  node = bindVideoPrefix(node, providers, models);
+  if (!modelsLoaded && models && awaitsVideoCatalog(node, providers, models)) return true;
   const pinned = node.type === 'video' && providers.find(p => p.id === node.data.providerId);
   if (pinned && pinned.kind === 'openai-compatible') return providerCoversNodeType(node.type, pinned, node, models);
   const signedIn = isOpenDesignAccountEnabled(accountStatus, providers);
@@ -169,11 +194,12 @@ export function needsProviderSetupForNode(
   providers: readonly ProviderConfig[],
   bootstrapped: boolean,
   models?: readonly ModelDescriptor[],
+  modelsLoaded?: boolean,
 ): boolean {
   if (!bootstrapped || !node) return false;
   if (isLocalOnlyNode(node)) return false;
   if (providers.length === 0 || !accountStatus) return false;
-  if (isCoveredByRemoteProviderForNode(node, accountStatus, providers, models)) return false;
+  if (isCoveredByRemoteProviderForNode(node, accountStatus, providers, models, modelsLoaded)) return false;
   if (isCoveredByLocalVideoProvider(node, providers)) return false;
   return true;
 }
@@ -186,6 +212,7 @@ export function needsProviderSetupForWorkflow(
   bootstrapped: boolean,
   models?: readonly ModelDescriptor[],
   onBlocked?: (node: CanvasNode) => void,
+  modelsLoaded?: boolean,
 ): boolean {
   if (!bootstrapped) return false;
   if (providers.length === 0 || !accountStatus) return false;
@@ -197,7 +224,7 @@ export function needsProviderSetupForWorkflow(
 
   const blocked = aiNodes.find(
     (node) =>
-      !isCoveredByRemoteProviderForNode(node, accountStatus, providers, models) &&
+      !isCoveredByRemoteProviderForNode(node, accountStatus, providers, models, modelsLoaded) &&
       !isCoveredByLocalVideoProvider(node, providers),
   );
   if (blocked) onBlocked?.(blocked);

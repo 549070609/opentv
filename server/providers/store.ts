@@ -1657,10 +1657,10 @@ export class ProviderService {
         models.some(entry => entry.providerId === ark[0].id && entry.modality === type && entry.id === request.model);
       const eligible = type === 'video' ? channels.filter(p => p.kind !== 'openai-compatible' || p.apiKey?.trim()) : channels;
       const incomplete = eligible.length > 1 && !knownArk && eligible.some(p => failed.has(p.id));
-      const match = matchMedia(models, type, request, incomplete, useAccount(request) ? account : []);
-      if (type === 'video' && request.providerId && failed.has(request.providerId) && !match.entry && !match.conflict) {
-        match.entry = pinnedCompatibleVideo(channels.find(p => p.id === request.providerId), match.model, models);
-      }
+      const prefixed = type === 'video' && request.prefix && !models.some(m => m.id === request.model);
+      const match = matchMedia(models, type, request, incomplete && !prefixed, useAccount(request) ? account : []);
+      if (type === 'video' && match.providerId && failed.has(match.providerId) && !match.entry && !match.conflict)
+        match.entry = pinnedCompatibleVideo(channels.find(p => p.id === match.providerId), match.model, models);
       // Catalog-only lookups omit the mode. Binding and generation supply it.
       if (type === 'audio' && audioMode && (channel?.kind === 'openai-compatible' || match.entry?.providerKind === 'openai-compatible')) {
         assertCompatibleMusicMode(match.entry, audioMode, request.model);

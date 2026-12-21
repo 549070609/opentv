@@ -76,7 +76,7 @@ export function compatibleVideoResolution(model?: ModelDescriptor, provider?: Pr
 }
 
 export function permitsOpenAIVideo(id: string, declared?: CompatibleProtocol) {
-  return declared ? declared === 'openai-videos' : !isSeedanceModel(id) && !/^agnes-video-/i.test(id);
+  return declared ? declared === 'openai-videos' : !isSeedanceModel(id) && !/(?:^|\/)agnes-video-/i.test(id);
 }
 
 // Dedicated hosts never fall through to the generic Videos API.

@@ -48,7 +48,7 @@ export async function runNode(
   const get = store.getState;
   const set = store.setState;
 
-  const { activeProjectId, activeCanvasId, canvases, locale, accountStatus, providers, models, bootstrapped } = get();
+  const { activeProjectId, activeCanvasId, canvases, locale, accountStatus, providers, models, modelsLoaded, bootstrapped } = get();
   if (!activeProjectId || !activeCanvasId) return;
   const currentCanvas = canvases[canvasKey(activeProjectId, activeCanvasId)];
   const {
@@ -126,7 +126,7 @@ export async function runNode(
       },
     });
   };
-  if (needsProviderSetupForNode(requestedNode, accountStatus, providers, bootstrapped, models)) {
+  if (needsProviderSetupForNode(requestedNode, accountStatus, providers, bootstrapped, models, modelsLoaded)) {
     promptForProvider(currentCanvas?.revision);
     return;
   }
@@ -348,7 +348,7 @@ export async function runWorkflow(
   const get = store.getState;
   const set = store.setState;
 
-  const { activeProjectId, activeCanvasId, locale, accountStatus, providers, models, bootstrapped } = get();
+  const { activeProjectId, activeCanvasId, locale, accountStatus, providers, models, modelsLoaded, bootstrapped } = get();
   if (!activeProjectId || !activeCanvasId) return;
   get().dismissWorkflowErrors();
   const canvas = get().getActiveCanvas();
@@ -403,7 +403,7 @@ export async function runWorkflow(
   };
   let providerName: string | undefined;
   if (needsProviderSetupForWorkflow(activeNodes, nodeIds, accountStatus, providers, bootstrapped, models,
-    node => { providerName = setupProvider(node, providers); })) {
+    node => { providerName = setupProvider(node, providers); }, modelsLoaded)) {
     promptForProvider(canvas?.revision, false, providerName);
     return;
   }

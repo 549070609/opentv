@@ -317,3 +317,11 @@ for (const source of ['catalog', 'name', 'known', 'fallback'] as const) {
     assert.deepEqual([current.disabledReason, current.unavailableReason], [undefined, undefined]);
   });
 }
+
+test('nested Agnes IDs on a relay require an explicit OpenAI video protocol', () => {
+  const rows = compatibleCatalog(relay, readCompatibleCatalog([
+    { id: 'vendor/agnes-video-2.5', type: 'video' },
+    { id: 'vendor/agnes-video-2.5-flash', type: 'video', protocol: 'openai-videos' },
+  ]));
+  assert.deepEqual(rows.map(isModelAvailable), [false, true]);
+});

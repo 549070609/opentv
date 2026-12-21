@@ -305,3 +305,43 @@ test('Agnes releases non-success response streams on submit, lookup and download
   }
   assert.equal(cancelled, 3);
 });
+
+test('prefixed Preview without a provider field confirms 1080p before and after discovery', async t => {
+  const { service, root, calls } = await setup(t, cn, [queued(), done(), new Response(mp4)]);
+  const store = new ProjectStore(root);
+  const { project, canvas } = await store.createProject({ name: 'Prefixed' });
+  const { node } = await store.addNode(project.id, canvas.id, { type: 'video', data: {
+    model: providerId + '/' + preview, prompt: 'Waves', mode: 'text-to-video', aspectRatio: '16:9', durationSec: 5,
+  } });
+  const providers = await service.listProviders();
+  const models = await service.listModels({ providerId });
+  const check = (loaded: boolean) => evaluateCanvasNodeAvailability({
+    node, models: loaded ? models : [], providers, accountStatus: null,
+    modelsLoaded: loaded, modelWarnings: [], forExecution: true, isZh: false,
+  });
+  const ready = check(true);
+  const loading = check(false);
+  assert.ok(ready.ready && loading.ready && ready.videoSpec);
+  assert.deepEqual(ready.videoSpec, { durationSec: 5, resolution: '1080p' });
+  assert.deepEqual(loading.videoSpec, ready.videoSpec);
+  const executor = new WorkflowExecutor(store, createWorkflowProviderAdapter(service));
+  await executor.runNode(project.id, canvas.id, node.id, { expectedVideoSpecs: { [node.id]: ready.videoSpec } });
+  assert.equal((calls[0].body as { size: string }).size, '1080P');
+  assert.equal((await store.getCanvas(project.id, canvas.id)).nodes.find(n => n.id === node.id)?.data.status, 'completed');
+});
+
+test('prefixed native video survives a failed provider catalog without enabling undeclared relay IDs', async t => {
+  const { service } = await setup(t);
+  await service.upsertProvider({ id: providerId, apiKey: 'prefix-offline' });
+  const urls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    urls.push(url);
+    return new Response(null, { status: 503 });
+  });
+  const resolve = () => service.resolveModel(providerId + '/' + preview, 'video');
+  assert.equal((await resolve()).model.capabilities?.defaultResolution, '1080p');
+  await service.upsertProvider({ id: 'relay', kind: 'openai-compatible', apiKey: 'offline', baseUrl: 'https://relay.invalid/v1' });
+  assert.equal((await resolve()).provider.id, providerId);
+  await assert.rejects(service.resolveModel('relay/unknown', 'video'));
+  assert.ok(urls.length && urls.every(url => url.endsWith('/models')));
+});

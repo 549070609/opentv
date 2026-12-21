@@ -5,6 +5,7 @@ import {
   missingAccountRequirement,
   requiresSpecializedModel,
 } from '../../../../shared/account-models.ts';
+import { awaitsVideoCatalog, bindVideoPrefix } from '../../utils/providerReadiness.ts';
 import { compatibleImageCount } from '../../../../shared/compatible-image-inputs.ts';
 import { compatibleImageSpec } from '../../../../shared/ark-image.ts';
 import {
@@ -1011,7 +1012,8 @@ export function evaluateCanvasNodeAvailability(params: {
   modelWarnings: readonly ModelCatalogWarning[];
   isZh: boolean;
 }): NodeModelAvailability {
-  const { node, models, textModels, selectedTextModelId, providers, accountStatus } = params;
+  const { models, selectedTextModelId, providers, accountStatus } = params;
+  const node = bindVideoPrefix(params.node, providers, models);
   const nodeModality = getModalityForNode(node.type);
   const modelId = node.data.model || (nodeModality === 'text' ? selectedTextModelId : undefined);
   const currentModel = modelId
@@ -1037,12 +1039,11 @@ export function evaluateCanvasNodeAvailability(params: {
 
   const result = evaluateNodeModelAvailability({
     ...params,
+    node,
     nodeModality,
     modelId,
     currentModel,
     mappedOpenDesignModel,
-    textModels,
-    selectedTextModelId,
   });
   if (params.forExecution && result.ready && node.type === 'video') {
     let model = mappedOpenDesignModel ?? currentModel;
@@ -1072,13 +1073,12 @@ export function evaluateCanvasNodeAvailability(params: {
       : {};
     result.videoSpec = { durationSec: patch.durationSec ?? durationSec, resolution: patch.resolution ?? resolution };
   }
-  // Keep inspection/editing available during refresh. Only dispatch needs a verified catalog.
   if (!params.forExecution || !result.ready || result.catalogState === 'ready' ||
-      node.type === 'editor' || node.type === 'stage3d' || isPlainTextOrManualScript(node) ||
-      providerSatisfiesNodeWithoutAccount(node, modelId, currentModel, providers)) return result;
-  const needsCatalog = modelId?.startsWith('opendesign:') || node.data.providerId === 'opendesign-account' ||
+      node.type === 'editor' || node.type === 'stage3d' || isPlainTextOrManualScript(node)) return result;
+  const needsAccount = modelId?.startsWith('opendesign:') || node.data.providerId === 'opendesign-account' ||
     nodeUsesOpenDesignAccount(node, accountStatus, providers);
-  if (!needsCatalog) return result;
+  if (!awaitsVideoCatalog(node, providers, models) &&
+      (!needsAccount || providerSatisfiesNodeWithoutAccount(node, modelId, currentModel, providers))) return result;
   const loading = result.catalogState === 'loading';
   return {
     ready: false,

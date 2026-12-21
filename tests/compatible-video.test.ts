@@ -488,3 +488,90 @@ test('a 200 response with no job ID reports sanitized terminal details and stops
     });
   }
 });
+
+test('status redirects close their response without following the target or retrying the lookup', async t => {
+  let calls = 0;
+  let cancelled = 0;
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    if (++calls > 1) throw new Error('unexpected second lookup');
+    if (init.redirect === 'error') throw new TypeError('fetch failed', { cause: new Error('unexpected redirect') });
+    return new Response(new ReadableStream({ cancel() { cancelled++; } }), {
+      status: 307, headers: { location: 'https://another.invalid' },
+    });
+  });
+  await assert.rejects(lookupVideoJob('https://studio.invalid/videos/id', undefined, AbortSignal.timeout(1000), 1, 100, async () => 'ok'), /307/);
+  assert.equal(calls, 1);
+  assert.equal(cancelled, 1);
+});
+
+test('status lookups stop on certificate and protocol failures', async t => {
+  const errors = [
+    ...['CERT_HAS_EXPIRED', 'ERR_SSL_WRONG_VERSION_NUMBER', 'ERR_TLS_CERT_ALTNAME_INVALID']
+      .map(code => Object.assign(new Error(), { code })),
+    new Error('unexpected redirect'), new Error('bad port'),
+  ];
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    const cause = errors[calls++];
+    if (!cause) throw new Error('unexpected second lookup');
+    throw new TypeError('fetch failed', { cause });
+  });
+  for (const cause of errors) {
+    await assert.rejects(lookupVideoJob(options.baseUrl, undefined, AbortSignal.timeout(1000), 1, 100, async () => 'ok'),
+      (error: unknown) => error instanceof TypeError && error.cause === cause);
+  }
+  assert.equal(calls, errors.length);
+});
+
+test('a concurrent submission waiter can cancel without stopping the original order', async () => {
+  const tasks: VideoSubmissions = new Map();
+  const order = Promise.withResolvers<string>();
+  const controller = new AbortController();
+  let posts = 0;
+  const run = (signal?: AbortSignal) => submitVideoOnce(tasks, { ...options, idempotencyKey: 'pending', signal },
+    'openai-videos', 'body', async () => { posts++; return order.promise; });
+  const first = run();
+  const second = run(controller.signal);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  controller.abort();
+  order.resolve('receipt');
+  await assert.rejects(second, { name: 'AbortError' });
+  assert.equal(await first, 'receipt');
+  assert.equal(posts, 1);
+});
+
+test('all waiting callers learn of a definite submission rejection', async () => {
+  const tasks: VideoSubmissions = new Map();
+  const release = Promise.withResolvers<void>();
+  const notices: number[] = [];
+  let posts = 0;
+  const run = (caller: number) => submitVideoOnce(tasks,
+    { ...options, idempotencyKey: 'denied', onDispatchRejected: () => notices.push(caller) }, 'openai-videos', 'body',
+    async rejected => { posts++; await release.promise; rejected(); throw new Error('denied'); });
+  const pending = Promise.all([assert.rejects(run(1), /denied/), assert.rejects(run(2), /denied/)]);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  release.resolve();
+  await pending;
+  assert.equal(posts, 1);
+  assert.deepEqual(notices.sort(), [1, 2]);
+});
+
+test('a timed-out submission body reports TimeoutError and retains the unknown receipt', async t => {
+  const originalTimeout = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => originalTimeout(ms === 60_000 ? 5 : ms));
+  const tasks: VideoSubmissions = new Map();
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    calls++;
+    return new Response(new ReadableStream({
+      start(controller) {
+        const timer = setTimeout(() => controller.close(), 500);
+        init.signal?.addEventListener('abort', () => { clearTimeout(timer); controller.error(new Error('body closed')); }, { once: true });
+      },
+    }));
+  });
+  const submit = () => generateOpenAIVideo({ ...options, idempotencyKey: 'timeout' }, tasks);
+  await assert.rejects(submit(), { name: 'TimeoutError' });
+  await assert.rejects(submit(), /outcome unknown/);
+  assert.equal(calls, 1);
+});

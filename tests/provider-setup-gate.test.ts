@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { evaluateCanvasNodeAvailability } from '../web/src/components/canvas/nodeModelAvailability.ts';
 import { launchBrowser } from './helpers/browser.ts';
 import { createServer } from '../server/index.ts';
 import { listLocalVideoModels } from '../server/providers/local-video.ts';
@@ -551,4 +552,36 @@ test('a cached video result neither blocks a live model nor authorizes an unlist
   assert.equal(needsProviderSetupForNode(node, SIGNED_OUT, [provider], true), true);
   provider.customModels = [{ ...model, available: false }];
   assert.equal(needsProviderSetupForNode(node, SIGNED_OUT, [provider], true, [model]), false);
+});
+
+test('a pinned discovered video waits for the catalog without prompting for setup or dispatching', () => {
+  const provider: ProviderConfig = { id: 'studio', name: 'Studio', kind: 'openai-compatible', enabled: true,
+    baseUrl: 'https://studio.invalid/v1', hasApiKey: true };
+  const clip: ModelDescriptor = { id: 'clip', name: 'Clip', displayName: 'Clip', modality: 'video', providerId: provider.id,
+    providerKind: provider.kind, categories: ['TEXT-TO-VIDEO'], costTier: 'standard' };
+  for (const data of [{ model: clip.id, providerId: provider.id }, { model: provider.id + '/' + clip.id }]) {
+    const node = makeNode('video', 'video', data);
+    const blocked = (changes: Partial<ProviderConfig>, models: ModelDescriptor[] = []) =>
+      needsProviderSetupForNode(node, SIGNED_OUT, [{ ...provider, ...changes }], true, models);
+    assert.equal(blocked({}), false);
+    const presets = [{ ...clip, providerId: 'other' }];
+    assert.equal(needsProviderSetupForNode(node, SIGNED_OUT, [provider], true, presets, false), false);
+    assert.equal(needsProviderSetupForNode(node, SIGNED_OUT, [provider], true, presets, true), true);
+    assert.equal(needsProviderSetupForWorkflow([node], undefined, SIGNED_OUT, [provider], true, presets, undefined, false), false);
+    assert.equal(needsProviderSetupForWorkflow([node], undefined, SIGNED_OUT, [provider], true, []), false);
+    assert.equal(blocked({ hasApiKey: false }), true);
+    assert.equal(blocked({ customModels: [{ ...clip, available: false }] }), true);
+    assert.equal(blocked({}, [{ ...clip, modality: 'text' }]), true);
+    const check = (models: ModelDescriptor[], manual = false, loaded = Boolean(models.length)) => evaluateCanvasNodeAvailability({
+      node, providers: [{ ...provider, customModels: manual ? [clip] : [] }], models, accountStatus: SIGNED_OUT,
+      modelsLoaded: loaded, modelWarnings: [], isZh: false, forExecution: true,
+    });
+    const initial = check(presets, false, false);
+    assert.ok(!initial.ready && initial.kind === 'catalog_pending');
+    const pending = check([]);
+    assert.ok(!pending.ready && pending.kind === 'catalog_pending');
+    assert.equal(check([clip]).ready, true);
+    assert.equal(check([], true).ready, true);
+    assert.equal(check([{ ...clip, available: false }]).ready, false);
+  }
 });
