@@ -18,6 +18,7 @@ import { buildProviderConnectionFailure } from '../../shared/provider-errors.ts'
 import { normalizeVideoMode } from '../../shared/node-validation.ts';
 import type { AtlasTextResponse, ChatMessage, ChatToolCall, ChatToolDefinition } from './atlascloud.ts';
 import { downloadMediaOutput, toAtlasMediaInput } from './atlascloud.ts';
+import { sendCompatibleMusic } from './compatible-music.ts';
 import { sendCompatibleSfx } from './compatible-sfx.ts';
 import type { AudioGenerationRequest, ImageGenerationRequest, VideoGenerationRequest } from './store.ts';
 
@@ -207,9 +208,11 @@ export async function listCompatibleModels(opts: CatalogRequest & {
     const models = compatibleCatalog(opts, rows);
     if (!opts.apiKey?.trim()) {
       for (const model of models) {
-        if (model.compatible?.protocol !== 'elevenlabs-sfx' || model.available === false) continue;
+        const protocol = model.compatible?.protocol;
+        if ((protocol !== 'elevenlabs-sfx' && protocol !== 'elevenlabs-music') || model.available === false) continue;
         model.available = false;
-        model.disabledReason = model.unavailableReason = 'Sound effects require an API key.';
+        model.disabledReason = model.unavailableReason = protocol === 'elevenlabs-music'
+          ? 'Music generation requires an API key.' : 'Sound effects require an API key.';
       }
     }
     return models;
@@ -671,6 +674,10 @@ export async function generateArkVideo(opts: ArkVideoOptions, accepted: Map<stri
     await opts.onProgress?.(task.status);
     await delay(3000, undefined, { signal });
   }
+}
+
+export function generateCompatibleMusic(baseUrl: string, apiKey: string | undefined, model: ModelDescriptor, req: AudioGenerationRequest) {
+  return sendCompatibleMusic(compatibleFetch, cleanBaseUrl(baseUrl), apiKey, model, req);
 }
 
 export function generateCompatibleSfx(baseUrl: string, apiKey: string | undefined, model: ModelDescriptor, req: AudioGenerationRequest) {

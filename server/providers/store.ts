@@ -97,6 +97,7 @@ import {
   configureCompatibleProxy,
   generateArkVideo,
   generateCompatibleImage,
+  generateCompatibleMusic,
   generateCompatibleSfx,
   generateCompatibleSpeech,
   generateByokText,
@@ -1586,18 +1587,17 @@ export class ProviderService {
 
     opts.signal?.throwIfAborted();
     const seen = new Set<string>();
-    const effects: ModelDescriptor[] = [];
+    const effects: ModelDescriptor[] = [], music: ModelDescriptor[] = [];
     let combined: ModelDescriptor[] = [];
-    for (const group of lists) {
-      for (const m of group) {
-        const key = `${m.providerId}::${m.id}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        // Keep existing implicit audio defaults ahead of newly enabled effects.
-        (m.compatible?.protocol === 'elevenlabs-sfx' ? effects : combined).push(m);
-      }
+    for (const m of lists.flat()) {
+      const key = `${m.providerId}::${m.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      // Preserve implicit defaults in order of availability before each protocol was added.
+      const protocol = m.compatible?.protocol;
+      (protocol === 'elevenlabs-music' ? music : protocol === 'elevenlabs-sfx' ? effects : combined).push(m);
     }
-    if (effects.length) combined = combined.concat(effects);
+    if (effects.length || music.length) combined = combined.concat(effects, music);
     if (opts.modality) combined = combined.filter(m => m.modality === opts.modality);
     if (opts.query?.trim()) {
       const q = opts.query.trim().toLowerCase();
@@ -1636,9 +1636,10 @@ export class ProviderService {
     ) : [];
     const ark = channels.filter(channel => isArkProvider(channel.id, channel.baseUrl ?? ''));
     return (type: string, request: MediaRequest, audioMode?: string) => {
-      if (type === 'audio' && audioMode === 'text-to-sfx' && !request.model && request.providerId) {
+      if (type === 'audio' && !request.model && request.providerId) {
         const channel = channels.find(p => p.id === request.providerId);
-        request = { ...request, model: compatibleSfxDefault(models, channel) };
+        if (audioMode === 'text-to-sfx') request = { ...request, model: compatibleSfxDefault(models, channel) };
+        if (audioMode === 'text-to-music') request = { ...request, model: channel?.defaultAudioModel?.trim() ?? '' };
       }
       const knownArk = ark.length === 1 && isArkMediaModel(type, request.model) &&
         models.some(entry => entry.providerId === ark[0].id && entry.modality === type && entry.id === request.model);
@@ -3292,9 +3293,11 @@ export class ProviderService {
     if (provider.kind === 'openai-compatible') {
       if (!provider.baseUrl) throw new Error(`Provider "${provider.id}" is missing baseUrl.`);
       const mode = canonicalizeAudioRequest(req.mode, req.audioTrackKind);
-      if (mode === 'text-to-sfx' || model.compatible?.protocol === 'elevenlabs-sfx') {
-        const effect = await generateCompatibleSfx(provider.baseUrl, provider.apiKey, model, req);
-        const outputs = await saveOutputIfRequested([effect], req.saveToPath);
+      const music = mode === 'text-to-music' || model.compatible?.protocol === 'elevenlabs-music';
+      if (music || mode === 'text-to-sfx' || model.compatible?.protocol === 'elevenlabs-sfx') {
+        const generate = music ? generateCompatibleMusic : generateCompatibleSfx;
+        const audio = await generate(provider.baseUrl, provider.apiKey, model, req);
+        const outputs = await saveOutputIfRequested([audio], req.saveToPath);
         return { modelId: model.id, providerId: provider.id, estimatedCostUsd: 0, outputs };
       }
       if (mode && mode !== 'text-to-speech') throw new ModelUnavailableError(model.id, `TTS cannot generate ${mode}.`);
@@ -3812,11 +3815,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
         signal: input.signal,
       });
       return {
-        outputs: res.outputs.map((o) => ({
-          buffer: o.buffer,
-          mimeType: o.mimeType,
-          url: o.sourceUrl,
-        })),
+        outputs: res.outputs.map(({ buffer, mimeType, sourceUrl }) => ({ buffer, mimeType, url: sourceUrl })),
         model: res.modelId,
         voiceId: res.voiceId,
         providerId: res.providerId,
