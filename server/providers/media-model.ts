@@ -16,7 +16,7 @@ export function mediaRequest(providers: ProviderConfig[], modality: string, mode
   if (localH3Model(raw) && (!providerId || !compatible(providerId))) return;
   const slash = raw.indexOf('/');
   const first = slash > 0 ? raw.slice(0, slash) : '';
-  const prefix = first && compatible(first, modality === 'video' && !providerId) ? first : undefined;
+  const prefix = first && compatible(first, modality === 'video' && providerId !== first) ? first : undefined;
   if (!providerId || !compatible(providerId)) {
     if (providerId && providerId !== 'atlascloud' && providerId !== 'opendesign-account' && !prefix) return;
     if (findCuratedModel(raw)?.modality === modality || /^(local\/|opendesign:|fal:|wavespeed:)/.test(raw)) return;

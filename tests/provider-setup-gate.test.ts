@@ -15,6 +15,7 @@ import type { AccountStatus, CanvasNode, ModelDescriptor, ProviderConfig } from 
 import {
   bindVideoPrefix,
   hasConfiguredRemoteProvider,
+  literalVideoModel,
   needsProviderSetupForAgent,
   needsProviderSetupForNode,
   needsProviderSetupForWorkflow,
@@ -688,6 +689,47 @@ test('manual video literals respect the provider pin before interpreting a prefi
   assert.equal(bindVideoPrefix(node, [studioChannel, relay], []), node);
 });
 
+test('a nested manual video denial overrides duplicate declarations and a stale catalog', () => {
+  const disabled: ModelDescriptor = { ...studioVideo, compatible: {
+    source: 'manual', protocol: 'openai-videos', declared: { available: false },
+  } };
+  for (const customModels of [[disabled], [disabled, studioVideo]]) {
+    const providers = [{ ...studioChannel, customModels }];
+    for (const providerId of [undefined, studioChannel.id]) {
+      const node = makeNode('video', 'video', { model: studioVideo.id, providerId });
+      for (const models of [[], [studioVideo]]) {
+        assert.equal(literalVideoModel(node, providers, models)?.available, false);
+        assert.equal(needsProviderSetupForNode(node, SIGNED_IN, providers, true, models, false), true);
+        assert.equal(needsProviderSetupForWorkflow([node], undefined, SIGNED_IN, providers, true, models, undefined, false), true);
+        const result = evaluateCanvasNodeAvailability({
+          node, providers, models, accountStatus: SIGNED_IN, modelsLoaded: false,
+          modelWarnings: [], isZh: false, forExecution: true,
+        });
+        assert.ok(!result.ready && result.kind === 'model_disabled');
+      }
+    }
+  }
+  assert.equal(disabled.available, undefined);
+});
+
+test('an unpinned manual video literal on a keyless relay cannot run during catalog loading', () => {
+  const node = makeNode('video', 'video', { model: studioVideo.id });
+  const relay = { ...studioChannel, hasApiKey: false, apiKey: '  ', customModels: [studioVideo] };
+  for (const models of [[], [studioVideo]]) {
+    for (const accountStatus of [SIGNED_IN, SIGNED_OUT]) {
+      const providers = [relay];
+      assert.equal(needsProviderSetupForNode(node, accountStatus, providers, true, models, false, 'loading'), true);
+      assert.equal(needsProviderSetupForWorkflow([node], undefined, accountStatus, providers, true, models, undefined, false, 'loading'), true);
+      const check = (provider: ProviderConfig) => evaluateCanvasNodeAvailability({
+        node, providers: [provider], models, accountStatus, modelsLoaded: false, modelsStatus: 'loading',
+        modelWarnings: [], isZh: false, forExecution: true,
+      });
+      assert.equal(check(relay).ready, false);
+      assert.equal(check({ ...relay, hasApiKey: true }).ready, true);
+    }
+  }
+});
+
 test('disabled compatible presets do not claim unpinned video IDs during startup', () => {
   for (const id of ['openai', 'gemini']) {
     const disabled = { ...studioChannel, id, enabled: false, hasApiKey: false };
@@ -731,4 +773,19 @@ test('disabled compatible presets leave unpinned video literals available to the
   assert.equal(matchMedia([], 'video', unbound, false, [account]).entry, account);
   const pinned = mediaRequest([disabled], 'video', id, 'openai')!;
   assert.equal(matchMedia([], 'video', pinned, false, [account]).providerId, 'openai');
+});
+
+test('a disabled preset cannot override an account or AtlasCloud video pin', () => {
+  const disabled = { ...studioChannel, id: 'openai', enabled: false };
+  const id = 'openai/sora-2';
+  const account = { ...studioVideo, id: 'opendesign:' + id, providerKind: 'opendesign-account' as const, providerId: 'opendesign-account' };
+  for (const pin of ['opendesign-account', 'atlascloud']) {
+    const request = mediaRequest([disabled], 'video', id, pin)!;
+    const match = matchMedia([], 'video', request, false, [account]);
+    assert.equal(match.conflict, false);
+    assert.equal(match.entry, account);
+    assert.equal(mediaRequest([{ ...disabled, enabled: true }], 'video', id, pin)?.prefix, 'openai');
+    assert.equal(mediaRequest([disabled], 'video', 'volcengine-ark/clip', pin)?.prefix, 'volcengine-ark');
+  }
+  assert.equal(mediaRequest([disabled], 'video', id, 'openai')?.prefix, 'openai');
 });

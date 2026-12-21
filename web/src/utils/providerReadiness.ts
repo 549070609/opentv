@@ -52,6 +52,10 @@ function isRemoteByokReady(provider: ProviderConfig): boolean {
   return Boolean(provider.hasApiKey || provider.apiKey?.trim());
 }
 
+function isManualDisabled(model: ModelDescriptor) {
+  return model.available === false || model.compatible?.declared?.available === false;
+}
+
 function manualVideoLiterals(node: CanvasNode, providers: readonly ProviderConfig[]) {
   const id = node.data.model?.trim();
   if (node.type !== 'video' || !id?.includes('/')) return [];
@@ -59,7 +63,7 @@ function manualVideoLiterals(node: CanvasNode, providers: readonly ProviderConfi
   return providers.flatMap(p => {
     if (p.kind !== 'openai-compatible' || (pin ? pin !== p.id : !p.enabled)) return [];
     const matches = p.customModels?.filter(m => isManualCompatibleModel(m) && m.id === id);
-    const model = matches?.find(m => m.available === false) ?? matches?.at(-1);
+    const model = matches?.find(isManualDisabled) ?? matches?.at(-1);
     return model ? [{ provider: p, model }] : [];
   });
 }
@@ -74,9 +78,13 @@ export function literalVideoModel(
   const literals = manualVideoLiterals(node, providers);
   const manual = listed ? literals.find(item => item.provider.id === listed.providerId)
     : literals.length === 1 ? literals[0] : undefined;
-  if (manual?.model.modality !== 'video' || (listed && manual.model.available !== false)) return listed;
-  if (manual.model.providerId === manual.provider.id && manual.model.providerKind === manual.provider.kind) return manual.model;
-  return { ...manual.model, providerId: manual.provider.id, providerKind: manual.provider.kind };
+  if (manual?.model.modality !== 'video') return listed;
+  const { model, provider } = manual;
+  // An unpinned literal bypasses the pinned video credential check, even on a keyless text relay.
+  const disabled = isManualDisabled(model) || (!node.data.providerId && !provider.hasApiKey && !provider.apiKey?.trim());
+  if (listed && !disabled) return listed;
+  if (!disabled && model.providerId === provider.id && model.providerKind === provider.kind) return model;
+  return { ...model, providerId: provider.id, providerKind: provider.kind, ...(disabled && { available: false }) };
 }
 
 // A literal catalog ID such as vendor/model takes precedence over provider/model shorthand.
@@ -124,14 +132,14 @@ function isCompatibleVideoReady(
     // Older automatic overrides stored 'unsupported' before the catalog was resolved.
     const expected = info?.source === 'manual' ? info.declared?.protocol : info?.protocol;
     if (protocol === 'openai-videos' && !permitsOpenAIVideo(model.id, info?.declared?.protocol)) return false;
-    return model.modality === 'video' && model.available !== false && protocol !== 'unsupported' &&
-      info?.declared?.available !== false && (!expected || expected === protocol);
+    return model.modality === 'video' && !isManualDisabled(model) && protocol !== 'unsupported' &&
+      (!expected || expected === protocol);
   };
   const manual = provider.customModels?.filter(model => isManualCompatibleModel(model) && matches(model)) ?? [];
   const catalog = models?.filter(model => model.providerId === provider.id);
   if (nodeModel) {
     const exact = manual.filter(model => model.id === nodeModel);
-    if (exact.some(model => model.available === false)) return false;
+    if (exact.some(isManualDisabled)) return false;
     const literal = exact.at(-1);
     if (literal && !available(literal)) return false;
     const listed = catalog?.find(model => model.id === nodeModel);
@@ -198,7 +206,7 @@ function isCoveredByRemoteProviderForNode(
   const pinned = node.type === 'video' && providers.find(p => p.id === node.data.providerId);
   if (pinned && pinned.kind === 'openai-compatible') return providerCoversNodeType(node.type, pinned, node, models);
   const literal = literalVideoModel(node, providers, models ?? []);
-  if (literal?.providerKind === 'openai-compatible' && literal.available === false) return false;
+  if (literal?.providerKind === 'openai-compatible' && isManualDisabled(literal)) return false;
   const signedIn = isOpenDesignAccountEnabled(accountStatus, providers);
   if (setupProvider(node, providers) === 'Volcengine Ark') {
     const { model, providerId } = node.data;
