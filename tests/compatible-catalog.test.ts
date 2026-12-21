@@ -146,3 +146,17 @@ test('a manual declaration cannot raise gateway limits or enable a disabled edit
   assert.equal(image.compatible?.declared.supportsImageEdits, false);
   assert.equal(modelMatchesMediaMode(image, 'image', 'edit'), false);
 });
+
+test('explicit edit protocols declare alias modes without granting unsupported senders or ignoring gateway modes', () => {
+  for (const protocol of ['openai-images-edit', 'openai-images-edit-json'] as const) {
+    const customModels = [manual('studio', 'image', { compatible: {
+      source: 'manual', protocol, declared: { protocol, maxInputImages: 1 },
+    } })];
+    const [alias] = compatibleCatalog({ ...relay, customModels }, readCompatibleCatalog([{ id: 'studio' }]));
+    assert.deepEqual(alias.compatible?.declared.supportedModes, ['text-to-image', 'image-to-image']);
+    assert.equal(modelMatchesMediaMode(alias, 'image', 'edit'), alias.compatible?.protocol === protocol);
+    const [limited] = compatibleCatalog({ ...relay, customModels },
+      readCompatibleCatalog([{ id: 'studio', supported_modes: ['text-to-image'] }]));
+    assert.deepEqual(limited.supportedModes, ['text-to-image']);
+  }
+});

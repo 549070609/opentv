@@ -32,6 +32,24 @@ export function checkProviderSupport(provider: ProviderConfig, modality: ModelMo
   }
 }
 
+// Count the payload before reading any files or marking a job as dispatched.
+// The frame inputs can also be present in the reference list.
+export function checkCompatibleLimits(model: ModelDescriptor, input: {
+  image?: string | Buffer; lastImage?: string | Buffer; referenceImages?: (string | Buffer)[]; video?: string | Buffer;
+}) {
+  const limits = model.compatible?.declared;
+  if (model.providerKind !== 'openai-compatible' || !limits) return;
+  const { image, lastImage, referenceImages = [], video } = input;
+  const count = Number(!!image) + Number(!!lastImage) +
+    referenceImages.filter(ref => ref !== image && ref !== lastImage).length;
+  if (limits.maxInputImages !== undefined && count > limits.maxInputImages) {
+    throw new Error(`${model.id} supports at most ${limits.maxInputImages} input images.`);
+  }
+  if (video && limits.maxInputVideos === 0) {
+    throw new Error(`${model.id} does not support input videos.`);
+  }
+}
+
 export function localFallback(provider: ProviderConfig, id: string, modality: ModelModality): ModelDescriptor {
   return {
     id, name: id, displayName: `${id} (Local · Free)`,

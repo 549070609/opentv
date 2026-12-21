@@ -111,7 +111,7 @@ import { estimateTextToMediaUsd } from './media-estimate.ts';
 import { matchMedia, mediaRequest, missingMediaModel, type MediaRequest } from './media-model.ts';
 import { DEFAULT_FAL_QUEUE_URL, falCatalogUrl, generateFalMedia, listFalModels } from './fal.ts';
 import { LOCAL_CODING_AGENT_PROVIDER_ID, parseLocalCodingAgentId } from '../../shared/local-agent-models.ts';
-import { checkProviderSupport, localFallback } from './provider-support.ts';
+import { checkCompatibleLimits, checkProviderSupport, localFallback } from './provider-support.ts';
 import { localH3Model, routedH3Model } from './local-video-models.ts';
 import { localFailure } from './local-diagnostics.ts';
 import { generateLocalAgentText } from './local-agent-text.ts';
@@ -1119,8 +1119,7 @@ export class ProviderService {
       const customModels = rebound && (prev.kind === 'openai-compatible' || kind === 'openai-compatible')
         ? undefined : input.customModels ?? prev?.customModels;
       const next: ProviderConfig = {
-        id,
-        kind,
+        id, kind,
         name: input.name?.trim() || prev?.name || id,
         enabled: input.enabled ?? prev?.enabled ?? true,
         ...(nextBaseUrl ? { baseUrl: nextBaseUrl } : {}),
@@ -1133,7 +1132,6 @@ export class ProviderService {
         ...(input.notes !== undefined ? { notes: input.notes } : prev?.notes ? { notes: prev.notes } : {}),
         updatedAt: new Date().toISOString(),
       };
-
       if (hasEncryptedKey(stored) && input.apiKey === undefined) {
         existingList[idx] = { ...stored, ...next };
       } else if (idx >= 0) existingList[idx] = next;
@@ -2816,6 +2814,7 @@ export class ProviderService {
     currentGeneration()?.resolved(model.id, provider.id, provider.kind);
     checkProviderSupport(provider, 'image', model.id);
     req = { ...req, referenceImages: withConsistencyImages(model, provider, req.referenceImages, req.consistencyImagePaths) };
+    checkCompatibleLimits(model, req);
     if (req.referenceImages?.length) assertImageReferenceSupport(model, provider, req.mode);
     if (provider.kind !== 'opendesign-account' && provider.kind !== 'openai-compatible') await req.beforeDispatch?.();
 
@@ -3000,6 +2999,7 @@ export class ProviderService {
     });
     currentGeneration()?.resolved(model.id, provider.id, provider.kind);
     checkProviderSupport(provider, 'video', model.id);
+    checkCompatibleLimits(model, req);
     const videoMode = normalizeVideoMode(req.mode, model.id);
     if (req.audio && videoMode === 'lipsync') assertLipsyncAudioSupport(model, provider);
     const referenceOnly = videoMode === 'reference-to-video';

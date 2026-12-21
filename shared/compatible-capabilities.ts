@@ -126,9 +126,13 @@ function inputLimit(manual?: number, catalog?: number): number | undefined {
 function mergeDeclaration(manual?: ModelDescriptor, row?: CompatibleModelDeclaration): CompatibleModelDeclaration {
   const caps = manual?.capabilities;
   const declared = manual?.compatible?.declared;
-  const modes = manual?.supportedModes?.length ? manual.supportedModes : declared?.supportedModes ?? row?.supportedModes;
-  const images = limit(caps?.maxInputImages) ?? limit(declared?.maxInputImages);
-  const videos = limit(caps?.maxInputVideos) ?? limit(declared?.maxInputVideos);
+  // An explicit edit protocol describes the alias even when /models only returns an ID.
+  // Keep sender support separate and honor explicit mode restrictions from the gateway.
+  const edit = declared?.protocol === 'openai-images-edit' || declared?.protocol === 'openai-images-edit-json';
+  const modes = manual?.supportedModes?.length ? manual.supportedModes : declared?.supportedModes ?? row?.supportedModes ??
+    (edit ? ['text-to-image', 'image-to-image'] : undefined);
+  const images = inputLimit(limit(caps?.maxInputImages), limit(declared?.maxInputImages));
+  const videos = inputLimit(limit(caps?.maxInputVideos), limit(declared?.maxInputVideos));
   return {
     protocol: declared?.protocol ?? row?.protocol,
     modality: manual?.modality ?? row?.modality,
