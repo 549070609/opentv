@@ -105,7 +105,7 @@ export async function videoLinkCapabilities() {
 }
 
 // Pin each connection to a checked address. Keep the URL hostname for Host, TLS and SNI.
-function requestMedia(url: URL, address: string, signal: AbortSignal) {
+export function requestMedia(url: URL, address: string, signal: AbortSignal) {
   return new Promise<http.IncomingMessage>((resolve, reject) => {
     const client = url.protocol === 'https:' ? https : http;
     client.get(url, {

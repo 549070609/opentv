@@ -63,7 +63,7 @@ function isCompatibleVideoReady(
   const matches = (model: ModelDescriptor) => !nodeModel || nodeModel === model.id ||
     nodeModel === provider.id + '/' + model.id || model.aliases?.some(alias => alias.toLowerCase() === nodeModel.toLowerCase());
   const available = (model: ModelDescriptor) => {
-    const protocol = compatibleVideoProtocol(provider.id, baseUrl, model.id);
+    const protocol = compatibleVideoProtocol(provider.id, baseUrl, model.id, model.compatible?.declared?.protocol);
     const info = model.compatible;
     // Older automatic overrides stored 'unsupported' before the catalog was resolved.
     const expected = info?.source === 'manual' ? info.declared?.protocol : info?.protocol;

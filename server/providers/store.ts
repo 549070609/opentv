@@ -2,7 +2,7 @@ import { runwayModel, runwayProviderId, runwayUrl, usesRunway, type UpscaleRevie
 import type { ProviderGatewayLike } from '../workflows/executor.ts';
 import type { VideoGenerationRequest } from './video-request.ts';
 export type { VideoGenerationRequest } from './video-request.ts';
-import type { NodeModelValidationContext, VideoEditInputs } from '../workflows/execution-provider.ts';
+import type { NodeModelValidationContext } from '../workflows/execution-provider.ts';
 import { isSpeechRequest } from './compatible-speech.ts';
 import { configuredModelDefaults, effectiveModelDefaults, recordModelChoices } from './model-preferences.ts';
 import { currentGeneration } from '../generation-tracking.ts';
@@ -22,6 +22,7 @@ import {
 } from '../../shared/ui-preferences.ts';
 import { graphVideoDefault } from './graph-video-policy.ts';
 import { videoChoices } from '../../shared/run-review.ts';
+import { referenceProtocol } from '../../shared/video-references.ts';
 import { compatibleMediaFallback, isArkMediaModel, isArkProvider, missingArkKey, requiresCompatibleKey, sameCompatibleGateway } from '../../shared/compatible-provider.ts';
 import { isMusicTrack, supportsCompatibleMusic } from './compatible-music.ts';
 import { compatibleSfxDefault } from './compatible-sfx.ts';
@@ -2951,6 +2952,10 @@ export class ProviderService {
     checkCompatibleLimits(model, req);
     const videoMode = normalizeVideoMode(req.mode, model.id);
     if (req.audio && videoMode === 'lipsync') assertLipsyncAudioSupport(model, provider);
+    if (referenceProtocol(model.compatible?.protocol) || req.referenceReview || req.references && (req.references.links.length || req.references.audio.length || req.references.videos.length)) {
+      const { checkReferenceReview } = await import('./reference-inputs.ts');
+      checkReferenceReview(model, provider, req.referenceImages?.length ?? 0, req.references, req.referenceReview);
+    }
     const referenceOnly = videoMode === 'reference-to-video';
     const engine = provider.kind === 'local-video' ? detectLocalVideoEngine(provider) : undefined;
     if (engine && model.id === 'local/minimax-h3-ref2va' && !req.image && !req.referenceImages?.length) {
@@ -2971,8 +2976,14 @@ export class ProviderService {
     }
 
     if (compatibleVideo && provider.baseUrl) {
+      const beforeDispatch: NonNullable<VideoGenerationRequest['beforeDispatch']> = async (submission, spec) => {
+        if (req.referenceReview && await this.getAgentProviderApiKey(provider) !== provider.apiKey?.trim()) {
+          throw new NodeValidationError('Review the destination again.');
+        }
+        await req.beforeDispatch?.(submission, spec);
+      };
       const result = await compatibleVideo.generateCompatibleVideo({
-        ...req, providerId: provider.id, baseUrl: provider.baseUrl, apiKey: provider.apiKey, model: model.id, descriptor: model,
+        ...req, beforeDispatch, providerId: provider.id, baseUrl: provider.baseUrl, apiKey: provider.apiKey, model: model.id, descriptor: model,
       }, this.compatibleVideoTasks);
       const outputs = await saveOutputIfRequested(result.outputs, req.saveToPath);
       return { modelId: model.id, providerId: provider.id, predictionId: result.predictionId, estimatedCostUsd: 0, outputs };
@@ -3470,9 +3481,15 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
         }
         const checkVideoSpecs = modeLower !== 'upscale' && (data.durationSec !== undefined || data.resolution);
         const inputs = context.videoInputs;
-        if (type === 'video' && ((rawModel && checkVideoSpecs) || (checkCompatible &&
+        const refs = inputs?.references;
+        const mixed = context.referenceReview || refs?.links.length || refs?.videos.length || refs?.audio.length;
+        if (type === 'video' && (mixed || (rawModel && checkVideoSpecs) || (checkCompatible &&
             (rawModel || data.providerId || inputs?.image || inputs?.lastImage || inputs?.referenceImages.length || inputs?.video)))) {
           const { model, provider } = await resolveBinding().catch(error => videoBindingError(error, data, compatibleProviders));
+          if (mixed || referenceProtocol(model.compatible?.protocol)) {
+            const { preflightReferences } = await import('./reference-inputs.ts');
+            await preflightReferences(model, provider, data, context, workflowPreflight, signal);
+          }
           if (provider.kind === 'openai-compatible') {
             const { assertCompatibleFrameMode, compatibleEditRequest, validateCompatibleEdit } = await import('./compatible-video.ts');
             const edit = compatibleEditRequest(model, {
@@ -3646,29 +3663,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
         return false;
       }
     },
-    async generateVideo(input: Pick<VideoGenerationRequest,
-      'beforeDispatch' | 'useModelDuration' | 'useModelResolution' | 'onDispatchRejected' | 'onTerminalError' |
-      'onQueueState' | 'requiredProviderId' | 'onReceipt' | 'frameIssue' | 'model' | 'providerId' | 'prompt' | 'aspectRatio' | 'resolution'> & {
-      onProgress?: (progress: number, message?: string) => void;
-      negativePrompt?: string;
-      durationSec?: number;
-      generateAudio?: boolean;
-      firstFramePath?: string;
-      lastFramePath?: string;
-      referenceImagePaths?: string[];
-      videoEditInputs?: VideoEditInputs;
-      videoPath?: string;
-      audioPath?: string;
-      mode?: string;
-      nodeMode?: string;
-      seed?: number;
-      idempotencyKey?: string;
-      queueTicket?: number;
-      queueMaxConcurrency?: number;
-      queueAbortSignal?: AbortSignal;
-      onQueueEntered?: () => void;
-      signal?: AbortSignal;
-    }) {
+    async generateVideo(input: import('../workflows/execution-provider.ts').WorkflowVideoInput) {
       let vidStatusPolls = 0;
       let vidDirectProgress = false;
       const vidStartedAt = Date.now();
@@ -3704,6 +3699,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
         frameIssue: input.frameIssue,
         image: input.firstFramePath,
         lastImage: input.lastFramePath,
+        references: input.references, referenceReview: input.referenceReview,
         referenceImages: input.referenceImagePaths,
         videoEditInputs: input.videoEditInputs,
         video: input.videoPath,

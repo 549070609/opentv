@@ -3,6 +3,8 @@ import type { VideoEditInputs } from '../workflows/execution-provider.ts';
 import type { BeforeVideoDispatch, VideoQueueStateEvent, VideoReceipt } from './opendesign.ts';
 
 export interface VideoGenerationRequest {
+  references?: import('../../shared/video-references.ts').VideoReferences;
+  referenceReview?: import('../../shared/video-references.ts').ReferenceReview;
   useModelResolution?: boolean;
   useModelDuration?: boolean;
   beforeDispatch?: BeforeVideoDispatch;

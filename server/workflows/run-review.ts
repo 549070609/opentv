@@ -1,3 +1,4 @@
+import { referenceProtocol, type ReferenceReview } from '../../shared/video-references.ts';
 import type { ProviderService } from '../providers/store.ts';
 import type { UpscaleReview } from '../../shared/runway.ts';
 import { localizeTemplateInputs } from './template-inputs.ts';
@@ -86,7 +87,7 @@ export async function reviewRun(store: ProjectStore, projectId: string, canvasId
     const takes = node.data.takeHistory ?? [];
     const take = takes[node.data.activeTakeIndex ?? takes.length - 1];
     const assets = node.data.outputAssets;
-    const canReuseUpscale = rows[i].state === 'confirm' && ('all' in scope || targets.size > 1);
+    const canReuseUpscale = node.type === 'image' && rows[i].state === 'confirm' && ('all' in scope || targets.size > 1);
     if ((rows[i].state !== 'run' && !canReuseUpscale) || node.data.stale || node.data.status !== 'completed' ||
         !take?.inputFingerprint || !assets?.length || !['image', 'video'].includes(node.type) ||
         take.modelId !== node.data.model || (node.data.providerId && take.providerId !== node.data.providerId)) continue;
@@ -124,7 +125,23 @@ export async function reviewRun(store: ProjectStore, projectId: string, canvasId
   const inputs = [];
   for (const [i, node] of nodes.entries()) {
     const model = reviewModel(node, models);
-    if (rows[i].state === 'confirm') {
+    if (model && referenceProtocol(model.compatible?.protocol)) {
+      const local = await localizeTemplateInputs(store, project, canvas, node, planned, canAccessProject);
+      const refs = collectConsumedNodeMediaRefs(local, node, { entities: project.entities, plannedUpstreamNodeIds: planned });
+      const kinds: string[] = refs.map(ref => ref.kind);
+      for (const source of local.nodes) {
+        if (planned.has(source.id) && local.edges.some(edge => edge.target === node.id && edge.source === source.id)) {
+          kinds.push(source.type === 'editor' ? 'video' : source.type === 'stage3d' ? 'image' : source.type);
+        }
+      }
+      const provider = (await providers.listProviders()).find(p => p.id === model.providerId);
+      const key = provider && await providers.getAgentProviderApiKey(provider);
+      if (!provider || !key || (node.data.batchCount ?? 1) !== 1) throw new NodeValidationError('Review one reference video and its provider.');
+      const { referenceReview } = await import('../providers/reference-inputs.ts');
+      rows[i].references = referenceReview(model, { ...provider, apiKey: key }, kinds.filter(k => k === 'image').length, {
+        videos: kinds.filter(k => k === 'video'), audio: kinds.filter(k => k === 'audio'), links: node.data.referenceLinks ?? [],
+      });
+    } else if (rows[i].state === 'confirm') {
       const { model, providerId, outscale, batchCount, mode, resolution } = node.data;
       const local = await localizeTemplateInputs(store, project, canvas, node, planned, canAccessProject);
       const refs = collectConsumedNodeMediaRefs(local, node, { entities: project.entities, plannedUpstreamNodeIds: planned });
@@ -152,12 +169,14 @@ export function confirmRun(review: RunReview, confirmation: RunConfirmation, can
   const invalid = () => new NodeValidationError('画布、输入或可用规格已变化，请重新检查。 Recheck the canvas, inputs and available settings.');
   if (!confirmation || review.signature !== confirmation.signature || !confirmation.selections ||
       typeof confirmation.selections !== 'object' || Array.isArray(confirmation.selections)) throw invalid();
+  const referenceReviews = new Map<string, ReferenceReview>();
   const upscales = new Map<string, UpscaleReview>();
   const overrides = new Map<string, RunChoice>();
   const nodeIds: string[] = [];
   for (const row of review.rows) {
     if (row.state === 'reuse') continue;
     nodeIds.push(row.id);
+    if (row.references) referenceReviews.set(row.id, row.references);
     if (row.upscale) {
       const retry = confirmation.retries?.[row.id];
       if ((retry !== undefined || !row.upscale.resume) && retry !== row.upscale.retry) throw invalid();
@@ -168,9 +187,9 @@ export function confirmRun(review: RunReview, confirmation: RunConfirmation, can
     if (!Object.hasOwn(confirmation.selections, row.id) || !Number.isInteger(index) || !row.choices[index]) throw invalid();
     overrides.set(row.id, row.choices[index]);
   }
-  if (!nodeIds.length || (!upscales.size && !overrides.size && !review.rows.some(row => row.reusedUpscale)) || Object.keys(confirmation.selections).length !== overrides.size) throw invalid();
+  if (!nodeIds.length || (!referenceReviews.size && !upscales.size && !overrides.size && !review.rows.some(row => row.reusedUpscale)) || Object.keys(confirmation.selections).length !== overrides.size) throw invalid();
   const snapshot = { ...canvas, nodes: canvas.nodes.map(n => applyNodeOverrides(n, { ...overrides.get(n.id) })) };
   const issue = validateCanvasWorkflowInputs(snapshot, nodeIds, 'zh-CN', project.entities, models);
   if (issue) throw new NodeValidationError(issue.message, issue.code);
-  return { nodeIds, overrides, snapshot, upscales };
+  return { nodeIds, overrides, snapshot, upscales, referenceReviews };
 }

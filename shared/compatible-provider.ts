@@ -1,3 +1,4 @@
+import { referenceBase, referenceProtocol } from './video-references.ts';
 import type { CompatibleProtocol, ModelDescriptor, ModelModality, ProviderConfig } from './types.ts';
 
 export const KEY_REQUIRED_PRESETS = new Set(['openrouter', 'openai', 'gemini', 'deepseek', 'new-api', 'volcengine-ark']);
@@ -80,9 +81,25 @@ export function permitsOpenAIVideo(id: string, declared?: CompatibleProtocol) {
 }
 
 // Dedicated hosts never fall through to the generic Videos API.
-export function compatibleVideoProtocol(providerId: string, baseUrl: string, model: string) {
+export function compatibleVideoProtocol(providerId: string, baseUrl: string, model: string, declared?: CompatibleProtocol) {
   if (!baseUrl.trim()) return 'unsupported';
-  if (URL.parse(baseUrl)?.hostname === 'api.dev.runwayml.com') {
+  const url = URL.parse(baseUrl);
+  const runway = url?.hostname === 'api.dev.runwayml.com';
+  const router = url?.hostname === 'openrouter.ai';
+  const native = runway && model === 'seedance2' ? 'runway-reference'
+    : router && model === 'bytedance/seedance-2.0' ? 'openrouter-reference' : undefined;
+  if (native || referenceProtocol(declared)) {
+    const protocol = native ?? declared;
+    if (!referenceProtocol(protocol) || (declared && declared !== protocol) ||
+        isArkProvider(providerId, baseUrl) || isAgnesEndpoint(baseUrl) ||
+        model !== (protocol === 'runway-reference' ? 'seedance2' : 'bytedance/seedance-2.0')) return 'unsupported';
+    const base = referenceBase(baseUrl, protocol);
+    if (!base || (runway && (!native || !isRunwayEndpoint(base))) ||
+        (router && (!native || base !== 'https://openrouter.ai/api/v1'))) return 'unsupported';
+    return protocol;
+  }
+  if (model === 'seedance2' || model === 'bytedance/seedance-2.0') return 'unsupported';
+  if (runway) {
     return isRunwayEndpoint(baseUrl) && !isArkProvider(providerId, baseUrl) &&
       (model === 'veo3.1' || model === 'veo3.1_fast') ? 'runway-video' : 'unsupported';
   }

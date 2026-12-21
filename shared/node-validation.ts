@@ -1,3 +1,6 @@
+import { assetEntryKey, isFramePort, upstreamTextParts, connectedImageAssets, referenceRoleConflict } from './canvas-inputs.ts';
+export { upstreamTextParts, connectedImageAssets, referenceRoleConflict } from './canvas-inputs.ts';
+import { referenceIssue, referenceProtocol, validReferenceLinks } from './video-references.ts';
 import videoErrorCopy from './video-error-copy.json' with { type: 'json' };
 import { compatibleVideoModel } from './media-model.ts';
 import { explicitFrameIssue, resolveFirstLastFrameEntries } from './video-frames.ts';
@@ -69,6 +72,7 @@ export type NodeValidationReasonCode =
   | 'video_flf_missing_first_frame'
   | 'video_flf_missing_last_frame'
   | 'video_ref_missing_image'
+  | 'video_ref_unsupported' | 'video_ref_https' | 'video_ref_invalid' | 'video_ref_role'
   | 'video_extend_missing_video'
   | 'video_upscale_missing_video'
   | 'video_v2v_missing_video'
@@ -183,6 +187,10 @@ const VALIDATION_MESSAGES: Record<
     zh: '首尾帧模式缺少尾帧图片，请提供首帧和尾帧两张图片。',
     en: 'First-last-frame mode is missing the last frame image. Provide both first and last frames.',
   },
+  video_ref_unsupported: { zh: videoErrorCopy.video_ref_unsupported['zh-CN'], en: videoErrorCopy.video_ref_unsupported['en-US'] },
+  video_ref_https: { zh: videoErrorCopy.video_ref_https['zh-CN'], en: videoErrorCopy.video_ref_https['en-US'] },
+  video_ref_invalid: { zh: videoErrorCopy.video_ref_invalid['zh-CN'], en: videoErrorCopy.video_ref_invalid['en-US'] },
+  video_ref_role: { zh: videoErrorCopy.video_ref_role['zh-CN'], en: videoErrorCopy.video_ref_role['en-US'] },
   video_ref_missing_image: {
     zh: '全能参考视频模式需要连接上游图片节点或上传参考图。',
     en: 'Reference-to-video requires an upstream image node or an uploaded reference image.',
@@ -799,6 +807,19 @@ export function validateResolvedNodeInputs(
         return null;
       }
       if (videoMode === 'reference-to-video') {
+        const links = node.data.referenceLinks ?? [];
+        const model = compatibleVideoModel(input.models, node.data.model, node.data.providerId);
+        if (!validReferenceLinks(links)) return makeIssue('video_ref_https', videoMode);
+        if (input.directAudioCount || input.directVideoCount || links.length || referenceProtocol(model?.compatible?.protocol)) {
+          if (input.models) {
+            const issue = referenceIssue(model, input.directImageCount, {
+              videos: Array(input.directVideoCount), audio: Array(input.directAudioCount), links,
+            });
+            if (issue) return makeIssue(issue, videoMode);
+          }
+          if (!trimmedPrompt) return makeIssue('video_t2v_missing_prompt', videoMode);
+          return null;
+        }
         if (input.directImageCount < 1) {
           return makeIssue('video_ref_missing_image', videoMode);
         }
@@ -905,54 +926,12 @@ function hasConsistencyPrompt(
   });
 }
 
-export function upstreamTextParts(
-  entries: readonly { source: CanvasNode }[],
-  planned?: ReadonlySet<string>,
-): string[] {
-  const parts: string[] = [];
-  const seen = new Set<string>();
-  for (const { source } of entries) {
-    if (source.type !== 'text' && source.type !== 'script' && source.type !== 'director') continue;
-    if (seen.has(source.id)) continue;
-    seen.add(source.id);
-    const text = source.data.outputText?.trim() || source.data.prompt?.trim();
-    if (text) parts.push(text);
-    else if (planned?.has(source.id)) parts.push(`__planned_text__:${source.id}`);
-  }
-  return parts;
-}
-
 export function audioGenerationPrompt(node: CanvasNode, canvas?: CanvasDocument, combinedPrompt?: string): string {
   const dialogue = explicitAudioDialogue(node.data);
   if (dialogue) return dialogue.trim();
   if (combinedPrompt !== undefined) return combinedPrompt;
   const upstream = upstreamTextParts(getOrderedIncomingEntries(canvas, node.id));
   return [node.data.prompt?.trim(), ...upstream].filter(Boolean).join('\n\n');
-}
-
-function assetEntryKey(ref: AssetRef): string {
-  return ref.relativePath?.trim() || '';
-}
-
-function isFramePort(handle?: string | null): boolean {
-  return handle === 'first_frame' || handle === 'last_frame';
-}
-
-export function connectedImageAssets(source: CanvasNode, targetType: NodeType, handle?: string): AssetRef[] | undefined {
-  const { outputAssets, inputAssets, stage3d } = source.data;
-  if (source.type === 'image') {
-    if (outputAssets?.length) return outputAssets;
-    const inputs = inputAssets ?? [];
-    return targetType === 'video' && isFramePort(handle) ? inputs.filter(ref => ref.role !== 'reference') : inputs;
-  }
-  if (source.type !== 'stage3d' || (targetType !== 'video' && targetType !== 'image' && targetType !== 'editor')) return;
-  if (outputAssets?.length) return outputAssets;
-  if (targetType !== 'video') return;
-  const cameras = stage3d?.cameras ?? [];
-  const camera = cameras.find(pin => pin.id === stage3d?.activeCameraId) ?? cameras[0];
-  if (camera?.lastCapturePath) {
-    return [{ id: camera.id, kind: 'image', name: camera.label, relativePath: camera.lastCapturePath, createdAt: '' }];
-  }
 }
 
 export function isCompatibleVideoEdit(data: CanvasNodeData, model?: ModelDescriptor) {
@@ -1159,7 +1138,8 @@ export function collectConsumedNodeMediaRefs(
   const push = (kind: MediaInputKind, relativePath: string | undefined, label: string, sourceProjectId?: string) => {
     if (!relativePath || !isLocalRelativeMediaPath(relativePath)) return;
     const dedupeKey = JSON.stringify([sourceProjectId, kind, relativePath]);
-    if (seen.has(dedupeKey)) return;
+    if (seen.has(dedupeKey) && !(kind !== 'image' && effectiveNode.type === 'video' &&
+        parseExplicitVideoMode(effectiveNode.data.mode) === 'reference-to-video')) return;
     seen.add(dedupeKey);
     consumed.push({ kind, relativePath: relativePath.trim(), label, ...(sourceProjectId ? { sourceProjectId } : {}) });
   };
@@ -1184,6 +1164,10 @@ export function collectConsumedNodeMediaRefs(
     const { firstFrame, lastFrame } = resolveFirstLastFrameEntries(imageEntries);
     const videoMode = resolveCanvasVideoMode(canvas, effectiveNode, imageEntries.length > 0);
     if (videoMode === 'text-to-video') return [];
+    if (videoMode === 'reference-to-video') {
+      for (const ref of videoEntries) if (!ref.planned) push('video', ref.key, ref.label, ref.sourceProjectId);
+      for (const ref of audioEntries) if (!ref.planned) push('audio', ref.key, ref.label, ref.sourceProjectId);
+    }
     const usesVideoInput =
       videoMode === 'lipsync' ||
       videoMode === 'upscale' ||
@@ -1394,6 +1378,11 @@ export function validateCanvasNodeInputs(
   const videoMode = effectiveNode.type === 'video'
     ? resolveCanvasVideoMode(canvas, effectiveNode, imageEntries.length > 0) : undefined;
 
+  if (videoMode && referenceRoleConflict(canvas, effectiveNode, videoMode, planned)) {
+    const code = 'video_ref_role';
+    return { nodeId: effectiveNode.id, nodeType: effectiveNode.type, code, mode: videoMode,
+      message: validationMessage(code, options.locale ?? 'zh-CN') };
+  }
   if (videoMode &&
       compatibleVideoModel(options.models, effectiveNode.data.model, effectiveNode.data.providerId)?.compatible?.protocol === 'runway-video') {
     const code = videoMode === 'first-last-frame' ? explicitFrameIssue(imageEntries) : 'video_flf_mode_required';

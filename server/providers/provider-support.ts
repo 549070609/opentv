@@ -11,7 +11,8 @@ import { localFailure } from './local-diagnostics.ts';
 // This is a preflight check only. Non-Ark models still need an exact video
 // catalog or custom model match before dispatch.
 export function canResolveCompatibleVideo(provider: ProviderConfig, model: string) {
-  const protocol = compatibleVideoProtocol(provider.id, provider.baseUrl ?? '', model);
+  const saved = provider.customModels?.find(entry => entry.id === model && entry.compatible?.source === 'manual');
+  const protocol = compatibleVideoProtocol(provider.id, provider.baseUrl ?? '', model, saved?.compatible?.declared.protocol);
   return protocol !== 'unsupported' && (protocol !== 'openai-videos' || Boolean(provider.apiKey?.trim()));
 }
 

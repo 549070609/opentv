@@ -164,6 +164,8 @@ describe('shared/canvas-ports', () => {
         ports.map((p) => [p.id, p.channel]),
         [
           ['ref_image', 'image'],
+          ['ref_video', 'video'],
+          ['ref_audio', 'audio'],
           ['prompt', 'text'],
         ],
       );

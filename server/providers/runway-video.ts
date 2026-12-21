@@ -98,7 +98,7 @@ export async function generateRunwayVideo(opts: Options, tasks: VideoSubmissions
   return acceptedVideo(opts, tasks, 'runway-video', id, signal, context => lookupRunwayVideo(context, id, ffmpeg));
 }
 
-export async function lookupRunwayVideo(opts: VideoLookup, id: string, ffmpeg: string) {
+export async function lookupRunwayVideo(opts: VideoLookup, id: string, ffmpeg: string, reference = false) {
   if (!taskId.test(id)) throw new Error('Invalid Runway task ID.');
   const { signal } = opts;
   const statusUrl = new URL(opts.baseUrl).href.replace(/\/+$/, '') + '/tasks/' + id;
@@ -111,6 +111,12 @@ export async function lookupRunwayVideo(opts: VideoLookup, id: string, ffmpeg: s
       const output = Array.isArray(job.output) ? job.output[0] : undefined;
       const url = typeof output === 'string' && URL.parse(output);
       if (!url || url.protocol !== 'https:' || url.username || url.password) throw new Error('Invalid Runway output URL.');
+      if (reference) {
+        const { publicMedia } = await import('./reference-inputs.ts');
+        const bytes = await publicMedia(url.href, 256 * 1024 * 1024, signal);
+        await validateMp4Buffer(bytes, ffmpeg, signal);
+        return bytes;
+      }
       const response = await compatibleFetch(url.href, {
         redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
       });

@@ -15,7 +15,7 @@ export function RunReviewDialog() {
 }
 
 function Review({ review, notices, finish }: NonNullable<AppState['runReview']>) {
-  const { app, upscale: copy } = useI18n();
+  const { app, upscale: copy, videoReferences } = useI18n();
   const zh = useAppStore(s => s.locale === 'zh-CN');
   const [selections, setSelections] = useState<Record<string, number>>({});
   const [retries, setRetries] = useState<Record<string, string>>({});
@@ -48,6 +48,13 @@ function Review({ review, notices, finish }: NonNullable<AppState['runReview']>)
                 return (
                   <div key={row.id} className="otv-run-row" data-state={blocked ? 'blocked' : row.state === 'reuse' ? 'reuse' : 'run'}>
                     <div className="otv-run-row-title"><strong>{row.label}</strong><span>{label}</span></div>
+                    {row.references && (
+                      <>
+                        <div>{row.references.channel} · {row.references.host}</div>
+                        <div>{videoReferences.summary(row.references.images, row.references.videos, row.references.audio)}</div>
+                        <div className="otv-run-row-hint">{videoReferences.confirm}</div>
+                      </>
+                    )}
                     {row.upscale && (
                       <>
                         {!lookupOnly && row.upscale.resume && !retries[row.id] && <div>{copy.resume}</div>}

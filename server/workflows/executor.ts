@@ -38,7 +38,7 @@ import {
   explicitFrameIssue,
   formatWorkflowValidationIssue,
   isWorkflowSource,
-  lipsyncInputConflict,
+  referenceRoleConflict, lipsyncInputConflict,
   NodeValidationError,
   normalizeAudioMode,
   normalizeImageMode,
@@ -1658,7 +1658,7 @@ export class WorkflowExecutor {
     }
 
     const alignedAudioTracks =
-      rawAudioTracks.length > 0 && !plannedUpstreamNodeIds
+      rawAudioTracks.length > 0 && !plannedUpstreamNodeIds && node.data.mode !== 'reference-to-video'
         ? await ffmpegMedia.alignSequentialAudioTracks(
             clipsForTiming,
             rawAudioTracks,
@@ -1785,8 +1785,12 @@ export class WorkflowExecutor {
         isLipsync || isUpscale || isExtend || videoMode === 'video-to-video';
       const referenceImages = isTextToVideo || isLipsync || isUpscale || isExtend ? [] : upstream.referenceImagePaths;
       const video = usesVideoInput ? upstream.videoClipPaths[0]?.path : undefined;
+      const references = videoMode === 'reference-to-video' ? {
+        videos: upstream.videoClipPaths.map(clip => clip.path), audio: upstream.audioTracks.map(track => track.path),
+        links: node.data.referenceLinks ?? [],
+      } : undefined;
       return {
-        videoInputs: { image: firstFramePath, lastImage: lastFramePath, referenceImages, video },
+        videoInputs: { image: firstFramePath, lastImage: lastFramePath, referenceImages, video, references },
         videoEditInputs: videoMode === 'video-to-video' ? {
           videos: upstream.videoClipPaths.length, audio: !!(upstream.audioTracks.length || upstream.missingAudios.length),
           styles: [...new Set(upstream.directImagePaths)], missingStyle: upstream.missingDirectInput,
@@ -1853,6 +1857,11 @@ export class WorkflowExecutor {
       const isUpscale = videoMode === 'upscale';
       const isExtend = videoMode === 'video-extend';
       const usesVideoInput = isLipsync || isUpscale || isExtend || videoMode === 'video-to-video';
+      if (videoMode === 'reference-to-video') {
+        for (const clip of upstream.videoClipPaths) push('video', clip.path);
+        for (const track of upstream.audioTracks) push('audio', track.path);
+        items.push(...upstream.missingVideos, ...upstream.missingAudios);
+      }
       if (usesVideoInput) {
         push('video', upstream.videoClipPaths[0]?.path);
         items.push(...upstream.missingVideos);
@@ -1906,6 +1915,9 @@ export class WorkflowExecutor {
     const videoMode = effectiveNode.type === 'video'
       ? resolveCanvasVideoMode(canvas, effectiveNode, hasDirectOrMissingImage)
       : undefined;
+    if (videoMode && referenceRoleConflict(canvas, effectiveNode, videoMode, plannedUpstreamNodeIds)) {
+      throw new NodeValidationError('Check reference media roles.', 'video_ref_role');
+    }
     const firstFramePath = videoMode === 'image-to-video' || videoMode === 'first-last-frame'
       ? upstream.directFirstFramePath : undefined;
     const lastFramePath = videoMode === 'first-last-frame' ? upstream.directLastFramePath : undefined;
@@ -2216,6 +2228,7 @@ export class WorkflowExecutor {
       startGeneration();
       trace.finish({ ...input, attemptNo });
     };
+    validationContext.referenceReview = options.referenceReviews?.get(nodeId);
     if (requiredProviderId) validationContext.requireProvider = true;
     let editModel: ModelDescriptor | undefined;
     try {
@@ -2242,7 +2255,7 @@ export class WorkflowExecutor {
     const fingerprint = (node: CanvasNode) => createHash('sha256').update(JSON.stringify([
       node.data, Object.entries(options.overrides ?? {}).sort(([a], [b]) => a.localeCompare(b)),
       requiredProviderId, project.aspectRatio, combinedPrompt, inputs?.firstFramePath, inputs?.lastFramePath,
-      inputs?.upstream.referenceImagePaths, inputs?.upstream.videoClipPaths[0]?.path, inputs?.upstream.audioTracks[0]?.path,
+      inputs?.upstream.referenceImagePaths, inputs?.upstream.videoClipPaths.map(clip => clip.path), inputs?.upstream.audioTracks.map(track => track.path),
     ])).digest('hex');
     const recoveredFingerprint = (node: CanvasNode) => {
       const { takeHistory, activeTakeIndex, ...draft } = node.data;
@@ -2880,6 +2893,8 @@ export class WorkflowExecutor {
             lastFramePath: validationContext.videoInputs?.lastImage,
             referenceImagePaths: validationContext.videoInputs?.referenceImages,
             videoEditInputs: validationContext.videoEditInputs,
+            references: validationContext.videoInputs?.references,
+            referenceReview: validationContext.referenceReview,
             videoPath: validationContext.videoInputs?.video,
             audioPath: isLipsync ? upstreamAudioPath : undefined,
             mode: validationContext.mode,
@@ -3932,6 +3947,7 @@ export class WorkflowExecutor {
             );
             validatedNodes.push(node);
             if (requiredProviderId) context.requireProvider = true;
+            context.referenceReview = options.referenceReviews?.get(node.id);
             validationContexts.set(node.id, context);
           } catch (error) {
             if (error instanceof NodeValidationError) {
@@ -4280,6 +4296,7 @@ export class WorkflowExecutor {
               {
                 guarded, editSources,
                 canAccessProject: options.canAccessProject,
+                referenceReviews: options.referenceReviews,
                 upscales: options.upscales,
                 expectedVideoSpecs: options.expectedVideoSpecs,
                 checkLogin: options.checkLogin,

@@ -1,3 +1,4 @@
+import { referenceProtocol } from './video-references.ts';
 import { arkImageFeatures, standardImageFeatures } from './ark-image.ts';
 import { agnesVideoFeatures, arkVideoModes, compatibleVideoProtocol, isArkProvider, isManualCompatibleModel, permitsOpenAIVideo, runwayFrameCapabilities } from './compatible-provider.ts';
 import { canonicalizeImageMode, canonicalizeVideoMode } from './model-capabilities.ts';
@@ -114,6 +115,8 @@ export function readCompatibleDeclaration(value: unknown): CompatibleModelDeclar
     canonicalizeImageMode(mode) || canonicalizeVideoMode(mode));
   const protocol = token(caps.protocol ?? row.protocol);
   const references = limit(caps.max_reference_images);
+  const mixed = row.id === 'seedance2' || row.id === 'bytedance/seedance-2.0';
+  const inputs = mixed && Array.isArray(row.input_modalities) ? row.input_modalities.map(item => token(fields(item).type ?? item)) : undefined;
   const images = limit(caps.max_input_images ?? caps.maxInputImages);
   return {
     protocol: compatibleProtocols.find(name => name === protocol),
@@ -133,8 +136,9 @@ export function readCompatibleDeclaration(value: unknown): CompatibleModelDeclar
     supportsVideoEditImages: flag(caps.edit_reference_images, caps.supportsVideoEditImages),
     supportsAudioOutput: flag(caps.audio_output, caps.supportsAudioOutput),
     audioControl: audioControl(caps.audio_control, caps.audioControl),
-    maxInputImages: references ? Math.min(images ?? references, references) : images,
-    maxInputVideos: limit(caps.max_input_videos ?? caps.maxInputVideos),
+    maxInputImages: inputs && !inputs.includes('image') ? 0 : references ? Math.min(images ?? references, references) : images,
+    maxInputVideos: inputs && !inputs.includes('video') || caps.reference_videos === false ? 0 : limit(caps.max_input_videos ?? caps.maxInputVideos),
+    maxInputAudio: inputs && !inputs.includes('audio') || caps.reference_audio === false ? 0 : limit(caps.max_input_audio ?? caps.maxInputAudio),
   };
 }
 
@@ -157,6 +161,13 @@ export function readCompatibleCatalog(data: readonly unknown[]) {
       if (declaration.supportsVideoEditImages === false) prior.supportsVideoEditImages = false;
       if (declaration.supportsReferenceImages === false) prior.supportsReferenceImages = false;
       prior.maxInputImages = compatibleInputLimit(prior.maxInputImages, declaration.maxInputImages);
+      prior.maxInputAudio = compatibleInputLimit(prior.maxInputAudio, declaration.maxInputAudio);
+      if (key === 'seedance2' || key === 'bytedance/seedance-2.0') {
+        if ([prior, declaration].some(row => (row.modality && row.modality !== 'video') ||
+            (row.supportedModes && !row.supportedModes.some(m => canonicalizeVideoMode(m) === 'reference-to-video')))) prior.available = false;
+        if (prior.protocol && declaration.protocol && prior.protocol !== declaration.protocol) prior.available = false;
+        prior.protocol ??= declaration.protocol;
+      }
       prior.maxInputVideos = compatibleInputLimit(prior.maxInputVideos, declaration.maxInputVideos);
       if (declaration.supportsAudioOutput === false) prior.supportsAudioOutput = false;
       if (declaration.audioControl) prior.audioControl = audioControl(prior.audioControl, declaration.audioControl);
@@ -240,6 +251,7 @@ function mergeDeclaration(manual?: ModelDescriptor, row?: CompatibleModelDeclara
     audioControl: audioControl(declared?.audioControl, row?.audioControl),
     maxInputImages: compatibleInputLimit(images, row?.maxInputImages),
     maxInputVideos: compatibleInputLimit(videos, row?.maxInputVideos),
+    maxInputAudio: compatibleInputLimit(compatibleInputLimit(caps?.maxInputAudio, declared?.maxInputAudio), row?.maxInputAudio),
     audioTask: declared?.audioTask ?? row?.audioTask,
   };
 }
@@ -248,8 +260,8 @@ function resolveModel(
   { providerId, baseUrl }: Channel, ark: boolean, id: string, saved?: ModelDescriptor, row?: CompatibleModelDeclaration,
 ): ModelDescriptor {
   const manual = saved && isManualCompatibleModel(saved) ? saved : undefined;
-  const video = compatibleVideoProtocol(providerId, baseUrl, id);
-  const [inferred, source] = classify(id, video === 'ark-video' || video === 'agnes-video' || video === 'runway-video', manual, row);
+  const video = compatibleVideoProtocol(providerId, baseUrl, id, manualProtocol(manual));
+  const [inferred, source] = classify(id, video === 'ark-video' || video === 'agnes-video' || video === 'runway-video' || referenceProtocol(video), manual, row);
   // Keep an opaque ID in its last known section when discovery is unavailable.
   // This hint must never upgrade the source to a manual or live protocol claim.
   const modality = source === 'fallback' && saved?.modality ? saved.modality : inferred;
@@ -321,7 +333,20 @@ function resolveModel(
     const categories = manual?.categories?.map(canonicalizeVideoMode).filter(Boolean);
     const modes = requested?.map(canonicalizeVideoMode) ?? (categories?.length ? categories : undefined);
     const permits = (mode: string) => !modes || modes.some(value => value === mode);
-    if (video === 'runway-video' && permits('first-last-frame') &&
+    if (referenceProtocol(video) && permits('reference-to-video') &&
+        (!row?.modality || row.modality === 'video') && (!row?.supportedModes || row.supportedModes.some(m => canonicalizeVideoMode(m) === 'reference-to-video'))) {
+      info.protocol = video;
+      const images = declared.supportsReferenceImages === false ? 0 : Math.min(9, declared.maxInputImages ?? 9);
+      const videos = Math.min(3, declared.maxInputVideos ?? 3);
+      const audio = Math.min(3, declared.maxInputAudio ?? 3);
+      if (images || videos || audio) model.supportedModes = ['reference-to-video'];
+      model.supportsReferenceImages = images > 0;
+      model.capabilities = {
+        maxInputImages: images, maxInputVideos: videos, maxInputAudio: audio,
+        aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'], resolutions: ['480p', '720p', '1080p'],
+        durations: Array.from({ length: 12 }, (_, i) => i + 4), defaultDuration: 5, defaultResolution: '720p',
+      };
+    } else if (video === 'runway-video' && permits('first-last-frame') &&
         declared.supportsFirstFrame !== false && declared.supportsFirstLastFrame !== false &&
         (declared.maxInputImages ?? 2) >= 2 && (row?.maxInputImages ?? 2) >= 2 &&
         (!row?.supportedModes || row.supportedModes.some(mode => canonicalizeVideoMode(mode) === 'first-last-frame'))) {

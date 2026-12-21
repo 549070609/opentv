@@ -387,6 +387,9 @@ export function resolveNodeModeSwitchPatch({
       accountStatus?.signedIn &&
         providers.some((p) => p.kind === 'opendesign-account' && p.enabled),
     );
+    const scoped = modality === 'video' && (targetMode === 'reference-to-video' ||
+      normalizeVideoMode(nodeData.mode) === 'reference-to-video') && nodeData.providerId &&
+      providers.find(p => p.id === nodeData.providerId && p.kind === 'openai-compatible');
     const preferOpenDesign =
       odEnabled && (!atlasHasKey || currentModel?.providerKind === 'opendesign-account');
 
@@ -397,6 +400,15 @@ export function resolveNodeModeSwitchPatch({
         ? currentModel
         : undefined;
 
+    if (scoped && (!targetModel || targetModel.providerId !== scoped.id)) {
+      const candidates = modalityModels.filter(m => m.providerId === scoped.id && scoped.enabled && (scoped.hasApiKey || scoped.apiKey) &&
+        isModelReadyForCurrentAccount(m, providers, accountStatus) && modelSupportsMode(m, modality, targetMode));
+      const last = nodeData.takeHistory?.findLast(t => t.providerId === scoped.id && candidates.some(m => m.id === t.modelId));
+      targetModel = candidates.find(m => m.id === last?.modelId) ?? candidates[0];
+      if (!targetModel) return patch;
+      patch.model = targetModel.id;
+      patch.providerId = scoped.id;
+    }
     if (!targetModel) {
       let picked: ModelDescriptor | undefined;
       if (preferOpenDesign) {

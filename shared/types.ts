@@ -74,7 +74,7 @@ export interface VideoOrder {
   id: string;
   /** Each item in a batch has its own order but shares the execution receipt. */
   jobId?: string;
-  compatible?: { providerId: string; protocol: 'ark-video' | 'agnes-video' | 'openai-videos' | 'runway-video' };
+  compatible?: { providerId: string; protocol: 'ark-video' | 'agnes-video' | 'openai-videos' | 'runway-video' | import('./video-references.ts').ReferenceProtocol };
   taskUrl?: string;
   waitTimedOut?: boolean | 'needs_reconciliation';
   taskId: string;

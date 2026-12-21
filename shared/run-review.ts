@@ -1,3 +1,4 @@
+import { referenceProtocol, type ReferenceReview } from './video-references.ts';
 import { unsupportedRunwayRatio } from './compatible-provider.ts';
 import { compatibleVideoModel } from './media-model.ts';
 import { usesRunway, type UpscaleReview } from './runway.ts';
@@ -17,6 +18,7 @@ export interface RunRow {
   label: string;
   state: 'reuse' | 'run' | 'blocked' | 'confirm';
   upscale?: UpscaleReview;
+  references?: ReferenceReview;
   reusedUpscale?: true;
   reason?: 'spec' | 'reference';
   current?: string;
@@ -38,7 +40,7 @@ export function reviewModel(node: CanvasNode, models: readonly ModelDescriptor[]
   const id = node.data.model;
   if (node.type === 'video') {
     const video = compatibleVideoModel(models, id, node.data.providerId);
-    if (video?.compatible?.protocol === 'runway-video' || isCompatibleVideoEdit(node.data, video)) return video;
+    if (video?.compatible?.protocol === 'runway-video' || referenceProtocol(video?.compatible?.protocol) || isCompatibleVideoEdit(node.data, video)) return video;
   }
   if (!id) return;
   const preset = findCuratedModel(id);
@@ -80,6 +82,7 @@ export function reviewRow(canvas: CanvasDocument, node: CanvasNode, models: read
     const current = [durationSec === undefined ? '' : durationSec + 's', resolution].filter(Boolean).join(' · ');
     return { ...row, state: 'blocked', reason: 'spec', current, choices };
   }
+  if (referenceProtocol(model?.compatible?.protocol)) return { ...row, state: 'confirm' };
   if (node.type === 'image' && validateCanvasNodeInputs(canvas, node, {
     models, plannedUpstreamNodeIds: targets,
   })?.code === 'image_reference_model_conflict') {

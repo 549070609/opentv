@@ -104,6 +104,10 @@ function readCatalog(key: string, opts: CatalogRequest): CatalogFlight | undefin
   let success = false;
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
+  const endpoint = URL.parse(opts.baseUrl);
+  if (!endpoint || endpoint.username || endpoint.password || /[?#]/.test(endpoint.href)) {
+    throw new Error('Invalid compatible catalog endpoint.');
+  }
   const request = requestCompatibleApi({ ...opts, signal }, '/models').then(async res => {
     const json = res.ok ? await res.json().catch(() => null) : null;
     const data = Array.isArray(json?.data) ? json.data : undefined;
@@ -154,6 +158,14 @@ async function catalogResponse(opts: CatalogRequest): Promise<CatalogResponse> {
 export async function testCompatibleConnection(opts: CatalogRequest): Promise<ProviderTestResult> {
   const startedAt = Date.now();
   try {
+    if (isRunwayEndpoint(opts.baseUrl)) {
+      const response = await compatibleFetch(cleanBaseUrl(opts.baseUrl) + '/organization', {
+        headers: compatHeaders(opts.apiKey, { 'X-Runway-Version': '2024-11-06' }), redirect: 'error',
+        signal: AbortSignal.timeout(10000),
+      });
+      await response.body?.cancel();
+      return { ok: response.ok, message: 'Runway HTTP ' + response.status, latencyMs: Date.now() - startedAt };
+    }
     const res = await catalogResponse({ ...opts, preview: true });
     if (!res.ok) {
       return {
@@ -232,7 +244,7 @@ export async function listCompatibleModels(opts: CatalogRequest & {
       }
     }
     const selected = compatibleVideoModel(models, opts.defaultVideoModel, opts.providerId);
-    if (selected?.compatible?.protocol === 'runway-video' || selected?.compatible?.protocol === 'openai-videos') {
+    if (selected?.compatible && ['runway-video', 'openai-videos', 'runway-reference'].includes(selected.compatible.protocol)) {
       selected.compatible.providerDefault = true;
     }
     return models;
@@ -263,6 +275,18 @@ export async function listCompatibleModels(opts: CatalogRequest & {
   if (!data) {
     opts.onCatalogFailure?.(undefined, retryAt);
     return resolve(new Map());
+  }
+  if (cleanBaseUrl(opts.baseUrl) === 'https://openrouter.ai/api/v1') {
+    const signal = AbortSignal.any([AbortSignal.timeout(10000), ...(opts.signal ? [opts.signal] : [])]);
+    try {
+      const response = await requestCompatibleApi({ ...opts, signal }, '/videos/models');
+      const videos = response.ok ? (await response.json()).data : [];
+      const selected = Array.isArray(videos) && videos.find(row => row?.id === 'bytedance/seedance-2.0');
+      if (selected) data = [...data, { ...selected, modality: 'video' }];
+    } catch {
+      opts.signal?.throwIfAborted();
+      // The regular catalog and explicit overrides remain usable when video discovery is unavailable.
+    }
   }
   const rows = readCompatibleCatalog(data);
   if (!opts.preview) compatibleModelsCache.set(key, { fetchedAt: Date.now(), rows });
