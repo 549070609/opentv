@@ -154,9 +154,29 @@ test('explicit edit protocols declare alias modes without granting unsupported s
     } })];
     const [alias] = compatibleCatalog({ ...relay, customModels }, readCompatibleCatalog([{ id: 'studio' }]));
     assert.deepEqual(alias.compatible?.declared.supportedModes, ['text-to-image', 'image-to-image']);
-    assert.equal(modelMatchesMediaMode(alias, 'image', 'edit'), alias.compatible?.protocol === protocol);
+    assert.equal(alias.compatible?.protocol, protocol);
+    assert.equal(modelMatchesMediaMode(alias, 'image', 'edit'), true);
     const [limited] = compatibleCatalog({ ...relay, customModels },
       readCompatibleCatalog([{ id: 'studio', supported_modes: ['text-to-image'] }]));
     assert.deepEqual(limited.supportedModes, ['text-to-image']);
+  }
+});
+
+test('speech protocols activate aliases only through a manual declaration', () => {
+  for (const protocol of ['speech', 'openai-speech'] as const) {
+    const rows = readCompatibleCatalog([{ id: 'studio', type: 'audio', protocol }]);
+    const implicit = manual('studio', 'audio');
+    const explicit = manual('studio', 'audio', { compatible: { source: 'manual', protocol, declared: { protocol } } });
+    const snapshot = manual('studio', 'audio', { compatible: { source: 'catalog', protocol, declared: { protocol } } });
+    for (const customModels of [[], [implicit], [snapshot]]) {
+      const [entry] = compatibleCatalog({ ...relay, customModels }, rows);
+      assert.equal(isModelAvailable(entry), false);
+    }
+    const [voice] = compatibleCatalog({ ...relay, customModels: [explicit] }, new Map());
+    assert.deepEqual(voice.supportedModes, ['text-to-speech']);
+    assert.equal(isModelAvailable(voice), true);
+    const [disabled] = compatibleCatalog({ ...relay, customModels: [explicit] },
+      readCompatibleCatalog([{ id: 'studio', type: 'audio', capabilities: { audio_output: false } }]));
+    assert.equal(isModelAvailable(disabled), false);
   }
 });

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { readCompatibleDeclaration } from '@shared/compatible-capabilities';
+import { compatibleInputLimit, readCompatibleDeclaration } from '@shared/compatible-capabilities';
 import type { CompatibleModelDeclaration, CompatibleProtocol, ModelDescriptor, ModelModality, ProviderConfig } from '@shared/types';
 import { useI18n } from '../../store/useI18n';
 import { SelectDropdown } from '../common/SelectDropdown';
@@ -60,8 +60,10 @@ function DeclarationFields({ provider, models, id, busy, onSave, onClose }: Prop
   const [protocol, setProtocol] = useState<CompatibleProtocol | undefined>(prior.protocol);
   const showImages = type === 'image' || type === 'video';
   const showVideos = type === 'video';
-  const [images, setImages] = useState(() => showImages ? String(old?.capabilities?.maxInputImages ?? prior.maxInputImages ?? '') : '');
-  const [videos, setVideos] = useState(() => showVideos ? String(old?.capabilities?.maxInputVideos ?? prior.maxInputVideos ?? '') : '');
+  const initialLimit = (key: 'maxInputImages' | 'maxInputVideos') =>
+    String(compatibleInputLimit(old?.capabilities?.[key], prior[key]) ?? '');
+  const [images, setImages] = useState(() => showImages ? initialLimit('maxInputImages') : '');
+  const [videos, setVideos] = useState(() => showVideos ? initialLimit('maxInputVideos') : '');
   const limit = (label: string, value: string, change: (v: string) => void) => (
     <label className="otv-sc-field">
       <span className="otv-sc-field-label">{label}</span>
@@ -74,22 +76,24 @@ function DeclarationFields({ provider, models, id, busy, onSave, onClose }: Prop
     const sameType = old?.modality === type;
     const sameProtocol = sameType && protocol === prior.protocol;
     const declared: CompatibleModelDeclaration = {
-      ...(sameType ? prior : {}), modality: type, protocol,
-      supportedModes: sameProtocol ? prior.supportedModes : undefined,
+      ...(sameProtocol ? prior : { available: prior.available }), modality: type, protocol,
       maxInputImages: showImages && images ? Number(images) : undefined,
       maxInputVideos: showVideos && videos ? Number(videos) : undefined,
     };
-    if (type === 'image' && protocol !== prior.protocol) {
+    if (type === 'image' && !sameProtocol) {
       declared.supportsImageEdits = protocol ? protocol !== 'images' : undefined;
     }
-    if (type === 'audio' && protocol !== prior.protocol) declared.audioTask = protocol && audioTasks[protocol];
+    if (type === 'audio' && !sameProtocol) declared.audioTask = protocol && audioTasks[protocol];
     // Older files store limits directly on the model. Keep unrelated metadata,
     // but never let an old limit shadow an edited or cleared declaration.
     const capabilities = sameType && old.capabilities ? { ...old.capabilities } : undefined;
     if (capabilities) {
       delete capabilities.maxInputImages;
       delete capabilities.maxInputVideos;
-      delete capabilities.supportsImageEdits;
+      if (!sameProtocol) {
+        delete capabilities.supportsImageEdits;
+        delete capabilities.supportsFirstFrame;
+      }
     }
     const row: ModelDescriptor = {
       ...(sameType ? old : {}), id, name: old?.name || id, displayName: old?.displayName || id,
@@ -99,6 +103,11 @@ function DeclarationFields({ provider, models, id, busy, onSave, onClose }: Prop
       supportedModes: sameProtocol ? old.supportedModes : undefined,
       compatible: { source: 'manual', protocol: protocol ?? 'unsupported', declared },
     };
+    if (!sameProtocol) {
+      delete row.supportsAudioOutput;
+      delete row.supportsReferenceImages;
+      delete row.supportsFirstLastFrame;
+    }
     onSave([...others, row]);
   };
   const invalidLimit = (value: string) => value !== '' && (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)));
@@ -111,6 +120,7 @@ function DeclarationFields({ provider, models, id, busy, onSave, onClose }: Prop
           <SelectDropdown ariaLabel={t.type} testId="declaration-type" value={type} disabled={busy}
             options={Object.keys(protocols).map(value => ({ value, label: t.types[value as ModelModality] }))}
             onValueChange={value => {
+              if (value === type) return;
               setType(value as ModelModality);
               setProtocol(undefined);
               setImages('');

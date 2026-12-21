@@ -735,3 +735,16 @@ test('compatible input limits reject excess images and disabled video inputs bef
   assert.equal(dispatches, 0);
   assert.equal(calls.length, 0);
 });
+
+test('a manually declared speech alias sends the alias to the compatible speech route', async context => {
+  const { service, calls } = await setup(context, [new Response('voice')]);
+  await service.upsertProvider({ id: 'voice', baseUrl: 'https://voice.example', customModels: [{
+    id: 'narrator', name: 'Narrator', displayName: 'Narrator', providerId: 'voice', providerKind: 'openai-compatible',
+    modality: 'audio', categories: [], costTier: 'standard', compatible: {
+      source: 'manual', protocol: 'openai-speech', declared: { protocol: 'openai-speech', audioTask: 'speech' },
+    },
+  }] });
+  await service.generateAudio({ providerId: 'voice', model: 'narrator', prompt: 'Rain', mode: 'text-to-speech' });
+  assert.deepEqual(calls.map(call => call.url), ['https://voice.example/audio/speech']);
+  assert.equal((calls[0].body as { model: string }).model, 'narrator');
+});

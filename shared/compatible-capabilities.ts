@@ -118,9 +118,10 @@ function classify(id: string, arkVideo: boolean, manual?: ModelDescriptor, row?:
   return ['text', 'fallback'];
 }
 
-function inputLimit(manual?: number, catalog?: number): number | undefined {
-  if (manual === undefined || catalog === undefined) return manual ?? catalog;
-  return Math.min(manual, catalog);
+export function compatibleInputLimit(first?: number, second?: number): number | undefined {
+  const a = limit(first);
+  const b = limit(second);
+  return a === undefined || b === undefined ? a ?? b : Math.min(a, b);
 }
 
 function mergeDeclaration(manual?: ModelDescriptor, row?: CompatibleModelDeclaration): CompatibleModelDeclaration {
@@ -131,8 +132,8 @@ function mergeDeclaration(manual?: ModelDescriptor, row?: CompatibleModelDeclara
   const edit = declared?.protocol === 'openai-images-edit' || declared?.protocol === 'openai-images-edit-json';
   const modes = manual?.supportedModes?.length ? manual.supportedModes : declared?.supportedModes ?? row?.supportedModes ??
     (edit ? ['text-to-image', 'image-to-image'] : undefined);
-  const images = inputLimit(limit(caps?.maxInputImages), limit(declared?.maxInputImages));
-  const videos = inputLimit(limit(caps?.maxInputVideos), limit(declared?.maxInputVideos));
+  const images = compatibleInputLimit(caps?.maxInputImages, declared?.maxInputImages);
+  const videos = compatibleInputLimit(caps?.maxInputVideos, declared?.maxInputVideos);
   return {
     protocol: declared?.protocol ?? row?.protocol,
     modality: manual?.modality ?? row?.modality,
@@ -143,8 +144,8 @@ function mergeDeclaration(manual?: ModelDescriptor, row?: CompatibleModelDeclara
     supportsFirstLastFrame: flag(manual?.supportsFirstLastFrame, declared?.supportsFirstLastFrame, row?.supportsFirstLastFrame),
     supportsReferenceImages: flag(manual?.supportsReferenceImages, declared?.supportsReferenceImages, row?.supportsReferenceImages),
     supportsAudioOutput: flag(manual?.supportsAudioOutput, declared?.supportsAudioOutput, row?.supportsAudioOutput),
-    maxInputImages: inputLimit(images, row?.maxInputImages),
-    maxInputVideos: inputLimit(videos, row?.maxInputVideos),
+    maxInputImages: compatibleInputLimit(images, row?.maxInputImages),
+    maxInputVideos: compatibleInputLimit(videos, row?.maxInputVideos),
     audioTask: declared?.audioTask ?? row?.audioTask,
   };
 }
@@ -229,9 +230,15 @@ function resolveModel(
     const voices = /^tts-1(?:-hd)?$/.test(id) ? standardVoices
       : /^gpt-4o-mini-tts(?:-2025-12-15)?$/.test(id) ? miniVoices : undefined;
     // A gateway task or name alone must never activate the speech sender.
-    const speech = manual?.categories?.includes('TEXT-TO-SPEECH') || manual?.supportedModes?.includes('text-to-speech');
-    if (!ark && !nonSpeech.test(id) && (voices || speech) && (!declared.audioTask || declared.audioTask === 'speech')
-        && (!requested?.length || requested.some(mode => audioTask(mode) === 'speech'))) {
+    const protocol = manual?.compatible?.source === 'manual' ? manual.compatible.declared?.protocol : undefined;
+    const speech = protocol === 'openai-speech' || protocol === 'speech' ||
+      manual?.categories?.includes('TEXT-TO-SPEECH') || manual?.supportedModes?.includes('text-to-speech');
+    // Older resolved speech rows have a false top-level audio flag even for working voices.
+    if (!ark && !nonSpeech.test(id) && (voices || speech) && row?.supportsAudioOutput !== false &&
+        manual?.compatible?.declared?.supportsAudioOutput !== false && [declared, row].every(claim =>
+          (!claim?.protocol || claim.protocol === 'openai-speech' || claim.protocol === 'speech') &&
+          (!claim?.audioTask || claim.audioTask === 'speech') &&
+          (!claim?.supportedModes?.length || claim.supportedModes.some(mode => audioTask(mode) === 'speech')))) {
       info.protocol = 'speech';
       model.supportedModes = ['text-to-speech'];
       if (voices && !manual?.capabilities?.voices?.length && !manual?.capabilities?.defaultVoice) {

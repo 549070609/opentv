@@ -3498,8 +3498,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
           }
           return binding;
         };
-        // Resolve every image with direct inputs before any upstream dispatch, including
-        // AtlasCloud BYOK and bare media catalog IDs. Compatible routes also check sizes.
+        // Resolve direct image inputs and check compatible limits before any upstream dispatch.
         const checkCompatibleImage = imageProviders.length && !rawModel.startsWith('opendesign:') &&
           (!data.providerId || (data.providerId === 'atlascloud' && !atlasHasKey) ||
             imageProviders.some(provider => provider.id === data.providerId));
@@ -3510,6 +3509,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
           if (binding.provider.kind === 'openai-compatible') {
             const paths = withConsistencyImages(binding.model, binding.provider, context.imagePaths, context.consistencyImagePaths);
             if (context.missingImageInput) throw new ModelUnavailableError(binding.model.id, 'Missing source image. 请检查原图文件或先生成上游图片。');
+            checkCompatibleLimits(binding.model, { referenceImages: paths });
             const { error, edit } = compatibleImageSpec(binding.provider.id, binding.provider.baseUrl ?? '', binding.model,
               { ...data, aspectRatio: context.aspectRatio ?? data.aspectRatio }, paths?.length);
             if (error) throw new ModelUnavailableError(binding.model.id, error);

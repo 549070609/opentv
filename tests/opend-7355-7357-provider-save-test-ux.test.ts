@@ -645,17 +645,29 @@ describe('OPEND-7355 & OPEND-7357: provider save responsiveness and friendly con
 
       // Reopen legacy rows with stale modes and limits that the editor does not display.
       const provider = (await gateway())!;
+      const stale = { supportsAudioOutput: false, supportsReferenceImages: false, supportsFirstLastFrame: false };
+      const legacySpeech = { ...saved!, modality: 'audio' as const, categories: ['TEXT-TO-SPEECH'],
+        supportedModes: ['text-to-speech'], compatible: undefined, capabilities: { maxInputImages: -1, maxInputVideos: 0 } };
       await handle.providers.upsertProvider({ id: provider.id, customModels: [
-        { ...saved!, id: 'still', supportedModes: ['text-to-image'], capabilities: { maxInputVideos: -1 },
-          compatible: { source: 'manual', protocol: 'images', declared: { protocol: 'images', supportedModes: ['text-to-image'] } } },
-        { ...saved!, id: 'sound', modality: 'audio', categories: ['TEXT-TO-SPEECH'], supportedModes: ['text-to-speech'],
-          compatible: undefined, capabilities: { maxInputImages: -1, maxInputVideos: 0 } },
+        { ...saved!, ...stale, id: 'still', supportedModes: ['text-to-image'],
+          capabilities: { maxInputImages: 8, maxInputVideos: -1, supportsFirstFrame: false },
+          compatible: { source: 'manual', protocol: 'images', declared: { ...stale, protocol: 'images', maxInputImages: 2,
+            supportsFirstFrame: false, supportedModes: ['text-to-image'] } } },
+        { ...legacySpeech, ...stale, id: 'sound', compatible: { source: 'manual', protocol: 'speech',
+          declared: { ...stale, protocol: 'speech', audioTask: 'speech' } } },
+        { ...legacySpeech, id: 'narrator' },
+        { ...saved!, id: 'clip', modality: 'video', capabilities: { maxInputImages: -1, maxInputVideos: 0 },
+          compatible: { source: 'manual', protocol: 'openai-videos', declared: {
+            protocol: 'openai-videos', maxInputImages: 3, maxInputVideos: 4 } } },
       ] });
       await page.click('.otv-sc-detail-header button:last-child');
       await page.waitForSelector('.otv-sc-detail-inner .otv-go-success');
-      for (const [id, protocol] of [['still', 'openai-images-edit-json'], ['sound', 'elevenlabs-sfx']]) {
+      for (const [id, protocol] of [['still', 'openai-images-edit-json'], ['sound', 'elevenlabs-sfx'],
+        ['narrator', 'openai-speech'], ['clip', 'agnes-video']]) {
         await click('declare-model');
         await page.type(alias, id);
+        const limits = await page.$$eval(limit, fields => fields.map(field => (field as HTMLInputElement).value));
+        assert.deepEqual(limits, id === 'still' ? ['2'] : id === 'clip' ? ['3', '0'] : []);
         await click('declaration-protocol');
         await click('declaration-protocol-option-' + protocol);
         assert.ok(await page.$('[data-testid="save-declaration"]:enabled'));
@@ -666,13 +678,22 @@ describe('OPEND-7355 & OPEND-7357: provider save responsiveness and friendly con
       for (const row of customModels) {
         assert.equal(row.supportedModes, undefined);
         assert.equal(row.compatible?.declared.supportedModes, undefined);
-        assert.equal(row.compatible?.declared.maxInputVideos, undefined);
-        assert.equal(row.compatible?.declared.maxInputImages, undefined);
+        assert.equal(row.compatible?.declared.maxInputVideos, row.id === 'clip' ? 0 : undefined);
+        assert.equal(row.compatible?.declared.maxInputImages, row.id === 'still' ? 2 : row.id === 'clip' ? 3 : undefined);
+        for (const flag of Object.keys(stale) as Array<keyof typeof stale>) {
+          assert.equal(row[flag], undefined);
+          assert.equal(row.compatible?.declared[flag], undefined);
+        }
+        assert.equal(row.capabilities?.supportsFirstFrame, undefined);
+        assert.equal(row.compatible?.declared.supportsFirstFrame, undefined);
         assert.deepEqual(row.categories, []);
       }
-      const [still, sound] = compatibleCatalog({ providerId: provider.id, baseUrl: provider.baseUrl!, customModels }, new Map());
+      const [still, sound, narrator] = compatibleCatalog({ providerId: provider.id, baseUrl: provider.baseUrl!, customModels }, new Map());
       assert.deepEqual(still.compatible?.declared.supportedModes, ['text-to-image', 'image-to-image']);
+      assert.equal(still.capabilities?.supportsImageEdits, true);
       assert.equal(sound.compatible?.protocol, 'elevenlabs-sfx');
+      assert.deepEqual(narrator.categories, ['TEXT-TO-SPEECH']);
+      assert.deepEqual(narrator.supportedModes, ['text-to-speech']);
 
       const remove = '[data-testid="settings-provider-delete"]';
       await page.click(remove);
