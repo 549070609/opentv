@@ -1,4 +1,4 @@
-import { assetEntryKey, isFramePort, upstreamTextParts, connectedImageAssets, referenceRoleConflict } from './canvas-inputs.ts';
+import { referencePlan, withReferenceDependencies, assetEntryKey, isFramePort, upstreamTextParts, connectedImageAssets, referenceRoleConflict } from './canvas-inputs.ts';
 export { upstreamTextParts, connectedImageAssets, referenceRoleConflict } from './canvas-inputs.ts';
 import { referenceIssue, referenceLinkIssue, referenceProtocol, validReferenceLinks } from './video-references.ts';
 import referenceLinkCopy from './reference-link-copy.json' with { type: 'json' };
@@ -72,6 +72,7 @@ export type NodeValidationReasonCode =
   | 'video_flf_missing_frames'
   | 'video_flf_missing_first_frame'
   | 'video_flf_missing_last_frame'
+  | 'FFMPEG_UNAVAILABLE' | 'UNSAFE_URL' | 'DOWNLOAD_FAILED'
   | 'video_ref_missing_image'
   | 'video_ref_unsupported' | 'video_ref_https' | 'video_ref_local' | 'video_ref_invalid' | 'video_ref_role'
   | 'video_extend_missing_video'
@@ -401,7 +402,8 @@ export function validationMessage(
   code: NodeValidationReasonCode,
   locale: NodeValidationLocale,
 ): string {
-  if (code === 'video_ref_https' || code === 'video_ref_local') return referenceLinkCopy[code][locale];
+  if (code === 'video_ref_https' || code === 'video_ref_local' || code === 'UNSAFE_URL' ||
+      code === 'DOWNLOAD_FAILED' || code === 'FFMPEG_UNAVAILABLE') return referenceLinkCopy[code][locale];
   const entry = VALIDATION_MESSAGES[code];
   return locale !== 'zh-CN' ? entry.en : entry.zh;
 }
@@ -1391,19 +1393,26 @@ export function validateCanvasNodeInputs(
       message: validationMessage(code, options.locale ?? 'zh-CN') };
   }
 
+  const refs = videoMode === 'reference-to-video' ? referencePlan(canvas, effectiveNode, planned, options.entities,
+    collectConsumedNodeMediaRefs(canvas, effectiveNode, { entities: options.entities, plannedUpstreamNodeIds: planned })) : undefined;
+  if (refs?.batched && referenceProtocol(compatibleVideoModel(options.models, effectiveNode.data.model, effectiveNode.data.providerId)?.compatible?.protocol)) {
+    const code = 'video_ref_unsupported';
+    return { nodeId: effectiveNode.id, nodeType: effectiveNode.type, code, mode: videoMode,
+      message: validationMessage(code, options.locale ?? 'zh-CN') };
+  }
   const resolvedIssue = validateResolvedNodeInputs(
     {
       node: effectiveNode,
       models: options.models,
       videoMode,
       combinedPrompt: promptParts.join('\n\n'),
-      directImageCount: imageEntries.length,
+      directImageCount: refs?.images ?? imageEntries.length,
       hasDirectFirstFrame: Boolean(firstFrame),
       hasDirectLastFrame: Boolean(lastFrame),
       hasExtraReference: imageEntries.some(({ key }) =>
         key !== firstFrame?.key && (videoMode !== 'first-last-frame' || key !== lastFrame?.key)),
-      directVideoCount,
-      directAudioCount,
+      directVideoCount: refs?.videos.length ?? directVideoCount,
+      directAudioCount: refs?.audio.length ?? directAudioCount,
     },
     options.locale ?? 'zh-CN',
   );
@@ -1449,7 +1458,7 @@ export function* workflowInputIssues(
     inDegree.set(n.id, 0);
     outgoing.set(n.id, []);
   }
-  for (const edge of canvas.edges) {
+  for (const edge of withReferenceDependencies(canvas, entities).edges) {
     if (!nodeMap.has(edge.source) || !nodeMap.has(edge.target)) continue;
     outgoing.get(edge.source)!.push(edge.target);
     inDegree.set(edge.target, (inDegree.get(edge.target) ?? 0) + 1);

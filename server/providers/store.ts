@@ -2970,7 +2970,7 @@ export class ProviderService {
     if (!edit) {
       if (req.image) await validateProviderMediaInput(req.image, 'image', { signal: req.signal });
       if (req.lastImage) await validateProviderMediaInput(req.lastImage, 'image', { signal: req.signal });
-      for (const ref of req.referenceImages ?? []) await validateProviderMediaInput(ref, 'image', { signal: req.signal });
+      for (const ref of req.referenceImages ?? []) await validateProviderMediaInput(ref, 'image', { signal: req.signal, selfContained: referenceProtocol(model.compatible?.protocol) });
       if (req.video) await validateProviderMediaInput(req.video, 'video', { signal: req.signal });
       if (req.audio) await validateProviderMediaInput(req.audio, 'audio', { signal: req.signal });
     }

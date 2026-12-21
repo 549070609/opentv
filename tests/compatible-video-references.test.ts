@@ -1,3 +1,7 @@
+import { ChildProcess } from 'node:child_process';
+import { reviewRow } from '../shared/run-review.ts';
+import { validateProviderMediaInput } from '../server/media/validate-media.ts';
+import { listCompatibleModels, testCompatibleConnection, configureCompatibleProxy } from '../server/providers/compatible.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import https from 'node:https';
@@ -19,7 +23,7 @@ import { ProviderService, createWorkflowProviderAdapter } from '../server/provid
 import { WorkflowExecutor } from '../server/workflows/executor.ts';
 import { confirmRun, reviewRun } from '../server/workflows/run-review.ts';
 import { ProjectStore } from '../server/projects/store.ts';
-import { makeValidWav, VALID_MP4_BUFFER, VALID_PNG_BUFFER, VALID_WAV_BUFFER } from './fixtures/media.ts';
+import { makeValidWav, VALID_MP3_BUFFER, VALID_MP4_BUFFER, VALID_PNG_BUFFER, VALID_WAV_BUFFER } from './fixtures/media.ts';
 
 const mode = 'reference-to-video';
 const channel = { providerId: 'studio', baseUrl: 'https://api.dev.runwayml.com/v1' };
@@ -290,4 +294,187 @@ test('a relay preserves the configured prefix and cannot replay an ambiguous 404
   await assert.rejects(generateCompatibleVideo(request, tasks), /404/);
   await assert.rejects(generateCompatibleVideo(request, tasks), /outcome unknown/);
   assert.equal(post.mock.callCount(), 1);
+});
+
+test('self-contained reference inputs reject ID3-tagged playlist markers before launching a decoder', async t => {
+  const { audio } = await files(t);
+  const spawn = t.mock.method(ChildProcess.prototype as ChildProcess & { spawn(): never }, 'spawn', () => { throw new Error('Unexpected external decoder'); });
+  for (const marker of ['169.254.169.254', 'file://']) {
+    await writeFile(audio, Buffer.concat([Buffer.from([73, 68, 51, 4, 0, 0, 0, 0, 0, 0]), Buffer.from('#EXTM3U\n# ' + marker)]));
+    await assert.rejects(validateProviderMediaInput(audio, 'audio', { selfContained: true }));
+    await assert.rejects(prepareReferences([], { ...empty, audio: [audio] }));
+  }
+  assert.equal(spawn.mock.callCount(), 0);
+});
+
+test('Runway uses the registered audio/mpeg type for local MP3 clips', async t => {
+  const { audio } = await files(t);
+  await writeFile(audio, VALID_MP3_BUFFER);
+  const [clip] = await prepareReferences([], { ...empty, audio: [audio] });
+  assert.equal(clip.uri.split(',')[0], 'data:audio/mpeg;base64');
+});
+
+test('reference review blocks unsupported node and project ratios before confirmation', () => {
+  const node = { id: 'ref', type: 'video', data: { model, mode, providerId: provider.id, prompt: 'Ocean' } } as CanvasNode;
+  const canvas = { nodes: [node], edges: [] } as unknown as CanvasDocument;
+  for (const ratio of ['auto', '3:2', '2.39:1']) {
+    const row = reviewRow(canvas, node, [descriptor], new Set(['ref']), ratio);
+    assert.equal(row.state, 'blocked');
+    assert.deepEqual(row.aspectRatios, descriptor.capabilities?.aspectRatios);
+  }
+  node.data.aspectRatio = '3:2';
+  assert.equal(reviewRow(canvas, node, [descriptor], new Set(['ref']), '16:9').state, 'blocked');
+});
+
+test('official reference base URLs use one version segment for probes and catalogs and close failed discovery', async t => {
+  const calls: string[] = [];
+  let closed = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    calls.push(url);
+    if (url.endsWith('/videos/models')) return new Response(new ReadableStream({ cancel() { closed++; } }), { status: 404 });
+    return Response.json({ data: [] });
+  });
+  const runway = { ...channel, apiKey: 'offline', baseUrl: 'https://api.dev.runwayml.com' };
+  const router = { ...runway, baseUrl: 'https://openrouter.ai/' };
+  await testCompatibleConnection(runway);
+  await listCompatibleModels({ ...runway, preview: true });
+  await testCompatibleConnection(router);
+  await listCompatibleModels({ ...router, preview: true });
+  assert.deepEqual(calls, ['https://api.dev.runwayml.com/v1/organization',
+    'https://openrouter.ai/api/v1/models', 'https://openrouter.ai/api/v1/models', 'https://openrouter.ai/api/v1/videos/models']);
+  assert.equal(closed, 1);
+});
+
+test('OpenRouter accepts an ID without polling_url and only reads its configured task and content', async t => {
+  const baseUrl = 'https://openrouter.ai/api/v1';
+  const model = 'bytedance/seedance-2.0';
+  const [descriptor] = compatibleCatalog({ ...channel, baseUrl }, readCompatibleCatalog([{ id: model }]));
+  const review = referenceReview(descriptor, { ...provider, baseUrl }, 1, empty);
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    calls.push((init.method ?? 'GET') + ' ' + url);
+    if (init.method === 'POST') return Response.json({ id: 'job' }, { status: 202 });
+    return url.endsWith('/content') ? new Response(VALID_MP4_BUFFER) : Response.json({ id: 'job', status: 'completed' });
+  });
+  const result = await generateCompatibleVideo({ ...options, baseUrl, descriptor, model, referenceReview: review,
+    references: empty, referenceImages: [VALID_PNG_BUFFER] }, new Map());
+  assert.equal(result.predictionId, 'job');
+  assert.deepEqual(calls, ['POST ' + baseUrl + '/videos', 'GET ' + baseUrl + '/videos/job', 'GET ' + baseUrl + '/videos/job/content']);
+});
+
+test('bad links keep retrieval errors separate from invalid media without disclosing addresses', async t => {
+  serve(t, 302);
+  for (const [url, code] of [['https://localhost/bad', 'UNSAFE_URL'], [link + 'clip?sig=private', 'DOWNLOAD_FAILED']]) {
+    await assert.rejects(prepareReferences([], { ...empty, links: [{ kind: 'video', url }] }), error => {
+      assert.equal((error as Error & { code: string }).code, code);
+      assert.doesNotMatch(String(error), /localhost|private|93\.184/);
+      return true;
+    });
+  }
+});
+
+test('a missing ffprobe blocks even image-only video generation before dispatch', async t => {
+  const tools = await resolveMediaBinaries();
+  const { ffprobe } = tools;
+  t.after(() => { tools.ffprobe = ffprobe; });
+  delete tools.ffprobe;
+  const beforeDispatch = t.mock.fn(async () => {});
+  const post = t.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected request'); });
+  await assert.rejects(generateCompatibleVideo({ ...options, beforeDispatch, referenceImages: [VALID_PNG_BUFFER],
+    references: empty, referenceReview: referenceReview(descriptor, provider, 1, empty) }, new Map()), { code: 'FFMPEG_UNAVAILABLE' });
+  assert.equal(beforeDispatch.mock.callCount() + post.mock.callCount(), 0);
+});
+
+test('Runway reference results use the configured proxy with no credentials or redirects', async t => {
+  const { ffmpeg } = await resolveMediaBinaries();
+  const direct = serve(t);
+  configureCompatibleProxy({ NODE_USE_ENV_PROXY: '1', HTTPS_PROXY: 'http://127.0.0.1:1' });
+  t.after(() => configureCompatibleProxy({}));
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit & { dispatcher?: unknown }) => {
+    calls.push(url);
+    assert.ok(init.dispatcher);
+    if (url === link) {
+      assert.equal(init.redirect, 'error');
+      assert.equal(new Headers(init.headers).has('Authorization'), false);
+      return new Response(VALID_MP4_BUFFER);
+    }
+    return Response.json({ id: 'job', status: 'SUCCEEDED', output: [link] });
+  });
+  const opts = { ...options, once: true, signal: new AbortController().signal, update: async () => {} };
+  assert.deepEqual(await lookupReferenceVideo(opts, 'runway-reference', 'job', ffmpeg!), VALID_MP4_BUFFER);
+  assert.equal(direct.mock.callCount(), 0);
+  assert.deepEqual(calls, [channel.baseUrl + '/tasks/job', link]);
+});
+
+test('review and workflow reject a batched reference producer before any upstream generation', async t => {
+  const { dir } = await files(t);
+  const store = new ProjectStore(dir);
+  const service = new ProviderService(join(dir, 'config.json'));
+  await service.upsertProvider({ id: 'opendesign-account', enabled: false });
+  await service.upsertProvider({ ...provider, customModels: [{ ...descriptor, compatible: undefined }] });
+  const { project, canvas } = await store.createProject({ name: 'References' });
+  const ids = [project.id, canvas.id] as const;
+  const { node: source } = await store.addNode(...ids, { type: 'image', data: {
+    prompt: 'Ocean', mode: 'text-to-image', batchCount: 2,
+  } });
+  const { node } = await store.addNode(...ids, { type: 'video', data: {
+    model, mode, providerId: provider.id, prompt: 'Waves',
+  } });
+  const edge = { id: 'img', source: source.id, target: node.id, targetHandle: 'ref_image' };
+  await store.updateCanvas(...ids, { edges: [edge] });
+  const models = await service.listModels({ providerId: provider.id });
+  const current = await store.getCanvas(...ids);
+  const adapter = createWorkflowProviderAdapter(service);
+  const image = t.mock.method(adapter, 'generateImage', async () => { throw new Error('Unexpected image'); });
+  const video = t.mock.method(adapter, 'generateVideo', async () => { throw new Error('Unexpected video'); });
+  const executor = new WorkflowExecutor(store, adapter);
+  const review = () => reviewRun(store, ...ids, { all: true }, current.revision!, models, () => true, service);
+  assert.equal(validateCanvasNodeInputs(current, node, { models, plannedUpstreamNodeIds: new Set([source.id]) })?.code,
+    'video_ref_unsupported');
+  await assert.rejects(review(), { code: 'video_ref_unsupported' });
+  const referenceReviews = new Map([[node.id, referenceReview(descriptor, provider, 1, empty)]]);
+  await assert.rejects(executor.runWorkflow(...ids, { all: true, referenceReviews }), { code: 'video_ref_unsupported' });
+  assert.equal(image.mock.callCount() + video.mock.callCount(), 0);
+});
+
+test('locked, wired and planned character images count once in review and workflow execution', async t => {
+  const { dir } = await files(t);
+  const store = new ProjectStore(dir);
+  const service = new ProviderService(join(dir, 'config.json'));
+  await service.upsertProvider({ id: 'opendesign-account', enabled: false });
+  await service.upsertProvider({ ...provider, customModels: [{ ...descriptor, compatible: undefined }] });
+  const { project, canvas } = await store.createProject({ name: 'Characters' });
+  const ids = [project.id, canvas.id] as const;
+  const { node: source } = await store.addNode(...ids, { type: 'image', data: { mode: 'text-to-image', prompt: 'Hero' } });
+  const { node } = await store.addNode(...ids, { type: 'video', data: { model, mode, providerId: provider.id, prompt: 'Waves' } });
+  const entities = [{ id: 'hero', name: 'Hero', kind: 'character' as const, description: '', visualPrompt: '', refNodeId: source.id }];
+  await store.updateProject(project.id, { entities });
+  await store.updateCanvas(...ids, { consistencyLock: { locked: true, characterIds: ['hero'] } });
+  const models = await service.listModels({ providerId: provider.id });
+  const review = async () => {
+    const current = await store.getCanvas(...ids);
+    const result = await reviewRun(store, ...ids, { all: true }, current.revision!, models, () => true, service);
+    assert.equal(result.rows.find(r => r.id === node.id)?.references?.images, 1);
+    return confirmRun(result, { signature: result.signature, selections: {} }, current, models, { ...project, entities });
+  };
+  const checked = await review();
+  const adapter = createWorkflowProviderAdapter(service);
+  const calls: string[] = [];
+  t.mock.method(adapter, 'validateMediaBindings', async () => {});
+  t.mock.method(adapter, 'generateImage', async () => {
+    calls.push('image');
+    return { outputs: [{ buffer: VALID_PNG_BUFFER, mimeType: 'image/png' }], model: 'fixture' };
+  });
+  t.mock.method(adapter, 'generateVideo', async (req: { referenceImagePaths: string[] }) => {
+    calls.push('video:' + req.referenceImagePaths.length);
+    return { outputs: [{ buffer: VALID_MP4_BUFFER, mimeType: 'video/mp4' }], model };
+  });
+  const executor = new WorkflowExecutor(store, adapter);
+  await executor.runWorkflow(...ids, { all: true, referenceReviews: checked.referenceReviews });
+  assert.deepEqual(calls, ['image', 'video:1']);
+  const current = await store.getCanvas(...ids);
+  assert.equal(validateCanvasNodeInputs(current, node, { models, entities }), null);
+  await store.updateCanvas(...ids, { edges: [{ id: 'also-wired', source: source.id, target: node.id, targetHandle: 'ref_image' }] });
+  await review();
 });

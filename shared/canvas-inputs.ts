@@ -1,5 +1,5 @@
 import { getOrderedIncomingEntries } from './media-refs.ts';
-import type { AssetRef, CanvasDocument, CanvasNode, NodeType } from './types.ts';
+import type { AssetRef, CanvasDocument, CanvasNode, NodeType, StoryEntity } from './types.ts';
 
 export function upstreamTextParts(
   entries: readonly { source: CanvasNode }[],
@@ -60,4 +60,46 @@ export function referenceRoleConflict(canvas: CanvasDocument | undefined, node: 
     const refs = source.data.outputAssets?.length ? source.data.outputAssets : source.data.inputAssets;
     return !refs?.some(ref => ref.kind === kind && assetEntryKey(ref));
   });
+}
+
+function lockedReferenceImages(canvas: CanvasDocument, entities?: readonly StoryEntity[]) {
+  const lock = canvas.consistencyLock;
+  if (!lock?.locked || !entities?.length) return [];
+  const sources = new Set(entities.filter(e => lock.characterIds?.includes(e.id)).map(e => e.refNodeId));
+  return canvas.nodes.filter(n => n.type === 'image' && sources.has(n.id));
+}
+
+// Locked character nodes supply images even without a visible wire. Use these
+// dependencies for scheduling only, never as additional persisted canvas inputs.
+export function withReferenceDependencies(canvas: CanvasDocument, entities?: readonly StoryEntity[]) {
+  const images = lockedReferenceImages(canvas, entities);
+  if (!images.length) return canvas;
+  const edges = [...canvas.edges];
+  for (const node of canvas.nodes) {
+    if (node.type !== 'video' || node.data.mode !== 'reference-to-video') continue;
+    const wired = new Set(canvas.edges.filter(e => e.target === node.id).map(e => e.source));
+    for (const { id } of images) {
+      if (!wired.has(id)) edges.push({ id: 'lock:' + id + ':' + node.id, source: id, target: node.id });
+    }
+  }
+  return { ...canvas, edges };
+}
+
+export function referencePlan(canvas: CanvasDocument | undefined, node: CanvasNode, planned?: ReadonlySet<string>,
+  entities?: readonly StoryEntity[], consumed: readonly { kind: string }[] = []) {
+  const kinds = consumed.map(ref => ref.kind);
+  let batched = (node.data.batchCount ?? 1) !== 1;
+  if (canvas && planned?.size) {
+    const ids = new Set(canvas.edges.filter(edge => edge.target === node.id).map(edge => edge.source));
+    for (const image of lockedReferenceImages(canvas, entities)) ids.add(image.id);
+    for (const source of canvas.nodes) {
+      if (!planned.has(source.id) || !ids.has(source.id)) continue;
+      const kind = source.type === 'editor' ? 'video' : source.type === 'stage3d' ? 'image' : source.type;
+      if (kind !== 'image' && kind !== 'video' && kind !== 'audio') continue;
+      kinds.push(kind);
+      if ((source.data.batchCount ?? 1) !== 1) batched = true;
+    }
+  }
+  return { batched, images: kinds.filter(k => k === 'image').length,
+    videos: kinds.filter(k => k === 'video'), audio: kinds.filter(k => k === 'audio') };
 }

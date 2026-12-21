@@ -1,3 +1,4 @@
+import { referencePlan, withReferenceDependencies } from '../../shared/canvas-inputs.ts';
 import { usesRunway, type UpscaleReview } from '../../shared/runway.ts';
 import { imageAspectRatio } from '../../shared/image-ratios.ts';
 import { resolveImageMask } from './image-inputs.ts';
@@ -1942,13 +1943,13 @@ export class WorkflowExecutor {
       ? mediaItems.filter(item => item.kind === 'video' ? !item.forcedReason : item.kind === 'image' &&
         !upstream.directImagePaths.includes(item.absPath) && !upstream.missingDirectImages.includes(item)) : [];
     if (deferred.length) context.providerChecks = deferred;
-    await assertValidMediaInputs(mediaItems.filter(item => !deferred.includes(item)), { signal });
+    await assertValidMediaInputs(mediaItems.filter(item => !deferred.includes(item)), { signal, selfContained: videoMode === 'reference-to-video' });
     const issue = validateResolvedNodeInputs({
       node: effectiveNode,
       deferImageModelCheck: Boolean(this.providers.validateMediaBindings),
       videoMode,
       combinedPrompt,
-      directImageCount: upstream.directImagePaths.length,
+      directImageCount: videoMode === 'reference-to-video' ? upstream.referenceImagePaths.length : upstream.directImagePaths.length,
       hasDirectFirstFrame: Boolean(firstFramePath),
       hasDirectLastFrame: Boolean(lastFramePath),
       hasExtraReference: upstream.referenceImagePaths.some((ref) => ref !== firstFramePath && ref !== lastFramePath),
@@ -3903,7 +3904,16 @@ export class WorkflowExecutor {
     }
     const scheduled = isAdaptation && !guarded && project.adaptationMeta && this.providers.reviewVideo
       ? shootingSchedule(initialCanvas, targetIds) : initialCanvas;
-    const levels = this.computeTopologicalLevels(scheduled, targetIds);
+    const dependencies = withReferenceDependencies(scheduled, project.entities);
+    const levels = this.computeTopologicalLevels(dependencies, targetIds);
+    if (options.referenceReviews?.size) {
+      const planned = new Set(levels.flat().map(n => n.id));
+      for (const node of levels.flat()) {
+        if (options.referenceReviews.has(node.id) && referencePlan(dependencies, node, planned).batched) {
+          throw new NodeValidationError('Review one output per reference node.', 'video_ref_unsupported');
+        }
+      }
+    }
     if (levels.some(level => level.some(node => node.data.imageMask)) &&
         (await import('../../shared/image-mask.ts')).hasPlannedMaskInput(initialCanvas, levels.flat(), project.entities)) {
       throw new NodeValidationError('Check the source and reattach the PNG mask.');

@@ -2,10 +2,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { referenceBase, type ReferenceProtocol } from '../../shared/video-references.ts';
 import type { ModelDescriptor } from '../../shared/types.ts';
 import { canonicalizeVideoMode } from '../../shared/model-capabilities.ts';
-import { resolveMediaBinaries, validateMp4Buffer } from '../media/ffmpeg.ts';
+import { validateMp4Buffer } from '../media/ffmpeg.ts';
 import { readBoundedResponse } from '../projects/prism-templates.ts';
 import { compatibleFetch, compatHeaders } from './compatible.ts';
-import { checkReferenceReview, prepareReferences } from './reference-inputs.ts';
+import { checkReferenceReview, prepareReferences, referenceBinaries } from './reference-inputs.ts';
 import { lookupRunwayVideo } from './runway-video.ts';
 import { lookupVideoJob } from './video-lookup.ts';
 import { acceptedVideo, isSubmissionRejected, submitVideoOnce, type VideoLookup, type VideoSubmissions } from './video-submission.ts';
@@ -51,8 +51,7 @@ export async function generateReferenceVideo(opts: Options, protocol: ReferenceP
       Object.values(opts.extraParams ?? {}).some(v => v !== undefined)) throw new Error('Unsupported reference video settings.');
   checkReferenceReview(descriptor, { id: providerId, name: '', kind: 'openai-compatible', enabled: true, baseUrl, apiKey },
     referenceImages.length, references, opts.referenceReview);
-  const { ffmpeg } = await resolveMediaBinaries();
-  if (!ffmpeg) throw new Error('Install FFmpeg before generating reference videos.');
+  const ffmpeg = await referenceBinaries();
   const media = await prepareReferences(referenceImages, references, signal);
   const ofType = (kind: string) => media.some(ref => ref.type === kind) ? media.filter(ref => ref.type === kind) : undefined;
   const body = JSON.stringify(runway ? {
@@ -79,7 +78,7 @@ export async function generateReferenceVideo(opts: Options, protocol: ReferenceP
       headers: compatHeaders(apiKey, { 'Content-Type': 'application/json', ...(runway && { 'X-Runway-Version': '2024-11-06' }) }),
     });
     const job = await jobResponse(response, signal, rejected);
-    wrongRegion = !runway && job.polling_url !== url + '/' + job.id;
+    wrongRegion = !runway && job.polling_url !== undefined && job.polling_url !== url + '/' + job.id;
     return job.id;
   });
   return acceptedVideo(opts, tasks, protocol, id, signal, async context => {

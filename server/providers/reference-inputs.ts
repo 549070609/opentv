@@ -7,12 +7,14 @@ import { compatibleVideoProtocol } from '../../shared/compatible-provider.ts';
 import { referenceCounts, referenceIssue, referenceProtocol, type ReferenceReview, type VideoReferences } from '../../shared/video-references.ts';
 import type { ResolveModelContext } from './store.ts';
 import type { CanvasNodeData, ModelDescriptor, ProviderConfig } from '../../shared/types.ts';
-import { probeMedia, remakeFormats } from '../media/ffmpeg.ts';
-import { validateProviderMediaInput } from '../media/validate-media.ts';
-import { readCompatibleImage } from './compatible.ts';
+import { probeMedia, remakeFormats, resolveMediaBinaries } from '../media/ffmpeg.ts';
+import { hasValidId3Mp3Header, validateMediaFile, validateProviderMediaInput } from '../media/validate-media.ts';
+import { readBoundedResponse } from '../projects/prism-templates.ts';
+import { proxyOptions } from './compatible-proxy.ts';
+import { compatibleFetch, readCompatibleImage } from './compatible.ts';
 import { videoChannelHash } from './video-submission.ts';
 
-function invalid(code: 'video_ref_unsupported' | 'video_ref_invalid' | 'video_ref_https' | 'video_ref_local' = 'video_ref_invalid'): never {
+function invalid(code: 'FFMPEG_UNAVAILABLE' | 'UNSAFE_URL' | 'DOWNLOAD_FAILED' | 'video_ref_unsupported' | 'video_ref_invalid' | 'video_ref_https' | 'video_ref_local' = 'video_ref_invalid'): never {
   throw new NodeValidationError(validationMessage(code, 'en-US'), code);
 }
 
@@ -49,30 +51,41 @@ export async function preflightReferences(model: ModelDescriptor, provider: Prov
   if (workflow) await prepareReferences(referenceImages, references, signal, true);
 }
 
-// No provider headers, redirects, proxy or second DNS lookup on user links or signed results.
-export async function publicMedia(raw: string, limit: number, parent: AbortSignal) {
+// User links always use a pinned public address. Only signed result downloads may use the configured proxy.
+export async function publicMedia(raw: string, limit: number, parent: AbortSignal, result = false) {
   const signal = AbortSignal.any([parent, AbortSignal.timeout(120_000)]);
   try {
     const { resolvePublicUrl, requestMedia } = await import('../remake/url-ingest.ts');
     const { url, address } = await resolvePublicUrl(raw);
-    if (url.protocol !== 'https:' || url.port || url.href.includes('#')) throw new Error();
+    if (url.protocol !== 'https:' || url.port || url.href.includes('#')) invalid('UNSAFE_URL');
+    if (result && proxyOptions) {
+      const res = await compatibleFetch(url.href, { signal, redirect: 'error' });
+      if (!res.ok) {
+        await res.body?.cancel();
+        throw new Error();
+      }
+      return await readBoundedResponse(res, limit);
+    }
     const response = await requestMedia(url, address, signal);
     try {
-      if (response.statusCode !== 200 || Number(response.headers['content-length']) > limit) throw new Error();
+      if (response.statusCode !== 200) throw new Error();
+      if (Number(response.headers['content-length']) > limit) invalid();
       const chunks: Buffer[] = [];
       let size = 0;
       for await (const chunk of response) {
         size += chunk.length;
-        if (size > limit) throw new Error();
+        if (size > limit) invalid();
         chunks.push(chunk);
       }
       return Buffer.concat(chunks);
     } finally {
       response.destroy();
     }
-  } catch {
+  } catch (error) {
     parent.throwIfAborted();
-    throw new Error('Cannot retrieve public HTTPS media.');
+    if (error instanceof NodeValidationError) throw error;
+    if (error instanceof Error && 'code' in error && error.code === 'UNSAFE_URL') invalid('UNSAFE_URL');
+    invalid('DOWNLOAD_FAILED');
   }
 }
 
@@ -99,14 +112,22 @@ function format(bytes: Buffer, kind: 'audio' | 'video') {
     if (bytes.readUInt32BE(0) === 0x1a45dfa3 && bytes.subarray(0, 64).includes('webm')) return 'webm';
   } else {
     if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WAVE') return 'wav';
-    if (bytes.toString('ascii', 0, 3) === 'ID3' || (bytes.readUInt16BE(0) & 0xffe6) === 0xffe2) return 'mp3';
+    if (hasValidId3Mp3Header(bytes, bytes.length) || (bytes.readUInt16BE(0) & 0xffe6) === 0xffe2) return 'mp3';
   }
   return invalid();
+}
+
+export async function referenceBinaries() {
+  const { ffmpeg, ffprobe } = await resolveMediaBinaries();
+  if (!ffmpeg || !ffprobe) invalid('FFMPEG_UNAVAILABLE');
+  return ffmpeg;
 }
 
 export async function prepareReferences(images: (string | Buffer)[], refs: VideoReferences,
   signal = new AbortController().signal, planned = false) {
   const media: { type: 'image' | 'audio' | 'video'; uri: string }[] = [];
+  signal.throwIfAborted();
+  await referenceBinaries();
   const totals = { audio: 0, video: 0 };
   const temp = await mkdtemp(join(tmpdir(), 'opentv-refs-'));
   try {
@@ -125,20 +146,22 @@ export async function prepareReferences(images: (string | Buffer)[], refs: Video
       const ext = format(bytes, type);
       const file = join(temp, 'clip.' + ext);
       await writeFile(file, bytes, { signal });
-      await validateProviderMediaInput(file, type, { signal, selfContained: true });
+      const check = await validateMediaFile(file, type, { signal, selfContained: true });
+      if (!check.ok) invalid();
       const probe = await probeMedia(file, signal, remakeFormats[type]);
       const duration = Math.max(probe.videoDurationSec ?? 0, probe.durationSec);
       if (!(duration > 0) || (totals[type] += Math.round(duration * 1000)) > 15_000) invalid();
-      media.push({ type, uri: remote ? source : dataUri(type + '/' + ext, bytes) });
+      media.push({ type, uri: remote ? source : dataUri(ext === 'mp3' ? 'audio/mpeg' : type + '/' + ext, bytes) });
     };
     for (const path of refs.videos) await append('video', path, false);
     for (const path of refs.audio) await append('audio', path, false);
     for (const { kind, url } of refs.links) await append(kind, url, true);
     return media;
-  } catch {
+  } catch (error) {
     signal.throwIfAborted();
+    if (error instanceof NodeValidationError) throw error;
     return invalid();
   } finally {
-    await rm(temp, { recursive: true, force: true });
+    await rm(temp, { recursive: true, force: true }).catch(() => undefined);
   }
 }

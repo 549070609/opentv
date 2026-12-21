@@ -40,6 +40,16 @@ export function referenceBase(raw: string, protocol: ReferenceProtocol) {
   return url.href;
 }
 
+// Direct services have a fixed API root. Never rewrite relay paths or saved credential bindings.
+export function referenceCatalogBase(raw: string) {
+  const host = URL.parse(raw)?.hostname;
+  const protocol = host === 'api.dev.runwayml.com' ? 'runway-reference'
+    : host === 'openrouter.ai' ? 'openrouter-reference' : undefined;
+  if (!protocol) return raw;
+  const root = referenceBase(raw, protocol);
+  return root === 'https://api.dev.runwayml.com/v1' || root === 'https://openrouter.ai/api/v1' ? root : raw;
+}
+
 export function referenceLimits(model: ModelDescriptor) {
   const caps = model.capabilities;
   return {

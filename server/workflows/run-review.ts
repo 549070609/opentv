@@ -1,3 +1,4 @@
+import { referencePlan, withReferenceDependencies } from '../../shared/canvas-inputs.ts';
 import { referenceProtocol, type ReferenceReview } from '../../shared/video-references.ts';
 import type { ProviderService } from '../providers/store.ts';
 import type { UpscaleReview } from '../../shared/runway.ts';
@@ -109,8 +110,9 @@ export async function reviewRun(store: ProjectStore, projectId: string, canvasId
   }
   const byId = new Map(rows.map(row => [row.id, row]));
   const pending = rows.filter(row => row.state !== 'reuse');
+  const dependencies = withReferenceDependencies(canvas, project.entities);
   for (const row of pending) {
-    for (const edge of canvas.edges) {
+    for (const edge of dependencies.edges) {
       const downstream = edge.source === row.id && byId.get(edge.target);
       if (downstream && downstream.state === 'reuse') {
         downstream.state = downstream.reusedUpscale ? 'confirm' : 'run';
@@ -125,21 +127,17 @@ export async function reviewRun(store: ProjectStore, projectId: string, canvasId
   const inputs = [];
   for (const [i, node] of nodes.entries()) {
     const model = reviewModel(node, models);
-    if (model && referenceProtocol(model.compatible?.protocol)) {
+    if (model && referenceProtocol(model.compatible?.protocol) && !rows[i].aspectRatios) {
       const local = await localizeTemplateInputs(store, project, canvas, node, planned, canAccessProject);
       const refs = collectConsumedNodeMediaRefs(local, node, { entities: project.entities, plannedUpstreamNodeIds: planned });
-      const kinds: string[] = refs.map(ref => ref.kind);
-      for (const source of local.nodes) {
-        if (planned.has(source.id) && local.edges.some(edge => edge.target === node.id && edge.source === source.id)) {
-          kinds.push(source.type === 'editor' ? 'video' : source.type === 'stage3d' ? 'image' : source.type);
-        }
-      }
+      const { images, videos, audio, batched } = referencePlan(local, node, planned, project.entities, refs);
+      if (batched) throw new NodeValidationError('Review one output per reference node.', 'video_ref_unsupported');
       const provider = (await providers.listProviders()).find(p => p.id === model.providerId);
       const key = provider && await providers.getAgentProviderApiKey(provider);
-      if (!provider || !key || (node.data.batchCount ?? 1) !== 1) throw new NodeValidationError('Review one reference video and its provider.');
+      if (!provider || !key) throw new NodeValidationError('Review one reference video and its provider.');
       const { referenceReview } = await import('../providers/reference-inputs.ts');
-      rows[i].references = referenceReview(model, { ...provider, apiKey: key }, kinds.filter(k => k === 'image').length, {
-        videos: kinds.filter(k => k === 'video'), audio: kinds.filter(k => k === 'audio'), links: node.data.referenceLinks ?? [],
+      rows[i].references = referenceReview(model, { ...provider, apiKey: key }, images, {
+        videos, audio, links: node.data.referenceLinks ?? [],
       });
     } else if (rows[i].state === 'confirm') {
       const { model, providerId, outscale, batchCount, mode, resolution } = node.data;

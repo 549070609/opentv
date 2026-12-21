@@ -113,7 +113,7 @@ export async function lookupRunwayVideo(opts: VideoLookup, id: string, ffmpeg: s
       if (!url || url.protocol !== 'https:' || url.username || url.password) throw new Error('Invalid Runway output URL.');
       if (reference) {
         const { publicMedia } = await import('./reference-inputs.ts');
-        const bytes = await publicMedia(url.href, 256 * 1024 * 1024, signal);
+        const bytes = await publicMedia(url.href, 256 * 1024 * 1024, signal, true);
         await validateMp4Buffer(bytes, ffmpeg, signal);
         return bytes;
       }

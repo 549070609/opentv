@@ -12,7 +12,7 @@ import { appendTextPath } from './text-url.ts';
 import { resolveMediaBinaries, validateMp4Buffer } from '../media/ffmpeg.ts';
 import { validateProviderMediaInput } from '../media/validate-media.ts';
 import { readErrorBody } from './error-body.ts';
-import { referenceProtocol } from '../../shared/video-references.ts';
+import { referenceCatalogBase, referenceProtocol } from '../../shared/video-references.ts';
 import { compatibleVideoModel } from '../../shared/media-model.ts';
 import { arkVideoModes, isArkProvider, isRunwayEndpoint } from '../../shared/compatible-provider.ts';
 import { compatibleCatalog, readCompatibleCatalog } from '../../shared/compatible-capabilities.ts';
@@ -162,6 +162,7 @@ async function catalogResponse(opts: CatalogRequest): Promise<CatalogResponse> {
 export async function testCompatibleConnection(opts: CatalogRequest): Promise<ProviderTestResult> {
   const startedAt = Date.now();
   try {
+    opts = { ...opts, baseUrl: referenceCatalogBase(opts.baseUrl) };
     if (isRunwayEndpoint(opts.baseUrl)) {
       const response = await compatibleFetch(cleanBaseUrl(opts.baseUrl) + '/organization', {
         headers: compatHeaders(opts.apiKey, { 'X-Runway-Version': '2024-11-06' }), redirect: 'error',
@@ -223,6 +224,7 @@ export async function listCompatibleModels(opts: CatalogRequest & {
   defaultVideoModel?: string;
   onCatalogFailure?: (error?: unknown, retryAt?: () => number) => void;
 }): Promise<ModelDescriptor[]> {
+  opts = { ...opts, baseUrl: referenceCatalogBase(opts.baseUrl) };
   function resolve(rows: ReturnType<typeof readCompatibleCatalog>) {
     const models = compatibleCatalog(opts, rows);
     for (const model of models) {
@@ -283,6 +285,7 @@ export async function listCompatibleModels(opts: CatalogRequest & {
     const signal = AbortSignal.any([AbortSignal.timeout(10000), ...(opts.signal ? [opts.signal] : [])]);
     try {
       const response = await requestCompatibleApi({ ...opts, signal }, '/videos/models');
+      if (!response.ok) await response.body?.cancel();
       const videos = response.ok ? (await response.json()).data : [];
       const selected = Array.isArray(videos) && videos.find(row => row?.id === 'bytedance/seedance-2.0');
       if (selected) data = [...data, { ...selected, modality: 'video' }];

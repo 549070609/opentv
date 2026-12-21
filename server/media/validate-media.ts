@@ -701,7 +701,7 @@ function isValidAudioFrameHeader(buf: Buffer, offset: number, totalSize: number)
   return isValidMpegFrameHeader(buf, offset);
 }
 
-function hasValidId3Mp3Header(buf: Buffer, totalSize: number): boolean {
+export function hasValidId3Mp3Header(buf: Buffer, totalSize: number): boolean {
   if (buf.length < 10 || totalSize < 10) return false;
   if (buf.subarray(0, 3).toString('latin1') !== 'ID3') return false;
   if (buf[3]! > 4 || buf[4] !== 0) return false;
@@ -973,7 +973,7 @@ async function runWithConcurrency<T>(
 
 export async function validateMediaInputs(
   items: readonly MediaInputCheckItem[],
-  options: { signal?: AbortSignal; ignoreMissing?: boolean } = {},
+  options: { signal?: AbortSignal; ignoreMissing?: boolean; selfContained?: boolean } = {},
 ): Promise<MediaInputDiagnostic[]> {
   const deduped: MediaInputCheckItem[] = [];
   const seen = new Set<string>();
@@ -1002,7 +1002,7 @@ export async function validateMediaInputs(
         };
         return;
       }
-      const check = await validateMediaFile(item.absPath, item.kind, { signal: options.signal });
+      const check = await validateMediaFile(item.absPath, item.kind, { signal: options.signal, selfContained: options.selfContained });
       if (check.ok) return;
       if (options.ignoreMissing && check.reason === 'missing') return;
       results[index] = {
@@ -1020,7 +1020,7 @@ export async function validateMediaInputs(
 
 export async function assertValidMediaInputs(
   items: readonly MediaInputCheckItem[],
-  options: { signal?: AbortSignal; locale?: NodeValidationLocale; ignoreMissing?: boolean } = {},
+  options: { signal?: AbortSignal; locale?: NodeValidationLocale; ignoreMissing?: boolean; selfContained?: boolean } = {},
 ): Promise<void> {
   const diagnostics = await validateMediaInputs(items, options);
   if (diagnostics.length === 0) return;
@@ -1099,7 +1099,7 @@ export async function validateProviderMediaInput(
   const baseName = options.label?.trim() || path.basename(trimmed);
   await assertValidMediaInputs(
     [{ absPath: trimmed, kind, label: baseName, relativePath: baseName }],
-    { signal: options.signal, locale: options.locale },
+    options,
   );
 }
 
