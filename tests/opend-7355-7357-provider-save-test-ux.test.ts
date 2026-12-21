@@ -9,6 +9,7 @@ import { after, describe, it, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser } from './helpers/browser.ts';
 import { createServer } from './fixtures/server.ts';
+import { compatibleCatalog } from '../shared/compatible-capabilities.ts';
 import type { ProviderTestResult } from '../shared/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -641,6 +642,37 @@ describe('OPEND-7355 & OPEND-7357: provider save responsiveness and friendly con
       await page.waitForSelector(editor, { hidden: true, timeout: 5000 });
       assert.deepEqual((await gateway())?.customModels, []);
       assert.equal((await gateway())?.enabled, false);
+
+      // Reopen legacy rows with stale modes and limits that the editor does not display.
+      const provider = (await gateway())!;
+      await handle.providers.upsertProvider({ id: provider.id, customModels: [
+        { ...saved!, id: 'still', supportedModes: ['text-to-image'], capabilities: { maxInputVideos: -1 },
+          compatible: { source: 'manual', protocol: 'images', declared: { protocol: 'images', supportedModes: ['text-to-image'] } } },
+        { ...saved!, id: 'sound', modality: 'audio', categories: ['TEXT-TO-SPEECH'], supportedModes: ['text-to-speech'],
+          compatible: undefined, capabilities: { maxInputImages: -1, maxInputVideos: 0 } },
+      ] });
+      await page.click('.otv-sc-detail-header button:last-child');
+      await page.waitForSelector('.otv-sc-detail-inner .otv-go-success');
+      for (const [id, protocol] of [['still', 'openai-images-edit-json'], ['sound', 'elevenlabs-sfx']]) {
+        await click('declare-model');
+        await page.type(alias, id);
+        await click('declaration-protocol');
+        await click('declaration-protocol-option-' + protocol);
+        assert.ok(await page.$('[data-testid="save-declaration"]:enabled'));
+        await click('save-declaration');
+        await page.waitForSelector(editor, { hidden: true, timeout: 5000 });
+      }
+      const customModels = (await gateway())!.customModels!;
+      for (const row of customModels) {
+        assert.equal(row.supportedModes, undefined);
+        assert.equal(row.compatible?.declared.supportedModes, undefined);
+        assert.equal(row.compatible?.declared.maxInputVideos, undefined);
+        assert.equal(row.compatible?.declared.maxInputImages, undefined);
+        assert.deepEqual(row.categories, []);
+      }
+      const [still, sound] = compatibleCatalog({ providerId: provider.id, baseUrl: provider.baseUrl!, customModels }, new Map());
+      assert.deepEqual(still.compatible?.declared.supportedModes, ['text-to-image', 'image-to-image']);
+      assert.equal(sound.compatible?.protocol, 'elevenlabs-sfx');
 
       const remove = '[data-testid="settings-provider-delete"]';
       await page.click(remove);

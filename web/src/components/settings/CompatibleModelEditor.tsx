@@ -58,8 +58,10 @@ function DeclarationFields({ provider, models, id, busy, onSave, onClose }: Prop
   const prior = old?.compatible?.declared ?? readCompatibleDeclaration(old);
   const [type, setType] = useState<ModelModality>(old?.modality ?? models.find(m => m.id === id)?.modality ?? 'text');
   const [protocol, setProtocol] = useState<CompatibleProtocol | undefined>(prior.protocol);
-  const [images, setImages] = useState(String(old?.capabilities?.maxInputImages ?? prior.maxInputImages ?? ''));
-  const [videos, setVideos] = useState(String(old?.capabilities?.maxInputVideos ?? prior.maxInputVideos ?? ''));
+  const showImages = type === 'image' || type === 'video';
+  const showVideos = type === 'video';
+  const [images, setImages] = useState(() => showImages ? String(old?.capabilities?.maxInputImages ?? prior.maxInputImages ?? '') : '');
+  const [videos, setVideos] = useState(() => showVideos ? String(old?.capabilities?.maxInputVideos ?? prior.maxInputVideos ?? '') : '');
   const limit = (label: string, value: string, change: (v: string) => void) => (
     <label className="otv-sc-field">
       <span className="otv-sc-field-label">{label}</span>
@@ -70,10 +72,12 @@ function DeclarationFields({ provider, models, id, busy, onSave, onClose }: Prop
   const others = saved.filter(row => row.id.trim() !== id);
   const submit = () => {
     const sameType = old?.modality === type;
+    const sameProtocol = sameType && protocol === prior.protocol;
     const declared: CompatibleModelDeclaration = {
       ...(sameType ? prior : {}), modality: type, protocol,
-      maxInputImages: images === '' ? undefined : Number(images),
-      maxInputVideos: videos === '' ? undefined : Number(videos),
+      supportedModes: sameProtocol ? prior.supportedModes : undefined,
+      maxInputImages: showImages && images ? Number(images) : undefined,
+      maxInputVideos: showVideos && videos ? Number(videos) : undefined,
     };
     if (type === 'image' && protocol !== prior.protocol) {
       declared.supportsImageEdits = protocol ? protocol !== 'images' : undefined;
@@ -91,12 +95,14 @@ function DeclarationFields({ provider, models, id, busy, onSave, onClose }: Prop
       ...(sameType ? old : {}), id, name: old?.name || id, displayName: old?.displayName || id,
       aliases: old?.aliases, costTier: old?.costTier ?? 'standard', available: old?.available,
       providerId: provider.id, providerKind: provider.kind, modality: type,
-      capabilities, categories: sameType ? old.categories ?? [] : [],
+      capabilities, categories: sameProtocol ? old.categories ?? [] : [],
+      supportedModes: sameProtocol ? old.supportedModes : undefined,
       compatible: { source: 'manual', protocol: protocol ?? 'unsupported', declared },
     };
     onSave([...others, row]);
   };
-  const invalid = [images, videos].some(value => value !== '' && (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))));
+  const invalidLimit = (value: string) => value !== '' && (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)));
+  const invalid = (showImages && invalidLimit(images)) || (showVideos && invalidLimit(videos));
   return (
     <>
       <div className="otv-sc-form-grid">
@@ -117,8 +123,8 @@ function DeclarationFields({ provider, models, id, busy, onSave, onClose }: Prop
             options={[{ value: '', label: t.auto }, ...protocols[type].map(value => ({ value, label: value }))]}
             onValueChange={value => setProtocol(value ? value as CompatibleProtocol : undefined)} />
         </div>
-        {(type === 'image' || type === 'video') && limit(t.images, images, setImages)}
-        {type === 'video' && limit(t.videos, videos, setVideos)}
+        {showImages && limit(t.images, images, setImages)}
+        {showVideos && limit(t.videos, videos, setVideos)}
       </div>
       <div className="otv-sc-connection">{invalid ? t.invalid : t.hint}</div>
       <div className="otv-sc-row-actions" style={{ justifyContent: 'flex-end' }}>
