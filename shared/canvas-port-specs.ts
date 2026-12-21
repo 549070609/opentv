@@ -85,7 +85,7 @@ export function getNodeInputPorts(nodeType: NodeType, mode?: string): PortSpec[]
         normalizedMode === 'v2v'
       ) {
         return [
-          { id: 'video', channel: 'video', labelZh: '参考视频', labelEn: 'Reference Video' },
+          { id: 'video', channel: 'video', labelZh: '参考视频', labelEn: 'Reference video' },
           { id: 'ref_image', channel: 'image', labelZh: '风格参考图', labelEn: 'Style Reference', multiple: true },
           { id: 'prompt', channel: 'text', labelZh: '提示词', labelEn: 'Prompt', multiple: true },
         ];

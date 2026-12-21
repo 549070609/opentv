@@ -169,6 +169,7 @@ describe('shared/canvas-ports', () => {
           ['prompt', 'text'],
         ],
       );
+      assert.deepEqual(ports.slice(1, 3).map(port => port.labelEn), ['Reference video', 'Reference audio']);
       assert.equal(ports[0].multiple, true);
     }
     for (const mode of ['image-to-video', 'text-to-video', undefined]) {

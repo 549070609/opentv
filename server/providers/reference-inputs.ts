@@ -12,7 +12,7 @@ import { validateProviderMediaInput } from '../media/validate-media.ts';
 import { readCompatibleImage } from './compatible.ts';
 import { videoChannelHash } from './video-submission.ts';
 
-function invalid(code: 'video_ref_unsupported' | 'video_ref_invalid' | 'video_ref_https' = 'video_ref_invalid'): never {
+function invalid(code: 'video_ref_unsupported' | 'video_ref_invalid' | 'video_ref_https' | 'video_ref_local' = 'video_ref_invalid'): never {
   throw new NodeValidationError(validationMessage(code, 'en-US'), code);
 }
 
@@ -29,7 +29,7 @@ export function referenceReview(model: ModelDescriptor, provider: ProviderConfig
   const binding = createHash('sha256').update(JSON.stringify([
     videoChannelHash(id, protocol, baseUrl, apiKey), model.id, counts, refs.links,
   ])).digest('hex');
-  return { channel: provider.name, host: new URL(baseUrl).host, binding, ...counts };
+  return { protocol, channel: provider.name, host: new URL(baseUrl).host, binding, ...counts };
 }
 
 export function checkReferenceReview(model: ModelDescriptor, provider: ProviderConfig, images: number,

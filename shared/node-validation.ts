@@ -1,6 +1,7 @@
 import { assetEntryKey, isFramePort, upstreamTextParts, connectedImageAssets, referenceRoleConflict } from './canvas-inputs.ts';
 export { upstreamTextParts, connectedImageAssets, referenceRoleConflict } from './canvas-inputs.ts';
-import { referenceIssue, referenceProtocol, validReferenceLinks } from './video-references.ts';
+import { referenceIssue, referenceLinkIssue, referenceProtocol, validReferenceLinks } from './video-references.ts';
+import referenceLinkCopy from './reference-link-copy.json' with { type: 'json' };
 import videoErrorCopy from './video-error-copy.json' with { type: 'json' };
 import { compatibleVideoModel } from './media-model.ts';
 import { explicitFrameIssue, resolveFirstLastFrameEntries } from './video-frames.ts';
@@ -72,7 +73,7 @@ export type NodeValidationReasonCode =
   | 'video_flf_missing_first_frame'
   | 'video_flf_missing_last_frame'
   | 'video_ref_missing_image'
-  | 'video_ref_unsupported' | 'video_ref_https' | 'video_ref_invalid' | 'video_ref_role'
+  | 'video_ref_unsupported' | 'video_ref_https' | 'video_ref_local' | 'video_ref_invalid' | 'video_ref_role'
   | 'video_extend_missing_video'
   | 'video_upscale_missing_video'
   | 'video_v2v_missing_video'
@@ -124,7 +125,7 @@ export interface ResolvedNodeValidationInput {
 }
 
 const VALIDATION_MESSAGES: Record<
-  NodeValidationReasonCode,
+  Exclude<NodeValidationReasonCode, keyof typeof referenceLinkCopy>,
   { zh: string; en: string }
 > = {
   text_missing_input: {
@@ -188,7 +189,6 @@ const VALIDATION_MESSAGES: Record<
     en: 'First-last-frame mode is missing the last frame image. Provide both first and last frames.',
   },
   video_ref_unsupported: { zh: videoErrorCopy.video_ref_unsupported['zh-CN'], en: videoErrorCopy.video_ref_unsupported['en-US'] },
-  video_ref_https: { zh: videoErrorCopy.video_ref_https['zh-CN'], en: videoErrorCopy.video_ref_https['en-US'] },
   video_ref_invalid: { zh: videoErrorCopy.video_ref_invalid['zh-CN'], en: videoErrorCopy.video_ref_invalid['en-US'] },
   video_ref_role: { zh: videoErrorCopy.video_ref_role['zh-CN'], en: videoErrorCopy.video_ref_role['en-US'] },
   video_ref_missing_image: {
@@ -401,6 +401,7 @@ export function validationMessage(
   code: NodeValidationReasonCode,
   locale: NodeValidationLocale,
 ): string {
+  if (code === 'video_ref_https' || code === 'video_ref_local') return referenceLinkCopy[code][locale];
   const entry = VALIDATION_MESSAGES[code];
   return locale !== 'zh-CN' ? entry.en : entry.zh;
 }
@@ -809,7 +810,7 @@ export function validateResolvedNodeInputs(
       if (videoMode === 'reference-to-video') {
         const links = node.data.referenceLinks ?? [];
         const model = compatibleVideoModel(input.models, node.data.model, node.data.providerId);
-        if (!validReferenceLinks(links)) return makeIssue('video_ref_https', videoMode);
+        if (!validReferenceLinks(links)) return makeIssue(referenceLinkIssue(model), videoMode);
         if (input.directAudioCount || input.directVideoCount || links.length || referenceProtocol(model?.compatible?.protocol)) {
           if (input.models) {
             const issue = referenceIssue(model, input.directImageCount, {

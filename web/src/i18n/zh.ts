@@ -1,3 +1,4 @@
+import referenceLinkCopy from '../../../shared/reference-link-copy.json' with { type: 'json' };
 import { compatibleFailureCopy } from '../../../shared/compatible-failure.ts';
 import { modelAdviceCopy } from '../../../shared/model-advice-copy.ts';
 import { zhRemakeInput } from './remake-input.ts';
@@ -54,7 +55,7 @@ export const zh = {
   videoReferences: {
     title: '音视频链接', done: '完成', saved: '链接随项目保存，请勿填写含密钥的链接。',
     video: '参考视频', audio: '参考音频', add: '添加链接', remove: '移除', earlier: '上移',
-    local: '支持 MP4、WebM、MP3 或 WAV，每个文件编码后最多 5 MB。链接排在本地文件之后。',
+    local: referenceLinkCopy.video_ref_local['zh-CN'], formats: '支持 MP4、WebM、MP3 或 WAV。链接排在本地文件之后。',
     remote: '视频和音频请填写公网 HTTPS 链接，不会上传本地音视频。',
     limit: '视频、音频各最多 3 段，每类总长最多 15 秒。',
     confirm: 'OpenTV 将检查链接。渠道及其上游可读取提示词和素材，可能产生费用。',

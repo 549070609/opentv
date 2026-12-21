@@ -52,6 +52,7 @@ function Review({ review, notices, finish }: NonNullable<AppState['runReview']>)
                       <>
                         <div>{row.references.channel} · {row.references.host}</div>
                         <div>{videoReferences.summary(row.references.images, row.references.videos, row.references.audio)}</div>
+                        {row.references.protocol === 'runway-reference' && <div>{videoReferences.local}</div>}
                         <div className="otv-run-row-hint">{videoReferences.confirm}</div>
                       </>
                     )}

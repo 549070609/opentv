@@ -19,10 +19,6 @@
     "zh-CN": "当前模型暂未支持这种音视频参考组合。可切换模型，或移除不支持的参考素材。",
     "en-US": "This model does not support this combination of references. Change models or remove unsupported media."
   },
-  "video_ref_https": {
-    "zh-CN": "该渠道需要可访问的 HTTPS 素材链接，本地文件尚未上传。",
-    "en-US": "This channel requires accessible HTTPS links. Local media has not been uploaded."
-  },
   "video_ref_invalid": {
     "zh-CN": "请检查参考素材的类型、大小和时长。每类音视频总长最多 15 秒，Runway 本地文件编码后每个最多 5 MB。",
     "en-US": "Check reference types, sizes and durations. Video and audio each allow 15 seconds total. Each local Runway file must fit in 5 MB after encoding."

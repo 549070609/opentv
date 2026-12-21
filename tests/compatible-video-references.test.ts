@@ -73,6 +73,34 @@ test('reference senders require an exact channel and model, respecting narrower 
     'https://relay.example/v1?', 'https://relay.example/v1#']) assert.equal(resolve({}, url).available, false);
 });
 
+test('invalid links describe the selected channel in canvas and server validation', () => {
+  const baseUrl = 'https://openrouter.ai/api/v1';
+  const [router] = compatibleCatalog({ ...channel, baseUrl }, readCompatibleCatalog([{ id: 'bytedance/seedance-2.0' }]));
+  const bad = [{ kind: 'video' as const, url: 'http://media.example/invalid' }];
+  const refs = { ...empty, links: bad };
+  for (const model of [descriptor, router]) {
+    const local = model === descriptor;
+    const code = local ? 'video_ref_local' : 'video_ref_https';
+    const node = { id: 'shot', type: 'video', data: { mode, model: model.id, providerId: channel.providerId,
+      prompt: 'Waves', referenceLinks: bad } } as CanvasNode;
+    const canvas = { nodes: [node], edges: [] } as unknown as CanvasDocument;
+    const validate = (locale: 'zh-CN' | 'en-US' | 'ja-JP' | 'ko-KR') =>
+      validateCanvasNodeInputs(canvas, node, { models: [model], locale });
+    assert.equal(validate('en-US')?.code, code);
+    assert.equal(validate('en-US')?.message, local
+      ? 'Local clips are encoded and sent to this channel, up to 5 MB each. You can also use public HTTPS links.'
+      : 'This channel requires accessible HTTPS links. Local media has not been uploaded.');
+    assert.equal(validate('zh-CN')?.message, local
+      ? '本地音视频会编码后发送给该渠道，每个最多 5 MB；也可以填写公网 HTTPS 链接。'
+      : '该渠道需要可访问的 HTTPS 素材链接，本地文件尚未上传。');
+    assert.match(validate('ja-JP')!.message, local ? /エンコード後/ : /アップロードされていません/);
+    assert.match(validate('ko-KR')!.message, local ? /인코딩 후/ : /업로드되지 않았습니다/);
+    assert.throws(() => referenceReview(model, local ? provider : { ...provider, baseUrl }, 0, refs),
+      { code, message: validate('en-US')!.message });
+  }
+  assert.equal(referenceIssue(undefined, 0, refs), 'video_ref_unsupported');
+});
+
 test('local references preserve spatial order, duplicates, roles, planned inputs and order changes', () => {
   const target = { id: 'shot', type: 'video', data: { mode, providerId: channel.providerId, model, prompt: 'Waves' } } as CanvasNode;
   const sources = ['video', 'audio', 'video'].map((kind, i) => ({

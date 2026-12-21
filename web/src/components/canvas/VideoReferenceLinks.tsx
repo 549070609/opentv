@@ -44,7 +44,7 @@ export function VideoReferenceLinks({ model, links = [], media, onChange }: Prop
             <div className="otv-modal-header"><Dialog.Title className="otv-modal-title">{copy.title}</Dialog.Title></div>
             <div className="otv-modal-body" style={{ display: 'grid', gap: 'var(--od-space-12)', overflowY: 'auto' }}>
               <Dialog.Description className="otv-confirm-description">
-                {supported && <>{copy.limit} {protocol === 'runway-reference' ? copy.local : copy.remote} </>}
+                {supported && <>{copy.limit} {protocol === 'runway-reference' ? <>{copy.local} {copy.formats}</> : copy.remote} </>}
                 {copy.saved}
               </Dialog.Description>
               {groups.map(kind => {

@@ -1,3 +1,4 @@
+import referenceLinkCopy from '../../../shared/reference-link-copy.json' with { type: 'json' };
 import { compatibleFailureCopy } from '../../../shared/compatible-failure.ts';
 import { modelAdviceCopy } from '../../../shared/model-advice-copy.ts';
 import { enRemakeInput } from './remake-input.ts';
@@ -54,7 +55,7 @@ export const en = {
   videoReferences: {
     title: 'Video & audio links', done: 'Done', saved: 'Links are saved with this project. Do not include credentials.',
     video: 'Reference video', audio: 'Reference audio', add: 'Add link', remove: 'Remove', earlier: 'Move up',
-    local: 'MP4, WebM, MP3 or WAV · 5 MB per encoded file. Links follow local files.',
+    local: referenceLinkCopy.video_ref_local['en-US'], formats: 'MP4, WebM, MP3 or WAV. Links follow local files.',
     remote: 'Use public HTTPS links for video and audio. Local clips are not uploaded.',
     limit: 'Up to 3 videos and 3 audio clips, 15 s total per type.',
     confirm: 'OpenTV will check the links. The channel and its upstream providers can access the prompt and media. Charges may apply.',

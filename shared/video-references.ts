@@ -13,6 +13,7 @@ export interface VideoReferences {
   links: ReferenceLink[];
 }
 export interface ReferenceReview {
+  protocol: ReferenceProtocol;
   channel: string;
   host: string;
   binding: string;
@@ -65,8 +66,16 @@ export function validReferenceLinks(links: ReferenceLink[]) {
   });
 }
 
+export function referenceLinkIssue(model?: ModelDescriptor) {
+  switch (model?.compatible?.protocol) {
+    case 'openrouter-reference': return 'video_ref_https';
+    case 'runway-reference': return 'video_ref_local';
+    default: return 'video_ref_unsupported';
+  }
+}
+
 export function referenceIssue(model: ModelDescriptor | undefined, images: number, refs: VideoReferences) {
-  if (!validReferenceLinks(refs.links)) return 'video_ref_https';
+  if (!validReferenceLinks(refs.links)) return referenceLinkIssue(model);
   const counts = referenceCounts(images, refs);
   if (!model || !referenceProtocol(model.compatible?.protocol) || model.available === false ||
       !model.supportedModes?.includes('reference-to-video')) return 'video_ref_unsupported';
