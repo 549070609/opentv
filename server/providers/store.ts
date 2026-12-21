@@ -17,7 +17,7 @@ import {
 } from '../../shared/ui-preferences.ts';
 import { graphVideoDefault } from './graph-video-policy.ts';
 import { videoChoices } from '../../shared/run-review.ts';
-import { compatibleMediaFallback, isArkMediaModel, isArkProvider, missingArkKey, requiresCompatibleKey, sameCompatibleGateway } from '../../shared/compatible-provider.ts';
+import { compatibleMediaFallback, isArkMediaModel, isArkProvider, missingArkKey, requiresCompatibleKey, sameCompatibleGateway, stripProviderPrefix } from '../../shared/compatible-provider.ts';
 import { isMusicTrack, supportsCompatibleMusic } from './compatible-music.ts';
 import { compatibleSfxDefault } from './compatible-sfx.ts';
 import { editInputs } from './compatible-image.ts';
@@ -1739,7 +1739,7 @@ export class ProviderService {
 
     let pinned = pickProvider(explicitProviderId);
     if (requireProvider && pinned) {
-      const barePinnedId = rawId.startsWith(`${pinned.id}/`) ? rawId.slice(pinned.id.length + 1) : rawId;
+      const barePinnedId = stripProviderPrefix(rawId, pinned.id, fallbackModality);
       // Before catalog discovery, a pinned Ark model may still be a local alias or provider-prefixed ID.
       const alias = pinned.kind === 'openai-compatible'
         ? pinned.customModels?.find(m => m.modality === fallbackModality

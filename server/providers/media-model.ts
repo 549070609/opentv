@@ -7,7 +7,8 @@ import type { ProviderConfig } from '../../shared/types.ts';
 export { matchMedia, type MediaRequest } from '../../shared/media-model.ts';
 
 export function mediaRequest(providers: ProviderConfig[], modality: string, model?: string, providerId?: string): MediaRequest | undefined {
-  const compatible = (id: string) => isArkProvider(id, '') || providers.some(p => p.kind === 'openai-compatible' && p.id === id);
+  const compatible = (id: string, enabledOnly = false) => isArkProvider(id, '') ||
+    providers.some(p => p.kind === 'openai-compatible' && p.id === id && (!enabledOnly || p.enabled));
   const raw = typeof model === 'string' ? model.trim() : '';
   if (!raw && !(modality === 'audio' && providerId && compatible(providerId))) return;
   // Graph reports also call this classifier with offline provider placeholders.
@@ -15,7 +16,7 @@ export function mediaRequest(providers: ProviderConfig[], modality: string, mode
   if (localH3Model(raw) && (!providerId || !compatible(providerId))) return;
   const slash = raw.indexOf('/');
   const first = slash > 0 ? raw.slice(0, slash) : '';
-  const prefix = first && compatible(first) ? first : undefined;
+  const prefix = first && compatible(first, modality === 'video' && !providerId) ? first : undefined;
   if (!providerId || !compatible(providerId)) {
     if (providerId && providerId !== 'atlascloud' && providerId !== 'opendesign-account' && !prefix) return;
     if (findCuratedModel(raw)?.modality === modality || /^(local\/|opendesign:|fal:|wavespeed:)/.test(raw)) return;

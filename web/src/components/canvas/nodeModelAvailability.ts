@@ -5,7 +5,7 @@ import {
   missingAccountRequirement,
   requiresSpecializedModel,
 } from '../../../../shared/account-models.ts';
-import { awaitsVideoCatalog, bindVideoPrefix } from '../../utils/providerReadiness.ts';
+import { awaitsVideoCatalog, bindVideoPrefix, literalVideoModel } from '../../utils/providerReadiness.ts';
 import { compatibleImageCount } from '../../../../shared/compatible-image-inputs.ts';
 import { compatibleImageSpec } from '../../../../shared/ark-image.ts';
 import {
@@ -1016,14 +1016,11 @@ export function evaluateCanvasNodeAvailability(params: {
   const node = bindVideoPrefix(params.node, providers, models);
   const nodeModality = getModalityForNode(node.type);
   const modelId = node.data.model || (nodeModality === 'text' ? selectedTextModelId : undefined);
-  const currentModel = modelId
-    ? models.find(
-        (m) =>
-          m.modality === nodeModality &&
-          (!node.data.providerId || m.providerId === node.data.providerId) &&
-          (m.id === modelId || m.aliases?.some((alias) => alias.toLowerCase() === modelId.toLowerCase())),
-      )
-    : undefined;
+  const currentModel = literalVideoModel(node, providers, models) ?? (modelId
+    ? models.find(m => m.modality === nodeModality &&
+        (!node.data.providerId || m.providerId === node.data.providerId) &&
+        (m.id === modelId || m.aliases?.some(alias => alias.toLowerCase() === modelId.toLowerCase())))
+    : undefined);
   const odModelsForModality = models.filter(
     (m) => m.providerKind === 'opendesign-account' && m.modality === nodeModality && isModelAvailable(m),
   );

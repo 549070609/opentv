@@ -1,6 +1,6 @@
 import type { CatalogLoadStatus } from '../components/canvas/nodeModelAvailability.ts';
 import type { AccountStatus, CanvasNode, ModelDescriptor, ProviderConfig } from '../../../shared/types.ts';
-import { compatibleVideoProtocol, permitsOpenAIVideo, isArkProvider, isManualCompatibleModel, missingArkKey, requiresCompatibleKey } from '../../../shared/compatible-provider.ts';
+import { compatibleVideoProtocol, permitsOpenAIVideo, isArkProvider, isManualCompatibleModel, missingArkKey, requiresCompatibleKey, stripProviderPrefix } from '../../../shared/compatible-provider.ts';
 import { isLocalCodingAgentModel } from '../../../shared/local-agent-models.ts';
 
 const LOCAL_ONLY_NODE_TYPES = new Set<CanvasNode['type']>([
@@ -52,16 +52,44 @@ function isRemoteByokReady(provider: ProviderConfig): boolean {
   return Boolean(provider.hasApiKey || provider.apiKey?.trim());
 }
 
+function manualVideoLiterals(node: CanvasNode, providers: readonly ProviderConfig[]) {
+  const id = node.data.model?.trim();
+  if (node.type !== 'video' || !id?.includes('/')) return [];
+  const pin = node.data.providerId;
+  return providers.flatMap(p => {
+    if (p.kind !== 'openai-compatible' || (pin ? pin !== p.id : !p.enabled)) return [];
+    const matches = p.customModels?.filter(m => isManualCompatibleModel(m) && m.id === id);
+    const model = matches?.find(m => m.available === false) ?? matches?.at(-1);
+    return model ? [{ provider: p, model }] : [];
+  });
+}
+
+export function literalVideoModel(
+  node: CanvasNode, providers: readonly ProviderConfig[], models: readonly ModelDescriptor[],
+): ModelDescriptor | undefined {
+  const id = node.data.model?.trim();
+  if (node.type !== 'video' || !id?.includes('/')) return;
+  const listed = models.find(m => m.id === id && m.modality === 'video' &&
+    (!node.data.providerId || node.data.providerId === m.providerId));
+  const literals = manualVideoLiterals(node, providers);
+  const manual = listed ? literals.find(item => item.provider.id === listed.providerId)
+    : literals.length === 1 ? literals[0] : undefined;
+  if (manual?.model.modality !== 'video' || (listed && manual.model.available !== false)) return listed;
+  if (manual.model.providerId === manual.provider.id && manual.model.providerKind === manual.provider.kind) return manual.model;
+  return { ...manual.model, providerId: manual.provider.id, providerKind: manual.provider.kind };
+}
+
 // A literal catalog ID such as vendor/model takes precedence over provider/model shorthand.
 export function bindVideoPrefix(node: CanvasNode, providers: readonly ProviderConfig[], models?: readonly ModelDescriptor[]) {
   const id = node.data.model?.trim();
   if (node.type !== 'video' || !id?.includes('/')) return node;
   const prefix = id.slice(0, id.indexOf('/'));
-  const bare = id.slice(prefix.length + 1).trim();
+  const bare = stripProviderPrefix(id, prefix, 'video');
   if (!bare) return node;
   const provider = providers.find(p => p.id === prefix && p.kind === 'openai-compatible');
   const pin = node.data.providerId;
-  if (!provider || (pin && pin !== prefix) || models?.some(m => m.id === id && (!pin || m.providerId === pin))) return node;
+  if (!provider || (pin ? pin !== provider.id : !provider.enabled)) return node;
+  if (models?.some(m => m.id === id && (!pin || m.providerId === pin)) || manualVideoLiterals(node, providers).length) return node;
   return { ...node, data: { ...node.data, providerId: prefix, model: bare } };
 }
 
@@ -74,9 +102,9 @@ export function awaitsVideoCatalog(
   if (node.type !== 'video' || !id || !node.data.providerId) return false;
   const p = providers.find(provider => provider.id === node.data.providerId);
   if (p?.kind !== 'openai-compatible' || !p.enabled || !p.baseUrl?.trim() || !(p.hasApiKey || p.apiKey?.trim())) return false;
-  const bare = id.startsWith(p.id + '/') ? id.slice(p.id.length + 1) : id;
-  return Boolean(bare) && compatibleVideoProtocol(p.id, p.baseUrl, bare) === 'openai-videos' && !p.customModels?.some(model =>
-    model.id === id || model.id === bare || model.aliases?.some(a => a.toLowerCase() === bare.toLowerCase()));
+  if (id === p.id + '/') return false;
+  return compatibleVideoProtocol(p.id, p.baseUrl, id) === 'openai-videos' && !p.customModels?.some(model =>
+    isManualCompatibleModel(model) && (model.id === id || model.aliases?.some(a => a.toLowerCase() === id.toLowerCase())));
 }
 
 function isCompatibleVideoReady(
@@ -89,7 +117,7 @@ function isCompatibleVideoReady(
   const nodeModel = node?.data.model?.trim();
   if (node?.data.providerId && node.data.providerId !== provider.id) return false;
   const matches = (model: ModelDescriptor) => !nodeModel || nodeModel === model.id ||
-    nodeModel === provider.id + '/' + model.id || model.aliases?.some(alias => alias.toLowerCase() === nodeModel.toLowerCase());
+    model.aliases?.some(alias => alias.toLowerCase() === nodeModel.toLowerCase());
   const available = (model: ModelDescriptor) => {
     const protocol = compatibleVideoProtocol(provider.id, baseUrl, model.id);
     const info = model.compatible;
@@ -100,13 +128,21 @@ function isCompatibleVideoReady(
       info?.declared?.available !== false && (!expected || expected === protocol);
   };
   const manual = provider.customModels?.filter(model => isManualCompatibleModel(model) && matches(model)) ?? [];
-  if (nodeModel && manual.length && !manual.some(available)) return false;
   const catalog = models?.filter(model => model.providerId === provider.id);
+  if (nodeModel) {
+    const exact = manual.filter(model => model.id === nodeModel);
+    if (exact.some(model => model.available === false)) return false;
+    const literal = exact.at(-1);
+    if (literal && !available(literal)) return false;
+    const listed = catalog?.find(model => model.id === nodeModel);
+    if (listed) return available(listed);
+    if (literal) return true;
+    if (manual.length && !manual.some(available)) return false;
+  }
   if (catalog?.length) return catalog.some(model => matches(model) && available(model));
   if (manual.some(available)) return true;
   if (!nodeModel) return false;
-  const bare = nodeModel.startsWith(provider.id + '/') ? nodeModel.slice(provider.id.length + 1) : nodeModel;
-  const protocol = compatibleVideoProtocol(provider.id, baseUrl, bare);
+  const protocol = compatibleVideoProtocol(provider.id, baseUrl, nodeModel);
   return protocol === 'ark-video' || protocol === 'agnes-video';
 }
 
@@ -161,6 +197,8 @@ function isCoveredByRemoteProviderForNode(
   if (awaitsVideoCatalog(node, providers, modelsLoaded, modelsStatus)) return true;
   const pinned = node.type === 'video' && providers.find(p => p.id === node.data.providerId);
   if (pinned && pinned.kind === 'openai-compatible') return providerCoversNodeType(node.type, pinned, node, models);
+  const literal = literalVideoModel(node, providers, models ?? []);
+  if (literal?.providerKind === 'openai-compatible' && literal.available === false) return false;
   const signedIn = isOpenDesignAccountEnabled(accountStatus, providers);
   if (setupProvider(node, providers) === 'Volcengine Ark') {
     const { model, providerId } = node.data;

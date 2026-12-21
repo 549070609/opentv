@@ -1,5 +1,5 @@
 import { matchOpenDesignModel } from './model-capabilities.ts';
-import { compatibleVideoProtocol, runwayFrameCapabilities } from './compatible-provider.ts';
+import { compatibleVideoProtocol, runwayFrameCapabilities, stripProviderPrefix } from './compatible-provider.ts';
 import type { CanvasNode, ModelDescriptor, ProviderConfig } from './types.ts';
 
 export interface MediaRequest {
@@ -19,7 +19,7 @@ export function matchMedia(models: readonly ModelDescriptor[], modality: string,
   };
   const exact = candidates.filter(entry => entry.id === model);
   if (!exact.length && prefix && !models.some(item => item.id === model && (!providerId || item.providerId === providerId))) {
-    const bare = model.slice(prefix.length + 1);
+    const bare = stripProviderPrefix(model, prefix, modality);
     const entry = candidates.find(item => item.providerId === prefix && item.id === bare);
     return { entry, model: bare, providerId: prefix, conflict: !bare || Boolean(providerId && providerId !== prefix) };
   }

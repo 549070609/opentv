@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { compatibleVideoResolution } from '../shared/compatible-provider.ts';
+import { matchMedia, mediaRequest } from '../server/providers/media-model.ts';
 import { evaluateCanvasNodeAvailability } from '../web/src/components/canvas/nodeModelAvailability.ts';
 import { launchBrowser } from './helpers/browser.ts';
 import { createServer } from '../server/index.ts';
@@ -621,7 +623,112 @@ test('an empty video prefix suffix cannot select an arbitrary provider default',
     assert.equal(bindVideoPrefix(node, [provider], models), node);
     assert.equal(needsProviderSetupForNode(node, SIGNED_OUT, [provider], true, models), true);
     assert.equal(needsProviderSetupForWorkflow([node], undefined, SIGNED_OUT, [provider], true, models), true);
+    node.data.providerId = provider.id;
+    assert.equal(needsProviderSetupForNode(node, SIGNED_OUT, [provider], true, [], false), true);
   }
   const valid = makeNode('video', 'video', { model: 'studio/ clip ' });
   assert.equal(bindVideoPrefix(valid, [provider], models).data.model, 'clip');
+});
+
+const studioVideo: ModelDescriptor = {
+  id: 'studio/clip', name: 'Clip', displayName: 'Clip', modality: 'video', providerId: 'studio',
+  providerKind: 'openai-compatible', categories: ['TEXT-TO-VIDEO'], costTier: 'standard',
+  capabilities: { defaultResolution: '1080p' },
+};
+const studioChannel: ProviderConfig = {
+  id: 'studio', name: 'Studio', kind: 'openai-compatible', enabled: true,
+  baseUrl: 'https://studio.invalid/v1', hasApiKey: true,
+};
+
+test('literal manual video IDs stay runnable without discovery and retain their own resolution', () => {
+  const providers = [{ ...studioChannel, customModels: [studioVideo] }];
+  for (const providerId of ['studio', undefined]) {
+    const node = makeNode('video', 'video', { model: studioVideo.id, providerId });
+    assert.equal(needsProviderSetupForNode(node, SIGNED_OUT, providers, true, [], true), false);
+    assert.equal(bindVideoPrefix(node, providers, []), node);
+    for (const modelsStatus of ['loading', 'error', 'ready'] as const) {
+      const result = evaluateCanvasNodeAvailability({
+        node, providers, models: [], accountStatus: SIGNED_OUT, modelsLoaded: modelsStatus === 'ready',
+        modelsStatus, modelWarnings: [], isZh: false, forExecution: true,
+      });
+      assert.ok(result.ready);
+      assert.equal(result.videoSpec?.resolution, '1080p');
+    }
+  }
+});
+
+test('a disabled manual video literal cannot fall through to a same-channel short ID', () => {
+  const disabled = { ...studioVideo, available: false };
+  const shorter = { ...studioVideo, id: 'clip', aliases: [studioVideo.id] };
+  for (const customModels of [[disabled], [shorter, disabled]]) {
+    const providers = [{ ...studioChannel, customModels }];
+    for (const providerId of ['studio', undefined]) {
+      const node = makeNode('video', 'video', { model: studioVideo.id, providerId });
+      for (const models of [[], [shorter], [shorter, disabled], [studioVideo]]) {
+        assert.equal(needsProviderSetupForNode(node, SIGNED_IN, providers, true, models, false), true);
+        assert.equal(needsProviderSetupForWorkflow([node], undefined, SIGNED_IN, providers, true, models, undefined, false), true);
+        const result = evaluateCanvasNodeAvailability({
+          node, providers, models, accountStatus: SIGNED_IN, modelsLoaded: false,
+          modelWarnings: [], isZh: false, forExecution: true,
+        });
+        assert.ok(!result.ready && result.kind === 'model_disabled');
+      }
+    }
+  }
+});
+
+test('manual video literals respect the provider pin before interpreting a prefix', () => {
+  const relay = { ...studioChannel, id: 'relay', customModels: [{ ...studioVideo, providerId: 'relay' }] };
+  const node = makeNode('video', 'video', { model: studioVideo.id });
+  assert.equal(bindVideoPrefix(node, [studioChannel, relay], []), node);
+  assert.equal(bindVideoPrefix(node, [studioChannel, { ...relay, enabled: false }], []).data.model, 'clip');
+  node.data.providerId = 'studio';
+  assert.equal(bindVideoPrefix(node, [studioChannel, relay], []).data.model, 'clip');
+  node.data.providerId = 'relay';
+  assert.equal(bindVideoPrefix(node, [studioChannel, relay], []), node);
+});
+
+test('disabled compatible presets do not claim unpinned video IDs during startup', () => {
+  for (const id of ['openai', 'gemini']) {
+    const disabled = { ...studioChannel, id, enabled: false, hasApiKey: false };
+    const account: ProviderConfig = { id: 'opendesign-account', kind: 'opendesign-account', name: 'OpenDesign', enabled: true };
+    const providers = [disabled, account];
+    const node = makeNode('video', 'video', { model: id + '/sora-2' });
+    for (const models of [[], [studioVideo]]) {
+      assert.equal(needsProviderSetupForNode(node, SIGNED_IN, providers, true, models, false), false);
+      assert.equal(needsProviderSetupForWorkflow([node], undefined, SIGNED_IN, providers, true, models, undefined, false), false);
+      const check = (forExecution: boolean) => evaluateCanvasNodeAvailability({
+        node, providers, models, accountStatus: SIGNED_IN, modelsLoaded: false, modelsStatus: 'loading',
+        modelWarnings: [], isZh: false, forExecution,
+      });
+      assert.equal(check(false).ready, true);
+      const run = check(true);
+      assert.ok(!run.ready && run.kind === 'catalog_pending');
+    }
+    node.data.providerId = id;
+    assert.equal(needsProviderSetupForNode(node, SIGNED_IN, providers, true, [], false), true);
+  }
+});
+
+test('video literal resolution precedes shorthand and trims only the actual suffix', () => {
+  const short = { ...studioVideo, id: 'clip', capabilities: { defaultResolution: '720p' } };
+  const provider = { ...studioChannel, customModels: [short, studioVideo] };
+  assert.equal(compatibleVideoResolution(undefined, provider, studioVideo.id), '1080p');
+  assert.equal(compatibleVideoResolution(undefined, provider, 'studio/ clip '), '720p');
+  const literal = matchMedia([short, studioVideo], 'video', mediaRequest([provider], 'video', studioVideo.id)!);
+  assert.equal(literal.entry, studioVideo);
+  const spaced = matchMedia([short], 'video', mediaRequest([provider], 'video', 'studio/ clip ')!);
+  assert.equal(spaced.entry, short);
+  assert.equal(spaced.providerId, provider.id);
+});
+
+test('disabled compatible presets leave unpinned video literals available to the account catalog', () => {
+  const disabled = { ...studioChannel, id: 'openai', enabled: false };
+  const id = 'openai/sora-2';
+  const account = { ...studioVideo, id: 'opendesign:' + id, providerKind: 'opendesign-account' as const, providerId: 'opendesign-account' };
+  const unbound = mediaRequest([disabled], 'video', id)!;
+  assert.equal(unbound.prefix, undefined);
+  assert.equal(matchMedia([], 'video', unbound, false, [account]).entry, account);
+  const pinned = mediaRequest([disabled], 'video', id, 'openai')!;
+  assert.equal(matchMedia([], 'video', pinned, false, [account]).providerId, 'openai');
 });

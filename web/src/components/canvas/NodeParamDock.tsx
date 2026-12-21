@@ -1,5 +1,5 @@
 import { MediaThumbnail } from '@/components/common/MediaThumbnail';
-import { use } from 'react';
+import { literalVideoModel } from '../../utils/providerReadiness';
 import { PortalContainer } from '../../productRoot';
 import { isArkVideoModel } from '@shared/compatible-provider';
 import { useNodeRunAvailability } from './useMissingAccountModel';
@@ -7,7 +7,7 @@ import {
   resolveMappedOpenDesignModel,
   shouldShowCatalogErrorNotice,
 } from './nodeModelAvailability';
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { animateSpinner } from '@/utils/animateSpinner';
 import RiAddLine from 'open-design-ui/icons/add-line';
@@ -1082,8 +1082,8 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
       );
       if (localMatch) return localMatch;
     }
-    return findDockSelection(models, nodeModality, modelId, node.data.providerId);
-  }, [models, allLocalAgentTextModels, modelId, nodeModality, node.data.providerId, providers, accountStatus]);
+    return literalVideoModel(node, providers, models) ?? findDockSelection(models, nodeModality, modelId, node.data.providerId);
+  }, [models, allLocalAgentTextModels, modelId, nodeModality, node, providers, accountStatus]);
   const atlasHasApiKey = useMemo(
     () => providers.some((p) => p.kind === 'atlascloud' && p.enabled && p.hasApiKey),
     [providers],

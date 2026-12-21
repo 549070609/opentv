@@ -345,3 +345,20 @@ test('prefixed native video survives a failed provider catalog without enabling 
   await assert.rejects(service.resolveModel('relay/unknown', 'video'));
   assert.ok(urls.length && urls.every(url => url.endsWith('/models')));
 });
+
+test('video prefix whitespace resolves to the same native model in preflight and dispatch', async t => {
+  const { service, calls } = await setup(t, cn, [queued(), done(), new Response(mp4)]);
+  const model = providerId + '/  ' + preview + ' ';
+  const providers = await service.listProviders();
+  const node = { id: 'video', type: 'video' as const, position: { x: 0, y: 0 }, data: {
+    nodeType: 'video' as const, status: 'idle' as const, label: 'Video', title: 'Video', model,
+  } };
+  const result = evaluateCanvasNodeAvailability({
+    node, providers, models: [], accountStatus: null, modelsLoaded: false, modelWarnings: [], isZh: false, forExecution: true,
+  });
+  assert.ok(result.ready && result.videoSpec?.resolution === '1080p');
+  assert.equal((await service.resolveModel(model, 'video')).model.id, preview);
+  await service.generateVideo({ ...request, model, resolution: result.videoSpec.resolution });
+  assert.equal((calls[0].body as { model: string }).model, preview);
+  assert.equal((calls[0].body as { size: string }).size, '1080P');
+});
