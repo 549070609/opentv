@@ -30,27 +30,36 @@ export function shareLogin<T>(get: () => LoginState, start: (options: T) => Prom
   };
 }
 
-// A superseded refresh returns the previous store value before the newer read commits.
-export function createLoginRecovery() {
+// Register reads in accountRequest order, after any pending account mutation.
+export function createLoginRecovery(getVersion: () => number, getAttempt: () => number, signal: AbortSignal) {
   type Refresh = Promise<AccountStatus | null>;
-  let active: { latest?: Refresh } | undefined;
+  type Recovery = { latest?: { version: number; request: Refresh } };
+  let active: Recovery | undefined;
   return {
-    track<Args extends unknown[]>(refresh: (...args: Args) => Refresh) {
-      return (...args: Args) => {
-        const request = refresh(...args);
-        if (active) active.latest = request;
-        return request;
-      };
+    cancellingAttempt: -1,
+    skipReturnSync(state: LoginState, fromOtherTab?: boolean) {
+      // Cancellation shares the busy notice, but has no recovery read of its own.
+      return state.loginNotice === 'starting' && (!fromOtherTab || this.cancellingAttempt !== getAttempt());
+    },
+    track(version: number, read: () => Refresh) {
+      const request = read();
+      if (active && version === getVersion()) active.latest = { version, request };
+      return request;
     },
     async run(refresh: () => Refresh) {
-      const recovery: { latest?: Refresh } = {};
+      const attempt = getAttempt();
+      const recovery: Recovery = {};
       active = recovery;
       try {
         let request = refresh();
         while (true) {
           const status = await request;
-          if (active !== recovery || !recovery.latest || request === recovery.latest) return status;
-          request = recovery.latest;
+          if (active !== recovery || signal.aborted || attempt !== getAttempt()) return null;
+          const latest = recovery.latest;
+          // A tab change can invalidate a read without starting a replacement.
+          if (latest?.version !== getVersion()) request = refresh();
+          else if (request !== latest.request) request = latest.request;
+          else return status;
         }
       } finally {
         if (active === recovery) active = undefined;

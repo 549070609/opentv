@@ -1581,10 +1581,10 @@ function createAppStore(
     checkout = undefined;
     pendingCheckout = false;
   }
-  const loginRecovery = mountedBuild ? undefined : createLoginRecovery();
-  const trackRefresh = loginRecovery?.track ?? ((refresh: AppState['refreshAccount']) => refresh);
   let accountRequest = 0;
   let loginAttempt = 0;
+  const loginRecovery = mountedBuild ? undefined : createLoginRecovery(() => accountRequest, () => loginAttempt, signal);
+  const trackRefresh = loginRecovery?.track ?? ((_: number, read: () => Promise<AccountStatus | null>) => read());
   let lastLoginHook: OpenTvHookId = 'settings_account_signin';
   let fallbackLoginId: string | undefined;
   function openAuthorization(status: AccountStatus) {
@@ -3808,26 +3808,25 @@ function createAppStore(
     return true;
   },
 
-  refreshAccount: trackRefresh(async (refresh, opts) => {
+  refreshAccount: async (refresh, opts) => {
     if (pendingAccountChange) await pendingAccountChange.catch(() => null);
     if (signal.aborted) return null;
     const version = ++accountRequest;
-    const summary = billingVersion;
-    const result = await accountSnapshot(capabilities, refresh);
-    if (version !== accountRequest) return get().accountStatus;
-    if (!result.ok) return null;
-    const { accountStatus, billing } = result.data;
-    const changed = accountAccessChanged(get().accountStatus, accountStatus);
-    set(state => ({
-      ...accountUpdate(state, accountStatus),
-      billing: summary === billingVersion ? billing : state.billing,
-    }));
-    syncTrackingIdentity(accountStatus);
-    // A focus refresh may have superseded the bootstrap snapshot.
-    if (!mountedBuild && accountStatus.loginPending) startLoginPoll(accountStatus);
-    if (changed || !opts?.skipModels) await get().refreshModels({ refresh });
-    return version === accountRequest ? accountStatus : get().accountStatus;
-  }),
+    return trackRefresh(version, async () => {
+      const summary = billingVersion;
+      const result = await accountSnapshot(capabilities, refresh);
+      if (version !== accountRequest) return get().accountStatus;
+      if (!result.ok) return null;
+      const { accountStatus, billing } = result.data;
+      const changed = accountAccessChanged(get().accountStatus, accountStatus);
+      set(state => ({ ...accountUpdate(state, accountStatus), billing: summary === billingVersion ? billing : state.billing }));
+      syncTrackingIdentity(accountStatus);
+      // A focus refresh may have superseded the bootstrap snapshot.
+      if (!mountedBuild && accountStatus.loginPending) startLoginPoll(accountStatus);
+      if (changed || !opts?.skipModels) await get().refreshModels({ refresh });
+      return version === accountRequest ? accountStatus : get().accountStatus;
+    });
+  },
 
   selectOpenDesignWorkspace: async (workspaceId) => {
     cancelCheckout();
@@ -3857,14 +3856,14 @@ function createAppStore(
   clearSessionExpired: () => set({ sessionExpired: false }),
   syncAccountOnReturn: async (fromOtherTab) => {
     // The shell owns account changes. Only a checkout return needs a host refresh.
-    if (!get().standalone && (fromOtherTab || !pendingCheckout)) return;
-    if (fromOtherTab) {
+    if ((mountedBuild || !get().standalone) && (fromOtherTab || !pendingCheckout)) return;
+    if (!mountedBuild && fromOtherTab) {
       ++accountRequest;
       stopLoginPoll?.();
     }
     if (pendingAccountChange) await pendingAccountChange.catch(() => null);
     // A superseded login already refreshes the account before releasing its callers.
-    if (signal.aborted || (!mountedBuild && get().loginNotice === 'starting')) return;
+    if (signal.aborted || loginRecovery?.skipReturnSync(get(), fromOtherTab)) return;
     if (stopLoginPoll?.isActive() && !get().accountStatus?.signedIn) return;
     const returning = pendingCheckout;
     pendingCheckout = false;
@@ -3876,8 +3875,9 @@ function createAppStore(
   dismissLoginNotice: () => set({ loginNotice: undefined }),
   cancelLogin: async (restart = false) => {
     const id = get().accountStatus?.loginId;
-    if (mountedBuild || !get().standalone || !id || get().loginNotice !== 'pending') return;
+    if (!loginRecovery || !get().standalone || !id || get().loginNotice !== 'pending') return;
     const attempt = ++loginAttempt;
+    loginRecovery.cancellingAttempt = attempt;
     ++accountRequest;
     stopLoginPoll?.();
     fallbackLoginId = undefined;
@@ -3885,15 +3885,15 @@ function createAppStore(
     try {
       await api.cancelAccountLogin(id);
     } catch {
-      if (attempt === loginAttempt) {
+      if (attempt === loginAttempt && !get().accountStatus?.signedIn) {
         set({ loginNotice: 'network_error' });
         void get().refreshAccount(true, { skipModels: true });
       }
       return;
     }
-    if (attempt !== loginAttempt) return;
     const current = get().accountStatus;
-    if (current?.loginId === id || (current && !current.loginPending && !current.signedIn)) {
+    if (attempt !== loginAttempt || current?.signedIn) return;
+    if (current && (current.loginId === id || !current.loginPending)) {
       set({ accountStatus: { ...current, loginPending: false, loginId: undefined, authUrl: undefined },
         loginNotice: 'cancelled', loginIncomplete: true });
     }

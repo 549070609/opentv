@@ -338,6 +338,82 @@ test('OPEND-7633: superseded login recovery waits for the winning account refres
   assert.equal(state().loginNotice, undefined);
 });
 
+async function loginRace(t: TestContext) {
+  const { store, apiUrl } = await storeFixture(t);
+  const state = store.useAppStore.getState;
+  store.useAppStore.setState({ accountStatus: signedOut });
+  const pending = { ...signedOut, loginPending: true, loginId: 'local' };
+  const cancel = Promise.withResolvers<Response>();
+  const first = Promise.withResolvers<Response>();
+  const second = Promise.withResolvers<Response>();
+  const reads: boolean[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === apiUrl('/account/login')) return Response.json({ account: pending });
+    if (url === apiUrl('/account/login/cancel')) return cancel.promise;
+    if (url.startsWith(apiUrl('/account/status'))) {
+      reads.push(url === apiUrl('/account/status?refresh=true'));
+      return reads.length === 1 ? first.promise : second.promise;
+    }
+    if (url.startsWith(apiUrl('/models'))) return Response.json({ models: [] });
+    throw new Error('Unexpected request');
+  });
+  return { state, first, second, cancel, reads };
+}
+
+test('OPEND-7633: a second tab change during recovery invalidates the read and fetches fresh status', async t => {
+  const { state, first, second, reads } = await loginRace(t);
+  const started = state().loginOpenDesign();
+  await state().syncAccountOnReturn(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(reads, [true]);
+  const duplicate = state().loginOpenDesign();
+  const changed = state().syncAccountOnReturn(true);
+  first.resolve(Response.json({ account: { ...signedOut, loginCreateFailed: true } }));
+  second.resolve(Response.json({ account: signedIn }));
+  await changed;
+  assert.deepEqual(await Promise.all([started, duplicate]), [true, true]);
+  assert.deepEqual(reads, [true, true]);
+  assert.equal(state().accountStatus.signedIn, true);
+  assert.equal(state().loginNotice, undefined);
+  assert.equal(state().loginIncomplete, false);
+});
+
+test('OPEND-7633: refresh queued behind login wins over an earlier recovery read', async t => {
+  const { state, first, second, reads } = await loginRace(t);
+  const started = state().loginOpenDesign();
+  const changed = state().syncAccountOnReturn(true);
+  const queued = state().refreshAccount(false, { skipModels: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(reads, [true, false]);
+  first.resolve(Response.json({ account: signedOut }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state().loginNotice, 'starting');
+  assert.equal(state().loginIncomplete, false);
+  const duplicate = state().loginOpenDesign();
+  second.resolve(Response.json({ account: { ...signedOut, loginPending: true, loginId: 'winner' } }));
+  await Promise.all([queued, changed]);
+  assert.deepEqual(await Promise.all([started, duplicate]), [true, true]);
+  assert.deepEqual(reads, [true, false]);
+  assert.equal(state().accountStatus.loginId, 'winner');
+  assert.equal(state().loginPolling, true);
+  assert.equal(state().loginNotice, 'pending');
+});
+
+test('OPEND-7633: a tab signing in during cancellation still updates this account', async t => {
+  const { state, first, cancel, reads } = await loginRace(t);
+  assert.equal(await state().loginOpenDesign(), true);
+  const cancelling = state().cancelLogin();
+  const changed = state().syncAccountOnReturn(true);
+  first.resolve(Response.json({ account: signedIn }));
+  await changed;
+  cancel.resolve(Response.json({}));
+  await cancelling;
+  assert.deepEqual(reads, [true]);
+  assert.equal(state().accountStatus.signedIn, true);
+  assert.equal(state().loginNotice, undefined);
+  assert.equal(state().loginIncomplete, false);
+});
+
 test('web sign-in only opens a fallback once for the login started in this tab', async t => {
   const { store, timers, apiUrl } = await storeFixture(t);
   const opened: string[] = [];
