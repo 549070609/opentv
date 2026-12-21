@@ -134,6 +134,7 @@ export function GlobalAccountMenu() {
           variant="secondary"
           size="xs"
           className="otv-row1-signin-btn"
+          labelClassName="otv-row1-btn-label"
           icon={<RiLoginBoxLine size={12} aria-hidden="true" />}
           disabled={!accountAction}
           title={accountAction ? t.workspace.signInShort : t.app.hostSignInUnavailable}
@@ -141,7 +142,7 @@ export function GlobalAccountMenu() {
           data-testid="canvas-header-signin-btn"
           onClick={() => void loginOpenDesign({ hookId: 'canvas_avatar_signin' })}
         >
-          <span className="otv-row1-btn-label">{t.workspace.signInShort}</span>
+          {t.workspace.signInShort}
         </LoginButton>
       )}
 

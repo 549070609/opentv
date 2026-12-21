@@ -18,7 +18,13 @@ function CopyLink({ url }: { url: string }) {
   }
   return (
     <>
-      {result === 'copyFailed' && <span role="alert">{t.copyFailed}</span>}
+      {result === 'copyFailed' && (
+        <label className="otv-login-copy-fallback">
+          <span role="alert">{t.copyFailed}</span>
+          <input className="otv-input" readOnly value={url} onFocus={event => event.currentTarget.select()}
+            onClick={event => event.currentTarget.select()} />
+        </label>
+      )}
       <Button size="sm" variant="secondary" data-testid="login-copy" onClick={copy}>
         {result === 'copied' ? t.copied : t.copy}
       </Button>

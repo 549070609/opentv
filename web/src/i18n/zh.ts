@@ -27,7 +27,7 @@ export const zh = {
     reopen: '重新打开浏览器',
     copy: '复制授权链接',
     copied: '链接已复制',
-    copyFailed: '复制失败，请右键复制授权链接。',
+    copyFailed: '复制失败，请选中下方链接并手动复制。',
     cancel: '取消',
     dismiss: '关闭',
     retry: '重试',

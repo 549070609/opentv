@@ -1,6 +1,9 @@
 import { LOGIN_TIMEOUT_MS } from '../../../shared/account-login.ts';
 import type { AccountStatus } from '../../../shared/types.ts';
 
+declare const __OPENTV_MOUNTED__: boolean;
+const mountedBuild = typeof __OPENTV_MOUNTED__ !== 'undefined' && __OPENTV_MOUNTED__;
+
 interface LoginState {
   standalone: boolean;
   loginPolling: boolean;
@@ -8,10 +11,11 @@ interface LoginState {
 }
 
 export function loginInProgress(state: LoginState) {
-  return state.standalone && (state.loginPolling || state.loginNotice === 'starting');
+  return !mountedBuild && state.standalone && (state.loginPolling || state.loginNotice === 'starting');
 }
 
 export function shareLogin<T>(get: () => LoginState, start: (options: T) => Promise<boolean>) {
+  if (mountedBuild) return start;
   let request: Promise<boolean> | undefined;
   return (options: T) => {
     const state = get();
@@ -23,6 +27,35 @@ export function shareLogin<T>(get: () => LoginState, start: (options: T) => Prom
     });
     request = current;
     return current;
+  };
+}
+
+// A superseded refresh returns the previous store value before the newer read commits.
+export function createLoginRecovery() {
+  type Refresh = Promise<AccountStatus | null>;
+  let active: { latest?: Refresh } | undefined;
+  return {
+    track<Args extends unknown[]>(refresh: (...args: Args) => Refresh) {
+      return (...args: Args) => {
+        const request = refresh(...args);
+        if (active) active.latest = request;
+        return request;
+      };
+    },
+    async run(refresh: () => Refresh) {
+      const recovery: { latest?: Refresh } = {};
+      active = recovery;
+      try {
+        let request = refresh();
+        while (true) {
+          const status = await request;
+          if (active !== recovery || !recovery.latest || request === recovery.latest) return status;
+          request = recovery.latest;
+        }
+      } finally {
+        if (active === recovery) active = undefined;
+      }
+    },
   };
 }
 

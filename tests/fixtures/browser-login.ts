@@ -3,9 +3,10 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import type { Page } from 'puppeteer-core';
+import type { OpenTvServerHandle } from '../../server/index.ts';
 import { getAccountStatus } from '../../server/providers/opendesign.ts';
 
-type LoginBrowser = (t: TestContext) => Promise<{ page: Page; url: string; home: string } | undefined>;
+type LoginBrowser = (t: TestContext) => Promise<{ page: Page; url: string; home: string; studio: OpenTvServerHandle } | undefined>;
 
 export function registerLoginTests(loginBrowser: LoginBrowser) {
   test('OPEND-7633: rapid clicks across standalone sign-in buttons share the request and the wait', async t => {
@@ -83,6 +84,59 @@ export function registerLoginTests(loginBrowser: LoginBrowser) {
     await page.click('[data-testid="login-cancel"]');
     await page.waitForSelector('[data-state="cancelled"]');
     assert.equal(await page.$(copy), null);
+  });
+
+  test('OPEND-7633: desktop clipboard denial exposes a selectable read-only link until cancellation', async t => {
+    const fixture = await loginBrowser(t);
+    if (!fixture) return;
+    const { page, url } = fixture;
+    await page.evaluateOnNewDocument(() => {
+      Object.assign(window, { __OPENTV_DESKTOP__: { platform: 'win32' } });
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {
+        throw new Error('Clipboard denied');
+      } } });
+    });
+    await page.goto(url);
+    await page.locator('[data-testid="sidebar-quick-signin-btn"]').click();
+    const field = '[data-testid="login-notice"] input[readonly]';
+    await page.waitForSelector('[data-testid="login-copy"]');
+    assert.equal(await page.$(field), null);
+    await page.click('[data-testid="login-copy"]');
+    await page.waitForSelector('[data-testid="login-notice"] [role="alert"]');
+    assert.ok(await page.$(field));
+    await page.click(field);
+    assert.equal(await page.$eval(field, el => {
+      const input = el as HTMLInputElement;
+      return input.value.slice(input.selectionStart!, input.selectionEnd!);
+    }), 'https://open-design.ai/mock');
+    await page.click('[data-testid="login-cancel"]');
+    await page.waitForSelector('[data-state="cancelled"]');
+    assert.equal(await page.$(field), null);
+  });
+
+  test('OPEND-7633: narrow canvas keeps busy sign-in within the icon button', async t => {
+    const fixture = await loginBrowser(t);
+    if (!fixture) return;
+    const { page, url, studio } = fixture;
+    const { project, canvas } = await studio.store.createProject({ name: 'Narrow sign-in', aspectRatio: '9:16' });
+    await page.setViewport({ width: 580, height: 780 });
+    await page.goto(`${url}/projects/${project.id}/canvas/${canvas.id}`);
+    const button = '[data-testid="canvas-header-signin-btn"]';
+    await page.locator(button).click();
+    await page.waitForSelector('[data-testid="login-copy"]');
+    assert.ok(await page.$(button + ':disabled[aria-busy="true"]'));
+    const size = await page.$eval(button, el => ({
+      fits: el.scrollWidth <= el.clientWidth,
+      label: (el as HTMLElement).innerText.trim(),
+      name: el.getAttribute('aria-label'),
+    }));
+    assert.ok(size.fits);
+    assert.equal(size.label, '');
+    assert.match(size.name ?? '', /Signing in|登录中/);
+    await page.setViewport({ width: 960, height: 780 });
+    await page.waitForFunction((selector, label) =>
+      (document.querySelector(selector) as HTMLElement)?.innerText.trim() === label, {}, button, size.name);
+    await page.click('[data-testid="login-cancel"]');
   });
 
   test('OPEND-7633: device authorization creation failure explains retry and clears on the next attempt', async t => {

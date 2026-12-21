@@ -23,6 +23,14 @@
   text-decoration: underline;
 }
 
+.otv-login-copy-fallback {
+  display: grid;
+  gap: var(--od-space-4);
+  width: 100%;
+  min-width: 0;
+  order: -1;
+}
+
 .otv-login-actions {
   flex-wrap: wrap;
   display: flex;

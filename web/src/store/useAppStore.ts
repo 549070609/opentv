@@ -30,7 +30,7 @@ import {
 import { defaultAgentId, normalizeAgentId, selectableAgents, selectCliModels } from '@shared/agent-selection';
 import type { WorkflowScope } from '@shared/workflow-scope';
 import type { planCheckout } from './checkout-refresh';
-import { checkBrowserLoginOnce, loginFailure, pollBrowserLogin, shareLogin } from './login-poll';
+import { checkBrowserLoginOnce, createLoginRecovery, loginFailure, pollBrowserLogin, shareLogin } from './login-poll';
 declare const __OPENTV_MOUNTED__: boolean;
 const mountedBuild = typeof __OPENTV_MOUNTED__ !== 'undefined' && __OPENTV_MOUNTED__;
 import { readLastAgentSelection, writeLastAgentSelection, type RememberedAgentSelection } from '../utils/agentSelectionMemory';
@@ -1581,6 +1581,8 @@ function createAppStore(
     checkout = undefined;
     pendingCheckout = false;
   }
+  const loginRecovery = mountedBuild ? undefined : createLoginRecovery();
+  const trackRefresh = loginRecovery?.track ?? ((refresh: AppState['refreshAccount']) => refresh);
   let accountRequest = 0;
   let loginAttempt = 0;
   let lastLoginHook: OpenTvHookId = 'settings_account_signin';
@@ -3806,7 +3808,7 @@ function createAppStore(
     return true;
   },
 
-  refreshAccount: async (refresh, opts) => {
+  refreshAccount: trackRefresh(async (refresh, opts) => {
     if (pendingAccountChange) await pendingAccountChange.catch(() => null);
     if (signal.aborted) return null;
     const version = ++accountRequest;
@@ -3822,10 +3824,10 @@ function createAppStore(
     }));
     syncTrackingIdentity(accountStatus);
     // A focus refresh may have superseded the bootstrap snapshot.
-    if (accountStatus.loginPending) startLoginPoll(accountStatus);
+    if (!mountedBuild && accountStatus.loginPending) startLoginPoll(accountStatus);
     if (changed || !opts?.skipModels) await get().refreshModels({ refresh });
     return version === accountRequest ? accountStatus : get().accountStatus;
-  },
+  }),
 
   selectOpenDesignWorkspace: async (workspaceId) => {
     cancelCheckout();
@@ -3862,7 +3864,7 @@ function createAppStore(
     }
     if (pendingAccountChange) await pendingAccountChange.catch(() => null);
     // A superseded login already refreshes the account before releasing its callers.
-    if (signal.aborted || get().loginNotice === 'starting') return;
+    if (signal.aborted || (!mountedBuild && get().loginNotice === 'starting')) return;
     if (stopLoginPoll?.isActive() && !get().accountStatus?.signedIn) return;
     const returning = pendingCheckout;
     pendingCheckout = false;
@@ -3931,8 +3933,8 @@ function createAppStore(
     const snapshot = await snapshotFor(capabilities, account);
     if (attempt !== loginAttempt) return started;
     if (version !== accountRequest) {
-      if (!localLogin) return started;
-      const latest = await get().refreshAccount(true, { skipModels: true });
+      if (!localLogin || !loginRecovery) return started;
+      const latest = await loginRecovery.run(() => get().refreshAccount(true, { skipModels: true }));
       if (attempt !== loginAttempt) return false;
       if (get().loginNotice !== 'starting') return Boolean(get().loginPolling || get().accountStatus?.signedIn);
       set({ loginNotice: latest ? loginFailure(latest) : 'network_error', loginIncomplete: true });

@@ -304,6 +304,40 @@ test('OPEND-7633: an account refresh during login keeps the guard until the curr
   assert.equal(requests, 1);
 });
 
+test('OPEND-7633: superseded login recovery waits for the winning account refresh', async t => {
+  const { store, apiUrl } = await storeFixture(t);
+  const state = store.useAppStore.getState;
+  store.useAppStore.setState({ accountStatus: signedOut });
+  const recovery = Promise.withResolvers<Response>();
+  const reading = Promise.withResolvers<void>();
+  const winner = Promise.withResolvers<Response>();
+  let reads = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === apiUrl('/account/login')) return Response.json({ account: { ...signedOut, loginPending: true } });
+    if (url.startsWith(apiUrl('/account/status'))) {
+      reading.resolve();
+      return ++reads === 1 ? recovery.promise : winner.promise;
+    }
+    if (url.startsWith(apiUrl('/models'))) return Response.json({ models: [] });
+    throw new Error('Unexpected request');
+  });
+  const started = state().loginOpenDesign();
+  const otherTab = state().syncAccountOnReturn(true);
+  await reading.promise;
+  const newer = state().refreshAccount(false, { skipModels: true });
+  recovery.resolve(Response.json({ account: signedOut }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state().loginNotice, 'starting');
+  assert.equal(state().loginIncomplete, false);
+  const duplicate = state().loginOpenDesign();
+  winner.resolve(Response.json({ account: signedIn }));
+  await Promise.all([newer, otherTab]);
+  assert.deepEqual(await Promise.all([started, duplicate]), [true, true]);
+  assert.equal(reads, 2);
+  assert.equal(state().accountStatus.signedIn, true);
+  assert.equal(state().loginNotice, undefined);
+});
+
 test('web sign-in only opens a fallback once for the login started in this tab', async t => {
   const { store, timers, apiUrl } = await storeFixture(t);
   const opened: string[] = [];

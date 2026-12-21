@@ -27,7 +27,7 @@ export const en = {
     reopen: 'Reopen browser',
     copy: 'Copy authorization link',
     copied: 'Link copied',
-    copyFailed: 'Copy failed. Right-click the link to copy it.',
+    copyFailed: 'Copy failed. Select the link below and copy it manually.',
     cancel: 'Cancel',
     dismiss: 'Dismiss',
     retry: 'Retry',
