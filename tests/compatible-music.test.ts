@@ -5,6 +5,7 @@ import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { ProviderService, createWorkflowProviderAdapter } from '../server/providers/store.ts';
 import { compatibleCatalog, compatibleMusicEndpoint, readCompatibleCatalog } from '../shared/compatible-capabilities.ts';
+import { bindNewNodeModel } from '../server/projects/account-models.ts';
 import { modelDefaults } from '../web/src/platform/models.ts';
 import { makeValidWav, VALID_MP3_BUFFER } from './fixtures/media.ts';
 
@@ -175,6 +176,29 @@ test('enabling music keeps existing implicit speech defaults and honors explicit
   const catalog = await service.listModels({ providerId });
   assert.equal(modelDefaults(catalog, {}).audio, providerId + ':tts-1');
   assert.equal(modelDefaults(catalog, { audio: music.id }).audio, providerId + ':' + music.id);
+});
+
+test('incompatible BGM defaults fail during binding and preflight, including after an SFX node', async t => {
+  const effect = 'eleven_text_to_sound_v3';
+  const { service, calls } = await setup(t, [music, { id: 'tts-1' }, { id: effect }, { id: 'music_v2' }]);
+  const adapter = createWorkflowProviderAdapter(service);
+  const bgm = { providerId, audioTrackKind: 'bgm' as const };
+  const node = { id: 'bgm', type: 'audio', position: { x: 0, y: 0 }, data: { ...bgm, nodeType: 'audio', status: 'idle', label: 'BGM' } } as const;
+  for (const defaultAudioModel of ['tts-1', effect, 'music_v2', 'missing', '']) {
+    await service.upsertProvider({ id: providerId, defaultAudioModel });
+    await assert.rejects(service.resolveModel(undefined, 'audio', providerId, undefined, bgm), /music/i);
+    await assert.rejects(service.resolveNodeModelBinding({ ...bgm, nodeType: 'audio' }), /music/i);
+    const patch = { ...bgm };
+    await assert.rejects(bindNewNodeModel(service, 'audio', patch, {}), /music/i);
+    assert.deepEqual(patch, bgm);
+    await assert.rejects(adapter.validateMediaBindings([node]), /music/i);
+    const sfx = { ...node, id: 'sfx', data: { ...node.data, audioTrackKind: 'sfx' as const } };
+    await assert.rejects(adapter.validateMediaBindings([sfx, node]), /music/i);
+  }
+  await service.upsertProvider({ id: providerId, defaultAudioModel: music.id });
+  await adapter.validateMediaBindings([node]);
+  await assert.rejects(adapter.validateMediaBindings([{ ...node, data: { ...node.data, model: effect } }]), /music/i);
+  assert.deepEqual(calls, []);
 });
 
 test('a pinned BGM default must resolve to a declared music model on that channel', async t => {

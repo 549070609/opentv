@@ -6,6 +6,11 @@ import { currentGeneration } from '../generation-tracking.ts';
 import { MissingProviderCredentialsError } from './errors.ts';
 import type { AudioGenerationRequest } from './store.ts';
 
+export function supportsCompatibleMusic(model?: ModelDescriptor): boolean {
+  return model?.modality === 'audio' && isElevenLabsMusicModel(model.id) && model.available !== false &&
+    model.compatible?.protocol === 'elevenlabs-music' && model.supportedModes?.includes('text-to-music') === true;
+}
+
 // https://elevenlabs.io/docs/api-reference/music/compose
 // The default output is MP3 for all documented models, including Music v2.5.
 export async function sendCompatibleMusic(
@@ -16,8 +21,7 @@ export async function sendCompatibleMusic(
   req: AudioGenerationRequest,
 ): Promise<{ buffer: Buffer; mimeType: string }> {
   const endpoint = compatibleMusicEndpoint(baseUrl);
-  if (!endpoint || model.modality !== 'audio' || !isElevenLabsMusicModel(model.id) || model.available === false ||
-      model.compatible?.protocol !== 'elevenlabs-music' || !model.supportedModes?.includes('text-to-music')) {
+  if (!endpoint || !supportsCompatibleMusic(model)) {
     throw new Error('This channel and model do not support music generation.');
   }
   const key = apiKey?.trim();

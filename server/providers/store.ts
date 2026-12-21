@@ -16,6 +16,7 @@ import {
 import { graphVideoDefault } from './graph-video-policy.ts';
 import { videoChoices } from '../../shared/run-review.ts';
 import { compatibleMediaFallback, isArkMediaModel, isArkProvider, isArkVideoModel, missingArkKey, requiresCompatibleKey } from '../../shared/compatible-provider.ts';
+import { supportsCompatibleMusic } from './compatible-music.ts';
 import { compatibleSfxDefault } from './compatible-sfx.ts';
 import { editInputs } from './compatible-image.ts';
 import { compatibleImageSpec } from '../../shared/ark-image.ts';
@@ -1636,14 +1637,20 @@ export class ProviderService {
     ) : [];
     const ark = channels.filter(channel => isArkProvider(channel.id, channel.baseUrl ?? ''));
     return (type: string, request: MediaRequest, audioMode?: string) => {
-      if (type === 'audio' && !request.model && request.providerId) {
-        const channel = channels.find(p => p.id === request.providerId);
+      const music = type === 'audio' && audioMode === 'text-to-music';
+      const channel = type === 'audio' && request.providerId ? channels.find(p => p.id === request.providerId) : undefined;
+      if (!request.model && channel?.kind === 'openai-compatible') {
         if (audioMode === 'text-to-sfx') request = { ...request, model: compatibleSfxDefault(models, channel) };
-        if (audioMode === 'text-to-music') request = { ...request, model: channel?.defaultAudioModel?.trim() ?? '' };
+        if (music) request = { ...request, model: channel.defaultAudioModel?.trim() ?? '' };
       }
       const knownArk = ark.length === 1 && isArkMediaModel(type, request.model) &&
         models.some(entry => entry.providerId === ark[0].id && entry.modality === type && entry.id === request.model);
-      return matchMedia(models, type, request, incomplete && channels.length > 1 && !knownArk, useAccount(request) ? account : []);
+      const match = matchMedia(models, type, request, incomplete && channels.length > 1 && !knownArk, useAccount(request) ? account : []);
+      if (music && (!request.model || channel?.kind === 'openai-compatible' || match.entry?.providerKind === 'openai-compatible') &&
+          !supportsCompatibleMusic(match.entry)) {
+        throw new ModelUnavailableError(request.model, 'Choose an available music model on this channel.');
+      }
+      return match;
     };
   }
 
@@ -2392,10 +2399,7 @@ export class ProviderService {
     checkSavedKey(providers, rawProviderId);
     const enabled = providers.filter((p) => p.enabled);
 
-    const reconcileForPicked = (
-      picked: ModelDescriptor,
-      effectiveMode?: string,
-    ): NodeModelBindingResult['reconciledParams'] => {
+    const reconcileForPicked = (picked: ModelDescriptor, effectiveMode?: string): NodeModelBindingResult['reconciledParams'] => {
       // Only new shots opt in. A model change must never replace a user's voice.
       if (input.initializeVoice && input.nodeType === 'audio' && effectiveMode === 'text-to-speech') {
         const patch = reconcileNodeParamsForModel('audio', { mode: effectiveMode }, picked);
@@ -2423,7 +2427,7 @@ export class ProviderService {
     const media = !localModel && modality !== 'text' && mediaRequest(providers, modality, rawModel, rawProviderId || undefined);
     if (media && input.graphMedia) {
       const audioMode = canonicalizeAudioRequest(input.mode, input.audioTrackKind);
-      if (!media.model && modality === 'audio' && audioMode !== 'text-to-sfx') {
+      if (!media.model && modality === 'audio' && audioMode !== 'text-to-sfx' && audioMode !== 'text-to-music') {
         media.model = enabled.find(provider => provider.id === media.providerId)?.defaultAudioModel?.trim() ?? '';
       }
       const match = input.graphMedia(input.nodeType, media, audioMode);
@@ -3305,10 +3309,8 @@ export class ProviderService {
       if (blocked) throw new ModelUnavailableError(model.id, `Invalid TTS voice for ${model.id}. 请选择该模型支持的音色。`);
       if (!req.prompt.trim()) throw new Error('Speech text is empty. 请先填写台词。');
       await req.beforeDispatch?.();
-      const speech = await generateCompatibleSpeech({
-        baseUrl: provider.baseUrl, apiKey: provider.apiKey,
-        model, input: req.prompt, voice, signal: req.signal,
-      });
+      const { baseUrl, apiKey } = provider;
+      const speech = await generateCompatibleSpeech({ baseUrl, apiKey, model, input: req.prompt, voice, signal: req.signal });
       const outputs = await saveOutputIfRequested([speech], req.saveToPath);
       return { modelId: model.id, voiceId: voice, providerId: provider.id, estimatedCostUsd: 0, outputs };
     }
@@ -3543,11 +3545,8 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
         if (type === 'audio' || type === 'video' || type === 'image') {
           const request = mediaRequest(providers, type, data.model, data.providerId);
           if (request) {
-            if (
-              type === 'audio' ||
-              missingArkKey(providers, type, request.model, request.providerId ?? request.prefix)
-            ) {
-              const key = JSON.stringify([type, request.providerId, request.model]);
+            if (type === 'audio' || missingArkKey(providers, type, request.model, request.providerId ?? request.prefix)) {
+              const key = JSON.stringify([type, request.providerId, request.model, context.mode, context.audioTrackKind]);
               if (!checked.has(key)) {
                 await service.resolveModel(request.model, type, request.providerId, signal, context);
                 checked.add(key);
