@@ -1,5 +1,6 @@
 import type { AccountStatus, CanvasNode, ModelDescriptor, ProviderConfig } from '../../../shared/types.ts';
 import { compatibleVideoProtocol, permitsOpenAIVideo, isArkProvider, isManualCompatibleModel, missingArkKey, requiresCompatibleKey } from '../../../shared/compatible-provider.ts';
+import { isCompatibleKeyDisable } from '../../../shared/compatible-failure.ts';
 import { isLocalCodingAgentModel } from '../../../shared/local-agent-models.ts';
 
 const LOCAL_ONLY_NODE_TYPES = new Set<CanvasNode['type']>([
@@ -74,7 +75,12 @@ function isCompatibleVideoReady(
   const manual = provider.customModels?.filter(model => isManualCompatibleModel(model) && matches(model)) ?? [];
   if (nodeModel && manual.length && !manual.some(available)) return false;
   const catalog = models?.filter(model => model.providerId === provider.id);
-  if (catalog?.length) return catalog.some(model => matches(model) && available(model));
+  if (catalog?.length) return catalog.some(model => {
+    if (!matches(model)) return false;
+    const restored = model.available === false && model.compatible?.declared.available !== false &&
+      !provider.credentialError && isCompatibleKeyDisable(model.disabledReason);
+    return available(restored ? { ...model, available: true } : model);
+  });
   if (manual.some(available)) return true;
   if (!nodeModel) return false;
   const bare = nodeModel.startsWith(provider.id + '/') ? nodeModel.slice(provider.id.length + 1) : nodeModel;
@@ -127,8 +133,17 @@ function isCoveredByRemoteProviderForNode(
   providers: readonly ProviderConfig[],
   models?: readonly ModelDescriptor[],
 ): boolean {
-  const pinned = node.type === 'video' && providers.find(p => p.id === node.data.providerId);
-  if (pinned && pinned.kind === 'openai-compatible') return providerCoversNodeType(node.type, pinned, node, models);
+  const pinned = providers.find(p => p.id === node.data.providerId);
+  if (pinned?.kind === 'openai-compatible') {
+    if (accountStatus?.signedIn === false && !accountStatus.error) {
+      if (pinned.credentialError && ['image', 'audio', 'video'].includes(node.type)) return false;
+      const id = node.data.model;
+      if (node.type === 'audio' && id && !pinned.hasApiKey && !pinned.apiKey?.trim() &&
+          models?.some(m => m.providerId === pinned.id && m.compatible?.protocol === 'elevenlabs-sfx' &&
+            (m.id === id || m.aliases?.some(alias => alias.toLowerCase() === id.toLowerCase())))) return false;
+    }
+    if (node.type === 'video') return providerCoversNodeType(node.type, pinned, node, models);
+  }
   const signedIn = isOpenDesignAccountEnabled(accountStatus, providers);
   if (setupProvider(node, providers) === 'Volcengine Ark') {
     const { model, providerId } = node.data;

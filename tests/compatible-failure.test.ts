@@ -8,6 +8,7 @@ import { ProviderService } from '../server/providers/store.ts';
 import { compatibleCatalog, readCompatibleCatalog } from '../shared/compatible-capabilities.ts';
 import { validateCanvasNodeInputs } from '../shared/node-validation.ts';
 import type { CanvasNode, ModelDescriptor, ProviderConfig } from '../shared/types.ts';
+import { needsProviderSetupForNode } from '../web/src/utils/providerReadiness.ts';
 import { evaluateCanvasNodeAvailability } from '../web/src/components/canvas/nodeModelAvailability.ts';
 
 const relay: ProviderConfig = {
@@ -300,4 +301,24 @@ test('the project report uses the provider ID when the display name is blank', a
   const params = request(limited);
   params.providers = [{ ...relay, enabled: false, name: '' }];
   assert.match((await projectIssue(params))!.reason, /studio.*studio/);
+});
+
+test('the signed-out Run action opens setup for a pinned keyless effect or unreadable credential', () => {
+  const audio = request(effect, 'text-to-sfx', 0);
+  const other = { ...relay, id: 'other' };
+  const keyless = { ...relay, hasApiKey: false };
+  assert.equal(needsProviderSetupForNode(audio.node, signedOut, [keyless, other], true, audio.models), true);
+  assert.equal(needsProviderSetupForNode(audio.node, signedOut, [relay], true, audio.models), false);
+  const photo = request(limited);
+  const unreadable = { ...relay, credentialError: 'API_KEY_UNREADABLE' as const };
+  assert.equal(needsProviderSetupForNode(photo.node, signedOut, [unreadable, other], true, photo.models), true);
+  assert.equal(needsProviderSetupForNode(photo.node, signedOut, [keyless], true, photo.models), false);
+});
+
+test('the video setup gate uses the restored key without overriding an explicit disable', () => {
+  const params = request(clip, 'text-to-video', 0);
+  const stale = { ...clip, available: false, disabledReason: 'Compatible videos require an API key.' };
+  assert.equal(needsProviderSetupForNode(params.node, signedOut, [relay], true, [stale]), false);
+  const disabled = { ...stale, compatible: { ...clip.compatible!, declared: { available: false } } };
+  assert.equal(needsProviderSetupForNode(params.node, signedOut, [relay], true, [disabled]), true);
 });
