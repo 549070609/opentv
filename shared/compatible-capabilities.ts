@@ -385,7 +385,8 @@ export function compatibleCatalog(channel: Channel, rows: ReadonlyMap<string, Co
   for (const model of channel.customModels ?? []) {
     const id = model.id?.trim();
     const prior = custom.get(id);
-    if (prior && isManualCompatibleModel(prior) && (prior.available === false || !isManualCompatibleModel(model))) continue;
+    if (prior && isManualCompatibleModel(prior) &&
+        (prior.available === false || prior.compatible?.declared?.available === false || !isManualCompatibleModel(model))) continue;
     if (id) custom.set(id, model);
   }
   const ids = new Set([...custom.keys(), ...rows.keys()]);

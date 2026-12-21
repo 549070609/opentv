@@ -325,3 +325,16 @@ test('nested Agnes IDs on a relay require an explicit OpenAI video protocol', ()
   ]));
   assert.deepEqual(rows.map(isModelAvailable), [false, true]);
 });
+
+test('a nested manual video denial survives a later duplicate in the compatible catalog', () => {
+  const video = manual('studio/clip', 'video');
+  const disabled = manual(video.id, 'video', {
+    compatible: { source: 'manual', protocol: 'openai-videos', declared: { available: false } },
+  });
+  for (const rows of [new Map(), readCompatibleCatalog([{ id: video.id, type: 'video', available: true }])]) {
+    const models = compatibleCatalog({ ...relay, customModels: [disabled, video] }, rows);
+    assert.equal(models.length, 1);
+    assert.equal(models[0].available, false);
+    assert.equal(models[0].compatible?.declared.available, false);
+  }
+});

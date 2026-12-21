@@ -11,6 +11,49 @@ import { createTv104Fixture } from './helpers/opendesign-workspace-fixture.ts';
 
 const WEB_DIST_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'web', 'dist');
 
+test('the dock uses the Agnes Preview catalog for saved provider-prefixed video IDs', async t => {
+  const executablePath = resolveChromeBinary();
+  if (!executablePath || !existsSync(path.join(WEB_DIST_DIR, 'index.html'))) return t.skip('Requires build and Chrome');
+  const { runtime, studio, url } = await createTv104Fixture(t);
+  const baseUrl = 'https://api.agnes-ai.cn/v1';
+  const preview = 'agnes-video-3.0-preview';
+  const originalFetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (input: string | URL | Request, init?: RequestInit) => {
+    const endpoint = input instanceof Request ? input.url : String(input);
+    if (!endpoint.startsWith(baseUrl)) return originalFetch(input, init);
+    assert.equal(endpoint, baseUrl + '/models');
+    return Promise.resolve(Response.json({ data: [{ id: preview }] }));
+  });
+  await studio.providers.upsertProvider({
+    id: 'agnes', kind: 'openai-compatible', name: 'Agnes', enabled: true, baseUrl, apiKey: randomUUID(),
+  });
+  const browser = await runtime.launchBrowser({ executablePath, headless: true, args: ['--no-sandbox', '--disable-gpu'] });
+  for (const model of [`agnes/${preview}`, `agnes/  ${preview} `]) {
+    const { project, canvas } = await studio.store.createProject({ name: 'Preview' });
+    await studio.store.addNode(project.id, canvas.id, {
+      id: 'video', type: 'video', position: { x: 240, y: 180 },
+      data: { label: 'Video', nodeType: 'video', status: 'idle', model, mode: 'text-to-video', prompt: 'Waves', aspectRatio: '16:9' },
+    });
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1440, height: 900 });
+    await page.goto(`${url}/projects/${project.id}/canvas/${canvas.id}`, { waitUntil: 'networkidle2' });
+    await page.locator('.react-flow__node[data-id="video"]').click();
+    const button = '[data-testid="dock-params-btn"]';
+    await page.locator(button).click();
+    const panel = '[data-testid="dock-params-popover"]';
+    await page.waitForSelector(panel);
+    const screenshots = browserTestConfig.screenshots?.trim();
+    if (screenshots) {
+      await mkdir(screenshots, { recursive: true });
+      await page.screenshot({ path: path.join(screenshots, 'agnes-preview.png') });
+    }
+    assert.match(await page.$eval(button, el => el.textContent ?? ''), /16:9.*1080P.*5s/);
+    const choices = await page.$$eval(`${panel} .otv-spec-section .otv-chip`, buttons => buttons.map(b => b.textContent?.trim()));
+    assert.deepEqual(choices, ['16:9', '1080P', '5s']);
+    await page.close();
+  }
+});
+
 test('PR-682: AtlasCloud video duration controls follow HappyWan and Seedance descriptors', async t => {
   const executablePath = resolveChromeBinary();
   if (!executablePath || !existsSync(path.join(WEB_DIST_DIR, 'index.html'))) return t.skip('Requires build and Chrome');

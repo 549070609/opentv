@@ -75,7 +75,7 @@ export function compatibleVideoResolution(model?: ModelDescriptor, provider?: Pr
   if (provider?.kind !== 'openai-compatible' || !provider.baseUrl) return;
   const raw = modelId?.trim() || provider.defaultVideoModel?.trim();
   if (!raw) return;
-  const literal = provider.customModels?.find(m => isManualCompatibleModel(m) && m.id === raw);
+  const literal = provider.customModels?.findLast(m => isManualCompatibleModel(m) && m.id === raw);
   const id = literal ? raw : stripProviderPrefix(raw, provider.id, 'video');
   const manual = literal ?? provider.customModels?.find(m => m.id === id || m.aliases?.some(a => a.toLowerCase() === id.toLowerCase()));
   return agnesVideoFeatures(provider.baseUrl, manual?.id ?? id)?.capabilities.defaultResolution ??

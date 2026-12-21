@@ -81,7 +81,11 @@ export function literalVideoModel(
   if (manual?.model.modality !== 'video') return listed;
   const { model, provider } = manual;
   // An unpinned literal bypasses the pinned video credential check, even on a keyless text relay.
-  const disabled = isManualDisabled(model) || (!node.data.providerId && !provider.hasApiKey && !provider.apiKey?.trim());
+  const disabled = isManualDisabled(model) || (!node.data.providerId && (
+    (!provider.hasApiKey && !provider.apiKey?.trim()) ||
+    (!listed && compatibleVideoProtocol(provider.id, provider.baseUrl ?? '', id) === 'openai-videos' &&
+      !permitsOpenAIVideo(id, model.compatible?.declared?.protocol))
+  ));
   if (listed && !disabled) return listed;
   if (!disabled && model.providerId === provider.id && model.providerKind === provider.kind) return model;
   return { ...model, providerId: provider.id, providerKind: provider.kind, ...(disabled && { available: false }) };

@@ -764,6 +764,32 @@ test('video literal resolution precedes shorthand and trims only the actual suff
   assert.equal(spaced.providerId, provider.id);
 });
 
+test('duplicate manual video literals use the last resolution before discovery', () => {
+  const first = { ...studioVideo, capabilities: { defaultResolution: '720p' } };
+  const provider = { ...studioChannel, customModels: [first, studioVideo] };
+  const node = makeNode('video', 'video', { model: studioVideo.id });
+  assert.equal(compatibleVideoResolution(undefined, provider, studioVideo.id), '1080p');
+  assert.equal(literalVideoModel(node, [provider], [])?.capabilities?.defaultResolution, '1080p');
+});
+
+test('an unpinned nested Agnes literal requires a Videos API declaration while loading', () => {
+  const model = { ...studioVideo, id: 'vendor/agnes-video-2.5' };
+  const node = makeNode('video', 'video', { model: model.id });
+  for (const protocol of [undefined, 'openai-videos'] as const) {
+    const customModels: ModelDescriptor[] = [protocol ? { ...model, compatible: {
+      source: 'manual', protocol, declared: { protocol },
+    } } : model];
+    const providers = [{ ...studioChannel, customModels }];
+    const result = evaluateCanvasNodeAvailability({
+      node, providers, models: [], accountStatus: SIGNED_IN, modelsLoaded: false,
+      modelsStatus: 'loading', modelWarnings: [], isZh: false, forExecution: true,
+    });
+    assert.equal(result.ready, Boolean(protocol));
+    assert.equal(needsProviderSetupForNode(node, SIGNED_IN, providers, true, [], false, 'loading'), !protocol);
+    assert.equal(needsProviderSetupForWorkflow([node], undefined, SIGNED_IN, providers, true, [], undefined, false, 'loading'), !protocol);
+  }
+});
+
 test('disabled compatible presets leave unpinned video literals available to the account catalog', () => {
   const disabled = { ...studioChannel, id: 'openai', enabled: false };
   const id = 'openai/sora-2';
