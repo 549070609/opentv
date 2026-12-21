@@ -112,7 +112,7 @@ import { estimateTextToMediaUsd } from './media-estimate.ts';
 import { matchMedia, mediaRequest, missingMediaModel, type MediaRequest } from './media-model.ts';
 import { DEFAULT_FAL_QUEUE_URL, falCatalogUrl, generateFalMedia, listFalModels } from './fal.ts';
 import { LOCAL_CODING_AGENT_PROVIDER_ID, parseLocalCodingAgentId } from '../../shared/local-agent-models.ts';
-import { generateCompatibleVideo } from './compatible-video.ts';
+import { checkVideoEdit, generateCompatibleVideo } from './compatible-video.ts';
 import { canResolveCompatibleVideo, checkCompatibleLimits, checkProviderSupport, localFallback, pinnedCompatibleVideo } from './provider-support.ts';
 import { localH3Model, routedH3Model } from './local-video-models.ts';
 import { localFailure } from './local-diagnostics.ts';
@@ -3499,12 +3499,18 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
           }
           continue;
         }
+        const edit = context.mode === 'video-to-video' || canonicalizeVideoMode(modeLower) === 'video-to-video';
         const checkVideoSpecs = rawModel && modeLower !== 'upscale' && (data.durationSec !== undefined || data.resolution);
         const inputs = context.videoInputs;
-        if (type === 'video' && (checkVideoSpecs || (checkCompatible &&
+        if (type === 'video' && (edit || checkVideoSpecs || (checkCompatible &&
             (inputs?.image || inputs?.lastImage || inputs?.referenceImages.length || inputs?.video)))) {
           const { model, provider } = await resolveBinding();
           if (inputs) checkCompatibleLimits(model, inputs);
+          if (edit && provider.kind === 'openai-compatible' && contexts?.has(id)) {
+            if (!context.videoEditInputs) throw new ModelUnavailableError(model.id, 'Conflicting video edit mode.');
+            if (context.missingImageInput) throw new ModelUnavailableError(model.id, 'Missing source image.');
+            checkVideoEdit(model, context.videoEditInputs);
+          }
           // Account requests validate the confirmed settings against the final gateway payload.
           if (checkVideoSpecs && provider.kind !== 'opendesign-account' && videoChoices(data, model).length) {
             throw new ModelUnavailableError(model.id, '当前镜头的时长或分辨率不受支持，请先选择兼容规格。 Choose a supported duration and resolution.');

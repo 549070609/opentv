@@ -117,6 +117,7 @@ export interface NodeModelValidationContext {
   hasFirstFrame?: boolean;
   hasLastFrame?: boolean;
   hasReferenceImages?: boolean;
+  videoEditInputs?: { videos: number; audio: boolean; styles: number };
   hasVideoInput?: boolean;
   hasAudioInput?: boolean;
 }
@@ -1401,8 +1402,9 @@ export class WorkflowExecutor {
       }
       const imageAssets = connectedImageAssets(up, node.type, targetHandle);
       if (imageAssets) {
-        if (!willRunUpstream && node.type === 'image') {
-          if ((up.type === 'image' && !up.data.outputAssets?.length) || !imageAssets.some(ref => ref.kind === 'image')) missingImageInput = true;
+        if (!willRunUpstream && (node.type === 'image' || node.type === 'video')) {
+          if ((node.type === 'image' && up.type === 'image' && !up.data.outputAssets?.length) ||
+              !imageAssets.some(ref => ref.kind === 'image')) missingImageInput = true;
         }
         if (willRunUpstream) {
           plannedImageEntries.push({
@@ -1847,6 +1849,11 @@ export class WorkflowExecutor {
         hasLastFrame: Boolean(lastFramePath),
         hasReferenceImages: referenceImages.length > 0,
         hasVideoInput: Boolean(video),
+        missingImageInput: upstream.missingImageInput,
+        videoEditInputs: videoMode === 'video-to-video' ? {
+          videos: upstream.videoClipPaths.length, audio: !!(upstream.audioTracks.length || upstream.missingAudios.length),
+          styles: upstream.referenceImagePaths.length,
+        } : undefined,
         hasAudioInput: isLipsync && upstream.audioTracks.length > 0,
       };
     }
