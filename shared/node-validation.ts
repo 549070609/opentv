@@ -2,10 +2,11 @@ import videoErrorCopy from './video-error-copy.json' with { type: 'json' };
 import { compatibleVideoModel } from './media-model.ts';
 import { explicitFrameIssue, resolveFirstLastFrameEntries } from './video-frames.ts';
 export { explicitFrameIssue, resolveFirstLastFrameEntries } from './video-frames.ts';
+import { reviewModel } from './review-model.ts';
 import { BRAND } from './brand.ts';
 import { canvasPortMode, getNodeOutputPorts } from './canvas-ports.ts';
 import { hasAnySelectedPreset } from './node-presets.ts';
-import { getFrameReferenceConflictModel, isModelAvailable, matchOpenDesignModel, modelMatchesMediaMode } from './model-capabilities.ts';
+import { canonicalizeVideoMode, getFrameReferenceConflictModel, isModelAvailable, matchOpenDesignModel, modelMatchesMediaMode } from './model-capabilities.ts';
 import { isSeedanceModel } from './compatible-provider.ts';
 import { atlasUpscalerForNode, findCuratedModel, resolveModelAlias, validUpscaleSpec } from './model-presets.ts';
 import {
@@ -977,7 +978,13 @@ export function connectedImageAssets(source: CanvasNode, targetType: NodeType, h
   }
 }
 
-export function resolveCanvasVideoMode(canvas: CanvasDocument | undefined, node: CanvasNode, hasImage = false) {
+export function isCompatibleVideoEdit(data: CanvasNodeData, model?: ModelDescriptor) {
+  return model?.compatible?.protocol === 'openai-videos' &&
+    (data.mode?.trim() ? canonicalizeVideoMode(data.mode) : normalizeVideoMode(undefined, model.id)) === 'video-to-video';
+}
+
+export function resolveCanvasVideoMode(canvas: CanvasDocument | undefined, node: CanvasNode, hasImage = false, resolved?: ModelDescriptor) {
+  if (isCompatibleVideoEdit(node.data, resolved) && !node.data.mode?.trim()) return 'video-to-video';
   const { mode, model, inputAssets } = node.data;
   const seedance = isSeedanceModel(model ?? '');
   const expectsFrame = !hasImage && !parseExplicitVideoMode(mode) && (
@@ -1034,16 +1041,11 @@ export function collectConsumedNodeMediaRefs(
     overrides?: Record<string, unknown>;
     plannedUpstreamNodeIds?: ReadonlySet<string>;
     entities?: readonly StoryEntity[];
+    model?: ModelDescriptor;
   } = {},
 ): ConsumedMediaRef[] {
   const effectiveNode = applyNodeOverrides(node, options.overrides);
-  if (
-    effectiveNode.type !== 'image' &&
-    effectiveNode.type !== 'video' &&
-    effectiveNode.type !== 'editor'
-  ) {
-    return [];
-  }
+  if (!['image', 'video', 'editor'].includes(effectiveNode.type)) return [];
 
   const incomingEntries = getOrderedIncomingEntries(canvas, effectiveNode.id);
   const planned = options.plannedUpstreamNodeIds;
@@ -1198,7 +1200,7 @@ export function collectConsumedNodeMediaRefs(
 
   if (effectiveNode.type === 'video') {
     const { firstFrame, lastFrame } = resolveFirstLastFrameEntries(imageEntries);
-    const videoMode = resolveCanvasVideoMode(canvas, effectiveNode, imageEntries.length > 0);
+    const videoMode = resolveCanvasVideoMode(canvas, effectiveNode, imageEntries.length > 0, options.model);
     if (videoMode === 'text-to-video') return [];
     const usesVideoInput =
       videoMode === 'lipsync' ||
@@ -1227,7 +1229,7 @@ export function collectConsumedNodeMediaRefs(
     if (videoMode === 'first-last-frame' && lastFrame && !lastFrame.planned) {
       push('image', lastFrame.key, lastFrame.label, lastFrame.sourceProjectId);
     }
-    if (videoMode !== 'first-last-frame') {
+    if (videoMode !== 'first-last-frame' && (videoMode !== 'video-to-video' || options.model?.providerKind !== 'openai-compatible')) {
       for (const img of consistencyImageEntries) push('image', img.key, img.label, img.sourceProjectId);
     }
     for (const img of imageEntries) {
@@ -1249,16 +1251,19 @@ export function collectConsumedNodeMediaRefs(
   return consumed;
 }
 
+interface NodeValidationOptions {
+  overrides?: Record<string, unknown>;
+  locale?: NodeValidationLocale;
+  plannedUpstreamNodeIds?: ReadonlySet<string>;
+  entities?: readonly StoryEntity[];
+  models?: readonly ModelDescriptor[];
+  mediaHealth?: MediaHealthMap;
+}
+
 export function validateCanvasNodeMediaHealth(
   canvas: CanvasDocument | undefined,
   node: CanvasNode,
-  options: {
-    overrides?: Record<string, unknown>;
-    locale?: NodeValidationLocale;
-    plannedUpstreamNodeIds?: ReadonlySet<string>;
-    entities?: readonly StoryEntity[];
-    mediaHealth?: MediaHealthMap;
-  } = {},
+  options: NodeValidationOptions = {},
 ): NodeValidationIssue | null {
   const health = options.mediaHealth;
   if (!health) return null;
@@ -1266,6 +1271,7 @@ export function validateCanvasNodeMediaHealth(
   const consumed = collectConsumedNodeMediaRefs(canvas, effectiveNode, {
     plannedUpstreamNodeIds: options.plannedUpstreamNodeIds,
     entities: options.entities,
+    model: options.models && reviewModel(effectiveNode, options.models),
   });
   if (consumed.length === 0) return null;
 
@@ -1294,14 +1300,7 @@ export function validateCanvasNodeMediaHealth(
 export function validateCanvasNodeInputs(
   canvas: CanvasDocument | undefined,
   node: CanvasNode,
-  options: {
-    overrides?: Record<string, unknown>;
-    locale?: NodeValidationLocale;
-    plannedUpstreamNodeIds?: ReadonlySet<string>;
-    entities?: readonly StoryEntity[];
-    models?: readonly ModelDescriptor[];
-    mediaHealth?: MediaHealthMap;
-  } = {},
+  options: NodeValidationOptions = {},
 ): NodeValidationIssue | null {
   const effectiveNode = applyNodeOverrides(node, options.overrides);
   const conflict = lipsyncInputConflict(canvas, effectiveNode, options.locale, options.plannedUpstreamNodeIds);
@@ -1401,7 +1400,7 @@ export function validateCanvasNodeInputs(
 
   const { firstFrame, lastFrame } = resolveFirstLastFrameEntries(imageEntries);
   const videoMode = effectiveNode.type === 'video'
-    ? resolveCanvasVideoMode(canvas, effectiveNode, imageEntries.length > 0) : undefined;
+    ? resolveCanvasVideoMode(canvas, effectiveNode, imageEntries.length > 0, options.models && reviewModel(effectiveNode, options.models)) : undefined;
 
   if (videoMode &&
       compatibleVideoModel(options.models, effectiveNode.data.model, effectiveNode.data.providerId)?.compatible?.protocol === 'runway-video') {
@@ -1428,12 +1427,7 @@ export function validateCanvasNodeInputs(
   );
   if (resolvedIssue) return resolvedIssue;
 
-  return validateCanvasNodeMediaHealth(canvas, effectiveNode, {
-    locale: options.locale,
-    plannedUpstreamNodeIds: options.plannedUpstreamNodeIds,
-    entities: options.entities,
-    mediaHealth: options.mediaHealth,
-  });
+  return validateCanvasNodeMediaHealth(canvas, effectiveNode, { ...options, overrides: undefined });
 }
 
 export function formatWorkflowValidationIssue(

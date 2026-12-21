@@ -1,18 +1,21 @@
 import { createHash } from 'node:crypto';
+import { openAsBlob } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readBoundedResponse } from '../projects/prism-templates.ts';
 import { lookupVideoJob } from './video-lookup.ts';
-import { acceptedVideo, forgetFailedVideo, videoChannelHash, type VideoLookup, isSubmissionRejected, submitVideoOnce, type VideoSubmissions } from './video-submission.ts';
+import { acceptedVideo, forgetFailedVideo, videoChannelHash, type VideoLookup, isSubmissionRejected, submitVideoOnce, videoForm, type VideoSubmissions } from './video-submission.ts';
 import { compatibleVideoProtocol, compatibleVideoResolution, unsupportedRunwayRatio } from '../../shared/compatible-provider.ts';
 import type { VideoOrderUpdate } from './media-recovery.ts';
 import type { ModelDescriptor, VideoOrder, ProviderConfig } from '../../shared/types.ts';
-import { NodeValidationError, validationMessage } from '../../shared/node-validation.ts';
+import { NodeValidationError, normalizeVideoMode, validationMessage } from '../../shared/node-validation.ts';
 import { canonicalizeVideoMode } from '../../shared/model-capabilities.ts';
-import { resolveMediaBinaries, validateMp4Buffer } from '../media/ffmpeg.ts';
+import { resolveMediaBinaries, validateMp4Buffer, validateMp4File } from '../media/ffmpeg.ts';
 import { compatibleErrorDetail, compatibleFetch, compatHeaders, generateArkVideo, lookupArkVideo, readCompatibleImage } from './compatible.ts';
 import { MissingProviderCredentialsError, VideoRecoveryAccessError } from './errors.ts';
 import { readErrorBody } from './error-body.ts';
-import type { VideoGenerationRequest } from './store.ts';
+import type { VideoGenerationRequest } from './video-request.ts';
 
 type Options = VideoGenerationRequest & { baseUrl: string; model: string; apiKey?: string; descriptor?: ModelDescriptor };
 type Job = { id?: string; status?: string; progress?: number; error?: unknown };
@@ -28,10 +31,80 @@ function videoSize(ratio = '16:9', resolution = '720p') {
   return Math.round(w * scale / 2) * 2 + 'x' + Math.round(h * scale / 2) * 2;
 }
 
+// Both workflow preflight and submission validate the resolved model against the
+// saved mode. Only direct styles belong to the edit route, even when the merged
+// workflow references include locked characters.
+export function compatibleEditRequest(model: ModelDescriptor, opts: VideoGenerationRequest) {
+  const mode = canonicalizeVideoMode(opts.mode);
+  const saved = canonicalizeVideoMode(opts.nodeMode);
+  const edit = 'video-to-video';
+  if (!opts.videoEditInputs && mode !== edit && saved !== edit && normalizeVideoMode(undefined, model.id) !== edit) return;
+  if ((opts.mode?.trim() && mode !== edit) || (opts.nodeMode?.trim() && saved !== edit) ||
+      normalizeVideoMode(edit, model.id) !== edit) {
+    throw new Error('Conflicting video edit mode.');
+  }
+  if (model.available === false || model.compatible?.protocol !== 'openai-videos' ||
+      !model.supportedModes?.includes(edit) || model.capabilities?.maxInputVideos !== 1) {
+    throw new Error('Compatible video model does not support video-to-video.');
+  }
+  const inputs = opts.videoEditInputs;
+  if (!opts.video || (inputs && inputs.videos !== 1) || inputs?.audio || opts.audio || opts.image || opts.lastImage) {
+    throw new Error('Video editing requires one source video without an audio track input.');
+  }
+  const styles = inputs?.styles ?? opts.referenceImages ?? [];
+  if (inputs?.missingStyle || (styles.length && (!model.compatible.declared.supportsVideoEditImages ||
+      !model.supportsReferenceImages || styles.length > (model.capabilities.maxInputImages ?? 0)))) {
+    throw new Error('Compatible video model does not support these style images.');
+  }
+  checkVideoParameters(opts);
+  return { ...opts, mode: edit, video: opts.video, referenceImages: styles, duration: undefined,
+    resolution: undefined, useModelResolution: false, generateAudio: undefined };
+}
+
+function checkVideoParameters(opts: VideoGenerationRequest) {
+  if (Object.values(opts.extraParams ?? {}).some(value => value !== undefined)) {
+    throw new Error('Compatible video does not support extra parameters such as seed or negative prompt.');
+  }
+}
+
+function checkSourceHeader(bytes: Buffer, size: number) {
+  if (size > 256 * 1024 * 1024 || bytes.toString('latin1', 4, 8) !== 'ftyp' ||
+      !/^(iso.|mp4.|avc1|M4V |dash)$/.test(bytes.toString('latin1', 8, 12))) {
+    throw new Error('Select a source MP4 up to 256 MiB.');
+  }
+}
+
+async function sourceVideo(input: string | Buffer, ffmpeg: string, signal: AbortSignal) {
+  if (typeof input !== 'string') {
+    checkSourceHeader(input, input.length);
+    await validateMp4Buffer(input, ffmpeg, signal, true);
+    return input;
+  }
+  if (/^(?:https?:|data:)/i.test(input.trim())) throw new Error('Video editing requires a local MP4.');
+  const file = resolve(input);
+  const info = await stat(file).catch(() => { throw new Error('Cannot read source video.'); });
+  if (!info.isFile()) throw new Error('Select a source MP4 up to 256 MiB.');
+  // A file-backed Blob checks for changes on each read, including during multipart upload.
+  let blob: Blob;
+  let header: Buffer;
+  try {
+    blob = await openAsBlob(file, { type: 'video/mp4' });
+    header = Buffer.from(await blob.slice(0, 12).arrayBuffer());
+  } catch {
+    throw new Error('Cannot read source video.');
+  }
+  checkSourceHeader(header, blob.size);
+  await validateMp4File(file, ffmpeg, signal, true);
+  return blob;
+}
+
 function videoInputs(opts: Options) {
   const refs = opts.referenceImages ?? [];
   const mode = opts.mode ? canonicalizeVideoMode(opts.mode)
     : opts.image ? 'image-to-video' : refs.length ? 'reference-to-video' : 'text-to-video';
+  if (mode === 'video-to-video' && opts.video) {
+    return { video: opts.video, field: 'reference_images', images: refs };
+  }
   if (opts.lastImage || opts.audio || opts.video) {
     throw new Error('Compatible text-to-video and image inputs cannot include end frames, video or audio inputs.');
   }
@@ -53,26 +126,33 @@ function videoInputs(opts: Options) {
   throw new Error('Check video inputs. Supply one first frame or a separate set of reference images.');
 }
 
-async function videoPayload(opts: Options) {
+async function videoPayload(opts: Options, ffmpeg: string, signal: AbortSignal) {
   const inputs = videoInputs(opts);
-  if (Object.values(opts.extraParams ?? {}).some(value => value !== undefined)) {
-    throw new Error('Compatible video does not support extra parameters such as seed or negative prompt.');
-  }
-  if (!opts.prompt.trim() || (opts.duration !== undefined && (!Number.isInteger(opts.duration) || opts.duration <= 0))) {
+  if (!inputs?.video) checkVideoParameters(opts);
+  if (!opts.prompt.trim() || (!inputs?.video && opts.duration !== undefined && (!Number.isInteger(opts.duration) || opts.duration <= 0))) {
     throw new Error('Compatible video requires a prompt and a positive whole number of seconds.');
   }
-  const fields = {
+  // Edits inherit the clip's timing and dimensions. Creation-only controls do not belong on this route.
+  const fields = inputs?.video ? { model: opts.model, prompt: opts.prompt } : {
     model: opts.model, prompt: opts.prompt,
     seconds: opts.duration === undefined ? undefined : String(opts.duration),
     size: videoSize(opts.aspectRatio, opts.resolution),
     generate_audio: opts.descriptor?.compatible?.audioControl === 'toggle' ? opts.generateAudio : undefined,
   };
-  if (!inputs) return JSON.stringify(fields);
-  const form = new FormData();
-  for (const [name, value] of Object.entries(fields)) if (value !== undefined) form.set(name, String(value));
+  if (!inputs) {
+    const body = JSON.stringify(fields);
+    return { body, identity: body };
+  }
+  const form = videoForm();
+  for (const [name, value] of Object.entries(fields)) if (value !== undefined) form.append(name, String(value));
+  if (inputs.video) {
+    const source = await sourceVideo(inputs.video, ffmpeg, signal);
+    if (Buffer.isBuffer(source)) form.append('video', source, 'source.mp4', 'video/mp4');
+    else await form.appendFile('video', source, 'source.mp4', signal);
+  }
   let total = 0;
   for (const [index, input] of inputs.images.entries()) {
-    opts.signal?.throwIfAborted();
+    signal.throwIfAborted();
     const source = await readCompatibleImage(input);
     if (typeof source === 'string') {
       const url = new URL(source);
@@ -84,10 +164,9 @@ async function videoPayload(opts: Options) {
     if (!['jpeg', 'png', 'webp'].includes(format)) throw new Error('Use JPEG, PNG or WebP video inputs.');
     total += bytes.length;
     if (total > 64 * 1024 * 1024) throw new Error('Compatible video inputs exceed 64 MiB.');
-    const file = new Blob([new Uint8Array(bytes)], { type: `image/${format}` });
-    form.append(inputs.field, file, `input-${index + 1}.${format}`);
+    form.append(inputs.field, bytes, `input-${index + 1}.${format}`, `image/${format}`);
   }
-  return form;
+  return form.payload();
 }
 
 const terminalStatuses = new Set(['failed', 'cancelled', 'canceled', 'expired']);
@@ -147,6 +226,11 @@ export async function generateCompatibleVideo(opts: Options & { providerId: stri
   if (model.available === false || model.modality !== 'video' || protocol === 'unsupported' || model.compatible?.protocol !== protocol) {
     throw new Error('Unsupported compatible video protocol or model.');
   }
+  const edit = compatibleEditRequest(model, opts);
+  if (edit) {
+    await opts.onQueueState?.({ status: 'running', reason: 'direct' });
+    return submitOpenAIVideo({ ...opts, ...edit, model: opts.model }, tasks);
+  }
   if (opts.generateAudio !== undefined && typeof opts.generateAudio !== 'boolean') {
     throw new Error('Video generateAudio must be a boolean.');
   }
@@ -180,16 +264,22 @@ export async function generateCompatibleVideo(opts: Options & { providerId: stri
     const { generateAgnesVideo } = await import('./agnes-video.ts');
     return generateAgnesVideo(request, tasks);
   }
-  return generateOpenAIVideo(request, tasks);
+  return submitOpenAIVideo(request, tasks);
 }
 
 export async function generateOpenAIVideo(opts: Options, tasks: VideoSubmissions = new Map()) {
+  const edit = opts.descriptor && compatibleEditRequest(opts.descriptor, opts);
+  if (!edit && canonicalizeVideoMode(opts.mode) === 'video-to-video') throw new Error('Missing compatible video model.');
+  return submitOpenAIVideo(edit ? { ...opts, ...edit, model: opts.model } : opts, tasks);
+}
+
+async function submitOpenAIVideo(opts: Options, tasks: VideoSubmissions) {
   const timeout = AbortSignal.timeout(90 * 60_000);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
   signal.throwIfAborted();
-  const body = await videoPayload(opts);
   const { ffmpeg } = await resolveMediaBinaries();
   if (!ffmpeg) throw new Error('Install FFmpeg before generating compatible videos.');
+  const { body, identity } = await videoPayload(opts, ffmpeg, signal);
   const url = opts.baseUrl.trim().replace(/\/+$/, '') + '/videos';
   const headers = compatHeaders(opts.apiKey, typeof body === 'string' ? { 'Content-Type': 'application/json' } : {});
   if (opts.idempotencyKey) headers['Idempotency-Key'] = createHash('sha256').update(opts.idempotencyKey).digest('hex');
@@ -197,9 +287,10 @@ export async function generateOpenAIVideo(opts: Options, tasks: VideoSubmissions
   await opts.beforeDispatch?.();
   signal.throwIfAborted();
   let job: Job | undefined;
-  const id = await submitVideoOnce(tasks, opts, 'openai-videos', body, async rejected => {
-    job = await readJob(await compatibleFetch(url, {
-      method: 'POST', headers, body, redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+  const id = await submitVideoOnce(tasks, opts, 'openai-videos', identity, async rejected => {
+    const edit = canonicalizeVideoMode(opts.mode) === 'video-to-video';
+    job = await readJob(await compatibleFetch(edit ? url + '/edits' : url, {
+      method: 'POST', headers, body, redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(edit ? 300_000 : 60_000)]),
     }), opts, rejected);
     const id = job.id;
     if (typeof id !== 'string' || !id.trim() || id === '.' || id === '..') {

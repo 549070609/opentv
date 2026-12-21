@@ -5,6 +5,7 @@ import {
   missingAccountRequirement,
   requiresSpecializedModel,
 } from '../../../../shared/account-models.ts';
+import { reviewModel } from '../../../../shared/review-model.ts';
 import { compatibleImageCount } from '../../../../shared/compatible-image-inputs.ts';
 import { compatibleImageSpec } from '../../../../shared/ark-image.ts';
 import {
@@ -30,8 +31,7 @@ import {
   connectedImageAssets,
   normalizeAudioMode,
   normalizeImageMode,
-  normalizeVideoMode,
-  resolveCanvasVideoMode,
+  isCompatibleVideoEdit, normalizeVideoMode, resolveCanvasVideoMode,
 } from '../../../../shared/node-validation.ts';
 import type {
   AccountStatus,
@@ -1044,7 +1044,7 @@ export function evaluateCanvasNodeAvailability(params: {
     textModels,
     selectedTextModelId,
   });
-  if (params.forExecution && result.ready && node.type === 'video') {
+  if (params.forExecution && result.ready && node.type === 'video' && !isCompatibleVideoEdit(node.data, reviewModel(node, models))) {
     let model = mappedOpenDesignModel ?? currentModel;
     if (!modelId?.trim() && (nodeUsesOpenDesignAccount(node, accountStatus, providers) ||
         node.data.providerId === 'opendesign-account')) {

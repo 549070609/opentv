@@ -1,4 +1,6 @@
-import type { NodeModelValidationContext } from '../workflows/executor.ts';
+import type { VideoGenerationRequest } from './video-request.ts';
+export type { VideoGenerationRequest } from './video-request.ts';
+import type { NodeModelValidationContext, VideoEditInputs } from '../workflows/execution-provider.ts';
 import { isSpeechRequest } from './compatible-speech.ts';
 import { configuredModelDefaults, effectiveModelDefaults, recordModelChoices } from './model-preferences.ts';
 import { currentGeneration } from '../generation-tracking.ts';
@@ -58,7 +60,7 @@ import {
   reconcileNodeParamsForModel,
   speechVoiceState,
 } from '../../shared/model-capabilities.ts';
-import { explicitFrameIssue, imageReferenceModelError, NodeValidationError, normalizeVideoMode } from '../../shared/node-validation.ts';
+import { explicitFrameIssue, imageReferenceModelError, isCompatibleVideoEdit, NodeValidationError, normalizeVideoMode } from '../../shared/node-validation.ts';
 import { buildProviderConnectionFailure, classifyProviderConnectionError } from '../../shared/provider-errors.ts';
 import { validateProviderMediaInput } from '../media/validate-media.ts';
 import type {
@@ -115,8 +117,8 @@ import { estimateTextToMediaUsd } from './media-estimate.ts';
 import { matchMedia, mediaRequest, missingMediaModel, type MediaRequest } from './media-model.ts';
 import { DEFAULT_FAL_QUEUE_URL, falCatalogUrl, generateFalMedia, listFalModels } from './fal.ts';
 import { LOCAL_CODING_AGENT_PROVIDER_ID, parseLocalCodingAgentId } from '../../shared/local-agent-models.ts';
-import type { VideoReceipt, VideoOrderUpdate } from './media-recovery.ts';
-import { assertCompatibleFrameMode, generateCompatibleVideo, recoverCompatibleVideo } from './compatible-video.ts';
+import type { VideoOrderUpdate } from './media-recovery.ts';
+import { assertCompatibleFrameMode, compatibleEditRequest, generateCompatibleVideo, recoverCompatibleVideo } from './compatible-video.ts';
 import { canResolveCompatibleVideo, checkCompatibleLimits, checkProviderSupport, localFallback, pinnedCompatibleVideo } from './provider-support.ts';
 import { localH3Model, routedH3Model } from './local-video-models.ts';
 import { localFailure } from './local-diagnostics.ts';
@@ -132,7 +134,6 @@ import {
   clearOpenDesignCaches, withWorkflowAccount, hasWorkflowAccount,
   generateOpenDesignAudio, generateOpenDesignImage, generateOpenDesignText, generateOpenDesignVideo,
   validateOpenDesignSpeechVoice, recoverOpenDesignVideo,
-  type BeforeVideoDispatch, type VideoQueueStateEvent,
   getAccountBalanceUsd as getOpenDesignAccountBalanceUsd,
   getAccountStatus as getOpenDesignAccountStatus,
   getAgentLinkProfile as getOpenDesignAgentLinkProfile,
@@ -205,42 +206,6 @@ export interface ImageGenerationRequest {
   extraParams?: Record<string, unknown>;
   saveToPath?: string;
   idempotencyKey?: string;
-  onProgress?: (status: string) => void | Promise<void>;
-  onProgressUpdate?: (progress: number, message?: string) => void;
-  signal?: AbortSignal;
-}
-
-export interface VideoGenerationRequest {
-  useModelResolution?: boolean;
-  useModelDuration?: boolean;
-  beforeDispatch?: BeforeVideoDispatch;
-  onDispatchRejected?: () => void;
-  onTerminalError?: (error: unknown) => void;
-  onQueueState?: (state: VideoQueueStateEvent) => Promise<void> | void;
-  requiredProviderId?: string;
-  onReceipt?: (receipt: VideoReceipt) => Promise<void>;
-  model?: string;
-  mode?: string;
-  nodeMode?: string;
-  providerId?: string;
-  prompt: string;
-  image?: string | Buffer;
-  frameIssue?: ReturnType<typeof explicitFrameIssue>;
-  lastImage?: string | Buffer;
-  referenceImages?: Array<string | Buffer>;
-  video?: string | Buffer;
-  audio?: string | Buffer;
-  duration?: number;
-  resolution?: string;
-  aspectRatio?: string;
-  generateAudio?: boolean;
-  extraParams?: Record<string, unknown>;
-  saveToPath?: string;
-  idempotencyKey?: string;
-  queueTicket?: number;
-  queueMaxConcurrency?: number;
-  queueAbortSignal?: AbortSignal;
-  onQueueEntered?: () => void;
   onProgress?: (status: string) => void | Promise<void>;
   onProgressUpdate?: (progress: number, message?: string) => void;
   signal?: AbortSignal;
@@ -2994,6 +2959,7 @@ export class ProviderService {
     });
     currentGeneration()?.resolved(model.id, provider.id, provider.kind);
     checkProviderSupport(provider, 'video', model.id);
+    if (provider.kind === 'openai-compatible') req = compatibleEditRequest(model, req) ?? req;
     checkCompatibleLimits(model, req);
     const videoMode = normalizeVideoMode(req.mode, model.id);
     if (req.audio && videoMode === 'lipsync') assertLipsyncAudioSupport(model, provider);
@@ -3434,6 +3400,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
         return accountRouted;
       };
       const checked = new Set<string>();
+      const videoBindings = new Map<string, ModelDescriptor>();
       const imageBindings = new Map<string, { model: ModelDescriptor; provider: ProviderConfig }>();
       const compatibleProviders = providers.filter(provider => provider.kind === 'openai-compatible' && provider.enabled);
       for (const { id, type, data } of nodes) {
@@ -3509,10 +3476,22 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
         if (type === 'video' && ((rawModel && checkVideoSpecs) || (checkCompatible &&
             (rawModel || data.providerId || inputs?.image || inputs?.lastImage || inputs?.referenceImages.length || inputs?.video)))) {
           const { model, provider } = await resolveBinding();
-          if (provider.kind === 'openai-compatible') assertCompatibleFrameMode(model, {
-            mode: context.mode, aspectRatio: data.aspectRatio ?? context.aspectRatio,
-            frameIssue: context.frameIssue ?? (inputs ? undefined : explicitFrameIssue(data.inputAssets?.filter(a => a.kind === 'image') ?? [])),
-          });
+          if (provider.kind === 'openai-compatible') {
+            const selected = context.inferredEdit && isCompatibleVideoEdit(data, model) ? context.inferredEdit : context;
+            const edit = compatibleEditRequest(model, {
+              ...selected.videoInputs, mode: selected.mode, nodeMode: data.mode, videoEditInputs: selected.videoEditInputs, prompt: data.prompt ?? '',
+              extraParams: { seed: data.seed, negative_prompt: data.negativePrompt || undefined },
+            });
+            if (edit) {
+              checkCompatibleLimits(model, edit);
+              videoBindings.set(id, model);
+              continue;
+            }
+            assertCompatibleFrameMode(model, {
+              mode: context.mode, aspectRatio: data.aspectRatio ?? context.aspectRatio,
+              frameIssue: context.frameIssue ?? (inputs ? undefined : explicitFrameIssue(data.inputAssets?.filter(a => a.kind === 'image') ?? [])),
+            });
+          }
           if (inputs) checkCompatibleLimits(model, inputs);
           // Account requests validate the confirmed settings against the final gateway payload.
           if (checkVideoSpecs && (rawModel || provider.kind === 'openai-compatible') &&
@@ -3556,6 +3535,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
           }
         }
       }
+      return videoBindings;
     },
     resolveNodeModelBinding(input: NodeModelBindingInput) {
       return service.resolveNodeModelBinding(input);
@@ -3694,6 +3674,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
       firstFramePath?: string;
       lastFramePath?: string;
       referenceImagePaths?: string[];
+      videoEditInputs?: VideoEditInputs;
       videoPath?: string;
       audioPath?: string;
       mode?: string;
@@ -3742,6 +3723,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
         image: input.firstFramePath,
         lastImage: input.lastFramePath,
         referenceImages: input.referenceImagePaths,
+        videoEditInputs: input.videoEditInputs,
         video: input.videoPath,
         audio: input.audioPath,
         duration: input.durationSec,
