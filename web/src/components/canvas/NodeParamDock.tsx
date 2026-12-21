@@ -86,12 +86,11 @@ import {
   validateCanvasNodeMediaHealth,
   type NodeValidationReasonCode,
 } from '@shared/node-validation';
-import { dockSpecChoices } from './dockSpecChoices';
+import { dockSpecChoices, reconcileDockSelection } from './dockSpecChoices';
 import {
   canonicalizeVideoMode,
   isModelAvailable,
   modelMatchesMediaMode,
-  reconcileNodeParamsForModel,
   speechVoiceState,
   speechVoiceLabel,
 } from '@shared/model-capabilities';
@@ -1125,14 +1124,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   const [openedForPreflight] = useState(() => useAppStore.getState().workflowErrors?.numbers.has(node.id));
 
   function reconcileDockParams(data: CanvasNode['data'], model?: ModelDescriptor) {
-    const useSpecMode = model === effectiveModel && data.mode === node.data.mode;
-    const patch = reconcileNodeParamsForModel(node.type, useSpecMode ? { ...data, mode: specMode } : data, model);
-    // Keep saved settings visible until the user switches models, chooses replacements or confirms a run.
-    if (node.type === 'video' && model?.providerKind === 'opendesign-account' && model.id === effectiveModel?.id) {
-      if (data.durationSec !== undefined) delete patch.durationSec;
-      if (data.resolution !== undefined) delete patch.resolution;
-    }
-    return patch;
+    return reconcileDockSelection({ ...node, data }, model, effectiveModel, canvas, activeProjectEntities);
   }
 
   useEffect(() => {
@@ -2160,10 +2152,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     }
     if (preset.recommendedAspectRatio && !aspectLock && allowedAspectRatios.includes(preset.recommendedAspectRatio)) {
       patch.aspectRatio = preset.recommendedAspectRatio;
-      Object.assign(
-        patch,
-        reconcileNodeParamsForModel(node.type, { ...node.data, ...patch }, effectiveModel),
-      );
+      Object.assign(patch, reconcileDockParams({ ...node.data, ...patch }, effectiveModel));
     }
     updateNode(node.id, patch);
     setOpenPop(null);
@@ -3421,12 +3410,9 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                   onClick={() => {
                     const target = nodeModelCheck.suggestedModel!;
                     // An automatic model suggestion never confirms a carried speech ID.
-                    const reconciled = node.type === 'audio' ? {} : reconcileNodeParamsForModel(node.type, node.data, target);
-                    updateNode(node.id, {
-                      model: target.id,
-                      providerId: target.providerId,
-                      ...reconciled,
-                    });
+                    const selection = { model: target.id, providerId: target.providerId };
+                    const reconciled = node.type === 'audio' ? {} : reconcileDockParams({ ...node.data, ...selection }, target);
+                    updateNode(node.id, { ...selection, ...reconciled });
                   }}
                 >
                   {isZh
