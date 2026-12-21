@@ -23,7 +23,16 @@ export function videoForm() {
       parts.push([field, 'file', createHash('sha256').update(view).digest('hex')]);
     }
   }
-  return { append, payload: () => ({ body, identity: JSON.stringify(parts) }) };
+  async function appendFile(field: string, file: Blob, filename: string, signal: AbortSignal) {
+    const hash = createHash('sha256');
+    for await (const chunk of file.stream()) {
+      signal.throwIfAborted();
+      hash.update(chunk);
+    }
+    body.append(field, file, filename);
+    parts.push([field, 'file', hash.digest('hex')]);
+  }
+  return { append, appendFile, payload: () => ({ body, identity: JSON.stringify(parts) }) };
 }
 
 // Keep accepted IDs and uncertain submissions for the lifetime of this ProviderService.

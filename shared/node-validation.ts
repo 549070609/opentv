@@ -1072,6 +1072,16 @@ export function lipsyncInputConflict(
   return null;
 }
 
+export function reviewModel(node: CanvasNode, models: readonly ModelDescriptor[]) {
+  const id = node.data.model;
+  if (!id) return;
+  const preset = findCuratedModel(id);
+  const matches = (m: ModelDescriptor) => m.modality === node.type &&
+    (!node.data.providerId || node.data.providerId === m.providerId);
+  return models.find(m => matches(m) && (m.id === id || m.aliases?.includes(id))) ??
+    (preset && matches(preset) ? preset : undefined);
+}
+
 export function collectConsumedNodeMediaRefs(
   canvas: CanvasDocument | undefined,
   node: CanvasNode,
@@ -1079,16 +1089,11 @@ export function collectConsumedNodeMediaRefs(
     overrides?: Record<string, unknown>;
     plannedUpstreamNodeIds?: ReadonlySet<string>;
     entities?: readonly StoryEntity[];
+    providerKind?: ModelDescriptor['providerKind'];
   } = {},
 ): ConsumedMediaRef[] {
   const effectiveNode = applyNodeOverrides(node, options.overrides);
-  if (
-    effectiveNode.type !== 'image' &&
-    effectiveNode.type !== 'video' &&
-    effectiveNode.type !== 'editor'
-  ) {
-    return [];
-  }
+  if (!['image', 'video', 'editor'].includes(effectiveNode.type)) return [];
 
   const incomingEntries = getOrderedIncomingEntries(canvas, effectiveNode.id);
   const planned = options.plannedUpstreamNodeIds;
@@ -1272,8 +1277,8 @@ export function collectConsumedNodeMediaRefs(
     if (videoMode === 'first-last-frame' && lastFrame && !lastFrame.planned) {
       push('image', lastFrame.key, lastFrame.label, lastFrame.sourceProjectId);
     }
-    if (videoMode !== 'video-to-video') for (const img of consistencyImageEntries) {
-      push('image', img.key, img.label, img.sourceProjectId);
+    if (videoMode !== 'video-to-video' || options.providerKind !== 'openai-compatible') {
+      for (const img of consistencyImageEntries) push('image', img.key, img.label, img.sourceProjectId);
     }
     for (const img of imageEntries) {
       if (!img.planned) push('image', img.key, img.label, img.sourceProjectId);
@@ -1294,16 +1299,19 @@ export function collectConsumedNodeMediaRefs(
   return consumed;
 }
 
+interface NodeValidationOptions {
+  overrides?: Record<string, unknown>;
+  locale?: NodeValidationLocale;
+  plannedUpstreamNodeIds?: ReadonlySet<string>;
+  entities?: readonly StoryEntity[];
+  models?: readonly ModelDescriptor[];
+  mediaHealth?: MediaHealthMap;
+}
+
 export function validateCanvasNodeMediaHealth(
   canvas: CanvasDocument | undefined,
   node: CanvasNode,
-  options: {
-    overrides?: Record<string, unknown>;
-    locale?: NodeValidationLocale;
-    plannedUpstreamNodeIds?: ReadonlySet<string>;
-    entities?: readonly StoryEntity[];
-    mediaHealth?: MediaHealthMap;
-  } = {},
+  options: NodeValidationOptions = {},
 ): NodeValidationIssue | null {
   const health = options.mediaHealth;
   if (!health) return null;
@@ -1311,6 +1319,7 @@ export function validateCanvasNodeMediaHealth(
   const consumed = collectConsumedNodeMediaRefs(canvas, effectiveNode, {
     plannedUpstreamNodeIds: options.plannedUpstreamNodeIds,
     entities: options.entities,
+    providerKind: options.models && reviewModel(effectiveNode, options.models)?.providerKind,
   });
   if (consumed.length === 0) return null;
 
@@ -1339,14 +1348,7 @@ export function validateCanvasNodeMediaHealth(
 export function validateCanvasNodeInputs(
   canvas: CanvasDocument | undefined,
   node: CanvasNode,
-  options: {
-    overrides?: Record<string, unknown>;
-    locale?: NodeValidationLocale;
-    plannedUpstreamNodeIds?: ReadonlySet<string>;
-    entities?: readonly StoryEntity[];
-    models?: readonly ModelDescriptor[];
-    mediaHealth?: MediaHealthMap;
-  } = {},
+  options: NodeValidationOptions = {},
 ): NodeValidationIssue | null {
   const effectiveNode = applyNodeOverrides(node, options.overrides);
   const conflict = lipsyncInputConflict(canvas, effectiveNode, options.locale, options.plannedUpstreamNodeIds);
@@ -1466,12 +1468,7 @@ export function validateCanvasNodeInputs(
   );
   if (resolvedIssue) return resolvedIssue;
 
-  return validateCanvasNodeMediaHealth(canvas, effectiveNode, {
-    locale: options.locale,
-    plannedUpstreamNodeIds: options.plannedUpstreamNodeIds,
-    entities: options.entities,
-    mediaHealth: options.mediaHealth,
-  });
+  return validateCanvasNodeMediaHealth(canvas, effectiveNode, { ...options, overrides: undefined });
 }
 
 export function formatWorkflowValidationIssue(

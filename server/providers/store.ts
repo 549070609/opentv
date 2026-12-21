@@ -1,4 +1,4 @@
-import type { NodeModelValidationContext } from '../workflows/executor.ts';
+import type { NodeModelValidationContext } from '../workflows/execution-provider.ts';
 import { isSpeechRequest } from './compatible-speech.ts';
 import { configuredModelDefaults, effectiveModelDefaults, recordModelChoices } from './model-preferences.ts';
 import { currentGeneration } from '../generation-tracking.ts';
@@ -113,7 +113,7 @@ import { matchMedia, mediaRequest, missingMediaModel, type MediaRequest } from '
 import { DEFAULT_FAL_QUEUE_URL, falCatalogUrl, generateFalMedia, listFalModels } from './fal.ts';
 import { LOCAL_CODING_AGENT_PROVIDER_ID, parseLocalCodingAgentId } from '../../shared/local-agent-models.ts';
 import { checkVideoEdit, generateCompatibleVideo } from './compatible-video.ts';
-import { canResolveCompatibleVideo, checkCompatibleLimits, checkProviderSupport, localFallback, pinnedCompatibleVideo } from './provider-support.ts';
+import { canResolveCompatibleVideo, checkCompatibleLimits, checkProviderSupport, localFallback, pinnedCompatibleVideo, videoWorkflowBindings } from './provider-support.ts';
 import { localH3Model, routedH3Model } from './local-video-models.ts';
 import { localFailure } from './local-diagnostics.ts';
 import { generateLocalAgentText } from './local-agent-text.ts';
@@ -3668,21 +3668,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
     },
 
     recoverVideo: service.recoverVideo.bind(service),
-    async isOpenDesignVideo(node: CanvasNode, signal?: AbortSignal) {
-      if (node.type !== 'video') return false;
-      const rawModel = node.data.model?.trim() || '';
-      if (rawModel.startsWith('opendesign:') || node.data.providerId === 'opendesign-account') {
-        return true;
-      }
-      try {
-        const { provider } = await service.resolveModel(rawModel || undefined, 'video', node.data.providerId, signal, {
-          mode: node.data.mode,
-        });
-        return provider.kind === 'opendesign-account';
-      } catch {
-        return false;
-      }
-    },
+    ...videoWorkflowBindings(service),
     async generateVideo(input: {
       beforeDispatch?: BeforeVideoDispatch;
       useModelResolution?: boolean;

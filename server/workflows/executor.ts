@@ -19,7 +19,8 @@ import { reviewKeyframes, type FrameReview, type FrameReviewer } from '../remake
 import { ExecutionReceipt, ExecutionRevision, isGuarded, type ExecutionOptions } from './execution-guard.ts'; import { clearFailedVideoReceipt } from './receipt-protection.ts';
 import { MissingProviderCredentialsError, pendingVideoStopsQueue, VideoPendingError } from '../providers/errors.ts';
 import { outstandingVideoOrder, recoveringJobId, restoreOnlyVideoOrder, videoOrderInputKey, videoOrderInputsChanged } from './video-orders.ts';
-import { bindExecutionProvider } from './execution-provider.ts';
+import { bindExecutionProvider, type GeneratedMediaOutput, type NodeModelValidationContext } from './execution-provider.ts';
+export type { GeneratedMediaOutput, NodeModelValidationContext } from './execution-provider.ts';
 import { atlasUpscalerId } from '../../shared/atlas-upscaler.ts';
 import { getDefaultNodeDimensions, markDownstreamStale } from '../../shared/canvas-graph.ts';
 import { canonicalizeVideoMode } from '../../shared/model-capabilities.ts';
@@ -52,6 +53,7 @@ import type {
   NodeStatus,
   NodeTake,
   ProjectMetadata,
+  ProviderKind,
   ScriptShot,
   WorkflowJob,
   VideoOrder,
@@ -96,30 +98,6 @@ export interface ExecutionTrackingContext {
   chatId?: string;
   turnId?: string;
   runScope?: TrackingRunScope;
-}
-
-export interface GeneratedMediaOutput {
-  buffer: Buffer;
-  filename?: string;
-  mimeType?: string;
-  url?: string;
-}
-
-export interface NodeModelValidationContext {
-  videoInputs?: { image?: string; lastImage?: string; referenceImages: string[]; video?: string };
-  requireProvider?: boolean;
-  imagePaths?: string[];
-  consistencyImagePaths?: string[];
-  missingImageInput?: boolean;
-  aspectRatio?: AspectRatio;
-  mode?: string;
-  audioTrackKind?: 'voiceover' | 'bgm' | 'sfx';
-  hasFirstFrame?: boolean;
-  hasLastFrame?: boolean;
-  hasReferenceImages?: boolean;
-  videoEditInputs?: { videos: number; audio: boolean; styles: number };
-  hasVideoInput?: boolean;
-  hasAudioInput?: boolean;
 }
 
 export interface ProviderGatewayLike extends AudioModelSource {
@@ -181,6 +159,7 @@ export interface ProviderGatewayLike extends AudioModelSource {
   }>;
 
   recoverVideo?(order: VideoOrder, update: (status: 'succeeded' | 'failed' | 'pending', cost?: number) => Promise<void>): Promise<Buffer | undefined>;
+  videoEditProviderKind?(node: CanvasNode, signal?: AbortSignal): Promise<ProviderKind>;
   isOpenDesignVideo?(node: CanvasNode, signal?: AbortSignal): Promise<boolean>;
   generateVideo(input: {
     beforeDispatch?: BeforeVideoDispatch;
@@ -1209,6 +1188,7 @@ export class WorkflowExecutor {
     node: CanvasNode,
     plannedUpstreamNodeIds?: ReadonlySet<string>,
     canAccessProject?: ProjectAccess,
+    videoEditProviderKind?: ProviderKind,
   ): Promise<{
     promptSnippets: string[];
     refImagePaths: string[];
@@ -1286,7 +1266,7 @@ export class WorkflowExecutor {
         if (entity.visualPrompt?.trim()) {
           promptSnippets.push(`${entity.name}: ${entity.visualPrompt.trim()}`);
         }
-        if (node.type === 'video' && resolveCanvasVideoMode(canvas, node) === 'video-to-video') continue;
+        if (videoEditProviderKind === 'openai-compatible') continue;
         await pushAssetPath(entity.refAssetPath, entity.name);
         if (entity.refNodeId) {
           const refNode = canvasNodesById.get(entity.refNodeId);
@@ -1324,6 +1304,7 @@ export class WorkflowExecutor {
     shots: EditorShot[];
     directImagePaths: string[];
     missingImageInput: boolean;
+    videoEditProviderKind?: ProviderKind;
     directFirstFramePath?: string;
     directLastFramePath?: string;
     referenceImagePaths: string[];
@@ -1723,12 +1704,16 @@ export class WorkflowExecutor {
         : rawAudioTracks;
     const audioTracks = [...alignedAudioTracks, ...plannedAudioTracks];
 
+    const videoEditProviderKind = node.type === 'video' && canvas.consistencyLock?.locked &&
+      canvas.consistencyLock.characterIds?.length && resolveCanvasVideoMode(canvas, node) === 'video-to-video'
+      ? await this.providers.videoEditProviderKind?.(node, signal) : undefined;
     const consistency = await this.resolveConsistencyContext(
       project,
       canvas,
       node,
       plannedUpstreamNodeIds,
       canAccessProject,
+      videoEditProviderKind,
     );
     for (const [abs, meta] of consistency.pathMeta) {
       if (!pathMeta.has(abs)) pathMeta.set(abs, meta);
@@ -1739,6 +1724,7 @@ export class WorkflowExecutor {
       : [...consistency.refImagePaths, ...handleRefImages.map(img => img.path), ...directImagePaths]);
 
     return {
+      videoEditProviderKind,
       promptParts: [...promptParts, ...consistency.promptSnippets],
       missingImageInput: missingImageInput || resolvedImages.length !== imageEntries.length ||
         (normalizeImageMode(node.data.mode, node.data.model) !== 'upscale' && Boolean(consistency.missingRef)),
@@ -2308,7 +2294,8 @@ export class WorkflowExecutor {
     }
 
     const reviewInputs = !accepted && (effectiveNode.type === 'image' || effectiveNode.type === 'video')
-      ? await captureRunInputs(this.store, project, canvas, effectiveNode, options.canAccessProject).catch(() => undefined)
+      ? await captureRunInputs(this.store, project, canvas, effectiveNode, options.canAccessProject,
+        undefined, inputs?.upstream.videoEditProviderKind).catch(() => undefined)
       : undefined;
     const jobId = options.jobId ?? `job-${randomUUID()}`;
     const nodeExecKey = this.nodeExecutionKey(project.id, canvas.id, nodeId);

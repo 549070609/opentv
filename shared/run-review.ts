@@ -1,6 +1,6 @@
 import { canonicalizeVideoMode, getAllowedDurations, getAllowedResolutions, isModelAvailable } from './model-capabilities.ts';
-import { findCuratedModel } from './model-presets.ts';
-import { validateCanvasNodeInputs } from './node-validation.ts';
+export { reviewModel } from './node-validation.ts';
+import { normalizeVideoMode, reviewModel, validateCanvasNodeInputs } from './node-validation.ts';
 import type { CanvasDocument, CanvasNode, ModelDescriptor } from './types.ts';
 
 export interface RunChoice {
@@ -27,20 +27,11 @@ export interface RunConfirmation {
   selections: Record<string, number>;
 }
 
-export function reviewModel(node: CanvasNode, models: readonly ModelDescriptor[]) {
-  const id = node.data.model;
-  if (!id) return;
-  const preset = findCuratedModel(id);
-  const matches = (m: ModelDescriptor) => m.modality === node.type &&
-    (!node.data.providerId || node.data.providerId === m.providerId);
-  return models.find(m => matches(m) && (m.id === id || m.aliases?.includes(id))) ??
-    (preset && matches(preset) ? preset : undefined);
-}
-
 export function videoChoices(data: CanvasNode['data'], model?: ModelDescriptor): RunChoice[] {
   const caps = model?.capabilities;
   if (!caps || data.mode === 'upscale') return [];
-  if (model?.compatible?.protocol === 'openai-videos' && canonicalizeVideoMode(data.mode) === 'video-to-video') return [];
+  if (model?.compatible?.protocol === 'openai-videos' &&
+      (data.mode?.trim() ? canonicalizeVideoMode(data.mode) : normalizeVideoMode(undefined, data.model)) === 'video-to-video') return [];
   const { durationSec, resolution } = data;
   const durations = caps.durations?.length ? getAllowedDurations(model) : [];
   const resolutions = caps.resolutions?.length ? getAllowedResolutions('video', model, data.aspectRatio) : [];

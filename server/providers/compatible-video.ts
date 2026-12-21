@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
-import { open } from 'node:fs/promises';
+import { openAsBlob } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readBoundedResponse } from '../projects/prism-templates.ts';
 import { lookupVideoJob } from './video-lookup.ts';
@@ -7,7 +9,7 @@ import { isSubmissionRejected, submitVideoOnce, videoForm, type VideoSubmissions
 import { compatibleVideoProtocol, compatibleVideoResolution } from '../../shared/compatible-provider.ts';
 import type { ModelDescriptor } from '../../shared/types.ts';
 import { canonicalizeVideoMode } from '../../shared/model-capabilities.ts';
-import { resolveMediaBinaries, validateMp4Buffer } from '../media/ffmpeg.ts';
+import { resolveMediaBinaries, validateMp4Buffer, validateMp4File } from '../media/ffmpeg.ts';
 import { compatibleErrorDetail, compatibleFetch, compatHeaders, generateArkVideo, readCompatibleImage } from './compatible.ts';
 import { MissingProviderCredentialsError } from './errors.ts';
 import { readErrorBody } from './error-body.ts';
@@ -41,31 +43,28 @@ export function checkVideoEdit(model: ModelDescriptor, inputs: { videos: number;
   }
 }
 
-async function sourceVideo(input: string | Buffer, ffmpeg: string, signal: AbortSignal) {
-  const limit = 256 * 1024 * 1024;
-  let bytes: Buffer;
-  if (typeof input === 'string') {
-    if (/^(?:https?:|data:)/i.test(input.trim())) throw new Error('Video editing requires a local MP4.');
-    const file = await open(input, 'r').catch(() => { throw new Error('Cannot read source video.'); });
-    try {
-      const info = await file.stat();
-      if (!info.isFile() || info.size > limit) throw new Error('Select a source MP4 up to 256 MiB.');
-      bytes = await file.readFile({ signal });
-    } finally {
-      await file.close();
-    }
-  } else {
-    bytes = input;
-  }
-  if (bytes.length > limit || bytes.toString('latin1', 4, 8) !== 'ftyp' ||
+function checkSourceHeader(bytes: Buffer, size: number) {
+  if (size > 256 * 1024 * 1024 || bytes.toString('latin1', 4, 8) !== 'ftyp' ||
       !/^(iso.|mp4.|avc1|M4V |dash)$/.test(bytes.toString('latin1', 8, 12))) {
     throw new Error('Select a source MP4 up to 256 MiB.');
   }
-  await validateMp4Buffer(bytes, ffmpeg, signal).catch(cause => {
-    signal.throwIfAborted();
-    throw new Error('Invalid source MP4. FFmpeg could not decode the input video.', { cause });
-  });
-  return bytes;
+}
+
+async function sourceVideo(input: string | Buffer, ffmpeg: string, signal: AbortSignal) {
+  if (typeof input !== 'string') {
+    checkSourceHeader(input, input.length);
+    await validateMp4Buffer(input, ffmpeg, signal, true);
+    return input;
+  }
+  if (/^(?:https?:|data:)/i.test(input.trim())) throw new Error('Video editing requires a local MP4.');
+  const file = resolve(input);
+  const info = await stat(file).catch(() => { throw new Error('Cannot read source video.'); });
+  if (!info.isFile()) throw new Error('Select a source MP4 up to 256 MiB.');
+  // A file-backed Blob checks for changes on each read, including during multipart upload.
+  const blob = await openAsBlob(file, { type: 'video/mp4' });
+  checkSourceHeader(Buffer.from(await blob.slice(0, 12).arrayBuffer()), blob.size);
+  await validateMp4File(file, ffmpeg, signal, true);
+  return blob;
 }
 
 function videoInputs(opts: Options) {
@@ -121,8 +120,12 @@ async function videoPayload(opts: Options, ffmpeg: string, signal: AbortSignal) 
     return { body, identity: body };
   }
   const form = videoForm();
-  for (const [name, value] of Object.entries(fields)) if (value !== undefined) form.append(name, value);
-  if (inputs.video) form.append('video', await sourceVideo(inputs.video, ffmpeg, signal), 'source.mp4', 'video/mp4');
+  for (const [name, value] of Object.entries(fields)) if (value !== undefined) form.append(name, String(value));
+  if (inputs.video) {
+    const source = await sourceVideo(inputs.video, ffmpeg, signal);
+    if (Buffer.isBuffer(source)) form.append('video', source, 'source.mp4', 'video/mp4');
+    else await form.appendFile('video', source, 'source.mp4', signal);
+  }
   let total = 0;
   for (const [index, input] of inputs.images.entries()) {
     signal.throwIfAborted();

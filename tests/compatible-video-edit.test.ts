@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { generateOpenAIVideo } from '../server/providers/compatible-video.ts';
-import { collectConsumedNodeMediaRefs } from '../shared/node-validation.ts';
-import { videoChoices } from '../shared/run-review.ts';
+import { collectConsumedNodeMediaRefs, mediaHealthKey, validateCanvasNodeMediaHealth } from '../shared/node-validation.ts';
+import { captureRunInputs } from '../server/workflows/run-review.ts';
+import { reviewRow, videoChoices } from '../shared/run-review.ts';
 import { ProjectStore } from '../server/projects/store.ts';
 import { createWorkflowProviderAdapter, ProviderService } from '../server/providers/store.ts';
 import { WorkflowExecutor } from '../server/workflows/executor.ts';
@@ -194,9 +197,16 @@ test('consistency images do not occupy style slots, reorder direct inputs or blo
     const { node } = await store.addNode(...ids, { type: 'video', data: {
       model: id, providerId, mode: request.mode, prompt: request.prompt, inputAssets: [source, ...images],
     } });
-    const refs = collectConsumedNodeMediaRefs(await store.getCanvas(...ids), node, {
-      entities: [{ ...actor, refAssetPath: locked.relativePath }],
-    });
+    const current = await store.getCanvas(...ids);
+    const { model: descriptor } = await service.resolveModel(id, 'video', providerId);
+    const entities = (await store.getProject(project.id)).entities;
+    const refs = collectConsumedNodeMediaRefs(current, node, { entities, providerKind: descriptor.providerKind });
+    assert.equal(validateCanvasNodeMediaHealth(current, node, {
+      models: [descriptor], entities,
+      mediaHealth: { [mediaHealthKey('image', locked.relativePath)]: {
+        kind: 'image', relativePath: locked.relativePath, reason: 'missing',
+      } },
+    }), null);
     assert.deepEqual(refs.filter(ref => ref.kind === 'image').map(ref => ref.relativePath), images.map(img => img.relativePath));
     await executor.runNode(...ids, node.id, { requiredProviderId: providerId });
   };
@@ -233,4 +243,91 @@ test('the edit sender accepts fractional source timing, while creation still req
   await service.generateVideo({ ...request, duration: 3.5 });
   assert.equal(posts[0].has('seconds'), false);
   await assert.rejects(service.generateVideo({ ...request, video: undefined, model: 'generate', mode: 'text-to-video', duration: 3.5 }), /whole number/);
+});
+
+test('account and Atlas video edits retain locked character files in the request and run fingerprint', async t => {
+  const { service, root } = await setup(t);
+  const store = new ProjectStore(root);
+  const { project, canvas } = await store.createProject({ name: 'Character continuity' });
+  const ids = [project.id, canvas.id] as const;
+  const source = await store.saveAssetBuffer(project.id, { kind: 'video', buffer: video, filename: 'clip.mp4' });
+  const locked = await store.saveAssetBuffer(project.id, { kind: 'image', buffer: styles[0], filename: 'actor.png' });
+  const actor = { id: 'actor', name: 'Actor', kind: 'character' as const, description: '', visualPrompt: 'blue scarf', refAssetPath: locked.relativePath };
+  await store.updateProject(project.id, { entities: [actor] });
+  await store.updateCanvas(...ids, { consistencyLock: { locked: true, characterIds: ['actor'] } });
+  const channels = [['opendesign-account', 'opendesign:happywan'], ['atlascloud', 'studio/video-to-video']] as const;
+  const providers = channels.map(([id]) => ({ id, kind: id, name: id, enabled: true }));
+  t.mock.method(service, 'resolveModel', async (id: string, modality: string, channel: string) => {
+    const provider = providers.find(item => item.id === channel)!;
+    return { provider, model: { id, modality, providerId: channel, providerKind: provider.kind } };
+  });
+  const executor = new WorkflowExecutor(store, {
+    ...createWorkflowProviderAdapter(service),
+    async generateVideo(input) {
+      assert.equal(input.referenceImagePaths?.length, 1);
+      assert.equal(input.referenceImagePaths[0], path.join(project.rootDir, locked.relativePath));
+      return { model: input.model!, providerId: input.providerId, outputs: [{ buffer: video, mimeType: 'video/mp4' }] };
+    },
+  });
+  for (const [channel, id] of channels) {
+    const { node } = await store.addNode(...ids, { type: 'video', data: {
+      providerId: channel, model: id, mode: request.mode, prompt: request.prompt, inputAssets: [source],
+    } });
+    const current = await store.getCanvas(...ids);
+    const refs = collectConsumedNodeMediaRefs(current, node, { entities: [actor] });
+    assert.deepEqual(refs.map(ref => ref.relativePath), [source.relativePath, locked.relativePath]);
+    const { model: descriptor } = await service.resolveModel(id, 'video', channel);
+    assert.equal(validateCanvasNodeMediaHealth(current, node, {
+      models: [descriptor], entities: [actor],
+      mediaHealth: { [mediaHealthKey('image', locked.relativePath)]: {
+        kind: 'image', relativePath: locked.relativePath, reason: 'missing',
+      } },
+    })?.code, 'media_input_missing');
+    const snapshot = await captureRunInputs(store, await store.getProject(project.id), current, node, undefined, undefined, channel);
+    assert.equal(snapshot.files.length, 2);
+    await executor.runNode(...ids, node.id);
+  }
+});
+
+test('run review skips creation choices for inferred video edits but keeps explicit mode conflicts', async t => {
+  const { service, root } = await setup(t);
+  const id = 'studio/video-to-video';
+  const { model: descriptor } = await service.resolveModel(id, 'video', providerId);
+  const custom = { ...descriptor, capabilities: { ...descriptor.capabilities, durations: [5], resolutions: ['720p'] } };
+  const store = new ProjectStore(root);
+  const { project, canvas } = await store.createProject({ name: 'Inferred edit' });
+  const { node } = await store.addNode(project.id, canvas.id, { type: 'video', data: {
+    providerId, model: id, prompt: request.prompt, durationSec: 3.5, resolution: '1080p',
+  } });
+  for (const mode of [undefined, '', 'image-to-video', 'extend']) {
+    const data = { ...node.data, mode };
+    const result = reviewRow(canvas, { ...node, data }, [custom], new Set([node.id]));
+    assert.equal(result.state, mode ? 'blocked' : 'run');
+    assert.equal(result.reason, mode ? 'spec' : undefined);
+  }
+});
+
+test('local MP4 edits validate the original file with an upload-sized deadline and stream identical bytes', async t => {
+  const { root, service, posts } = await setup(t);
+  const { model: descriptor } = await service.resolveModel(model, 'video', providerId);
+  const file = path.join(root, 'source clip.mp4');
+  await writeFile(file, video);
+  const spawn = t.mock.method(childProcess, 'spawn');
+  syncBuiltinESMExports();
+  t.after(() => { spawn.mock.restore(); syncBuiltinESMExports(); });
+  const timers = t.mock.method(AbortSignal, 'timeout');
+  const edit = { ...request, video: file, idempotencyKey: 'from-disk', baseUrl, descriptor };
+  const tasks = new Map();
+  await generateOpenAIVideo(edit, tasks);
+  assert.ok(spawn.mock.calls.some(call => {
+    const args = call.arguments[1] as string[];
+    return args.includes('-abort_on') && args.includes(file);
+  }));
+  assert.equal(timers.mock.calls.filter(call => call.arguments[0] === 300_000).length, 2);
+  assert.deepEqual(Buffer.from(await (posts[0].get('video') as File).arrayBuffer()), video);
+  await generateOpenAIVideo({ ...edit, video }, tasks);
+  assert.equal(posts.length, 1);
+  await writeFile(file, video.subarray(0, 28));
+  await assert.rejects(generateOpenAIVideo(edit), /source MP4/i);
+  assert.equal(posts.length, 1);
 });

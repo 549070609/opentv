@@ -1,5 +1,5 @@
 import { NodeValidationError } from '../../shared/node-validation.ts';
-import type { CanvasNode } from '../../shared/types.ts';
+import type { AspectRatio, CanvasNode } from '../../shared/types.ts';
 import type { ExecutionOptions } from './execution-guard.ts';
 
 // Use the same provider for preflight and generation without mutating the stored node.
@@ -28,4 +28,28 @@ export function bindExecutionProvider(node: CanvasNode, options: ExecutionOption
     node: requiredProviderId ? { ...node, data: { ...node.data, providerId: requiredProviderId } } : node,
     requiredProviderId,
   };
+}
+
+export interface GeneratedMediaOutput {
+  buffer: Buffer;
+  filename?: string;
+  mimeType?: string;
+  url?: string;
+}
+
+export interface NodeModelValidationContext {
+  videoInputs?: { image?: string; lastImage?: string; referenceImages: string[]; video?: string };
+  requireProvider?: boolean;
+  imagePaths?: string[];
+  consistencyImagePaths?: string[];
+  missingImageInput?: boolean;
+  aspectRatio?: AspectRatio;
+  mode?: string;
+  audioTrackKind?: 'voiceover' | 'bgm' | 'sfx';
+  hasFirstFrame?: boolean;
+  hasLastFrame?: boolean;
+  hasReferenceImages?: boolean;
+  videoEditInputs?: { videos: number; audio: boolean; styles: number };
+  hasVideoInput?: boolean;
+  hasAudioInput?: boolean;
 }

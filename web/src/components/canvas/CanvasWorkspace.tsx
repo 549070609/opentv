@@ -591,14 +591,14 @@ const CanvasInner: React.FC = () => {
           targetIds,
           locale,
           activeEntities,
-          undefined,
+          models,
           canvasMediaHealth,
         );
         if (wfIssue?.code.startsWith('media_input_')) return wfIssue.message;
       }
       return undefined;
     },
-    [evaluateNodeAvailability, canvas, canvasMediaHealth, locale, activeEntities],
+    [evaluateNodeAvailability, canvas, canvasMediaHealth, locale, activeEntities, models],
   );
   const selectedRunDisabledReason = useMemo(
     () => workflowDisabledReasonFor(selectedNodeIds),
@@ -2151,7 +2151,7 @@ const CanvasInner: React.FC = () => {
               ? validateCanvasNodeMediaHealth(canvas, canvasNode, {
                   locale,
                   entities: activeEntities,
-                  mediaHealth: canvasMediaHealth,
+                  models, mediaHealth: canvasMediaHealth,
                 })
               : null;
             const downstreamIds = findDownstreamNodeIds(canvasEdges, [node.id]);

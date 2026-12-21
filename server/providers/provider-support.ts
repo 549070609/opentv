@@ -1,3 +1,5 @@
+import type { ProviderService } from './store.ts';
+import type { CanvasNode } from '../../shared/types.ts';
 import type { ProviderConfig, ModelDescriptor, ModelModality } from '../../shared/types.ts';
 import { compatibleCatalog } from '../../shared/compatible-capabilities.ts';
 import { compatibleVideoProtocol } from '../../shared/compatible-provider.ts';
@@ -74,5 +76,32 @@ export function localFallback(provider: ProviderConfig, id: string, modality: Mo
     id, name: id, displayName: `${id} (Local · Free)`,
     providerId: provider.id, providerKind: 'local-video', modality,
     categories: ['local', 'free'], costTier: 'budget-10x', priceUsd: 0, priceLabel: 'Local · Free',
+  };
+}
+
+export function videoWorkflowBindings(service: ProviderService) {
+  return {
+    async videoEditProviderKind(node: CanvasNode, signal?: AbortSignal) {
+      const { provider } = await service.resolveModel(node.data.model, 'video', node.data.providerId, signal, {
+        mode: 'video-to-video', hasVideoInput: true,
+      });
+      return provider.kind;
+    },
+    async isOpenDesignVideo(node: CanvasNode, signal?: AbortSignal) {
+      if (node.type !== 'video') return false;
+      const rawModel = node.data.model?.trim() || '';
+      if (rawModel.startsWith('opendesign:') || node.data.providerId === 'opendesign-account') {
+        return true;
+      }
+      try {
+        const { provider } = await service.resolveModel(rawModel || undefined, 'video', node.data.providerId, signal, {
+          mode: node.data.mode,
+        });
+        return provider.kind === 'opendesign-account';
+      } catch {
+        signal?.throwIfAborted();
+        return false;
+      }
+    },
   };
 }
