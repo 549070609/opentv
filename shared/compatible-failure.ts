@@ -37,6 +37,39 @@ export function isCompatibleKeyDisable(reason?: string) {
   return /API key is missing|require an API key/i.test(reason ?? '');
 }
 
+function bareId(providerId: string, modelId: string) {
+  const raw = modelId.trim();
+  return raw.startsWith(providerId + '/') ? raw.slice(providerId.length + 1).trim() : raw;
+}
+
+function nativeVideo(provider: ProviderConfig, id: string, entry?: ModelDescriptor) {
+  const protocol = entry?.compatible?.protocol;
+  const resolved = entry && (protocol === 'ark-video' || protocol === 'agnes-video') ? entry.id : id;
+  const sender = compatibleVideoProtocol(provider.id, provider.baseUrl ?? '', resolved);
+  return sender === 'ark-video' || sender === 'agnes-video';
+}
+
+// Resolve legacy provider-prefixed IDs only for the two checks that need them.
+// Keep exact catalog IDs ahead of a stripped ID (some model IDs contain slashes).
+export function pinnedMediaModel(
+  provider: ProviderConfig, modality: ModelModality, modelId: string | undefined, models: readonly ModelDescriptor[],
+) {
+  if (!modelId || (modality !== 'video' && modality !== 'audio')) return;
+  const find = (id: string) => models.find(m => m.providerId === provider.id && m.modality === modality &&
+    (m.id === id || m.aliases?.some(alias => alias.toLowerCase() === id.toLowerCase())));
+  const raw = modelId.trim();
+  const id = bareId(provider.id, raw);
+  const entry = find(raw) ?? (raw !== id ? find(id) : undefined);
+  if (modality === 'audio') return entry?.compatible?.protocol === 'elevenlabs-sfx' ? entry : undefined;
+  if (nativeVideo(provider, id, entry)) return entry;
+}
+
+export function missingCompatibleMediaKey(provider: ProviderConfig, modality: ModelModality, model?: ModelDescriptor) {
+  const needsKey = requiresCompatibleKey(provider.id, provider.baseUrl) || modality === 'video' ||
+    model?.compatible?.protocol === 'elevenlabs-sfx';
+  return Boolean(provider.credentialError || (needsKey && !provider.hasApiKey && !provider.apiKey?.trim()));
+}
+
 export function compatibleFailure(input: {
   provider: ProviderConfig;
   model?: ModelDescriptor;
@@ -49,21 +82,19 @@ export function compatibleFailure(input: {
   const { provider, model, modality, data, images, warnings } = input;
   const { id, baseUrl = '' } = provider;
   const info = model?.compatible;
-  if (!provider.enabled) return { code: 'disabled' };
+  if (provider.credentialError) return { code: 'missing_key' };
+  const missingKey = missingCompatibleMediaKey(provider, modality, model);
+  if (!provider.enabled && !missingKey) return { code: 'disabled' };
   if (!baseUrl.trim()) return { code: 'missing_endpoint' };
-  const needsKey = requiresCompatibleKey(id, baseUrl) || modality === 'video' || info?.protocol === 'elevenlabs-sfx';
-  if (provider.credentialError || (needsKey && !provider.hasApiKey && !provider.apiKey?.trim())) return { code: 'missing_key' };
+  if (missingKey) return { code: 'missing_key' };
   if (info?.source !== 'manual' && (input.catalogError || warnings.some(w => w.providerId === id &&
       (!w.modality || w.modality === modality) && (w.code === 'provider_catalog_failed' || w.code === 'media_catalog_failed')))) {
-    // Match pinnedCompatibleVideo: native video senders can resolve an exact ID without discovery.
-    if (modality === 'video' && !model && data.providerId === id && data.model) {
-      const protocol = compatibleVideoProtocol(id, baseUrl, data.model);
-      if (protocol === 'ark-video' || protocol === 'agnes-video') return;
-    }
-    return { code: 'stale_catalog' };
+    // Native video senders can resolve a pinned ID offline. Keep any cached row's restrictions.
+    if (modality !== 'video' || data.providerId !== id || !data.model ||
+        !nativeVideo(provider, bareId(id, data.model), model)) return { code: 'stale_catalog' };
   }
   if (!model) return;
-  if (info?.declared.available === false) return { code: 'disabled' };
+  if (info?.declared?.available === false) return { code: 'disabled' };
   if (info && (info.protocol === 'unsupported' || !model.supportedModes?.length)) return { code: 'missing_endpoint' };
   if (model.available === false && !isCompatibleKeyDisable(model.disabledReason)) return { code: 'disabled' };
   const mode = canonicalizeImageMode(data.mode);
@@ -78,7 +109,7 @@ export function compatibleFailure(input: {
     const requested = modality === 'video' ? canonicalizeVideoMode(data.mode)
       : canonicalizeAudioRequest(data.mode, data.audioTrackKind);
     if (info && requested && !model.supportedModes?.includes(requested)) return { code: 'missing_endpoint' };
-    const limit = info?.declared.maxInputImages;
+    const limit = info?.declared?.maxInputImages;
     if (requested === 'reference-to-video' && images && limit && images > limit) return { code: 'image_limit', limit };
     return;
   }

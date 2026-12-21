@@ -1,6 +1,6 @@
 import type { AccountStatus, CanvasNode, ModelDescriptor, ProviderConfig } from '../../../shared/types.ts';
 import { compatibleVideoProtocol, permitsOpenAIVideo, isArkProvider, isManualCompatibleModel, missingArkKey, requiresCompatibleKey } from '../../../shared/compatible-provider.ts';
-import { isCompatibleKeyDisable } from '../../../shared/compatible-failure.ts';
+import { isCompatibleKeyDisable, missingCompatibleMediaKey, pinnedMediaModel } from '../../../shared/compatible-failure.ts';
 import { isLocalCodingAgentModel } from '../../../shared/local-agent-models.ts';
 
 const LOCAL_ONLY_NODE_TYPES = new Set<CanvasNode['type']>([
@@ -77,7 +77,7 @@ function isCompatibleVideoReady(
   const catalog = models?.filter(model => model.providerId === provider.id);
   if (catalog?.length) return catalog.some(model => {
     if (!matches(model)) return false;
-    const restored = model.available === false && model.compatible?.declared.available !== false &&
+    const restored = model.available === false && model.compatible?.declared?.available !== false &&
       !provider.credentialError && isCompatibleKeyDisable(model.disabledReason);
     return available(restored ? { ...model, available: true } : model);
   });
@@ -135,12 +135,10 @@ function isCoveredByRemoteProviderForNode(
 ): boolean {
   const pinned = providers.find(p => p.id === node.data.providerId);
   if (pinned?.kind === 'openai-compatible') {
-    if (accountStatus?.signedIn === false && !accountStatus.error) {
-      if (pinned.credentialError && ['image', 'audio', 'video'].includes(node.type)) return false;
-      const id = node.data.model;
-      if (node.type === 'audio' && id && !pinned.hasApiKey && !pinned.apiKey?.trim() &&
-          models?.some(m => m.providerId === pinned.id && m.compatible?.protocol === 'elevenlabs-sfx' &&
-            (m.id === id || m.aliases?.some(alias => alias.toLowerCase() === id.toLowerCase())))) return false;
+    if (accountStatus?.signedIn === false && !accountStatus.error &&
+        (node.type === 'image' || node.type === 'audio' || node.type === 'video')) {
+      const effect = node.type === 'audio' ? pinnedMediaModel(pinned, node.type, node.data.model, models ?? []) : undefined;
+      if (missingCompatibleMediaKey(pinned, node.type, effect)) return false;
     }
     if (node.type === 'video') return providerCoversNodeType(node.type, pinned, node, models);
   }

@@ -7,7 +7,7 @@ import {
   requiresSpecializedModel,
 } from '../../../../shared/account-models.ts';
 import { compatibleImageCount } from '../../../../shared/compatible-image-inputs.ts';
-import { compatibleFailure, isCompatibleKeyDisable, type CompatibleFailure } from '../../../../shared/compatible-failure.ts';
+import { compatibleFailure, isCompatibleKeyDisable, pinnedMediaModel, type CompatibleFailure } from '../../../../shared/compatible-failure.ts';
 import {
   compatibleMediaFallback, compatibleVideoResolution,
   isArkMediaModel, isArkProvider,
@@ -554,11 +554,12 @@ export function evaluateNodeModelAvailability(
   if (nodeModality !== 'text' && channel?.kind === 'openai-compatible' &&
       (currentModel || accountStatus?.signedIn || isByokProviderConfigured(channel)) &&
       !(node.type === 'audio' && isArkProvider(channel.id, channel.baseUrl ?? ''))) {
+    const entry = currentModel ?? pinnedMediaModel(channel, nodeModality, node.data.model, models);
     const failure = compatibleFailure({
-      provider: channel, model: currentModel, modality: nodeModality, data: node.data,
+      provider: channel, model: entry, modality: nodeModality, data: node.data,
       images: compatibleImageCount(node, input.canvas, input.plannedNodeIds,
-        currentModel?.supportsReferenceImages ? input.entities : undefined),
-      warnings: modelWarnings, catalogError: modelsStatus === 'error' && Boolean(currentModel),
+        entry?.supportsReferenceImages ? input.entities : undefined),
+      warnings: modelWarnings, catalogError: modelsStatus === 'error' && Boolean(entry),
     });
     if (failure) {
       const reason = describeCompatibleFailure(failure, channel, isZh);

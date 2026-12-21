@@ -4,11 +4,12 @@ import { loadGraphModels } from '../server/projects/account-models.ts';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { lockedProvider } from '../server/providers/desktop-secrets.ts';
 import { ProviderService } from '../server/providers/store.ts';
 import { compatibleCatalog, readCompatibleCatalog } from '../shared/compatible-capabilities.ts';
 import { validateCanvasNodeInputs } from '../shared/node-validation.ts';
 import type { CanvasNode, ModelDescriptor, ProviderConfig } from '../shared/types.ts';
-import { needsProviderSetupForNode } from '../web/src/utils/providerReadiness.ts';
+import { needsProviderSetupForNode, needsProviderSetupForWorkflow } from '../web/src/utils/providerReadiness.ts';
 import { evaluateCanvasNodeAvailability } from '../web/src/components/canvas/nodeModelAvailability.ts';
 
 const relay: ProviderConfig = {
@@ -197,9 +198,10 @@ async function projectIssue(params: Params) {
   const entry = params.models[0];
   const service = {
     listProviders: async () => params.providers,
+    listModelsWithWarnings: async () => ({ models: params.models, warnings: params.modelWarnings }),
     mediaCatalog: async () => () => ({ entry, model: entry.id, providerId: entry.providerId }),
   } as unknown as ProviderService;
-  const routing = await loadGraphModels(service, [{ ...params.node.data, type: params.node.type }]);
+  const routing = await loadGraphModels(service, [{ ...params.node.data, type: params.node.type }], { allowFallbackOnly: true });
   assert.ok(routing);
   return routing.report([params.node], params.canvas).blockedNodes?.[0];
 }
@@ -232,7 +234,7 @@ for (const [entry, mode, reason] of [
 
 test('a credential read error keeps setup reachable even when the relay normally accepts keyless images', () => {
   const params = request(limited);
-  params.providers = [{ ...relay, credentialError: 'API_KEY_UNREADABLE' }];
+  params.providers = [lockedProvider({ ...relay, hasApiKey: false }, 'API_KEY_UNREADABLE')];
   const setup = evaluateCanvasNodeAvailability({ ...params, accountStatus: signedOut });
   assert.equal(setup.ready, true);
   assert.equal(setup.notice?.code, 'missing_key');
@@ -310,7 +312,7 @@ test('the signed-out Run action opens setup for a pinned keyless effect or unrea
   assert.equal(needsProviderSetupForNode(audio.node, signedOut, [keyless, other], true, audio.models), true);
   assert.equal(needsProviderSetupForNode(audio.node, signedOut, [relay], true, audio.models), false);
   const photo = request(limited);
-  const unreadable = { ...relay, credentialError: 'API_KEY_UNREADABLE' as const };
+  const unreadable = lockedProvider({ ...relay, hasApiKey: false }, 'API_KEY_UNREADABLE');
   assert.equal(needsProviderSetupForNode(photo.node, signedOut, [unreadable, other], true, photo.models), true);
   assert.equal(needsProviderSetupForNode(photo.node, signedOut, [keyless], true, photo.models), false);
 });
@@ -321,4 +323,112 @@ test('the video setup gate uses the restored key without overriding an explicit 
   assert.equal(needsProviderSetupForNode(params.node, signedOut, [relay], true, [stale]), false);
   const disabled = { ...stale, compatible: { ...clip.compatible!, declared: { available: false } } };
   assert.equal(needsProviderSetupForNode(params.node, signedOut, [relay], true, [disabled]), true);
+});
+
+test('locked desktop credentials take precedence over the disabled flag in project reports and on the canvas', async () => {
+  for (const error of ['KEYCHAIN_UNAVAILABLE', 'API_KEY_UNREADABLE'] as const) {
+    const params = request(limited);
+    const locked = lockedProvider({ ...relay, hasApiKey: false }, error);
+    assert.equal(locked.enabled, false);
+    params.providers = [locked, { ...relay, id: 'other' }];
+    assert.equal((await projectIssue(params))?.failure?.code, 'missing_key');
+    const result = evaluateCanvasNodeAvailability({ ...params, accountStatus: signedOut });
+    assert.equal(result.ready, true);
+    assert.equal(result.notice?.code, 'missing_key');
+    assert.equal(needsProviderSetupForNode(params.node, signedOut, params.providers, true, params.models), true);
+  }
+});
+
+test('unconfigured cloud presets need a key even when initially disabled', async () => {
+  for (const id of ['openai', 'openrouter', 'new-api', 'gemini', 'deepseek', 'volcengine-ark']) {
+    const provider = { ...relay, id, enabled: false, hasApiKey: false };
+    const params = request({ ...limited, providerId: id });
+    params.providers = [provider];
+    blocked(params, { code: 'missing_key' }, /API key/, /API Key/);
+    assert.equal((await projectIssue(params))?.failure?.code, 'missing_key', id);
+    blocked({ ...params, providers: [{ ...provider, hasApiKey: true }] }, { code: 'disabled' }, /disabled/, /停用/);
+    blocked({ ...params, providers: [{ ...provider, baseUrl: '' }] }, { code: 'missing_endpoint' }, /endpoint/, /接口/);
+  }
+});
+
+const [speech] = compatibleCatalog({ providerId: relay.id, baseUrl: relay.baseUrl! }, readCompatibleCatalog([{ id: 'tts-1' }]));
+for (const [entry, mode] of [[limited, 'text-to-image'], [speech, 'text-to-speech']] as const) {
+  test('another ready channel cannot cover a pinned keyless ' + entry.modality + ' preset', () => {
+    for (const id of ['openai', 'openrouter', 'new-api', 'gemini', 'deepseek', 'agnes']) {
+      const baseUrl = id === 'agnes' ? 'https://api.agnes-ai.cn/v1' : relay.baseUrl;
+      const params = request({ ...entry, providerId: id }, mode, 0);
+      const pinned = { ...relay, id, baseUrl, hasApiKey: false };
+      for (const enabled of [true, false]) {
+        const providers = [relay, { ...pinned, enabled }];
+        const result = evaluateCanvasNodeAvailability({ ...params, providers, accountStatus: signedOut });
+        assert.equal(result.ready, true);
+        assert.equal(result.notice?.code, 'missing_key');
+        assert.equal(needsProviderSetupForNode(params.node, signedOut, providers, true, params.models), true, id);
+        assert.equal(needsProviderSetupForWorkflow([params.node], undefined, signedOut, providers, true, params.models), true, id);
+      }
+      assert.equal(needsProviderSetupForNode(params.node, signedOut, [{ ...pinned, hasApiKey: true }], true, params.models), false);
+    }
+  });
+}
+
+test('a provider-prefixed sound effect or alias still requires its own key', () => {
+  const params = request({ ...effect, aliases: ['foley'] }, 'text-to-sfx', 0);
+  const providers = [{ ...relay, hasApiKey: false }, { ...relay, id: 'other' }];
+  for (const id of ['  studio/eleven_text_to_sound_v2  ', 'studio/FOLEY']) {
+    params.node.data.model = id;
+    const result = evaluateCanvasNodeAvailability({ ...params, providers, accountStatus: signedOut });
+    assert.equal(result.ready, true);
+    assert.equal(result.notice?.code, 'missing_key');
+    assert.equal(needsProviderSetupForNode(params.node, signedOut, providers, true, params.models), true);
+    assert.equal(needsProviderSetupForWorkflow([params.node], undefined, signedOut, providers, true, params.models), true);
+  }
+  params.node.data.model = 'other/foley';
+  assert.equal(needsProviderSetupForNode(params.node, signedOut, providers, true, params.models), false);
+});
+
+for (const [provider, id] of [
+  [ark, 'doubao-seedance-2-5-flash-261115'],
+  [{ ...relay, id: 'agnes', baseUrl: 'https://api.agnes-ai.cn/v1' }, 'agnes-video-2.5-flash'],
+] as const) {
+  const [entry] = compatibleCatalog({ providerId: provider.id, baseUrl: provider.baseUrl }, readCompatibleCatalog([{ id }]));
+  const warning = { providerId: provider.id, code: 'provider_catalog_failed' as const, message: 'offline' };
+
+  test(provider.id + ' checks cached native rows during a catalog outage, including project reports', async () => {
+    const params = request(entry, 'text-to-video', 0);
+    params.providers = [provider];
+    params.modelWarnings = [warning];
+    assert.equal(evaluateCanvasNodeAvailability(params).ready, true);
+    assert.equal(await projectIssue(params), undefined);
+    assert.equal(evaluateCanvasNodeAvailability({ ...params, modelWarnings: [], modelsStatus: 'error' }).ready, true);
+    blocked({ ...params, models: [{ ...entry, available: false }] }, { code: 'disabled' }, /disabled/, /停用/);
+    params.node.data.mode = 'video-extend';
+    blocked(params, { code: 'missing_endpoint' }, /endpoint/, /接口/);
+  });
+
+  test(provider.id + ' handles matching prefixes with or without a cached native video row', () => {
+    const params = request(entry, 'text-to-video', 0);
+    params.providers = [provider];
+    params.modelWarnings = [warning];
+    params.node.data.model = '  ' + provider.id + '/' + id + '  ';
+    assert.equal(evaluateCanvasNodeAvailability({ ...params, models: [] }).ready, true);
+    assert.equal(evaluateCanvasNodeAvailability(params).ready, true);
+    blocked({ ...params, models: [{ ...entry, available: false }] }, { code: 'disabled' }, /disabled/, /停用/);
+    params.node.data.model = 'other/' + id;
+    blocked(params, { code: 'stale_catalog' }, /catalog/, /目录/);
+  });
+}
+
+test('cached native video aliases still enforce reference limits during failed discovery', () => {
+  const [entry] = compatibleCatalog({ providerId: ark.id, baseUrl: ark.baseUrl }, readCompatibleCatalog([
+    { id: 'doubao-seedance-2-5-flash-261115', capabilities: { max_input_images: 1 } },
+  ]));
+  const params = request({ ...entry, aliases: ['native-clip'] }, 'reference-to-video', 2);
+  params.node.data.model = 'native-clip';
+  params.providers = [ark];
+  params.modelsStatus = 'error';
+  blocked(params, { code: 'image_limit', limit: 1 }, /at most 1 input image/, /最多.*1 张/);
+  params.node.data.inputAssets?.pop();
+  assert.equal(evaluateCanvasNodeAvailability(params).ready, true);
+  params.node.data.providerId = undefined;
+  blocked(params, { code: 'stale_catalog' }, /catalog/, /目录/);
 });
