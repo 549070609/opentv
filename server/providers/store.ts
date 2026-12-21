@@ -1646,8 +1646,9 @@ export class ProviderService {
       const knownArk = ark.length === 1 && isArkMediaModel(type, request.model) &&
         models.some(entry => entry.providerId === ark[0].id && entry.modality === type && entry.id === request.model);
       const match = matchMedia(models, type, request, incomplete && channels.length > 1 && !knownArk, useAccount(request) ? account : []);
-      if (music && (!request.model || channel?.kind === 'openai-compatible' || match.entry?.providerKind === 'openai-compatible') &&
+      if (music && (channel?.kind === 'openai-compatible' || match.entry?.providerKind === 'openai-compatible') &&
           !supportsCompatibleMusic(match.entry)) {
+        if (match.entry?.available === false) throw buildUnavailableModelError(match.entry);
         throw new ModelUnavailableError(request.model, 'Choose an available music model on this channel.');
       }
       return match;
@@ -1753,8 +1754,9 @@ export class ProviderService {
         if (disabled) throw new MissingArkCredentialsError(`Provider "${disabled.id}" is disabled. 请启用火山方舟（Volcengine Ark）。`);
         throw new MissingArkCredentialsError();
       }
-      if (!conflict && providerId && !provider) {
-        throw new MissingProviderCredentialsError(`Provider "${providerId}" is missing or disabled.`);
+      if (!conflict && providerId && !provider) throw new MissingProviderCredentialsError(`Provider "${providerId}" is missing or disabled.`);
+      if (!conflict && fallbackModality === 'audio' && audioMode === 'text-to-music' && provider?.kind === 'openai-compatible' && !provider.baseUrl?.trim()) {
+        throw new MissingProviderCredentialsError(`Provider "${provider.id}" is missing a base URL.`);
       }
       const reason = missingMediaModel(media.providerId ?? providerId, fallbackModality, rawId);
       if (provider && (providerNeedsApiKey(provider) || (!model && fallbackModality !== 'audio' && findCuratedModel(rawId)?.modality === fallbackModality))) {

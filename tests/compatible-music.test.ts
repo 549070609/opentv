@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { ProviderService, createWorkflowProviderAdapter } from '../server/providers/store.ts';
+import { MissingProviderCredentialsError, ModelUnavailableError, ProviderService, createWorkflowProviderAdapter } from '../server/providers/store.ts';
 import { compatibleCatalog, compatibleMusicEndpoint, readCompatibleCatalog } from '../shared/compatible-capabilities.ts';
 import { bindNewNodeModel } from '../server/projects/account-models.ts';
 import { modelDefaults } from '../web/src/platform/models.ts';
@@ -81,6 +81,37 @@ test('compatible music preserves optional length and both duration boundaries', 
   assert.deepEqual(await readFile(saveToPath), VALID_MP3_BUFFER);
 });
 
+test('BGM without a model preserves credential errors for unready compatible channels', async t => {
+  const { service, calls } = await setup(t);
+  for (const [channel, reason] of [
+    [{ id: 'disabled', enabled: false, baseUrl }, /missing or disabled/],
+    [{ id: 'new-api', enabled: true, baseUrl, apiKey: '' }, /API key is missing/],
+    [{ id: 'no-endpoint', enabled: true, baseUrl: '' }, /missing a base URL/],
+  ] as const) {
+    await service.upsertProvider({ ...channel, defaultAudioModel: music.id });
+    const bgm = { providerId: channel.id, prompt: request.prompt, audioTrackKind: 'bgm' as const };
+    await assert.rejects(service.generateAudio(bgm), error =>
+      error instanceof MissingProviderCredentialsError && reason.test(error.message));
+  }
+  assert.deepEqual(calls, []);
+});
+
+test('BGM preserves the specific reason when a music model is unavailable', async t => {
+  const { service, calls } = await setup(t, [
+    music, { ...music, id: 'music_v2', available: false }, { ...music, id: 'music_v2_5', task: 'speech' },
+  ]);
+  await service.upsertProvider({ id: providerId, apiKey: '', defaultAudioModel: music.id });
+  for (const [model, reason] of [
+    [undefined, 'Music generation requires an API key.'],
+    ['music_v2', 'Disabled by the provider or model configuration.'],
+    ['music_v2_5', 'This channel does not support music generation with this model.'],
+  ] as const) {
+    await assert.rejects(service.generateAudio({ ...request, model }), error =>
+      error instanceof ModelUnavailableError && error.modelId === (model ?? music.id) && error.message.includes(reason));
+  }
+  assert.deepEqual(calls, []);
+});
+
 test('invalid music inputs, missing keys and cancellation fail before submission', async t => {
   const { service, calls } = await setup(t);
   let dispatched = 0;
@@ -99,7 +130,7 @@ test('invalid music inputs, missing keys and cancellation fail before submission
   }), { name: 'AbortError' });
   await service.upsertProvider({ id: providerId, apiKey: '' });
   assert.equal((await service.listModels({ providerId })).find(m => m.id === music.id)?.available, false);
-  await assert.rejects(service.generateAudio({ ...request, beforeDispatch }));
+  await assert.rejects(service.generateAudio({ ...request, beforeDispatch }), /Music generation requires an API key\./);
   assert.equal(dispatched, 0);
   assert.equal(calls.length, 0);
 });
