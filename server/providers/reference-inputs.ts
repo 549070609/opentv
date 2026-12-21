@@ -24,7 +24,7 @@ export function referenceReview(model: ModelDescriptor, provider: ProviderConfig
   const protocol = model.compatible?.protocol;
   const { id, baseUrl, apiKey } = provider;
   if (!referenceProtocol(protocol) || !provider.enabled || !baseUrl || !apiKey?.trim() || provider.kind !== 'openai-compatible' ||
-      model.providerId !== id || compatibleVideoProtocol(id, baseUrl, model.id, model.compatible?.declared.protocol) !== protocol) {
+      model.providerId !== id || compatibleVideoProtocol(id, baseUrl, model.id, model.compatible?.declared?.protocol) !== protocol) {
     invalid('video_ref_unsupported');
   }
   const counts = referenceCounts(images, refs);
@@ -144,7 +144,7 @@ export async function prepareReferences(images: (string | Buffer)[], refs: Video
       const bytes = remote ? await publicMedia(source, (type === 'video' ? 50 : 15) * 1024 * 1024, signal)
         : await localFile(source, signal);
       const ext = format(bytes, type);
-      const file = join(temp, 'clip.' + ext);
+      const file = join(temp, 'clip-' + media.length + '.' + ext);
       await writeFile(file, bytes, { signal });
       const check = await validateMediaFile(file, type, { signal, selfContained: true });
       if (!check.ok) invalid();
@@ -162,6 +162,6 @@ export async function prepareReferences(images: (string | Buffer)[], refs: Video
     if (error instanceof NodeValidationError) throw error;
     return invalid();
   } finally {
-    await rm(temp, { recursive: true, force: true }).catch(() => undefined);
+    await rm(temp, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
   }
 }

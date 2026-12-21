@@ -1,4 +1,4 @@
-import { referencePlan, withReferenceDependencies, assetEntryKey, isFramePort, upstreamTextParts, connectedImageAssets, referenceRoleConflict } from './canvas-inputs.ts';
+import { workflowLevels, referencePlan, withReferenceDependencies, assetEntryKey, isFramePort, upstreamTextParts, connectedImageAssets, referenceRoleConflict } from './canvas-inputs.ts';
 export { upstreamTextParts, connectedImageAssets, referenceRoleConflict } from './canvas-inputs.ts';
 import { referenceIssue, referenceLinkIssue, referenceProtocol, validReferenceLinks } from './video-references.ts';
 import referenceLinkCopy from './reference-link-copy.json' with { type: 'json' };
@@ -1381,13 +1381,14 @@ export function validateCanvasNodeInputs(
   const videoMode = effectiveNode.type === 'video'
     ? resolveCanvasVideoMode(canvas, effectiveNode, imageEntries.length > 0) : undefined;
 
-  if (videoMode && referenceRoleConflict(canvas, effectiveNode, videoMode, planned)) {
+  const protocol = videoMode && compatibleVideoModel(options.models, effectiveNode.data.model, effectiveNode.data.providerId)?.compatible?.protocol;
+  if (videoMode && ((referenceProtocol(protocol) && videoMode !== 'reference-to-video') ||
+      referenceRoleConflict(canvas, effectiveNode, videoMode, planned))) {
     const code = 'video_ref_role';
     return { nodeId: effectiveNode.id, nodeType: effectiveNode.type, code, mode: videoMode,
       message: validationMessage(code, options.locale ?? 'zh-CN') };
   }
-  if (videoMode &&
-      compatibleVideoModel(options.models, effectiveNode.data.model, effectiveNode.data.providerId)?.compatible?.protocol === 'runway-video') {
+  if (protocol === 'runway-video') {
     const code = videoMode === 'first-last-frame' ? explicitFrameIssue(imageEntries) : 'video_flf_mode_required';
     if (code) return { nodeId: effectiveNode.id, nodeType: effectiveNode.type, code, mode: videoMode,
       message: validationMessage(code, options.locale ?? 'zh-CN') };
@@ -1395,7 +1396,7 @@ export function validateCanvasNodeInputs(
 
   const refs = videoMode === 'reference-to-video' ? referencePlan(canvas, effectiveNode, planned, options.entities,
     collectConsumedNodeMediaRefs(canvas, effectiveNode, { entities: options.entities, plannedUpstreamNodeIds: planned })) : undefined;
-  if (refs?.batched && referenceProtocol(compatibleVideoModel(options.models, effectiveNode.data.model, effectiveNode.data.providerId)?.compatible?.protocol)) {
+  if (refs?.batched && referenceProtocol(protocol)) {
     const code = 'video_ref_unsupported';
     return { nodeId: effectiveNode.id, nodeType: effectiveNode.type, code, mode: videoMode,
       message: validationMessage(code, options.locale ?? 'zh-CN') };
@@ -1451,43 +1452,8 @@ export function* workflowInputIssues(
   const nodes = canvas.nodes.filter(n => (!targetSet || targetSet.has(n.id)) && !isWorkflowSource(canvas, n));
   if (nodes.length === 0) return;
 
-  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
-  const inDegree = new Map<string, number>();
-  const outgoing = new Map<string, string[]>();
-  for (const n of nodes) {
-    inDegree.set(n.id, 0);
-    outgoing.set(n.id, []);
-  }
-  for (const edge of withReferenceDependencies(canvas, entities).edges) {
-    if (!nodeMap.has(edge.source) || !nodeMap.has(edge.target)) continue;
-    outgoing.get(edge.source)!.push(edge.target);
-    inDegree.set(edge.target, (inDegree.get(edge.target) ?? 0) + 1);
-  }
-
-  const levels: CanvasNode[][] = [];
-  let queue = nodes.filter((n) => (inDegree.get(n.id) ?? 0) === 0);
-  let visited = 0;
-  while (queue.length > 0) {
-    levels.push(queue);
-    visited += queue.length;
-    const nextQueue: CanvasNode[] = [];
-    for (const n of queue) {
-      for (const targetId of outgoing.get(n.id) ?? []) {
-        const deg = (inDegree.get(targetId) ?? 1) - 1;
-        inDegree.set(targetId, deg);
-        if (deg === 0) {
-          const target = nodeMap.get(targetId);
-          if (target) nextQueue.push(target);
-        }
-      }
-    }
-    queue = nextQueue;
-  }
-
-  if (visited < nodes.length) {
-    // Let backend cycle check report the graph cycle error.
-    return;
-  }
+  const levels = workflowLevels(withReferenceDependencies(canvas, entities), nodes);
+  if (!levels) return; // The executor reports cycles.
 
   const completedInEarlierLevels = new Set<string>();
   for (const level of levels) {

@@ -1,3 +1,4 @@
+import { canonicalizeVideoMode } from './model-capabilities.ts';
 import { getOrderedIncomingEntries } from './media-refs.ts';
 import type { AssetRef, CanvasDocument, CanvasNode, NodeType, StoryEntity } from './types.ts';
 
@@ -76,7 +77,7 @@ export function withReferenceDependencies(canvas: CanvasDocument, entities?: rea
   if (!images.length) return canvas;
   const edges = [...canvas.edges];
   for (const node of canvas.nodes) {
-    if (node.type !== 'video' || node.data.mode !== 'reference-to-video') continue;
+    if (node.type !== 'video' || canonicalizeVideoMode(node.data.mode) !== 'reference-to-video') continue;
     const wired = new Set(canvas.edges.filter(e => e.target === node.id).map(e => e.source));
     for (const { id } of images) {
       if (!wired.has(id)) edges.push({ id: 'lock:' + id + ':' + node.id, source: id, target: node.id });
@@ -102,4 +103,41 @@ export function referencePlan(canvas: CanvasDocument | undefined, node: CanvasNo
   }
   return { batched, images: kinds.filter(k => k === 'image').length,
     videos: kinds.filter(k => k === 'video'), audio: kinds.filter(k => k === 'audio') };
+}
+
+export function workflowLevels(canvas: CanvasDocument, nodes: CanvasNode[]) {
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const inDegree = new Map<string, number>();
+  const outgoing = new Map<string, string[]>();
+  for (const n of nodes) {
+    inDegree.set(n.id, 0);
+    outgoing.set(n.id, []);
+  }
+  for (const edge of canvas.edges) {
+    if (!nodeMap.has(edge.source) || !nodeMap.has(edge.target)) continue;
+    outgoing.get(edge.source)!.push(edge.target);
+    inDegree.set(edge.target, (inDegree.get(edge.target) ?? 0) + 1);
+  }
+
+  const levels: CanvasNode[][] = [];
+  let queue = nodes.filter((n) => (inDegree.get(n.id) ?? 0) === 0);
+  let visited = 0;
+  while (queue.length > 0) {
+    levels.push(queue);
+    visited += queue.length;
+    const nextQueue: CanvasNode[] = [];
+    for (const n of queue) {
+      for (const targetId of outgoing.get(n.id) ?? []) {
+        const deg = (inDegree.get(targetId) ?? 1) - 1;
+        inDegree.set(targetId, deg);
+        if (deg === 0) {
+          const target = nodeMap.get(targetId);
+          if (target) nextQueue.push(target);
+        }
+      }
+    }
+    queue = nextQueue;
+  }
+
+  return visited < nodes.length ? undefined : levels;
 }

@@ -12,7 +12,7 @@ import { appendTextPath } from './text-url.ts';
 import { resolveMediaBinaries, validateMp4Buffer } from '../media/ffmpeg.ts';
 import { validateProviderMediaInput } from '../media/validate-media.ts';
 import { readErrorBody } from './error-body.ts';
-import { referenceCatalogBase, referenceProtocol } from '../../shared/video-references.ts';
+import { compatibleApiBase, referenceProtocol } from '../../shared/video-references.ts';
 import { compatibleVideoModel } from '../../shared/media-model.ts';
 import { arkVideoModes, isArkProvider, isRunwayEndpoint } from '../../shared/compatible-provider.ts';
 import { compatibleCatalog, readCompatibleCatalog } from '../../shared/compatible-capabilities.ts';
@@ -27,7 +27,7 @@ import { sendCompatibleSfx } from './compatible-sfx.ts';
 import type { AudioGenerationRequest, ImageGenerationRequest, VideoGenerationRequest } from './store.ts';
 
 function cleanBaseUrl(baseUrl: string): string {
-  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  const trimmed = compatibleApiBase(baseUrl).trim().replace(/\/+$/, '');
   if (!trimmed) throw new Error('OpenAI-compatible baseUrl is required');
   return trimmed;
 }
@@ -108,7 +108,7 @@ function readCatalog(key: string, opts: CatalogRequest): CatalogFlight | undefin
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
   const endpoint = URL.parse(opts.baseUrl);
   const reference = endpoint?.hostname === 'api.dev.runwayml.com' || endpoint?.hostname === 'openrouter.ai' ||
-    opts.customModels?.some(m => referenceProtocol(m.compatible?.declared.protocol));
+    opts.customModels?.some(m => referenceProtocol(m.compatible?.declared?.protocol));
   if (reference && (!endpoint || endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || /[?#]/.test(endpoint.href))) {
     throw new Error('Invalid compatible catalog endpoint.');
   }
@@ -162,7 +162,7 @@ async function catalogResponse(opts: CatalogRequest): Promise<CatalogResponse> {
 export async function testCompatibleConnection(opts: CatalogRequest): Promise<ProviderTestResult> {
   const startedAt = Date.now();
   try {
-    opts = { ...opts, baseUrl: referenceCatalogBase(opts.baseUrl) };
+    opts = { ...opts, baseUrl: compatibleApiBase(opts.baseUrl) };
     if (isRunwayEndpoint(opts.baseUrl)) {
       const response = await compatibleFetch(cleanBaseUrl(opts.baseUrl) + '/organization', {
         headers: compatHeaders(opts.apiKey, { 'X-Runway-Version': '2024-11-06' }), redirect: 'error',
@@ -224,12 +224,12 @@ export async function listCompatibleModels(opts: CatalogRequest & {
   defaultVideoModel?: string;
   onCatalogFailure?: (error?: unknown, retryAt?: () => number) => void;
 }): Promise<ModelDescriptor[]> {
-  opts = { ...opts, baseUrl: referenceCatalogBase(opts.baseUrl) };
+  opts = { ...opts, baseUrl: compatibleApiBase(opts.baseUrl) };
   function resolve(rows: ReturnType<typeof readCompatibleCatalog>) {
     const models = compatibleCatalog(opts, rows);
     for (const model of models) {
       const info = model.compatible;
-      if (info?.protocol !== 'openai-videos' || info.declared.protocol === 'openai-videos' || !/\/agnes-video-/i.test(model.id)) continue;
+      if (info?.protocol !== 'openai-videos' || info.declared?.protocol === 'openai-videos' || !/\/agnes-video-/i.test(model.id)) continue;
       info.protocol = 'unsupported';
       model.available = false;
       model.supportedModes = [];

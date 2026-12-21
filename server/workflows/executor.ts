@@ -1,4 +1,4 @@
-import { referencePlan, withReferenceDependencies } from '../../shared/canvas-inputs.ts';
+import { workflowLevels, referencePlan, withReferenceDependencies } from '../../shared/canvas-inputs.ts';
 import { usesRunway, type UpscaleReview } from '../../shared/runway.ts';
 import { imageAspectRatio } from '../../shared/image-ratios.ts';
 import { resolveImageMask } from './image-inputs.ts';
@@ -1659,7 +1659,7 @@ export class WorkflowExecutor {
     }
 
     const alignedAudioTracks =
-      rawAudioTracks.length > 0 && !plannedUpstreamNodeIds && node.data.mode !== 'reference-to-video'
+      rawAudioTracks.length > 0 && !plannedUpstreamNodeIds && canonicalizeVideoMode(node.data.mode) !== 'reference-to-video'
         ? await ffmpegMedia.alignSequentialAudioTracks(
             clipsForTiming,
             rawAudioTracks,
@@ -3769,45 +3769,8 @@ export class WorkflowExecutor {
     targetIds?: Set<string>,
   ): CanvasNode[][] {
     const nodes = canvas.nodes.filter(n => (!targetIds || targetIds.has(n.id)) && !isWorkflowSource(canvas, n));
-    const nodeMap = new Map(nodes.map((n) => [n.id, n]));
-    const inDegree = new Map<string, number>();
-    const outgoing = new Map<string, string[]>();
-
-    for (const n of nodes) {
-      inDegree.set(n.id, 0);
-      outgoing.set(n.id, []);
-    }
-
-    for (const edge of canvas.edges) {
-      if (!nodeMap.has(edge.source) || !nodeMap.has(edge.target)) continue;
-      outgoing.get(edge.source)!.push(edge.target);
-      inDegree.set(edge.target, (inDegree.get(edge.target) ?? 0) + 1);
-    }
-
-    const levels: CanvasNode[][] = [];
-    let queue = nodes.filter((n) => (inDegree.get(n.id) ?? 0) === 0);
-    let visited = 0;
-
-    while (queue.length > 0) {
-      levels.push(queue);
-      visited += queue.length;
-      const nextQueue: CanvasNode[] = [];
-      for (const n of queue) {
-        for (const targetId of outgoing.get(n.id) ?? []) {
-          const deg = (inDegree.get(targetId) ?? 1) - 1;
-          inDegree.set(targetId, deg);
-          if (deg === 0) {
-            const target = nodeMap.get(targetId);
-            if (target) nextQueue.push(target);
-          }
-        }
-      }
-      queue = nextQueue;
-    }
-
-    if (visited < nodes.length) {
-      throw new Error('Workflow graph contains a cycle; please remove circular edges');
-    }
+    const levels = workflowLevels(canvas, nodes);
+    if (!levels) throw new Error('Workflow graph contains a cycle; please remove circular edges');
     return levels;
   }
 

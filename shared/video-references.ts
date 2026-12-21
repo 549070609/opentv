@@ -41,7 +41,7 @@ export function referenceBase(raw: string, protocol: ReferenceProtocol) {
 }
 
 // Direct services have a fixed API root. Never rewrite relay paths or saved credential bindings.
-export function referenceCatalogBase(raw: string) {
+export function compatibleApiBase(raw: string) {
   const host = URL.parse(raw)?.hostname;
   const protocol = host === 'api.dev.runwayml.com' ? 'runway-reference'
     : host === 'openrouter.ai' ? 'openrouter-reference' : undefined;

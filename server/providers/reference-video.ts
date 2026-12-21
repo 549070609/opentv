@@ -31,8 +31,9 @@ async function jobResponse(response: Response, signal: AbortSignal, rejected?: (
     const job = JSON.parse((await readBoundedResponse(response, 1024 * 1024)).toString());
     if (typeof job?.id !== 'string' || !taskId.test(job.id)) throw new Error();
     return job as { id: string; status?: string; polling_url?: string };
-  } catch {
+  } catch (error) {
     signal.throwIfAborted();
+    if (error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError')) throw error;
     throw new Error('Invalid reference video response.');
   }
 }
@@ -41,7 +42,8 @@ export async function generateReferenceVideo(opts: Options, protocol: ReferenceP
   const signal = AbortSignal.any([AbortSignal.timeout(90 * 60_000), ...(opts.signal ? [opts.signal] : [])]);
   signal.throwIfAborted();
   const { descriptor, model, baseUrl, apiKey, providerId, references, referenceImages = [] } = opts;
-  const { aspectRatio = '16:9', resolution = '720p', duration = 5, prompt } = opts;
+  const { aspectRatio = '16:9', duration = 5, prompt } = opts;
+  const resolution = opts.resolution?.toLowerCase() ?? '720p';
   const base = referenceBase(baseUrl, protocol);
   const runway = protocol === 'runway-reference';
   const ratio = ratios[resolution]?.[['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'].indexOf(aspectRatio)];

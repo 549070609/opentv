@@ -5,7 +5,7 @@ import type { UpscaleReview } from '../../shared/runway.ts';
 import { localizeTemplateInputs } from './template-inputs.ts';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { isWorkflowSource, collectConsumedNodeMediaRefs, NodeValidationError, applyNodeOverrides, validateCanvasWorkflowInputs } from '../../shared/node-validation.ts';
+import { resolveCanvasVideoMode, validationMessage, isWorkflowSource, collectConsumedNodeMediaRefs, NodeValidationError, applyNodeOverrides, validateCanvasWorkflowInputs } from '../../shared/node-validation.ts';
 import type { AssetRef, CanvasDocument, CanvasNode, ModelDescriptor, ProjectMetadata } from '../../shared/types.ts';
 import { reviewModel, reviewRow, type RunChoice, type RunConfirmation, type RunReview } from '../../shared/run-review.ts';
 import type { VideoSpec, WorkflowScope } from '../../shared/workflow-scope.ts';
@@ -127,7 +127,11 @@ export async function reviewRun(store: ProjectStore, projectId: string, canvasId
   const inputs = [];
   for (const [i, node] of nodes.entries()) {
     const model = reviewModel(node, models);
-    if (model && referenceProtocol(model.compatible?.protocol) && !rows[i].aspectRatios) {
+    const reference = model && referenceProtocol(model.compatible?.protocol);
+    if (reference && resolveCanvasVideoMode(canvas, node) !== 'reference-to-video') {
+      throw new NodeValidationError(validationMessage('video_ref_role', 'en-US'), 'video_ref_role');
+    }
+    if (reference && !rows[i].aspectRatios) {
       const local = await localizeTemplateInputs(store, project, canvas, node, planned, canAccessProject);
       const refs = collectConsumedNodeMediaRefs(local, node, { entities: project.entities, plannedUpstreamNodeIds: planned });
       const { images, videos, audio, batched } = referencePlan(local, node, planned, project.entities, refs);

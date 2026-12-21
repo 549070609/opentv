@@ -1,4 +1,4 @@
-import { referenceBase, referenceProtocol } from './video-references.ts';
+import { compatibleApiBase, referenceBase, referenceProtocol } from './video-references.ts';
 import type { CompatibleProtocol, ModelDescriptor, ModelModality, ProviderConfig } from './types.ts';
 
 export const KEY_REQUIRED_PRESETS = new Set(['openrouter', 'openai', 'gemini', 'deepseek', 'new-api', 'volcengine-ark']);
@@ -28,7 +28,7 @@ export function requiresCompatibleKey(id: string, baseUrl = ''): boolean {
 }
 
 export function isRunwayEndpoint(baseUrl: string) {
-  const url = URL.parse(baseUrl);
+  const url = URL.parse(compatibleApiBase(baseUrl));
   return Boolean(url && url.origin === 'https://api.dev.runwayml.com' && !url.username && !url.password &&
     !url.href.includes('?') && !url.href.includes('#') && url.pathname.replace(/\/+$/, '') === '/v1');
 }
