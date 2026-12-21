@@ -1,5 +1,5 @@
 import { arkImageFeatures, standardImageFeatures } from './ark-image.ts';
-import { arkVideoModes, isArkProvider, isArkVideoModel } from './compatible-provider.ts';
+import { agnesVideoFeatures, arkVideoModes, compatibleVideoProtocol, isArkProvider, permitsOpenAIVideo } from './compatible-provider.ts';
 import { canonicalizeImageMode, canonicalizeVideoMode } from './model-capabilities.ts';
 import { compatibleProtocols } from './model-types.ts';
 import type { CompatibleModelDeclaration, CompatibleModelInfo, ModelDescriptor, ModelModality } from './types.ts';
@@ -53,6 +53,8 @@ export function readCompatibleDeclaration(value: unknown): CompatibleModelDeclar
   const taskMode = [row.modality, row.type, row.task].map(token).find(mode =>
     canonicalizeImageMode(mode) || canonicalizeVideoMode(mode));
   const protocol = token(caps.protocol ?? row.protocol);
+  const references = limit(caps.max_reference_images);
+  const images = limit(caps.max_input_images ?? caps.maxInputImages);
   return {
     protocol: compatibleProtocols.find(name => name === protocol),
     modality: modality(row.modality) ?? modality(row.type) ?? modality(row.task) ?? (task ? 'audio' : output),
@@ -63,9 +65,10 @@ export function readCompatibleDeclaration(value: unknown): CompatibleModelDeclar
     supportsImageEdits: flag(caps.image_edits, caps.edits, caps.supportsImageEdits),
     supportsFirstFrame: flag(caps.first_frame, caps.input_reference, caps.supportsFirstFrame),
     supportsFirstLastFrame: flag(caps.first_last_frame, caps.supportsFirstLastFrame),
-    supportsReferenceImages: flag(caps.reference_images, caps.supportsReferenceImages),
+    supportsReferenceImages: flag(caps.reference_images, caps.supportsReferenceImages,
+      references === undefined ? undefined : references > 0),
     supportsAudioOutput: flag(caps.audio_output, caps.supportsAudioOutput),
-    maxInputImages: limit(caps.max_input_images ?? caps.max_reference_images ?? caps.maxInputImages),
+    maxInputImages: references ? Math.min(images ?? references, references) : images,
     maxInputVideos: limit(caps.max_input_videos ?? caps.maxInputVideos),
   };
 }
@@ -114,13 +117,13 @@ function isElevenLabsSfx(id: string) {
   return id === 'eleven_text_to_sound_v2' || id === 'eleven_text_to_sound_v3';
 }
 
-function classify(id: string, arkVideo: boolean, manual?: ModelDescriptor, row?: CompatibleModelDeclaration):
+function classify(id: string, knownVideo: boolean, manual?: ModelDescriptor, row?: CompatibleModelDeclaration):
   [ModelModality, CompatibleModelInfo['source']] {
   if (manual?.modality) return [manual.modality, 'manual'];
   if (row?.modality) return [row.modality, 'catalog'];
   if (row?.protocol === 'elevenlabs-sfx' || row?.protocol === 'elevenlabs-music') return ['audio', 'catalog'];
   if (isElevenLabsSfx(id)) return ['audio', 'known'];
-  if (arkVideo) return ['video', 'known'];
+  if (knownVideo) return ['video', 'known'];
   if (/^(?:tts-1(?:-hd)?|gpt-4o-mini-tts(?:-2025-12-15)?|whisper-1)$/.test(id)) return ['audio', 'known'];
   if (/^(?:gpt-image-[\d.]+(?:-mini)?|dall-e-[23])$/i.test(id)) return ['image', 'known'];
   if (/(?:^|[-_/])(?:text-to-video|image-to-video|t2v|i2v|seedance|agnes-video)(?:[-_./]|$)/i.test(id)) return ['video', 'name'];
@@ -155,8 +158,8 @@ function mergeDeclaration(manual?: ModelDescriptor, row?: CompatibleModelDeclara
 function resolveModel(
   { providerId, baseUrl }: Channel, ark: boolean, id: string, manual?: ModelDescriptor, row?: CompatibleModelDeclaration,
 ): ModelDescriptor {
-  const arkVideo = ark && isArkVideoModel(providerId, baseUrl, id);
-  const [modality, source] = classify(id, arkVideo, manual, row);
+  const video = compatibleVideoProtocol(providerId, baseUrl, id);
+  const [modality, source] = classify(id, video === 'ark-video' || video === 'agnes-video', manual, row);
   const declared = mergeDeclaration(manual, row);
   const info: CompatibleModelInfo = { source, declared, protocol: 'unsupported' };
   const model: ModelDescriptor & { supportedModes: string[] } = {
@@ -193,7 +196,11 @@ function resolveModel(
       supportsImageEdits: model.supportedModes.includes('image-to-image'),
       maxInputImages: features && model.supportsReferenceImages ? features.capabilities.maxInputImages : 0,
     };
-  } else if (modality === 'video' && arkVideo) {
+  } else if (modality === 'video' && (declared.protocol && declared.protocol !== video ||
+      row?.protocol && row.protocol !== video)) {
+    // A conflicting declaration cannot redirect a dedicated endpoint or unlock another sender.
+    info.protocol = 'unsupported';
+  } else if (modality === 'video' && video === 'ark-video') {
     info.protocol = 'ark-video';
     const modes = requested?.map(canonicalizeVideoMode);
     const max = declared.maxInputImages;
@@ -215,6 +222,29 @@ function resolveModel(
       maxInputImages: model.supportsReferenceImages ? max : model.supportsFirstLastFrame ? 2
         : model.supportedModes.includes('image-to-video') ? 1 : 0,
     };
+  } else if (modality === 'video') {
+    const categories = manual?.categories?.map(canonicalizeVideoMode).filter(Boolean);
+    const modes = requested?.map(canonicalizeVideoMode) ?? (categories?.length ? categories : undefined);
+    const permits = (mode: string) => !modes || modes.some(value => value === mode);
+    if (video === 'agnes-video' && permits('text-to-video')) {
+      info.protocol = video;
+      model.supportedModes = ['text-to-video'];
+      model.capabilities = agnesVideoFeatures(baseUrl, id)!.capabilities;
+    } else if (video === 'openai-videos' && (source === 'manual' || source === 'catalog') &&
+        permitsOpenAIVideo(id, declared.protocol)) {
+      info.protocol = video;
+      if (permits('text-to-video')) model.supportedModes.push('text-to-video');
+      const max = row?.maxInputImages === undefined ? declared.maxInputImages
+        : Math.min(declared.maxInputImages ?? row.maxInputImages, row.maxInputImages);
+      const first = max !== 0 && declared.supportsFirstFrame !== false && permits('image-to-video') &&
+        (declared.supportsFirstFrame || !!modes);
+      const refs = max !== 0 && declared.supportsReferenceImages !== false && permits('reference-to-video') &&
+        (declared.supportsReferenceImages || !!modes);
+      if (first) model.supportedModes.push('image-to-video');
+      if (refs) model.supportedModes.push('reference-to-video');
+      model.supportsReferenceImages = refs;
+      model.capabilities = { ...model.capabilities, supportsFirstFrame: first, maxInputImages: refs ? max ?? 1 : first ? 1 : 0 };
+    }
   } else if (modality === 'audio' && declared.protocol === 'elevenlabs-music') {
     // A saved declaration must not widen a speech-only catalog.
     if (!ark && isElevenLabsMusicModel(id) && compatibleMusicEndpoint(baseUrl) && declared.supportsAudioOutput !== false &&
@@ -255,6 +285,9 @@ function resolveModel(
     }
   }
   if (modality !== 'text') model.categories = model.supportedModes.map(mode => mode.toUpperCase());
+  if (modality === 'video' && manual?.categories) {
+    model.categories.push(...manual.categories.filter(category => !canonicalizeVideoMode(category)));
+  }
   if (declared.available === false || (modality !== 'text' && !model.supportedModes.length)) {
     model.available = false;
     const reason = declared.available === false ? 'Disabled by the provider or model configuration.'

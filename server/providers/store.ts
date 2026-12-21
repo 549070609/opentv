@@ -15,7 +15,7 @@ import {
 } from '../../shared/ui-preferences.ts';
 import { graphVideoDefault } from './graph-video-policy.ts';
 import { videoChoices } from '../../shared/run-review.ts';
-import { compatibleMediaFallback, isArkMediaModel, isArkProvider, isArkVideoModel, missingArkKey, requiresCompatibleKey } from '../../shared/compatible-provider.ts';
+import { compatibleMediaFallback, isArkMediaModel, isArkProvider, missingArkKey, requiresCompatibleKey } from '../../shared/compatible-provider.ts';
 import { supportsCompatibleMusic } from './compatible-music.ts';
 import { compatibleSfxDefault } from './compatible-sfx.ts';
 import { editInputs } from './compatible-image.ts';
@@ -96,7 +96,6 @@ import {
   clearCompatibleModelsCache,
   resetCompatibleFailures,
   configureCompatibleProxy,
-  generateArkVideo,
   generateCompatibleImage,
   generateCompatibleMusic,
   generateCompatibleSfx,
@@ -113,7 +112,8 @@ import { estimateTextToMediaUsd } from './media-estimate.ts';
 import { matchMedia, mediaRequest, missingMediaModel, type MediaRequest } from './media-model.ts';
 import { DEFAULT_FAL_QUEUE_URL, falCatalogUrl, generateFalMedia, listFalModels } from './fal.ts';
 import { LOCAL_CODING_AGENT_PROVIDER_ID, parseLocalCodingAgentId } from '../../shared/local-agent-models.ts';
-import { checkProviderSupport, localFallback } from './provider-support.ts';
+import { generateCompatibleVideo } from './compatible-video.ts';
+import { canResolveCompatibleVideo, checkProviderSupport, localFallback, pinnedCompatibleVideo } from './provider-support.ts';
 import { localH3Model, routedH3Model } from './local-video-models.ts';
 import { localFailure } from './local-diagnostics.ts';
 import { generateLocalAgentText } from './local-agent-text.ts';
@@ -207,6 +207,7 @@ export interface ImageGenerationRequest {
 }
 
 export interface VideoGenerationRequest {
+  useModelResolution?: boolean;
   beforeDispatch?: BeforeVideoDispatch;
   onDispatchRejected?: () => void;
   onTerminalError?: (error: unknown) => void;
@@ -766,7 +767,7 @@ type ModelCatalog = { models: ModelDescriptor[]; warnings: ModelCatalogWarning[]
 
 export class ProviderService {
   readonly configPath: string;
-  private readonly arkTasks = new Map<string, Promise<string>>();
+  private readonly compatibleVideoTasks: import('./video-submission.ts').VideoSubmissions = new Map();
   private writeQueue: Promise<void> = Promise.resolve();
   private readonly modelCatalogCache = new Map<string, { fetchedAt: number; result: ModelCatalog; retries: Array<() => number>; request: number }>();
   private readonly modelCatalogInFlight = new Map<string, Promise<ModelCatalog>>();
@@ -1526,13 +1527,13 @@ export class ProviderService {
   private async collectModelsWithWarnings(
     enabledProviders: ProviderConfig[],
     opts: CatalogQuery,
-    onCatalogFailure?: (retryAt?: () => number) => void,
+    onCatalogFailure?: (retryAt: (() => number) | undefined, providerId: string) => void,
   ): Promise<ModelCatalog> {
     const warnings: ModelCatalogWarning[] = [];
     const lists = await Promise.all(
       enabledProviders.map(async (p): Promise<ModelDescriptor[]> => {
         const reportFailure = (_error?: unknown, retryAt?: () => number) => {
-          onCatalogFailure?.(retryAt);
+          onCatalogFailure?.(retryAt, p.id);
           if (opts.refresh) warnings.push({
             providerId: p.id, code: 'provider_catalog_failed', message: 'Failed to fetch the provider catalog.',
           });
@@ -1627,8 +1628,8 @@ export class ProviderService {
     const all = providers ?? (requests.length ? await this.loadInternalProviders() : []);
     const channels = all.filter(p => (p.kind === 'openai-compatible' || p.kind === 'atlascloud') &&
       isByokProviderReady(p) && requests.some(req => !req.providerId || p.id === req.providerId));
-    let incomplete = false;
-    const { models } = await this.collectModelsWithWarnings(channels, {}, () => { incomplete = true; });
+    const failed = new Set<string>();
+    const { models } = await this.collectModelsWithWarnings(channels, {}, (_, id) => failed.add(id));
     const atlas = channels.some(p => p.kind === 'atlascloud');
     const useAccount = (req: MediaRequest) => !req.prefix && (req.providerId === 'opendesign-account' ||
       (!atlas && (!req.providerId || req.providerId === 'atlascloud')));
@@ -1645,7 +1646,12 @@ export class ProviderService {
       }
       const knownArk = ark.length === 1 && isArkMediaModel(type, request.model) &&
         models.some(entry => entry.providerId === ark[0].id && entry.modality === type && entry.id === request.model);
-      const match = matchMedia(models, type, request, incomplete && channels.length > 1 && !knownArk, useAccount(request) ? account : []);
+      const eligible = type === 'video' ? channels.filter(p => p.kind !== 'openai-compatible' || p.apiKey?.trim()) : channels;
+      const incomplete = eligible.length > 1 && !knownArk && eligible.some(p => failed.has(p.id));
+      const match = matchMedia(models, type, request, incomplete, useAccount(request) ? account : []);
+      if (type === 'video' && request.providerId && failed.has(request.providerId) && !match.entry && !match.conflict) {
+        match.entry = pinnedCompatibleVideo(channels.find(p => p.id === request.providerId), match.model, models);
+      }
       if (music && (channel?.kind === 'openai-compatible' || match.entry?.providerKind === 'openai-compatible') &&
           !supportsCompatibleMusic(match.entry)) {
         if (match.entry?.available === false) throw buildUnavailableModelError(match.entry);
@@ -2105,12 +2111,7 @@ export class ProviderService {
             const baseUrl = customProvider.baseUrl?.trim() ?? '';
             if (!baseUrl) return false;
             if (fallbackModality === 'text') return true;
-            if (fallbackModality === 'video') {
-              return (
-                Boolean(customProvider.apiKey?.trim()) &&
-                isArkVideoModel(customProvider.id, baseUrl, resolvedId)
-              );
-            }
+            if (fallbackModality === 'video') return canResolveCompatibleVideo(customProvider, resolvedId);
             const hasExplicitModalityDefault =
               fallbackModality === 'image'
                 ? Boolean(customProvider.defaultImageModel?.trim())
@@ -2137,18 +2138,16 @@ export class ProviderService {
           );
         }
 
-        const fallbackModelId =
-          customProvider.kind === 'openai-compatible'
-            ? rawId ||
-              (fallbackModality === 'text'
-                ? customProvider.defaultTextModel?.trim() || resolvedId
-                : fallbackModality === 'image'
-                  ? customProvider.defaultImageModel?.trim() || resolvedId
-                  : fallbackModality === 'audio'
-                    ? customProvider.defaultAudioModel?.trim() || resolvedId
-                    : resolvedId)
-            : resolvedId;
+        const defaults = { text: customProvider.defaultTextModel, image: customProvider.defaultImageModel,
+          audio: customProvider.defaultAudioModel, video: customProvider.defaultVideoModel };
+        const fallbackModelId = customProvider.kind === 'openai-compatible'
+          ? rawId || defaults[fallbackModality]?.trim() || resolvedId : resolvedId;
 
+        if (customProvider.kind === 'openai-compatible' && fallbackModality === 'video') {
+          const model = pinnedCompatibleVideo(customProvider, fallbackModelId, allModels);
+          if (!model) throw new ModelUnavailableError(fallbackModelId, missingMediaModel(customProvider.id, 'video', fallbackModelId));
+          return { model, provider: customProvider };
+        }
         return {
           model: {
             id: fallbackModelId,
@@ -2546,9 +2545,7 @@ export class ProviderService {
       const readyByok = enabled.filter(
         (p) =>
           isByokProviderReady(p) &&
-          (modality !== 'video' ||
-            p.kind !== 'openai-compatible' ||
-            Boolean(p.baseUrl?.trim() && isArkVideoModel(p.id, p.baseUrl, rawModel))),
+          (modality !== 'video' || p.kind !== 'openai-compatible' || canResolveCompatibleVideo(p, rawModel)),
       );
       if (readyByok.length > 0) {
         const resolvedAlias = resolveModelAlias(rawModel);
@@ -3031,9 +3028,9 @@ export class ProviderService {
     if (req.audio) await validateProviderMediaInput(req.audio, 'audio', { signal: req.signal });
 
     if (provider.kind === 'openai-compatible' && provider.baseUrl) {
-      if (!provider.apiKey?.trim()) throw new MissingProviderCredentialsError('Volcengine Ark API key is missing.');
-      await req.onQueueState?.({ status: 'running', reason: 'direct' });
-      const result = await generateArkVideo({ ...req, baseUrl: provider.baseUrl, apiKey: provider.apiKey, model: model.id }, this.arkTasks);
+      const result = await generateCompatibleVideo({
+        ...req, providerId: provider.id, baseUrl: provider.baseUrl, apiKey: provider.apiKey, model: model.id, descriptor: model,
+      }, this.compatibleVideoTasks);
       return {
         modelId: model.id,
         providerId: provider.id,
@@ -3696,6 +3693,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
     },
     async generateVideo(input: {
       beforeDispatch?: BeforeVideoDispatch;
+      useModelResolution?: boolean;
       onDispatchRejected?: () => void;
       onTerminalError?: (error: unknown) => void;
       onQueueState?: (state: VideoQueueStateEvent) => Promise<void> | void;
@@ -3729,6 +3727,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
       let vidDirectProgress = false;
       const vidStartedAt = Date.now();
       const res = await service.generateVideo({
+        useModelResolution: input.useModelResolution,
         beforeDispatch: input.beforeDispatch,
         onDispatchRejected: input.onDispatchRejected,
         onTerminalError: input.onTerminalError,
