@@ -1,3 +1,4 @@
+import type { NodeModelValidationContext } from '../workflows/executor.ts';
 import { isSpeechRequest } from './compatible-speech.ts';
 import { configuredModelDefaults, effectiveModelDefaults, recordModelChoices } from './model-preferences.ts';
 import { currentGeneration } from '../generation-tracking.ts';
@@ -103,7 +104,7 @@ import {
   listCompatibleModels,
   testCompatibleConnection,
 } from './compatible.ts';
-import { MissingProviderCredentialsError } from './errors.ts';
+import { MissingProviderCredentialsError, ModelUnavailableError } from './errors.ts';
 import type { FrameReviewRequest } from '../remake/keyframe-review.ts';
 import { READER } from '../remake/episode-video.ts';
 import type { TakeReviewer } from '../remake/take-observer.ts';
@@ -112,7 +113,7 @@ import { matchMedia, mediaRequest, missingMediaModel, type MediaRequest } from '
 import { DEFAULT_FAL_QUEUE_URL, falCatalogUrl, generateFalMedia, listFalModels } from './fal.ts';
 import { LOCAL_CODING_AGENT_PROVIDER_ID, parseLocalCodingAgentId } from '../../shared/local-agent-models.ts';
 import { generateCompatibleVideo } from './compatible-video.ts';
-import { canResolveCompatibleVideo, checkProviderSupport, localFallback, pinnedCompatibleVideo } from './provider-support.ts';
+import { canResolveCompatibleVideo, checkCompatibleLimits, checkProviderSupport, localFallback, pinnedCompatibleVideo } from './provider-support.ts';
 import { localH3Model, routedH3Model } from './local-video-models.ts';
 import { localFailure } from './local-diagnostics.ts';
 import { generateLocalAgentText } from './local-agent-text.ts';
@@ -256,20 +257,8 @@ export interface AudioGenerationRequest {
   signal?: AbortSignal;
 }
 
-export interface ResolveModelContext {
+export interface ResolveModelContext extends NodeModelValidationContext {
   requireTextModel?: boolean;
-  requireProvider?: boolean;
-  imagePaths?: string[];
-  consistencyImagePaths?: string[];
-  missingImageInput?: boolean;
-  aspectRatio?: AspectRatio;
-  mode?: string;
-  audioTrackKind?: 'voiceover' | 'bgm' | 'sfx';
-  hasFirstFrame?: boolean;
-  hasLastFrame?: boolean;
-  hasReferenceImages?: boolean;
-  hasVideoInput?: boolean;
-  hasAudioInput?: boolean;
 }
 
 export interface NodeModelBindingInput {
@@ -317,7 +306,7 @@ export interface MediaGenerationResult {
   outputs: MediaAssetBuffer[];
 }
 
-export { MissingProviderCredentialsError };
+export { MissingProviderCredentialsError, ModelUnavailableError };
 
 export class MissingArkCredentialsError extends MissingProviderCredentialsError {
   constructor(message = 'Volcengine Ark API key is missing. 请在模型供应商设置中启用火山方舟并配置 API Key。') {
@@ -442,17 +431,6 @@ export class NoAccountModelError extends Error {
     this.providerId = missingProvider?.id;
     this.providerName = missingProvider?.name;
     this.providerDisabled = missingProvider?.disabled;
-  }
-}
-
-export class ModelUnavailableError extends Error {
-  readonly modelId: string;
-  readonly alternatives: string[];
-  constructor(modelId: string, message: string, alternatives: string[] = []) {
-    super(message);
-    this.name = 'ModelUnavailableError';
-    this.modelId = modelId;
-    this.alternatives = alternatives;
   }
 }
 
@@ -2815,6 +2793,7 @@ export class ProviderService {
     currentGeneration()?.resolved(model.id, provider.id, provider.kind);
     checkProviderSupport(provider, 'image', model.id);
     req = { ...req, referenceImages: withConsistencyImages(model, provider, req.referenceImages, req.consistencyImagePaths) };
+    checkCompatibleLimits(model, req);
     if (req.referenceImages?.length) assertImageReferenceSupport(model, provider, req.mode);
     if (provider.kind !== 'opendesign-account' && provider.kind !== 'openai-compatible') await req.beforeDispatch?.();
 
@@ -2999,6 +2978,7 @@ export class ProviderService {
     });
     currentGeneration()?.resolved(model.id, provider.id, provider.kind);
     checkProviderSupport(provider, 'video', model.id);
+    checkCompatibleLimits(model, req);
     const videoMode = normalizeVideoMode(req.mode, model.id);
     if (req.audio && videoMode === 'lipsync') assertLipsyncAudioSupport(model, provider);
     const referenceOnly = videoMode === 'reference-to-video';
@@ -3448,7 +3428,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
       };
       const checked = new Set<string>();
       const imageBindings = new Map<string, { model: ModelDescriptor; provider: ProviderConfig }>();
-      const imageProviders = providers.filter(provider => provider.kind === 'openai-compatible' && provider.enabled);
+      const compatibleProviders = providers.filter(provider => provider.kind === 'openai-compatible' && provider.enabled);
       for (const { id, type, data } of nodes) {
         const modality = modalityForNodeType(type);
         if (!modality) continue;
@@ -3472,6 +3452,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
         }
         if (type === 'video' && context.mode === 'lipsync' && context.hasAudioInput) {
           const binding = await service.resolveModel(rawModel || undefined, type, data.providerId, signal, context);
+          if (context.videoInputs) checkCompatibleLimits(binding.model, context.videoInputs);
           assertLipsyncAudioSupport(binding.model, binding.provider);
           continue;
         }
@@ -3498,16 +3479,17 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
         };
         // Resolve every image with direct inputs before any upstream dispatch, including
         // AtlasCloud BYOK and bare media catalog IDs. Compatible routes also check sizes.
-        const checkCompatibleImage = imageProviders.length && !rawModel.startsWith('opendesign:') &&
+        const checkCompatible = compatibleProviders.length && !rawModel.startsWith('opendesign:') &&
           (!data.providerId || (data.providerId === 'atlascloud' && !atlasHasKey) ||
-            imageProviders.some(provider => provider.id === data.providerId));
-        if (type === 'image' && (context.hasReferenceImages || context.consistencyImagePaths?.length || checkCompatibleImage)) {
+            compatibleProviders.some(provider => provider.id === data.providerId));
+        if (type === 'image' && (context.hasReferenceImages || context.consistencyImagePaths?.length || checkCompatible)) {
           const key = JSON.stringify([data.providerId, rawModel, context.mode, context.hasReferenceImages, context.requireProvider]);
           const binding = imageBindings.get(key) ?? await resolveBinding();
           imageBindings.set(key, binding);
           if (binding.provider.kind === 'openai-compatible') {
             const paths = withConsistencyImages(binding.model, binding.provider, context.imagePaths, context.consistencyImagePaths);
             if (context.missingImageInput) throw new ModelUnavailableError(binding.model.id, 'Missing source image. 请检查原图文件或先生成上游图片。');
+            checkCompatibleLimits(binding.model, { referenceImages: paths });
             const { error, edit } = compatibleImageSpec(binding.provider.id, binding.provider.baseUrl ?? '', binding.model,
               { ...data, aspectRatio: context.aspectRatio ?? data.aspectRatio }, paths?.length);
             if (error) throw new ModelUnavailableError(binding.model.id, error);
@@ -3517,11 +3499,14 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
           }
           continue;
         }
-        if (type === 'video' && rawModel && modeLower !== 'upscale' &&
-            (data.durationSec !== undefined || data.resolution)) {
-          const { model, provider } = await service.resolveModel(rawModel, type, data.providerId, signal, context);
+        const checkVideoSpecs = rawModel && modeLower !== 'upscale' && (data.durationSec !== undefined || data.resolution);
+        const inputs = context.videoInputs;
+        if (type === 'video' && (checkVideoSpecs || (checkCompatible &&
+            (inputs?.image || inputs?.lastImage || inputs?.referenceImages.length || inputs?.video)))) {
+          const { model, provider } = await resolveBinding();
+          if (inputs) checkCompatibleLimits(model, inputs);
           // Account requests validate the confirmed settings against the final gateway payload.
-          if (provider.kind !== 'opendesign-account' && videoChoices(data, model).length) {
+          if (checkVideoSpecs && provider.kind !== 'opendesign-account' && videoChoices(data, model).length) {
             throw new ModelUnavailableError(model.id, '当前镜头的时长或分辨率不受支持，请先选择兼容规格。 Choose a supported duration and resolution.');
           }
           continue;
