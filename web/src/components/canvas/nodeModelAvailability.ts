@@ -1077,7 +1077,7 @@ export function evaluateCanvasNodeAvailability(params: {
       node.type === 'editor' || node.type === 'stage3d' || isPlainTextOrManualScript(node)) return result;
   const needsAccount = modelId?.startsWith('opendesign:') || node.data.providerId === 'opendesign-account' ||
     nodeUsesOpenDesignAccount(node, accountStatus, providers);
-  if (!awaitsVideoCatalog(node, providers, models) &&
+  if (!awaitsVideoCatalog(node, providers, params.modelsLoaded, params.modelsStatus) &&
       (!needsAccount || providerSatisfiesNodeWithoutAccount(node, modelId, currentModel, providers))) return result;
   const loading = result.catalogState === 'loading';
   return {

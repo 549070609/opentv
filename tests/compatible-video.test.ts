@@ -3,7 +3,9 @@ import { submitVideoOnce, type VideoSubmissions } from '../server/providers/vide
 import { evaluateCanvasNodeAvailability } from '../web/src/components/canvas/nodeModelAvailability.ts';
 import { reconcileNodeParamsForModel } from '../shared/model-capabilities.ts';
 import { estimateModelSeconds, getVideoAudioCapability } from '../shared/model-presentation.ts';
-import { listCompatibleModels } from '../server/providers/compatible.ts';
+import { compatibleCatalog, readCompatibleCatalog } from '../shared/compatible-capabilities.ts';
+import { generateAgnesVideo } from '../server/providers/agnes-video.ts';
+import { generateArkVideo, listCompatibleModels } from '../server/providers/compatible.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -574,4 +576,57 @@ test('a timed-out submission body reports TimeoutError and retains the unknown r
   await assert.rejects(submit(), { name: 'TimeoutError' });
   await assert.rejects(submit(), /outcome unknown/);
   assert.equal(calls, 1);
+});
+
+for (const [name, generate, baseUrl, modelId, timeoutMs] of [
+  ['Agnes', generateAgnesVideo, 'https://api.agnes-ai.cn/v1', 'agnes-video-3.0-preview', 180_000],
+  ['Ark', generateArkVideo, 'https://ark.cn-beijing.volces.com/api/v3', 'doubao-seedance-1-5-pro-251215', 60_000],
+] as const) {
+  test(name + ' preserves a submission body timeout and blocks a duplicate order', async t => {
+    const deadline = new AbortController();
+    const original = AbortSignal.timeout.bind(AbortSignal);
+    t.mock.method(AbortSignal, 'timeout', (ms: number) => ms === timeoutMs ? deadline.signal : original(ms));
+    let posts = 0;
+    t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+      assert.equal(init.method, 'POST');
+      posts++;
+      return new Response(new ReadableStream({
+        pull(controller) {
+          deadline.abort(new DOMException('Request timed out', 'TimeoutError'));
+          assert.ok(init.signal?.aborted);
+          controller.error(new Error('body closed'));
+        },
+      }));
+    });
+    const tasks: VideoSubmissions = new Map();
+    const [descriptor] = compatibleCatalog({ providerId, baseUrl }, readCompatibleCatalog([{ id: modelId, type: 'video' }]));
+    const request = { ...options, baseUrl, model: modelId, descriptor, idempotencyKey: 'order' };
+    const submit = () => generate(request, tasks);
+    await assert.rejects(submit(), { name: 'TimeoutError' });
+    await assert.rejects(submit(), /outcome unknown/);
+    assert.equal(posts, 1);
+  });
+}
+
+test('video lookups retry only transient network codes and fully transient aggregates', async t => {
+  const network = (code: string) => Object.assign(new Error(), { code });
+  const transient = ['ECONNABORTED', 'EHOSTUNREACH', 'UND_ERR_CLOSED'].map(network);
+  const failures: Error[] = [...transient, new AggregateError(transient)];
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    assert.equal(init.method ?? 'GET', 'GET');
+    calls++;
+    const cause = failures.shift();
+    if (cause) throw new TypeError('fetch failed', { cause });
+    return Response.json({});
+  });
+  const lookup = () => lookupVideoJob(options.baseUrl, undefined, AbortSignal.timeout(5000), 1, 1000, async r => r.status);
+  assert.equal(await lookup(), 200);
+  assert.equal(calls, 5);
+  for (const cause of [new AggregateError([]), new AggregateError([...transient, network('CERT_HAS_EXPIRED')]),
+    new AggregateError([null]), Object.assign(new AggregateError(transient), { code: 'ERR_SSL_WRONG_VERSION_NUMBER' })]) {
+    failures.push(cause);
+    await assert.rejects(lookup(), (error: unknown) => error instanceof TypeError && error.cause === cause);
+  }
+  assert.equal(calls, 9);
 });

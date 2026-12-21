@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { compatibleFetch, compatHeaders } from './compatible.ts';
 
 const transientCodes = new Set([
+  'ECONNABORTED', 'EHOSTUNREACH', 'UND_ERR_CLOSED',
   'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', 'EAI_AGAIN', 'ENETUNREACH',
   'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT',
 ]);
@@ -9,7 +10,12 @@ const transientCodes = new Set([
 function transientLookupFailure(error: unknown) {
   if (!(error instanceof TypeError) || !error.cause) return false;
   const { code, message } = error.cause as { code?: string; message?: string };
-  return code ? transientCodes.has(code) : /^(?:socket closed|reset|connection reset)$/i.test(message ?? '');
+  if (code) return transientCodes.has(code);
+  if (error.cause instanceof AggregateError) {
+    const errors = error.cause.errors;
+    return errors.length > 0 && errors.every(item => transientCodes.has(item?.code));
+  }
+  return /^(?:socket closed|reset|connection reset)$/i.test(message ?? '');
 }
 
 // A lookup may retry the same accepted ID. This helper never takes a POST body.

@@ -11,6 +11,7 @@ import { createServer } from '../server/index.ts';
 import { listLocalVideoModels } from '../server/providers/local-video.ts';
 import type { AccountStatus, CanvasNode, ModelDescriptor, ProviderConfig } from '../shared/types.ts';
 import {
+  bindVideoPrefix,
   hasConfiguredRemoteProvider,
   needsProviderSetupForAgent,
   needsProviderSetupForNode,
@@ -584,4 +585,43 @@ test('a pinned discovered video waits for the catalog without prompting for setu
     assert.equal(check([], true).ready, true);
     assert.equal(check([{ ...clip, available: false }]).ready, false);
   }
+});
+
+for (const modelsStatus of ['loading', 'error'] as const) {
+  test('saved video provider waits on a stale catalog with status ' + modelsStatus, () => {
+    const provider: ProviderConfig = { id: 'studio', name: 'Studio', kind: 'openai-compatible', enabled: true,
+      baseUrl: 'https://studio.invalid/v1', hasApiKey: true };
+    const node = makeNode('video', 'video', { model: 'clip', providerId: provider.id });
+    const old: ModelDescriptor = { id: 'old', name: 'Old', displayName: 'Old', modality: 'video', providerId: provider.id,
+      providerKind: provider.kind, categories: ['TEXT-TO-VIDEO'], costTier: 'standard' };
+    for (const models of [[], [old], [{ ...old, id: 'clip' }]]) {
+      assert.equal(needsProviderSetupForNode(node, SIGNED_OUT, [provider], true, models, true, modelsStatus), false);
+      assert.equal(needsProviderSetupForWorkflow([node], undefined, SIGNED_OUT, [provider], true, models,
+        undefined, true, modelsStatus), false);
+      const result = evaluateCanvasNodeAvailability({
+        node, providers: [provider], models, accountStatus: SIGNED_OUT, modelsStatus, modelsLoaded: true,
+        modelWarnings: [], isZh: false, forExecution: true,
+      });
+      assert.ok(!result.ready && result.kind === 'catalog_pending');
+      assert.equal(result.catalogState, modelsStatus);
+    }
+    const disabled = { ...provider, customModels: [{ ...old, id: 'clip', available: false }] };
+    assert.equal(needsProviderSetupForNode(node, SIGNED_OUT, [disabled], true, [], true, modelsStatus), true);
+    assert.equal(needsProviderSetupForNode(node, SIGNED_OUT, [provider], true, [old], true, 'ready'), true);
+  });
+}
+
+test('an empty video prefix suffix cannot select an arbitrary provider default', () => {
+  const provider: ProviderConfig = { id: 'studio', name: 'Studio', kind: 'openai-compatible', enabled: true,
+    baseUrl: 'https://studio.invalid/v1', hasApiKey: true };
+  const models: ModelDescriptor[] = [{ id: 'clip', name: 'Clip', displayName: 'Clip', modality: 'video',
+    providerId: provider.id, providerKind: provider.kind, categories: ['TEXT-TO-VIDEO'], costTier: 'standard' }];
+  for (const model of ['studio/', 'studio/   ']) {
+    const node = makeNode('video', 'video', { model });
+    assert.equal(bindVideoPrefix(node, [provider], models), node);
+    assert.equal(needsProviderSetupForNode(node, SIGNED_OUT, [provider], true, models), true);
+    assert.equal(needsProviderSetupForWorkflow([node], undefined, SIGNED_OUT, [provider], true, models), true);
+  }
+  const valid = makeNode('video', 'video', { model: 'studio/ clip ' });
+  assert.equal(bindVideoPrefix(valid, [provider], models).data.model, 'clip');
 });
