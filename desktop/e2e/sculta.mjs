@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { appendFileSync, createReadStream } from 'node:fs';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { standaloneApiPrefix } from '../../shared/api-prefix.ts';
 import { PNG } from 'pngjs';
@@ -100,6 +100,8 @@ export async function offlineSculta(target, installer, reports, version, env, in
     assert.equal(probe(control), 42, 'Outbound control connection was not blocked');
     log('Control blocked. Installing candidate silently.');
     await install();
+    await rm(join(target.root, 'resources/app-server/sculta/wasm/sculta.wasm'));
+    log('Negative control removed installed sculta.wasm');
     log(firewall('Children'));
     assert.equal(probe(target.executable), 42, 'Installed Electron was not blocked');
     log(`Installed Electron blocked at ${address}:443. Checking loopback API.`);
