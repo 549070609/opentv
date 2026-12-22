@@ -110,6 +110,14 @@ async function smoke(installer) {
       await close();
     }
   }
+  async function firstInstall() {
+    await install();
+    options.executablePath = target.executable;
+    if (!isPublic) {
+      await security.verify(win ? target.executable : target.root);
+      if (win) target.windows('Rollback');
+    }
+  }
   try {
     // Compile the macOS window helper once and share it with the Playwright run.
     if (!win) {
@@ -117,17 +125,15 @@ async function smoke(installer) {
       await windowTool();
       console.log('Window helper ready in ' + (Date.now() - started) + ' ms');
     }
-    await install();
-    const { executable } = target;
-    options.executablePath = executable;
-    if (!isPublic) {
-      await security.verify(win ? executable : target.root);
-      if (win) target.windows('Rollback');
-    }
-    if (win && !isPublic) {
+    if (win && !isPublic && (env.GITHUB_ACTIONS === 'true' || process.argv.includes('--offline-sculta'))) {
       const { offlineSculta } = await import('./sculta.mjs');
-      await offlineSculta(target, installer, reports, version, env, (clean, check) => launch(false, clean, check));
-    } else await launch();
+      await offlineSculta(target, installer, reports, version, env, firstInstall,
+        (clean, check) => launch(false, clean, check));
+    } else {
+      await firstInstall();
+      await launch();
+    }
+    const { executable } = target;
     await install(true);
     await launch(win);
     if (win) await launch();

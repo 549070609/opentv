@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { appendFileSync, createReadStream } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { standaloneApiPrefix } from '../../shared/api-prefix.ts';
 import { PNG } from 'pngjs';
@@ -57,7 +57,7 @@ async function model({ origin, apiToken }, project, client, dir, log) {
   log(`Rendered iso PNG ${width}x${height} (${png.length} bytes), ${different} visible pixels differ from corner`);
 }
 
-export async function offlineSculta(target, installer, reports, version, env, launch) {
+export async function offlineSculta(target, installer, reports, version, env, install, launch) {
   const dir = join(reports, 'sculta');
   await mkdir(dir, { recursive: true });
   function log(line) {
@@ -69,33 +69,39 @@ export async function offlineSculta(target, installer, reports, version, env, la
   log(`OpenTV ${version} installer SHA-256 ${hash.digest('hex')}`);
   const clean = { ...env };
   for (const key of Object.keys(clean)) {
-    if (/^(path|node_path|node_options|pythonhome|pythonpath|opentv_sculta_dir)$/i.test(key)) delete clean[key];
+    if (/^(path|node_path|node_options|pythonhome|pythonpath|sculta_bin|opentv_sculta_dir)$/i.test(key)) delete clean[key];
   }
   clean.PATH = join(env.SystemRoot || env.SYSTEMROOT, 'System32');
   for (const name of ['node', 'npm', 'npx', 'python', 'python3', 'py', 'sculta']) {
-    const result = spawnSync(join(clean.PATH, 'where.exe'), [name], { env: clean, cwd: target.root });
+    const result = spawnSync(join(clean.PATH, 'where.exe'), [name], { env: clean, cwd: target.work });
     assert.equal(result.status, 1, name + ' visible or PATH check failed');
   }
   log('PATH restricted to System32. No Node, npm, npx, Python or native Sculta found.');
   const { address } = await lookup('github.com', { family: 4 });
-  function probe() {
+  const control = join(target.work, 'control.exe');
+  await copyFile(process.execPath, control);
+  function probe(executable) {
     const code = `const s=require('node:net').connect(443,'${address}',()=>process.exit(0));
       s.on('error',e=>process.exit(['EACCES','EPERM','ETIMEDOUT'].includes(e.code)?42:1));
       s.setTimeout(5000,()=>process.exit(42));`;
-    return spawnSync(target.executable, ['-e', code], {
+    return spawnSync(executable, ['-e', code], {
       env: { ...clean, ELECTRON_RUN_AS_NODE: '1' }, timeout: 15_000,
     }).status;
   }
   const group = 'OpenTV-Sculta-' + randomUUID();
   function firewall(action) {
     return execFileSync('pwsh', ['-NoProfile', '-File', join(import.meta.dirname, 'sculta-firewall.ps1'),
-      action, target.root, group], { encoding: 'utf8', timeout: 90_000 }).trim();
+      action, target.root, group, installer, control], { encoding: 'utf8', timeout: 90_000 }).trim();
   }
-  assert.equal(probe(), 0, 'Installed Electron must reach GitHub before firewall isolation');
-  log(`Installed Electron connected to ${address}:443`);
+  assert.equal(probe(control), 0, 'Control must reach GitHub before firewall isolation');
+  log(`Control connected to ${address}:443`);
   try {
     log(firewall('Block'));
-    assert.equal(probe(), 42, 'Outbound connection was not blocked');
+    assert.equal(probe(control), 42, 'Outbound control connection was not blocked');
+    log('Control blocked. Installing candidate silently.');
+    await install();
+    log(firewall('Children'));
+    assert.equal(probe(target.executable), 42, 'Installed Electron was not blocked');
     log(`Installed Electron blocked at ${address}:443. Checking loopback API.`);
     await launch(clean, (runtime, project, client) => model(runtime, project, client, dir, log));
   } catch (error) {
