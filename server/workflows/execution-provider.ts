@@ -208,4 +208,25 @@ export interface GenerationGateway {
     imageEdited?: boolean;
     imageSizeOmitted?: boolean;
   }>;
+
+  generateAudio(input: {
+    beforeDispatch?: () => Promise<void>;
+    requiredProviderId?: string;
+    model?: string;
+    providerId?: string;
+    prompt?: string;
+    text?: string;
+    voiceId?: string;
+    mode?: string;
+    audioTrackKind?: 'voiceover' | 'bgm' | 'sfx';
+    durationSec?: number;
+    idempotencyKey?: string;
+    signal?: AbortSignal;
+  }): Promise<{
+    outputs: GeneratedMediaOutput[];
+    model: string;
+    voiceId?: string;
+    providerId?: string;
+    costUsd?: number;
+  }>;
 }

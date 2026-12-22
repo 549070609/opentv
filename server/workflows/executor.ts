@@ -83,6 +83,7 @@ import { buildEditorSrt, ffmpegMedia, type MediaProbeResult } from '../media/ffm
 import { enrichAssetRefsWithDimensions } from '../media/image-dimensions.ts';
 import { assertValidMediaInputs, type MediaInputCheckItem } from '../media/validate-media.ts';
 import { type AudioModelSource, prepareAudioModelUpdate, reconcileAudioNodeModelUpdate } from '../projects/account-models.ts';
+import { saveVideoOrder } from '../projects/video-order.ts';
 import { CanvasRevisionConflictError, type ProjectStore } from '../projects/store.ts';
 import type { TrackingCaller, TrackingRunScope } from '../../shared/tracking-config.ts';
 import type { OpenTvTracker, RequestTrackingContext } from '../tracking.ts';
@@ -122,27 +123,6 @@ export interface ProviderGatewayLike extends AudioModelSource, GenerationGateway
   generateVideo(input: WorkflowVideoInput): Promise<{
     outputs: GeneratedMediaOutput[];
     model: string;
-    providerId?: string;
-    costUsd?: number;
-  }>;
-
-  generateAudio(input: {
-    beforeDispatch?: () => Promise<void>;
-    requiredProviderId?: string;
-    model?: string;
-    providerId?: string;
-    prompt?: string;
-    text?: string;
-    voiceId?: string;
-    mode?: string;
-    audioTrackKind?: 'voiceover' | 'bgm' | 'sfx';
-    durationSec?: number;
-    idempotencyKey?: string;
-    signal?: AbortSignal;
-  }): Promise<{
-    outputs: GeneratedMediaOutput[];
-    model: string;
-    voiceId?: string;
     providerId?: string;
     costUsd?: number;
   }>;
@@ -1979,7 +1959,7 @@ export class WorkflowExecutor {
   }
 
   private async recordVideoOrder(projectId: string, order: VideoOrder, replaces?: string) {
-    const project = await this.store.addProjectCost(projectId, order.take.costUsd ?? 0, order, replaces);
+    const project = await saveVideoOrder(this.store, projectId, order, replaces);
     if (order.status === 'failed') {
       await clearFailedVideoReceipt(project, order);
     }
@@ -2657,7 +2637,7 @@ export class WorkflowExecutor {
               ? effectiveNode.data.seed + batchIdx
               : undefined;
           const res: Awaited<ReturnType<ProviderGatewayLike['generateImage']>> =
-            batchIdx === 0 && tail
+            batch?.resumeIndex === undefined && batchIdx === 0 && tail
               ? {
                   outputs: [{ buffer: tail, mimeType: 'image/png' }],
                   model: 'local:previous-frame',
@@ -2690,7 +2670,7 @@ export class WorkflowExecutor {
                   },
                   signal: controller.signal,
                 });
-          usedModel = res.model || requestedModel;
+          usedModel = batch?.priorImageInput ? undefined : res.model || requestedModel;
           usedProviderId = res.providerId || usedProviderId;
           resolvedTakeResolution = res.imageSizeOmitted ? undefined : effectiveNode.data.resolution;
           if (typeof res.costUsd === 'number') {
@@ -2725,7 +2705,7 @@ export class WorkflowExecutor {
                     validationContext.consistencyImagePaths?.length)) ? 'image-to-image' : 'text-to-image',
               } : undefined,
               model: usedModel,
-              prompt: combinedPrompt,
+              prompt: batch?.priorImageInput ? '' : combinedPrompt,
               source: 'generated',
             });
             const ref = toAssetRef(saved);
@@ -3221,7 +3201,7 @@ export class WorkflowExecutor {
         resolvedTakeDurationSec !== undefined
           ? { durationSec: resolvedTakeDurationSec }
           : {}),
-        prompt: combinedPrompt,
+        prompt: batch?.priorImageInput ? '' : combinedPrompt,
         costUsd: videoOrder ? videoOrder.take.costUsd : savedBatchTake ? Math.max(0, costUsd - savedTakeCost) : costUsd,
         durationMs,
         ...(updatePatch.outputText !== undefined
@@ -3232,7 +3212,7 @@ export class WorkflowExecutor {
           : {}),
       };
       const appendTake = await prepareTakeHistory(this.store, project.id, take, videoOrder ? latestNode : currentNode,
-        reviewInputs ? reviewFingerprint(reviewInputs, submittedVideoSpec) : undefined, options.canAccessProject);
+        batch?.priorImageInput ?? (reviewInputs ? reviewFingerprint(reviewInputs, submittedVideoSpec) : undefined), options.canAccessProject);
       if (!latestNode.data.model && !options.overrides?.model && usedModel) {
         updatePatch.model = usedModel;
         if (usedProviderId) {
@@ -3252,7 +3232,7 @@ export class WorkflowExecutor {
           lastCostUsd: videoOrder ? take.costUsd : costUsd,
           lastDurationMs: durationMs,
           errorMessage: undefined,
-          stale: false,
+          stale: Boolean(batch?.priorImageInput),
           staleReason: undefined,
           staleSince: undefined,
         }),

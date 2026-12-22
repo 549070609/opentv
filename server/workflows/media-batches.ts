@@ -173,6 +173,7 @@ export class MediaBatchRun {
   private readonly input: BatchInput;
   private readonly last?: MediaBatch;
   readonly resumeIndex?: number;
+  readonly priorImageInput?: string;
   private readonly reserved: boolean;
   private readonly local = new Map<number, AssetRef[]>();
 
@@ -192,7 +193,10 @@ export class MediaBatchRun {
       (last.kind === 'image' && i.status === 'succeeded' && i.taskId && !i.outputs?.length)));
     if (!pending) return;
     if (!manual || pending.endpoint === 'sync/generate') throw unknownOrder();
-    if (last.inputFingerprint === input.inputFingerprint && last.kind === input.kind &&
+    if (pending.taskId && last.kind === 'image' && input.kind === 'image') {
+      this.resumeIndex = pending.index;
+      if (last.inputFingerprint !== input.inputFingerprint) this.priorImageInput = last.inputFingerprint;
+    } else if (last.inputFingerprint === input.inputFingerprint && last.kind === input.kind &&
         last.total === input.total && last.replacementOf === input.replacementOf) {
       this.resumeIndex = pending.index;
     } else {
@@ -251,9 +255,9 @@ export class MediaBatchRun {
         if ((!resume && item.status !== 'unsubmitted') || item.key !== fresh(this.batch!.id, index, item.attempt).key) {
           throw new Error('Invalid media submission.');
         }
-        if (resume?.taskId) return item.key;
+        if (resume?.taskId && !orderId) return item.key;
         item.orderId = orderId;
-        saveLedger(this.file, this.batch!);
+        saveLedger(this.file, this.batch!, item.taskId ? item : undefined);
         return item.key;
       },
       dispatch: (scope: Scope, endpoint: string, body: string, retry = false, uploads?: Attempt['uploads']) => {

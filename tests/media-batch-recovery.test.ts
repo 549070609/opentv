@@ -219,3 +219,91 @@ test('video recovery registers synchronously and never deletes a later owner', a
   assert.equal(observed, 'receipt');
   assert.equal(owners.get(key), 'new owner');
 });
+
+test('cancelling after acceptance and editing the prompt recovers the paid image before a new order', async t => {
+  const { state, studio, run, args, batches } = await fixture(t);
+  const controller = new AbortController();
+  const accepted = Promise.withResolvers<void>();
+  const original = MediaBatchRun.prototype.item;
+  t.mock.method(MediaBatchRun.prototype, 'item', function (this: MediaBatchRun, i: number) {
+    const hooks = original.call(this, i);
+    return { ...hooks, receipt(...values: Parameters<typeof hooks.receipt>) {
+      hooks.receipt(...values);
+      if (values[0] === 'submitted') accepted.resolve();
+    } };
+  });
+  const first = studio.executor.runNode(...args, { signal: controller.signal });
+  await accepted.promise;
+  controller.abort();
+  await assert.rejects(first);
+  await studio.store.updateNode(...args, { data: { prompt: 'updated draft' } });
+  const { node } = await run();
+  assert.equal(node.data.prompt, 'updated draft');
+  assert.equal(node.data.stale, true);
+  assert.notEqual(node.data.takeHistory?.at(-1)?.prompt, 'updated draft');
+  const [batch] = await batches();
+  assert.equal(batch.items[0].outputs?.length, 1);
+  assert.deepEqual(state.requests.map(r => r.key), [batch.id + '-b0-r0']);
+});
+
+test('a transient project receipt failure retries the local write without retrying the POST', async t => {
+  const { studio, args, state, batches } = await fixture(t, 'video');
+  const save = studio.store.addProjectCost.bind(studio.store);
+  let writes = 0;
+  t.mock.method(studio.store, 'addProjectCost', async (...params: Parameters<typeof save>) => {
+    if (params[2]?.status === 'pending' && ++writes === 1) throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+    return save(...params);
+  });
+  await studio.executor.runNode(...args);
+  const [batch] = await batches();
+  assert.equal(writes, 2);
+  assert.deepEqual(state.requests.map(r => r.key), [batch.id + '-b0-r0']);
+});
+
+test('a missing project receipt is restored from the ledger without another video submission', async t => {
+  const { studio, project, args, run, state, batches } = await fixture(t, 'video');
+  t.mock.method(studio.store, 'addProjectCost', async () => {
+    throw Object.assign(new Error('read-only'), { code: 'EROFS' });
+  });
+  await assert.rejects(studio.executor.runNode(...args), /receipt.*task_id/i);
+  t.mock.restoreAll();
+  await run();
+  const [batch] = await batches();
+  const [order] = (await studio.store.getProject(project.id)).videoOrders!;
+  assert.equal(batch.items[0].orderId, order.id);
+  assert.equal(batch.items[0].taskId, order.taskId);
+  assert.equal(order.status, 'saved');
+  assert.deepEqual(state.requests.map(r => r.key), [batch.id + '-b0-r0']);
+});
+
+test('an image task is looked up beyond 24h without exposing its ID to a different workspace', async t => {
+  const { state, sql, run, studio, batches } = await fixture(t);
+  state.imagePollUnauthorized = true;
+  await assert.rejects(run());
+  sql("UPDATE batches SET body=json_set(body, '$.items[0].firstSubmittedAt', 1)");
+  state.imagePollUnauthorized = false;
+  state.workspace = 'different';
+  await studio.providers.getAccountStatus(true);
+  await assert.rejects(run());
+  assert.deepEqual(state.imageLookups, ['img-1']);
+  state.workspace = 'ws_team';
+  await studio.providers.getAccountStatus(true);
+  await run();
+  const [batch] = await batches();
+  assert.deepEqual(state.imageLookups, ['img-1', 'img-1']);
+  assert.deepEqual(state.requests.map(r => r.key), [batch.id + '-b0-r0']);
+});
+
+test('a changed wire fingerprint prevents a same-key replay, including after a new login', async t => {
+  const { state, run, studio, sql, batches } = await fixture(t);
+  state.imageFault = { status: 503, body: {} };
+  await assert.rejects(run());
+  state.imageFault = undefined;
+  sql("UPDATE batches SET body=json_set(body, '$.items[0].requestFingerprint', 'mismatch')");
+  await assert.rejects(run(), /outcome unknown/);
+  await state.switchAccount();
+  await studio.providers.getAccountStatus(true);
+  await assert.rejects(run(), /outcome unknown/);
+  const [batch] = await batches();
+  assert.deepEqual(state.requests.map(r => r.key), [batch.id + '-b0-r0']);
+});
