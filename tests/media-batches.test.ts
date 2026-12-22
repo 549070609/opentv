@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { ProjectStore } from '../server/projects/store.ts';
 import { createWorkflowProviderAdapter } from '../server/providers/store.ts';
 import { WorkflowExecutor } from '../server/workflows/executor.ts';
-import { readMediaBatches, inspectSubmission } from '../server/workflows/media-batches.ts';
+import { MediaBatchRun, readMediaBatches, inspectSubmission } from '../server/workflows/media-batches.ts';
 import { buildRetryIdempotencyKey, deriveOpenDesignUploadKeys } from '../server/providers/media-keys.ts';
 import { createQuotaFixture } from './fixtures/opendesign-quota.ts';
 
@@ -205,11 +206,50 @@ test('changed prompt, workspace or member cannot inherit an attempt from a rejec
   const [edited, previous] = await batches();
   assert.notEqual(edited.inputFingerprint, previous.inputFingerprint);
   assert.notEqual(edited.id, previous.id);
+  state.workspace = 'other';
+  await studio.providers.getAccountStatus(true);
+  await assert.rejects(run());
+  const [moved] = await batches();
+  assert.notEqual(moved.workspaceId, edited.workspaceId);
+  assert.notEqual(moved.id, edited.id);
   await state.switchAccount();
   await studio.providers.getAccountStatus(true);
   await assert.rejects(run());
   const [switched] = await batches();
   assert.notEqual(switched.accountHash, edited.accountHash);
   assert.notEqual(switched.id, edited.id);
-  assert.deepEqual(state.requests.map(r => r.key), [previous, edited, switched].map(b => b.id + '-b0-r0'));
+  assert.deepEqual(state.requests.map(r => r.key), [previous, edited, moved, switched].map(b => b.id + '-b0-r0'));
+});
+
+for (const type of ['image', 'video'] as const) {
+  test(type + ' failed commit immediately before POST leaves the item unsubmitted', async t => {
+    const { run, args, project, batches, state } = await fixture(t, type, 1);
+    const item = MediaBatchRun.prototype.item;
+    t.mock.method(MediaBatchRun.prototype, 'item', function (this: MediaBatchRun, index: number, orderId?: string) {
+      const hooks = item.call(this, index, orderId);
+      return { ...hooks, prepare(scope: Parameters<typeof hooks.prepare>[0]) {
+        const key = hooks.prepare(scope);
+        const file = createHash('sha256').update(JSON.stringify(args.slice(1))).digest('hex');
+        const db = new DatabaseSync(path.join(project.rootDir, '.opentv', 'batches', file));
+        try {
+          db.exec("CREATE TRIGGER fail BEFORE UPDATE ON batches BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+        } finally {
+          db.close();
+        }
+        return key;
+      } };
+    });
+    await assert.rejects(run(), /disk full/);
+    assert.deepEqual(state.requests, []);
+    const [batch] = await batches();
+    assert.equal(batch.items[0].status, 'unsubmitted');
+    assert.equal(batch.items[0].key, batch.id + '-b0-r0');
+  });
+}
+
+test('workflow submissions use the same reservation and each actual platform key', async t => {
+  const { studio, state, batches, args } = await fixture(t, 'image', 2);
+  await studio.executor.runWorkflow(args[0], args[1], { all: true });
+  const [batch] = await batches();
+  assert.deepEqual(state.requests.map(r => r.key), [batch.id + '-b0-r0', batch.id + '-b1-r0']);
 });

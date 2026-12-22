@@ -156,6 +156,7 @@ export interface RunNodeOptions extends ExecutionOptions {
   expectedVideoSpecs?: ExpectedVideoSpecs;
   workflowJobId?: string;
   preRegistered?: boolean;
+  mediaReservations?: import('./media-batches.ts').WorkflowReservations;
   queueTicket?: number;
   queueMaxConcurrency?: number;
   queueAbortSignal?: AbortSignal;
@@ -2335,7 +2336,7 @@ export class WorkflowExecutor {
       const media = this.store.mediaBatches && (effectiveNode.type === 'image' || effectiveNode.type === 'video')
         ? await import('./media-batches.ts') : undefined;
       let batchProject = project;
-      if (media && !workflowRevision && media.needsReservation(effectiveNode, requiredProviderId, options.confirmedVideoOrderId)) {
+      if (media && !options.mediaReservations?.has(nodeId) && media.needsReservation(effectiveNode, requiredProviderId, options.confirmedVideoOrderId)) {
         releaseMedia = media.reserveMediaNode(project.rootDir, canvas.id, nodeId);
         const current = (await readCanvas()).nodes.find(n => n.id === nodeId);
         media.checkMediaSnapshot(targetNode, current);
@@ -2472,7 +2473,7 @@ export class WorkflowExecutor {
           kind: effectiveNode.type, jobId, total: supersededOrder ? 1 : requestedCount,
           inputFingerprint: reviewInputs ? reviewFingerprint(reviewInputs) : '',
           replacementOf: supersededOrder?.id, operation: receipt.completionDigest,
-        }) : undefined;
+        }, Boolean(releaseMedia || options.mediaReservations?.has(nodeId))) : undefined;
       const mediaRoute = { requiredProviderId, providerId: effectiveNode.data.providerId };
       await checkCurrent();
       trace.move('generate');
@@ -4268,6 +4269,7 @@ export class WorkflowExecutor {
                 reportDirection: message => { job = this.upsertJob({ ...job, message }); },
                 jobId: preReg?.jobId,
                 preRegistered: Boolean(preReg),
+                mediaReservations: reservations,
                 signal: preReg ? preReg.controller.signal : signal,
                 queueAbortSignal: stopQueuedController.signal,
                 onQueueEntered,

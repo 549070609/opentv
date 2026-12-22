@@ -40,7 +40,7 @@ export function needsReservation(node: CanvasNode, required?: string, replacemen
   if (node.type !== 'image' && node.type !== 'video') return false;
   const provider = required ?? node.data.providerId;
   return !provider || provider === 'opendesign' || provider === 'opendesign-account' ||
-    node.data.model?.startsWith('opendesign:') || Boolean(replacement && node.data.mode === 'lipsync');
+    node.data.model?.startsWith('opendesign:') || Boolean(replacement);
 }
 
 // A separate SQLite reservation holds the node through provider waits and local saves.
@@ -85,6 +85,8 @@ export class WorkflowReservations {
     const current = new Map(canvas.nodes.map(n => [n.id, n]));
     for (const { node } of this.held.values()) checkMediaSnapshot(node, current.get(node.id));
   }
+
+  has(id: string) { return this.held.has(id); }
 
   release(id: string) {
     this.held.get(id)?.release();
@@ -162,9 +164,11 @@ export class MediaBatchRun {
   private readonly nodeId: string;
   private readonly input: BatchInput;
   private readonly orders?: VideoOrder[];
+  private readonly reserved: boolean;
   private readonly local = new Map<number, AssetRef[]>();
 
-  constructor(project: ProjectMetadata, canvasId: string, nodeId: string, input: BatchInput) {
+  constructor(project: ProjectMetadata, canvasId: string, nodeId: string, input: BatchInput, reserved: boolean) {
+    this.reserved = reserved;
     this.file = location(project.rootDir, canvasId, nodeId);
     this.canvasId = canvasId;
     this.nodeId = nodeId;
@@ -175,6 +179,7 @@ export class MediaBatchRun {
   // Only the resolved account provider (and confirmed Sync replacements) enter here.
   // No raw request, file contents, account name, caller key or credentials on disk.
   private start(scope: Scope) {
+    if (!this.reserved) throw new MediaNodeBusyError();
     if (!scope.accountHash || !this.input.inputFingerprint) throw new Error('Cannot verify media inputs or account.');
     if (this.batch) {
       if (!sameScope(this.batch, scope)) throw new Error('Media account or workspace changed.');
