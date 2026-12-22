@@ -1,3 +1,4 @@
+import { nodeFailure, VideoOrderConfirmationError } from './failure-summary.ts';
 import { classifyNodeStatusPatch, settledIdleStatus } from './node-status.ts';
 import { inputImageMessage, inputImageCode } from '../../shared/content-policy.ts';
 import { imageInputSnapshot, sameImageInputs } from '../../shared/rejected-image.ts';
@@ -763,6 +764,7 @@ export class WorkflowExecutor {
     return incomingNodes.map((incoming) => {
       const prev = existingById.get(incoming.id);
       if (!prev) return incoming;
+      if (incoming.data.batchWarning !== prev.data.batchWarning) incoming = { ...incoming, data: { ...incoming.data, batchWarning: prev.data.batchWarning } };
       if (prev.data.rejectedImage) incoming = { ...incoming, data: { ...incoming.data, rejectedImage: prev.data.rejectedImage } };
       const incomingClaimsActive =
         incoming.data.status === 'running' || incoming.data.status === 'queued';
@@ -917,7 +919,7 @@ export class WorkflowExecutor {
               data: {
                 ...existing.data,
                 status: resolvedStatus,
-                errorCode: undefined,
+                errorCode: undefined, batchWarning: undefined,
                 ...extra,
               },
             };
@@ -2417,7 +2419,7 @@ export class WorkflowExecutor {
         const failedBefore = !guarded && last?.status === 'failed' && videoOrderInputsChanged(last, latest, canvas, requestedNode);
         if (last?.waitTimedOut && !last.supersededBy && !failedBefore && (guarded || options.confirmedVideoOrderId !== last.id)) {
           if (guarded) await receipt.check();
-          throw new NodeValidationError('Confirm a new order on the video node. Another charge may apply. / 请在视频节点确认重新下单，可能重复扣费。');
+          throw new VideoOrderConfirmationError('Confirm a new order on the video node. Another charge may apply. / 请在视频节点确认重新下单，可能重复扣费。', last.taskId);
         }
       }
       if (!inputs && invalidInputs) throw invalidInputs;
@@ -3336,6 +3338,8 @@ export class WorkflowExecutor {
       if (claimed && !priorDispatch && !priorVideoTake && ((!dispatched && !videoOrder) || error instanceof MissingProviderCredentialsError || rejected)) {
         await receipt.release();
       }
+      const possibleCharge = succeededCount > 0 || costUsd !== undefined || !!videoOrder || recovering || (dispatched && !rejected);
+      const warning = requestedCount > 1 && !isCancelled && possibleCharge ? requestedCount : 0;
       // A digest match can reject a reimport before a new job owns the node.
       const refreshImage = imageRejection && !isCancelled && !recovering && imageInputs;
       if ((started || refreshImage) && !(error instanceof CanvasRevisionConflictError)) {
@@ -3348,10 +3352,9 @@ export class WorkflowExecutor {
             errorMessage: isCancelled || error instanceof VideoPendingError ? undefined : msg,
             errorCode: isCancelled ? undefined : imageRejection ? inputImageCode : rejectionCode,
             ...(refreshImage && { rejectedImage: imageInputs }),
+            batchWarning: requestedCount > 1 && !isCancelled ? warning : undefined,
             lastDurationMs: Date.now() - startMs,
-            stale: false,
-            staleReason: undefined,
-            staleSince: undefined,
+            stale: false, staleReason: undefined, staleSince: undefined,
           },
           started ? jobId : targetNode.data.lastJobId,
           revision,
@@ -3369,10 +3372,9 @@ export class WorkflowExecutor {
         ...job,
         status: isCancelled ? 'cancelled' : error instanceof VideoPendingError ? 'waiting' : 'error',
         progress: 100,
-        queueAhead: undefined,
-        queueReason: undefined,
+        queueAhead: undefined, queueReason: undefined,
         ...(isCancelled || error instanceof VideoPendingError ? {} : { error: msg }),
-        message: msg,
+        batchWarning: warning, message: msg,
         finishedAt: new Date().toISOString(),
       });
       if (savedTakeCost > 0) {
@@ -3961,16 +3963,10 @@ export class WorkflowExecutor {
     this.abortControllers.set(jobId, wfController);
 
     let job = this.upsertJob({
-      id: jobId,
-      projectId: project.id,
-      canvasId: initialCanvas.id,
-      kind: 'workflow',
-      cancellable: true,
-      status: 'running',
-      progress: 0,
+      id: jobId, projectId: project.id, canvasId: initialCanvas.id,
+      kind: 'workflow', cancellable: true, status: 'running', progress: 0,
       message: `progress.start:${totalNodes}`,
-      startedAt,
-      runningStartedAt: startedAt,
+      startedAt, runningStartedAt: startedAt,
     });
 
     options.onWorkflowStarted?.(job.id);
@@ -3999,6 +3995,7 @@ export class WorkflowExecutor {
     const unavailable = new Set<string>();
     const recoveredVideos = new Set<string>();
     const failures: string[] = [];
+    const nodeFailures: NonNullable<WorkflowJob['nodeFailures']> = [];
     let unconfirmedVideo: VideoPendingError | undefined; // Reported after the other shots settle.
     const incoming = new Map<string, string[]>();
     for (const edge of scheduled.edges) {
@@ -4055,8 +4052,9 @@ export class WorkflowExecutor {
           // Propagate a failed dependency through the graph, even if a prior take exists.
           if (!recovering(node) && incoming.get(node.id)?.some(id => unavailable.has(id))) {
             unavailable.add(node.id);
+            nodeFailures.push({ nodeId: node.id, reason: 'skipped' });
             await this.setNodeStatus(project.id, initialCanvas.id, node.id, 'error', {
-              errorMessage: '上游节点未完成，已跳过。请先重试失败的上游节点。',
+              batchWarning: 0, errorMessage: '上游节点未完成，已跳过。请先重试失败的上游节点。',
             }, undefined, revision, jobId);
           } else {
             ready.push(node);
@@ -4083,10 +4081,11 @@ export class WorkflowExecutor {
             }
             const problem = message || '请先核对这一镜的首帧与相邻镜头。';
             unavailable.add(id);
+            nodeFailures.push({ nodeId: id, reason: 'other' });
             heldNodes++;
             failures.push(problem);
             await this.setNodeStatus(project.id, initialCanvas.id, id, 'error', {
-              adaptFrameReview: review, errorMessage: problem,
+              adaptFrameReview: review, errorMessage: problem, batchWarning: 0,
             }, undefined, revision, jobId);
             if (stopOnError) throw new Error(problem);
           }
@@ -4358,6 +4357,7 @@ export class WorkflowExecutor {
             }
             executedNodes += 1;
             failedNodes += 1;
+            nodeFailures.push(nodeFailure(node, reason, preReg && this.getJob(preReg.jobId)));
             const detail = { error: reason, ...trace.failureDetails(node.type) };
             firstFailure ??= detail;
             const workspaceFatal = isWorkspaceFatalError(reason);
@@ -4546,7 +4546,7 @@ export class WorkflowExecutor {
         ? `${failures.length} 个节点失败，跳过 ${unavailable.size - failures.length} 个依赖节点。请重试 ${failures[0]}`
         : undefined;
       job = this.upsertJob({
-        ...job,
+        ...job, nodeFailures: nodeFailures.length ? nodeFailures : undefined,
         status: error ? 'error' : 'completed',
         progress: Math.round((succeededNodes / totalNodes) * 100),
         error,
@@ -4580,7 +4580,7 @@ export class WorkflowExecutor {
           ? error.message
           : String(error);
       this.upsertJob({
-        ...job,
+        ...job, nodeFailures: nodeFailures.length ? nodeFailures : undefined,
         status: isCancelled ? 'cancelled' : error instanceof VideoPendingError ? 'waiting' : 'error',
         progress: Math.round((succeededNodes / totalNodes) * 100),
         ...(isCancelled || error instanceof VideoPendingError ? {} : { error: msg }),

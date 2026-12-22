@@ -1,3 +1,4 @@
+import { failureGuide } from '@/i18n/workflow-failure';
 import { editRecoveryId } from '../editRecovery';
 import { LoginButton } from '../../common/LoginButton';
 import { mediaLimitMessage, sanitizeUserErrorMessage } from '@shared/media-limit';
@@ -127,6 +128,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   const isBusy = isActive || isQueued;
   const isUploading = data.uploadState === 'uploading';
   const isError = data.status === 'error';
+  const batchWarning = isError && data.batchWarning;
   const pricingEnabled = useAppStore(s => s.runtimeConfig.featureFlags.pricingPageEnabled);
   const isVideoDownloadFailure = isOpenDesignVideoDownloadError(data.errorMessage);
   const errorHookId = nodeErrorHookId(data.errorCode, isVideoDownloadFailure);
@@ -500,6 +502,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
               <RiErrorWarningLine size={12} className="otv-node-error-icon" />
               <span className="otv-node-error-summary" data-wrap={data.errorCode === 'input_image_rejected' || undefined}>{displayError}</span>
             </div>
+            {!!batchWarning && <span className="otv-batch-warning">{failureGuide[locale].batch(batchWarning)}</span>}
             {errorHookId === 'node_402_topup' && <NodeBalanceCost node={nodeSnapshot} />}
             {rejectedInput && !hasOpenOrder && (
               <Button
