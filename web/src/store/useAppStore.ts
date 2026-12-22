@@ -102,6 +102,7 @@ import type {
 import type { LinkBilling } from '@shared/link-billing';
 import { pricingPageAreas, type OpenPricingPage } from '../tracking/pricing';
 import { api, ApiError, JobCancelledError, observeJobs, type AgentTurnInput, type HealthResponse, type McpConfigResponse } from '../api/client';
+import { homeFilePrompt } from '../i18n/home-files';
 import { matchLanguage, systemLocale, type LanguagePreference, type Locale } from '../i18n/locale';
 import { pricingUnavailable, workspaceUnavailable } from '../i18n/pricingErrors';
 import { buildSettingsPath, buildWorkspacePath, homeTabToPath, type HomeTab, type ViewMode } from '../router/paths';
@@ -2078,12 +2079,13 @@ function createAppStore(
   createProject: async (input) => {
     const lifetime = accountLifetime;
     workspaceNavSeq += 1;
+    const filePrompt = !input.initialPrompt ? homeFilePrompt(get().locale, input.initialFiles) : undefined;
     const { project, canvas, draftScope } = await api.createProject({
       name: input.name,
       kind: input.kind ?? 'short-drama',
       aspectRatio: input.aspectRatio ?? get().defaultAspectRatio,
-      description: input.description, locale: get().locale,
-      initialPrompt: input.initialPrompt, draftId: input.draftId, source: input.source, entryId: input.entryId,
+      description: filePrompt ?? input.description, locale: get().locale,
+      initialPrompt: filePrompt ?? input.initialPrompt, draftId: input.draftId, source: input.source, entryId: input.entryId,
     }, needsDraftScope(get()));
 
     const targetCanvasId = canvas?.id ?? project.activeCanvasId ?? project.canvases?.[0]?.id ?? 'canvas-1';
@@ -2131,12 +2133,9 @@ function createAppStore(
       const effectiveMode = input.mode ?? 'auto';
       const effectivePermissionMode =
         input.permissionMode ?? get().userSettings.permissionMode ?? 'auto';
-      const effectiveContent =
-        input.initialPrompt?.trim() ||
-        `请查看并处理我上传的文件（${uploadedAttachments.map((a) => a.name).join('、')}）。`;
       void get().startAgentTurn(project.id, sessions[0]?.id, {
         canvasId: targetCanvasId,
-        content: effectiveContent,
+        content: input.initialPrompt?.trim() ?? '',
         agentId: input.agentId,
         modelId: input.modelId,
         explicitSettings: input.explicitSettings,
@@ -4412,14 +4411,11 @@ function createAppStore(
     try {
       const expectedRevision = await prepareCanvas(projectId, payload.canvasId);
       if (!expectedRevision) return;
-      const session = await api.enqueueAgentMessage(projectId, sessionId, { ...payload, expectedRevision });
+      const session = await api.enqueueAgentMessage(projectId, sessionId, { ...payload, expectedRevision, locale: get().locale });
       if (newerSession(get(), session)) return;
-      set((state) => ({
-        sessions: {
-          ...state.sessions,
-          [projectId]: (state.sessions[projectId] ?? []).map((s) => (s.id === sessionId ? session : s)),
-        },
-      }));
+      set(state => ({ sessions: { ...state.sessions,
+        [projectId]: (state.sessions[projectId] ?? []).map(s => s.id === sessionId ? session : s),
+      } }));
     } catch (err) {
       get().pushToast(err instanceof Error ? err.message : '加入队列失败', 'error');
     }
@@ -4482,7 +4478,7 @@ function createAppStore(
 
   compactAgentSession: async (projectId, sessionId) => {
     try {
-      const session = await api.compactAgentSession(projectId, sessionId);
+      const session = await api.compactAgentSession(projectId, sessionId, get().locale);
       if (newerSession(get(), session)) return;
       set((state) => ({
         sessions: {
