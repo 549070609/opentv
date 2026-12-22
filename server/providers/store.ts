@@ -2750,7 +2750,7 @@ export class ProviderService {
     if (provider.kind === 'opendesign-account') {
       const scope = await this.getOpenDesignScopeOptions();
       const res = await generateOpenDesignImage({
-        batchItem: req.batchItem,
+        ...(req.batchItem && { batchItem: req.batchItem }),
         beforeDispatch: req.beforeDispatch,
         model: model.id,
         prompt: req.prompt,
@@ -2968,7 +2968,7 @@ export class ProviderService {
     if (provider.kind === 'opendesign-account') {
       const scope = await this.getOpenDesignScopeOptions();
       const res = await generateOpenDesignVideo({
-        batchItem: req.batchItem,
+        ...(req.batchItem && { batchItem: req.batchItem }),
         beforeDispatch: req.beforeDispatch,
         onDispatchRejected: req.onDispatchRejected,
         onTerminalError: req.onTerminalError,
@@ -3534,7 +3534,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
       let imgDirectProgress = false;
       const imgStartedAt = Date.now();
       const res = await service.generateImage({
-        batchItem: input.batchItem,
+        ...(input.batchItem && { batchItem: input.batchItem }),
         upscaleReview: input.upscaleReview,
         beforeResume: input.beforeDispatch,
         beforeDispatch: input.beforeDispatch,
@@ -3603,7 +3603,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
       let vidDirectProgress = false;
       const vidStartedAt = Date.now();
       const res = await service.generateVideo({
-        batchItem: input.batchItem,
+        ...(input.batchItem && { batchItem: input.batchItem }),
         videoReview: input.videoReview, outscale: input.outscale,
         useModelResolution: input.useModelResolution,
         useModelDuration: input.useModelDuration,

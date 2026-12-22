@@ -16,7 +16,7 @@ async function fixture(t: TestContext, type: 'image' | 'video', count: number, e
   const node = createVideoNode('shot', 'Shot', 'test prompt', { batchCount: count });
   if (type === 'image') {
     node.type = 'image';
-    node.data = { label: 'Shot', nodeType: 'image', model: 'opendesign:nano-banana-3',
+    node.data = { label: 'Shot', status: 'idle', nodeType: 'image', model: 'opendesign:nano-banana-3',
       providerId: 'opendesign-account', prompt: 'test prompt', mode: 'text-to-image', batchCount: count };
   }
   await studio.store.updateCanvas(project.id, canvas.id, { nodes: [node] });
@@ -143,4 +143,73 @@ test('confirmed video queue refusal advances only that item and preserves upload
   const keys = deriveOpenDesignUploadKeys(item.key, 'first-frame');
   assert.deepEqual(keys, { initKey: item.key + '-first-frame-init', commitKey: item.key + '-first-frame-commit' });
   assert.ok(Math.max(keys.initKey.length, keys.commitKey.length, buildRetryIdempotencyKey(item.key, 999).length) <= 128);
+});
+
+test('a rejected platform replacement rotates the key and atomically supersedes only after acceptance', async t => {
+  const { studio, state, args, reopen, batches } = await fixture(t, 'video', 3);
+  const [projectId, canvasId, nodeId] = args;
+  await studio.store.addProjectCost(projectId, 0, {
+    id: 'original', taskId: 'edit', accountHash: 'other', canvasId, nodeId, status: 'pending',
+    compatible: { protocol: 'openai-videos', providerId: 'other' },
+    take: { id: 'old', createdAt: '', mode: 'video-to-video', modelId: 'editing', prompt: '' },
+  });
+  const replace = () => reopen().runNode(...args, { confirmedVideoOrderId: 'original' });
+  state.faultHandler = () => ({ status: 422, body: { code: 'invalid_request' } });
+  await assert.rejects(replace());
+  assert.equal((await studio.store.getProject(projectId)).videoOrders![0].supersededBy, undefined);
+  state.faultHandler = undefined;
+  await replace();
+  const [batch] = await batches();
+  assert.equal(batch.total, 1);
+  assert.deepEqual(state.requests.map(r => r.key), [batch.id + '-b0-r0', batch.id + '-b0-r1']);
+  const [original, replacement] = (await studio.store.getProject(projectId)).videoOrders!;
+  assert.equal(original.supersededBy, replacement.id);
+  assert.equal(replacement.taskId, batch.items[0].taskId);
+  assert.equal(batch.items[0].status, 'succeeded');
+});
+
+test('an accepted video with a failed poll is recovered by task ID and reconciled with the batch', async t => {
+  const { state, studio, run, args, reopen, batches } = await fixture(t, 'video', 3);
+  state.pollFailure = { status: 401, body: { error: 'auth_expired' } };
+  await assert.rejects(run());
+  const [pending] = await batches();
+  assert.equal(inspectSubmission(pending, 0, pending, Date.now() + 86_400_000), 'lookup');
+  state.pollFailure = undefined;
+  const recovery = reopen();
+  const order = (await studio.store.getProject(args[0])).videoOrders![0];
+  assert.equal(order.id, pending.items[0].orderId);
+  assert.equal((await recovery.recoverVideoOrder(args[0], order.id)).status, 'saved');
+  const [settled] = await batches();
+  assert.deepEqual(settled.items.map(i => i.status), ['succeeded', 'unsubmitted', 'unsubmitted']);
+  assert.equal(settled.items[0].outputs?.length, 1);
+  assert.deepEqual(state.requests.map(r => r.key), [pending.items[0].key]);
+});
+
+test('a later unknown item stays visible after an earlier saved order and blocks a fresh POST', async t => {
+  const { run, batches, state, args, reopen } = await fixture(t, 'video', 3);
+  state.faultHandler = () => state.videoAttempts.length ? { status: 503, body: {} } : undefined;
+  await assert.rejects(run());
+  const [batch] = await batches();
+  assert.deepEqual(batch.items.map(i => i.status), ['succeeded', 'unknown', 'unsubmitted']);
+  assert.equal(batch.items[0].outputs?.length, 1);
+  await assert.rejects(reopen().runNode(...args), /outcome unknown/);
+  assert.deepEqual(state.requests.map(r => r.key), batch.items.slice(0, 2).map(i => i.key));
+});
+
+test('changed prompt, workspace or member cannot inherit an attempt from a rejected image', async t => {
+  const { run, studio, state, args, batches } = await fixture(t, 'image', 1);
+  state.imageFault = { status: 422, body: {} };
+  await assert.rejects(run());
+  await studio.store.updateNode(...args, { data: { prompt: 'edited' } });
+  await assert.rejects(run());
+  const [edited, previous] = await batches();
+  assert.notEqual(edited.inputFingerprint, previous.inputFingerprint);
+  assert.notEqual(edited.id, previous.id);
+  await state.switchAccount();
+  await studio.providers.getAccountStatus(true);
+  await assert.rejects(run());
+  const [switched] = await batches();
+  assert.notEqual(switched.accountHash, edited.accountHash);
+  assert.notEqual(switched.id, edited.id);
+  assert.deepEqual(state.requests.map(r => r.key), [previous, edited, switched].map(b => b.id + '-b0-r0'));
 });

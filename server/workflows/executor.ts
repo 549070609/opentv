@@ -2002,7 +2002,12 @@ export class WorkflowExecutor {
       ? (await import('./media-batches.ts')).reserveMediaNode(project.rootDir, canvasId, nodeId) : undefined;
     this.activeNodeJobs.set(key, order.id);
     try {
-      return await this.restoreVideoOrder(project, order, new ExecutionRevision());
+      if (!release) return await this.restoreVideoOrder(project, order, new ExecutionRevision());
+      const latest = await this.store.getProject(projectId);
+      const current = latest.videoOrders?.find(o => o.id === orderId && o.taskId === order.taskId);
+      if (!current) throw new Error('Video order changed.');
+      if (current.status === 'failed' || current.status === 'saved') return { status: current.status };
+      return await this.restoreVideoOrder(latest, current, new ExecutionRevision());
     } finally {
       release?.();
       this.activeNodeJobs.delete(key);
@@ -2231,7 +2236,7 @@ export class WorkflowExecutor {
       if (targetNode.type === 'video') {
         throw new NodeValidationError('Video already running. No new order placed. / 视频正在生成，未重复下单。');
       }
-      if (guarded || !options.jobId || this.managed.has(jobId)) {
+      if (guarded || !options.jobId || this.managed.has(jobId) || (this.store.mediaBatches && targetNode.type === 'image')) {
         throw new NodeValidationError(`Node ${nodeId} is already running as job ${active}. Check that job before retrying.`);
       }
     }
@@ -2329,11 +2334,17 @@ export class WorkflowExecutor {
       }
       const media = this.store.mediaBatches && (effectiveNode.type === 'image' || effectiveNode.type === 'video')
         ? await import('./media-batches.ts') : undefined;
-      if (media && !workflowRevision) releaseMedia = media.reserveMediaNode(project.rootDir, canvas.id, nodeId);
+      let batchProject = project;
+      if (media && !workflowRevision && media.needsReservation(effectiveNode, requiredProviderId, options.confirmedVideoOrderId)) {
+        releaseMedia = media.reserveMediaNode(project.rootDir, canvas.id, nodeId);
+        const current = (await readCanvas()).nodes.find(n => n.id === nodeId);
+        media.checkMediaSnapshot(targetNode, current);
+      }
       // Re-read under the node lock. A retry is a status read only, even if
       // the user changed the prompt, model or batch size after the timeout.
       if (targetNode.type === 'video') {
         const latest = await this.store.getProject(project.id);
+        batchProject = latest;
         const order = outstandingVideoOrder(latest, canvas.id, nodeId);
         if (outstanding && order?.id !== outstanding.id) {
           throw new NodeValidationError('Video order changed. Check Jobs again. / 视频订单已变化，请重新核对任务队列。');
@@ -2457,7 +2468,7 @@ export class WorkflowExecutor {
       let resolvedTakeDurationSec: number | undefined;
 
       const batch = media && (effectiveNode.type === 'image' || effectiveNode.type === 'video')
-        ? new media.MediaBatchRun(project, canvas.id, nodeId, {
+        ? new media.MediaBatchRun(batchProject, canvas.id, nodeId, {
           kind: effectiveNode.type, jobId, total: supersededOrder ? 1 : requestedCount,
           inputFingerprint: reviewInputs ? reviewFingerprint(reviewInputs) : '',
           replacementOf: supersededOrder?.id, operation: receipt.completionDigest,
@@ -3995,18 +4006,17 @@ export class WorkflowExecutor {
       };
     };
 
-    const reservations: (() => void)[] = [];
+    let reservations: import('./media-batches.ts').WorkflowReservations | undefined;
     try {
       if (this.store.mediaBatches) {
-        const { reserveMediaNode } = await import('./media-batches.ts');
-        for (const node of levels.flat()) if (node.type === 'image' || node.type === 'video') {
-          reservations.push(reserveMediaNode(project.rootDir, initialCanvas.id, node.id));
-        }
+        reservations = new (await import('./media-batches.ts')).WorkflowReservations();
+        reservations.claim(project.rootDir, initialCanvas.id, levels.flat(), options);
       }
       // Upfront stale-error clearing across all target levels so waiting downstream
       // nodes never display stale red borders or error strips while earlier nodes run.
       const allPlannedIds = new Set(levels.flat().map((n) => n.id));
       const latestAtStart = await this.store.getCanvas(project.id, initialCanvas.id);
+      reservations?.check(latestAtStart);
       const staleErrorClearMap = new Map<
         string,
         { status: (existing: CanvasNode) => NodeStatus; extra: Partial<CanvasNode['data']> }
@@ -4169,6 +4179,7 @@ export class WorkflowExecutor {
               if (entry.startedRun) {
                 return;
               }
+              reservations?.release(node.id);
               if (this.activeNodeJobs.get(nodeExecKey) === childJobId) {
                 this.activeNodeJobs.delete(nodeExecKey);
               }
@@ -4385,6 +4396,7 @@ export class WorkflowExecutor {
               } else failures.push(`${node.data.label} · ${reason instanceof Error ? reason.message : String(reason)}`);
             }
           } finally {
+            reservations?.release(node.id);
             onQueueEntered?.();
           }
         };
@@ -4585,7 +4597,7 @@ export class WorkflowExecutor {
       }
       throw error;
     } finally {
-      for (const release of reservations) release();
+      reservations?.close();
       this.abortControllers.delete(jobId);
     }
   }

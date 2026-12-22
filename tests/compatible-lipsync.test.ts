@@ -1,4 +1,6 @@
 import fs from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { readMediaBatches } from '../server/workflows/media-batches.ts';
 import { syncBuiltinESMExports } from 'node:module';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -88,7 +90,7 @@ async function setup(t: TestContext) {
   await writeFile(file, video);
   await writeFile(voice, audio);
   const calls: string[] = [];
-  const state = { status: 'COMPLETED', outputUrl, id: 'job_1', http: 200, dispatches: 0, downloads: 0, output };
+  const state = { keys: [] as string[], status: 'COMPLETED', outputUrl, id: 'job_1', http: 200, dispatches: 0, downloads: 0, output };
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     if (url === outputUrl) {
       state.downloads++;
@@ -111,6 +113,7 @@ async function setup(t: TestContext) {
       assert.deepEqual(JSON.parse(String(body.get('options'))), { sync_mode: 'trim' });
       assert.equal((body.get('audio') as File).size, audio.length);
       assert.equal((body.get('video') as File).name, 'video.mp4');
+      state.keys.push(headers.get('Idempotency-Key')!);
       assert.match(headers.get('Idempotency-Key')!, /^[0-9a-f]{64}$/);
       return Response.json({ id: state.id, status: 'PENDING' }, { status: state.http });
     }
@@ -624,3 +627,30 @@ for (const stopOnError of [true, false]) for (const mode of ['text-to-video', un
     assert.deepEqual(calls, []);
   });
 }
+
+test('Sync replacement advances its hashed key only after an explicit rejection', async t => {
+  const { dir, service, state, req } = await setup(t);
+  const store = new ProjectStore(dir, {}, { OPENTV_MEDIA_BATCHES: '1' });
+  const { project, canvas } = await store.createProject({ name: 'Sync replacement' });
+  const inputAssets = [
+    await store.saveAssetBuffer(project.id, { buffer: video, kind: 'video', filename: 'clip.mp4' }),
+    await store.saveAssetBuffer(project.id, { buffer: audio, kind: 'audio', filename: 'voice.wav' }),
+  ];
+  const { node } = await store.addNode(project.id, canvas.id, { type: 'video', data: { model, providerId, mode: 'lipsync', inputAssets } });
+  await store.addProjectCost(project.id, 0, {
+    id: 'original', taskId: 'edit', status: 'pending', accountHash: 'other', canvasId: canvas.id, nodeId: node.id,
+    compatible: { protocol: 'openai-videos', providerId: 'other' },
+    take: { id: 'old', createdAt: '', mode: 'video-to-video', modelId: 'editing', prompt: '' },
+  });
+  const run = () => new WorkflowExecutor(store, createWorkflowProviderAdapter(service)).runNode(project.id, canvas.id, node.id, {
+    confirmedVideoOrderId: 'original',
+    expectedVideoSpecs: { [node.id]: { durationSec: 5, resolution: '720p', syncBinding: req.syncBinding } },
+  });
+  state.http = 422;
+  await assert.rejects(run(), /422/);
+  state.http = 200;
+  await run();
+  const [batch] = readMediaBatches(await store.getProject(project.id), canvas.id, node.id);
+  assert.equal(batch.items[0].status, 'succeeded');
+  assert.deepEqual(state.keys, [0, 1].map(i => createHash('sha256').update(batch.id + '-b0-r' + i).digest('hex')));
+});

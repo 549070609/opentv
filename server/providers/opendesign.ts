@@ -3409,7 +3409,6 @@ export async function generateOpenDesignVideo(opts: OpenDesignVideoOptions): Pro
         submittedTaskId = submitted.task_id;
       }
 
-      opts.batchItem?.receipt('submitted', submittedTaskId);
       currentGeneration()?.accepted(submittedTaskId!);
       permit.markAccepted();
       activePayload = payload;
@@ -3436,7 +3435,11 @@ export async function generateOpenDesignVideo(opts: OpenDesignVideoOptions): Pro
   };
   let task: Record<string, any>;
   try {
-    await opts.onReceipt?.({ ...receipt, status: 'pending' }, activeSpec!);
+    try {
+      await opts.onReceipt?.({ ...receipt, status: 'pending' }, activeSpec!);
+    } finally {
+      opts.batchItem?.receipt('submitted', submittedTaskId);
+    }
     await opts.onQueueState?.({ status: 'running', reason: 'accepted' });
     opts.onProgress?.(
       15,
