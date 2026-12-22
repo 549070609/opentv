@@ -28,7 +28,12 @@ import {
   testTelaConnection,
   validateHttpEndpointUrl,
 } from './h3-tela.ts';
-import { matchingComfyMime, readComfyHistoryEntry } from './comfy-output.ts';
+import {
+  type ComfyHistoryOutputItem,
+  extractComfyOutputs,
+  matchingComfyMime,
+  readComfyHistoryEntry,
+} from './comfy-output.ts';
 import { buildLocalVideoModels } from './local-video-models.ts';
 export { buildH3NcnnArgs, computeH3NcnnDimensions, hasH3NcnnWeights, resolveH3NcnnConfig };
 export { DEFAULT_TELA_URL, isTelaEndpointUrl, pickTelaCheckpointId, validateHttpEndpointUrl };
@@ -532,38 +537,6 @@ async function buildComfyVideoWorkflow(opts: {
   return workflow;
 }
 
-interface ComfyHistoryOutputItem {
-  filename?: string;
-  subfolder?: string;
-  type?: string;
-  format?: string;
-}
-
-function extractComfyOutputs(
-  historyEntry: Record<string, unknown>,
-  preferImages = false,
-): ComfyHistoryOutputItem[] {
-  const outputsObj = historyEntry.outputs as Record<string, Record<string, unknown>> | undefined;
-  if (!outputsObj || typeof outputsObj !== 'object') return [];
-
-  const keys = preferImages
-    ? ['images', 'files', 'gifs', 'videos', 'video']
-    : ['videos', 'video', 'gifs', 'files', 'images'];
-
-  const found: ComfyHistoryOutputItem[] = [];
-  for (const nodeOut of Object.values(outputsObj)) {
-    if (!nodeOut || typeof nodeOut !== 'object') continue;
-    for (const k of keys) {
-      const list = nodeOut[k];
-      if (!Array.isArray(list)) continue;
-      for (const item of list) {
-        if (item && typeof item === 'object' && typeof (item as ComfyHistoryOutputItem).filename === 'string') { const candidate = item as ComfyHistoryOutputItem; const key = `${candidate.type || 'output'}\0${candidate.subfolder || ''}\0${candidate.filename}`; if (!found.some((existing) => `${existing.type || 'output'}\0${existing.subfolder || ''}\0${existing.filename}` === key)) found.push(candidate); }
-      }
-    }
-  }
-  return found;
-}
-
 async function runComfyPromptAndDownload(opts: {
   baseUrl: string;
   apiKey?: string;
@@ -638,10 +611,21 @@ async function runComfyPromptAndDownload(opts: {
     throw new Error(`Local generation timed out waiting for job ${promptId}`);
   }
 
+  // LoadVideo echoes the source and edit nodes emit intermediate MP4s.
+  // Try saved clips first, keeping the original order within each group.
+  let firstPreview: ComfyHistoryOutputItem | undefined;
+  if (!opts.preferImages) {
+    const clips = outputItems.filter(item => item.type !== 'input');
+    const previews = clips.filter(item => item.type === 'temp');
+    firstPreview = previews[0];
+    outputItems = [...clips.filter(item => item.type !== 'temp'), ...previews];
+  }
+
   const outputs: LocalMediaOutput[] = [];
   let formalDownloadFailure: Error | undefined, invalidFormalOutput: Error | undefined, tempDownloadFailure: Error | undefined;
   for (const item of outputItems) {
-    const filename = item.filename!, itemType = item.type || 'output', isPreview = itemType !== 'output';
+    if (item === firstPreview && outputs.length) break;
+    const filename = item.filename, itemType = item.type || 'output', isPreview = itemType !== 'output';
     const qs = new URLSearchParams({
       filename,
       subfolder: item.subfolder || '',
