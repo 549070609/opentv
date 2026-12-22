@@ -1,5 +1,7 @@
+import type { ImageGenerationRequest } from './image-request.ts';
+export type { ImageGenerationRequest };
 import { videoUpscaleProtocol } from '../../shared/video-upscale.ts';
-import { runwayModel, runwayVideoModel, runwayProviderId, runwayUrl, usesRunway, type UpscaleReview } from '../../shared/runway.ts';
+import { runwayModel, runwayVideoModel, runwayProviderId, runwayUrl, usesRunway } from '../../shared/runway.ts';
 import type { ProviderGatewayLike } from '../workflows/executor.ts';
 import { validateVideoRequest, type VideoGenerationRequest } from './video-request.ts';
 export type { VideoGenerationRequest } from './video-request.ts';
@@ -185,31 +187,6 @@ export interface TextGenerationResult extends AtlasTextResponse {
   modelId: string;
   providerId: string;
   estimatedCostUsd: number;
-}
-
-export interface ImageGenerationRequest {
-  upscaleReview?: UpscaleReview;
-  beforeResume?: () => Promise<void>;
-  resolvedMask?: NodeModelValidationContext['resolvedMask'];
-  beforeDispatch?: () => Promise<void>;
-  requiredProviderId?: string;
-  model?: string;
-  providerId?: string;
-  prompt: string;
-  negativePrompt?: string;
-  aspectRatio?: string;
-  resolution?: string;
-  background?: 'auto' | 'opaque' | 'transparent';
-  outscale?: number;
-  mode?: string;
-  referenceImages?: Array<string | Buffer>;
-  consistencyImagePaths?: string[];
-  extraParams?: Record<string, unknown>;
-  saveToPath?: string;
-  idempotencyKey?: string;
-  onProgress?: (status: string) => void | Promise<void>;
-  onProgressUpdate?: (progress: number, message?: string) => void;
-  signal?: AbortSignal;
 }
 
 export interface AudioGenerationRequest {
@@ -2773,6 +2750,7 @@ export class ProviderService {
     if (provider.kind === 'opendesign-account') {
       const scope = await this.getOpenDesignScopeOptions();
       const res = await generateOpenDesignImage({
+        batchItem: req.batchItem,
         beforeDispatch: req.beforeDispatch,
         model: model.id,
         prompt: req.prompt,
@@ -2990,6 +2968,7 @@ export class ProviderService {
     if (provider.kind === 'opendesign-account') {
       const scope = await this.getOpenDesignScopeOptions();
       const res = await generateOpenDesignVideo({
+        batchItem: req.batchItem,
         beforeDispatch: req.beforeDispatch,
         onDispatchRejected: req.onDispatchRejected,
         onTerminalError: req.onTerminalError,
@@ -3555,6 +3534,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
       let imgDirectProgress = false;
       const imgStartedAt = Date.now();
       const res = await service.generateImage({
+        batchItem: input.batchItem,
         upscaleReview: input.upscaleReview,
         beforeResume: input.beforeDispatch,
         beforeDispatch: input.beforeDispatch,
@@ -3623,6 +3603,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
       let vidDirectProgress = false;
       const vidStartedAt = Date.now();
       const res = await service.generateVideo({
+        batchItem: input.batchItem,
         videoReview: input.videoReview, outscale: input.outscale,
         useModelResolution: input.useModelResolution,
         useModelDuration: input.useModelDuration,

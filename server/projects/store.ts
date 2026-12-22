@@ -410,18 +410,7 @@ async function writeNewCanvas(file: string, canvas: CanvasDocument) {
   await writeJsonAtomic(file, canvas);
 }
 
-// Recovery identity and guarded execution state stay on the server.
-export function clientProject(project: ProjectMetadata) {
-  if (!project.videoOrders) return project;
-  return {
-    ...project,
-    videoOrders: project.videoOrders.map(({ id, jobId, taskId, workspaceId, canvasId, nodeId, status, waitTimedOut, actualCostUsd, inputKey, supersededBy, take, compatible }) => ({
-      id, jobId, taskId, workspaceId, canvasId, nodeId, status, waitTimedOut, actualCostUsd, inputKey, supersededBy,
-      take: { modelId: take?.modelId, ...(compatible?.protocol === 'openai-videos' && take?.mode === 'video-to-video' && { mode: take.mode }) },
-      compatible: compatible && { providerId: compatible.providerId, protocol: compatible.protocol },
-    })),
-  };
-}
+export { clientProject } from './video-order.ts';
 
 export interface UserDataScope {
   accountId: string;
@@ -485,10 +474,13 @@ export class ProjectStore {
     return (await import('./default-names.ts')).creationNames(locale, this.settingsLocale);
   }
 
-  constructor(projectsRoot?: string, options: { hosted?: boolean; settingsLocale?: () => Promise<string | undefined> } = {}) {
+  readonly mediaBatches: boolean;
+
+  constructor(projectsRoot?: string, options: { hosted?: boolean; settingsLocale?: () => Promise<string | undefined> } = {}, env: NodeJS.ProcessEnv = process.env) {
+    this.mediaBatches = env.OPENTV_MEDIA_BATCHES === '1';
     this.settingsLocale = options.settingsLocale;
     this.hosted = options.hosted ?? false;
-    this.projectsRoot = path.resolve(projectsRoot ?? process.env.OPENTV_PROJECTS_DIR ?? path.join(os.homedir(), 'OpenTVProjects'));
+    this.projectsRoot = path.resolve(projectsRoot ?? env.OPENTV_PROJECTS_DIR ?? path.join(os.homedir(), 'OpenTVProjects'));
   }
 
   // The server and standalone MCP share files but have independent queues.
@@ -786,7 +778,7 @@ export class ProjectStore {
   }
 
   // Keep the receipt and its first settlement in one atomic project write.
-  async addProjectCost(projectId: string, deltaUsd: number, order?: VideoOrder): Promise<ProjectMetadata> {
+  async addProjectCost(projectId: string, deltaUsd: number, order?: VideoOrder, replaces?: string): Promise<ProjectMetadata> {
     if (!order && (!Number.isFinite(deltaUsd) || deltaUsd <= 0)) return this.getProject(projectId);
     return this.withProjectLock(projectId, async () => {
       const project = await this.getProject(projectId);
@@ -801,6 +793,10 @@ export class ProjectStore {
         }
         if (previous?.status === 'saved' || previous?.status === 'failed' || (previous?.status === 'succeeded' && order.status === 'pending')) return project;
         if (previous?.status === 'succeeded' || order.status !== 'succeeded') deltaUsd = 0;
+        if (replaces) {
+          const original = orders.find(o => o.id === replaces && o.nodeId === order.nodeId && o.canvasId === order.canvasId);
+          if (original) original.supersededBy = order.jobId ?? order.id;
+        }
         if (previous) orders[index] = { ...order, supersededBy: order.supersededBy ?? previous.supersededBy };
         else orders.push(order);
       }

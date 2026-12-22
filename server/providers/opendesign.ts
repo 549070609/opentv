@@ -1,3 +1,5 @@
+import { buildRetryIdempotencyKey, deriveOpenDesignUploadKeys } from './media-keys.ts';
+export { deriveOpenDesignUploadKeys };
 import { parseVideoTokenRates, withoutPrice } from './catalog-pricing.ts';
 import { confirmedMediaQuote, CREDITS_PER_USD } from '../../shared/media-estimate.ts';
 import { draftScope } from '../../shared/canvas-drafts.ts';
@@ -2407,17 +2409,6 @@ async function listOpenDesignMediaModels(
   return models;
 }
 
-export function deriveOpenDesignUploadKeys(
-  taskKey: string,
-  slot: string,
-): { initKey: string; commitKey: string } {
-  const prefix = `${taskKey.trim()}-${slot}`;
-  return {
-    initKey: `${prefix}-init`,
-    commitKey: `${prefix}-commit`,
-  };
-}
-
 async function uploadOpenDesignReference(
   apiBase: string,
   token: string,
@@ -2826,20 +2817,12 @@ export function buildOpenDesignImagePayload(
   };
 }
 
-export async function generateOpenDesignImage(opts: {
-  beforeDispatch?: () => Promise<void>;
-  onProgress?: (progress: number, message?: string) => void;
-  model: string;
-  prompt: string;
-  aspectRatio?: string;
-  resolution?: string;
-  background?: 'auto' | 'opaque' | 'transparent';
-  referenceImages?: Array<string | Buffer>;
-  idempotencyKey?: string;
-  workspaceId?: string;
-  workspaceByUser?: Record<string, string>;
-  signal?: AbortSignal;
-}): Promise<{ urls: string[]; taskId: string; actualCostUsd?: number; resolution?: string }> {
+function batchScope(auth: VideoAuth) {
+  if (!auth.userId && !auth.email) throw new Error('Cannot confirm the billing account.');
+  return { accountHash: videoAccountHash(auth), workspaceId: auth.workspaceId };
+}
+
+export async function generateOpenDesignImage(opts: import('./image-request.ts').OpenDesignImageOptions): Promise<{ urls: string[]; taskId: string; actualCostUsd?: number; resolution?: string }> {
   const scopeOpts: GetAccountStatusOptions | undefined =
     opts.workspaceId || opts.workspaceByUser
       ? { workspaceId: opts.workspaceId, workspaceByUser: opts.workspaceByUser }
@@ -2847,7 +2830,7 @@ export async function generateOpenDesignImage(opts: {
   const auth = await getOpenDesignBearer(scopeOpts, undefined, true);
   if (!auth) throw new MissingProviderCredentialsError('OpenDesign account is not signed in');
   const modelId = stripProviderPrefix(opts.model);
-  const taskKey = opts.idempotencyKey?.trim() || randomUUID();
+  const taskKey = opts.batchItem?.prepare(batchScope(auth)) ?? (opts.idempotencyKey?.trim() || randomUUID());
   const headers = {
     Authorization: `Bearer ${auth.token}`,
     'Content-Type': 'application/json',
@@ -2889,13 +2872,20 @@ export async function generateOpenDesignImage(opts: {
 
   currentGeneration()?.move('submit');
   const { submitImageWithRecovery } = await import('./media-recovery.ts');
+  const body = JSON.stringify(payload);
+  let retry = false;
   const submitRes = await submitImageWithRecovery(
-    `${auth.apiUrl}${endpoint}`, headers, JSON.stringify(payload),
+    `${auth.apiUrl}${endpoint}`, headers, body,
     async () => {
       await opts.beforeDispatch?.();
       checkChargeAccount(cachedStatus?.status, auth.workspaceId);
+      if (opts.batchItem) headers['Idempotency-Key'] = opts.batchItem.dispatch(batchScope(auth), endpoint, body, retry);
     },
-    opts.signal, () => opts.onProgress?.(12, 'progress.retryImage'),
+    opts.signal, () => {
+      opts.batchItem?.receipt('failed');
+      retry = true;
+      opts.onProgress?.(12, 'progress.retryImage');
+    },
   );
   let imageTaskId: string | undefined;
   if (!submitRes.ok) {
@@ -2904,6 +2894,7 @@ export async function generateOpenDesignImage(opts: {
     if (parsed409?.isUnknownState && parsed409.taskId) {
       imageTaskId = parsed409.taskId;
     } else {
+      if ([400, 401, 402, 403, 413, 415, 422, 429].includes(submitRes.status)) opts.batchItem?.receipt('failed');
       throw new OpenDesignMediaError('image', submitRes.status, errText, auth.workspaceId);
     }
   } else {
@@ -2912,6 +2903,7 @@ export async function generateOpenDesignImage(opts: {
   }
   if (!imageTaskId) throw new Error('OpenDesign did not return task_id');
 
+  opts.batchItem?.receipt('submitted', imageTaskId);
   currentGeneration()?.accepted(imageTaskId);
   opts.onProgress?.(18, 'progress.submitImage');
   const task = await pollOpenDesignTask(
@@ -2921,9 +2913,10 @@ export async function generateOpenDesignImage(opts: {
     opts.signal,
     auth.workspaceId,
     'image',
-    undefined,
+    opts.batchItem ? async () => opts.batchItem?.receipt('failed') : undefined,
     opts.onProgress,
   );
+  opts.batchItem?.receipt('succeeded');
   const actualCostUsd = extractUpstreamCostUsd(task);
   currentGeneration()?.recordCharge(actualCostUsd);
   opts.onProgress?.(92, 'progress.downloadImage');
@@ -3156,15 +3149,6 @@ export interface VideoQueueStateEvent {
   reason?: 'slot_wait' | 'rate_limited_requeue' | 'accepted' | 'direct';
 }
 
-function buildRetryIdempotencyKey(baseKey: string, attempt: number): string {
-  if (attempt <= 0) return baseKey;
-  const suffix = `:q${attempt}`;
-  if (baseKey.length + suffix.length <= 128) return `${baseKey}${suffix}`;
-  const digest = createHash('sha256').update(baseKey).digest('hex').slice(0, 16);
-  const maxPrefix = Math.max(1, 128 - suffix.length - digest.length - 1);
-  return `${baseKey.slice(0, maxPrefix)}-${digest}${suffix}`;
-}
-
 export async function generateOpenDesignVideo(opts: OpenDesignVideoOptions): Promise<{ buffers: Buffer[]; taskId: string; actualCostUsd?: number; resolution?: string; duration?: number }> {
   const treatFirstImageAsStyleRef = Boolean(opts.video && !opts.lastImage);
   currentGeneration()?.frames(!!opts.image && !treatFirstImageAsStyleRef, !!opts.lastImage);
@@ -3189,7 +3173,7 @@ export async function generateOpenDesignVideo(opts: OpenDesignVideoOptions): Pro
     throw new Error(`Cannot confirm video-extend support for "${modelId}" in the OpenDesign catalog.`);
   }
   checkVideoImages(modelId, frameCount, referenceCount, modelDesc, Boolean(opts.video));
-  const baseTaskKey = opts.idempotencyKey?.trim() || randomUUID();
+  const baseTaskKey = opts.batchItem?.prepare(batchScope(initialAuth)) ?? (opts.idempotencyKey?.trim() || randomUUID());
   const queue = opts.videoQueue ?? getOpenDesignVideoQueue();
   const bucketKey = buildOpenDesignVideoQueueKey({
     apiUrl: initialAuth.apiUrl,
@@ -3258,6 +3242,9 @@ export async function generateOpenDesignVideo(opts: OpenDesignVideoOptions): Pro
         activeAuth = freshAuth;
       }
 
+      if (opts.batchItem && (initialAuth.workspaceId !== activeAuth.workspaceId || videoAccountHash(initialAuth) !== videoAccountHash(activeAuth))) {
+        throw new Error('Media account or workspace changed.');
+      }
       const currentScopeKey = buildOpenDesignVideoQueueKey({
         apiUrl: activeAuth.apiUrl,
         workspaceId: activeAuth.workspaceId,
@@ -3357,25 +3344,28 @@ export async function generateOpenDesignVideo(opts: OpenDesignVideoOptions): Pro
       await opts.beforeDispatch?.({ workspaceId: activeAuth.workspaceId }, spec);
       checkChargeAccount(cachedStatus?.status, activeAuth.workspaceId);
 
+      const body = JSON.stringify(payload);
+      const submitUrl = `${activeAuth.apiUrl}/api/v1/media/videos/tasks`;
       const postHeaders = {
         Authorization: `Bearer ${activeAuth.token}`,
         'Content-Type': 'application/json',
-        'Idempotency-Key': buildRetryIdempotencyKey(baseTaskKey, attempt),
+        'Idempotency-Key': opts.batchItem?.dispatch(batchScope(activeAuth), new URL(submitUrl).pathname, body, attempt > 0)
+          ?? buildRetryIdempotencyKey(baseTaskKey, attempt),
         ...buildOpenDesignWorkspaceHeaders(activeAuth.workspaceId),
       };
       const images = payload.images ?? [];
       currentGeneration()?.frames(images.some(i => i.role === 'first_frame'), images.some(i => i.role === 'last_frame'));
       currentGeneration()?.move('submit');
-      const submitRes = await amrFetch(`${activeAuth.apiUrl}/api/v1/media/videos/tasks`, {
+      const submitRes = await amrFetch(submitUrl, {
         method: 'POST',
-        headers: postHeaders,
-        body: JSON.stringify(payload),
+        headers: postHeaders, body,
         signal: opts.signal ?? AbortSignal.timeout(90_000),
       }).catch(unknownSubmission);
 
       currentGeneration()?.response(submitRes.status);
       if (!submitRes.ok) {
         const errText = await submitRes.text().catch(() => '');
+        if ([400, 401, 402, 403, 413, 415, 422, 429].includes(submitRes.status)) opts.batchItem?.receipt('failed');
         const retryAfterMs = parseRetryAfterMs(submitRes.headers.get('retry-after'));
         const parsed409 = submitRes.status === 409 ? parseUnknownRequestState(errText) : undefined;
         if (parsed409?.isUnknownState) {
@@ -3419,6 +3409,7 @@ export async function generateOpenDesignVideo(opts: OpenDesignVideoOptions): Pro
         submittedTaskId = submitted.task_id;
       }
 
+      opts.batchItem?.receipt('submitted', submittedTaskId);
       currentGeneration()?.accepted(submittedTaskId!);
       permit.markAccepted();
       activePayload = payload;
@@ -3461,7 +3452,10 @@ export async function generateOpenDesignVideo(opts: OpenDesignVideoOptions): Pro
         opts.signal,
         activeAuth.workspaceId,
         'video',
-        async () => opts.onReceipt?.({ ...receipt, status: 'failed' }, activeSpec!),
+        async () => {
+          await opts.onReceipt?.({ ...receipt, status: 'failed' }, activeSpec!);
+          opts.batchItem?.receipt('failed');
+        },
         opts.onProgress,
         submittedTaskId, Boolean(opts.recoverableOrder && (activeAuth.userId || activeAuth.email)),
       );
@@ -3487,6 +3481,7 @@ export async function generateOpenDesignVideo(opts: OpenDesignVideoOptions): Pro
   const actualCostUsd = videoCost(task);
   currentGeneration()?.recordCharge(actualCostUsd);
   await opts.onReceipt?.({ ...receipt, status: 'succeeded', actualCostUsd }, activeSpec!);
+  opts.batchItem?.receipt('succeeded');
   opts.onProgress?.(92, 'progress.downloadVideo');
   const buf = await generationStep('download', () => downloadVideo(taskUrl, activeAuth, opts.signal,
     () => opts.onProgress?.(92, 'progress.retryVideo'),

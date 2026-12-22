@@ -14,7 +14,7 @@ import { readBoundedResponse } from '../projects/prism-templates.ts';
 import { proxyOptions } from './compatible-proxy.ts';
 import { compatibleFetch } from './compatible.ts';
 import type { VideoGenerationRequest } from './store.ts';
-import { acceptedVideo, submitVideoOnce, videoForm, type VideoLookup, type VideoSubmissions } from './video-submission.ts';
+import { acceptedVideo, submitVideoOnce, videoChannelHash, videoForm, type VideoLookup, type VideoSubmissions } from './video-submission.ts';
 
 type Options = VideoGenerationRequest & {
   providerId: string; baseUrl: string; apiKey: string; model: string; descriptor: ModelDescriptor;
@@ -135,7 +135,17 @@ export async function generateSyncVideo(opts: Options, tasks: VideoSubmissions) 
       rejected();
       throw error;
     }
-    initial = await request(url, apiKey, signal, { body, idempotencyKey, rejected });
+    const item = opts.editReplacement && opts.batchItem;
+    const scope = { accountHash: videoChannelHash(providerId, 'sync-lipsync', opts.baseUrl, apiKey) };
+    item?.prepare(scope);
+    const key = item?.dispatch(scope, 'sync/generate', identity) ?? idempotencyKey;
+    initial = await request(url, apiKey, signal, {
+      body, idempotencyKey: key, rejected: () => {
+        rejected();
+        item?.receipt('failed');
+      },
+    });
+    item?.receipt('submitted', initial.id);
     return initial.id;
   });
   return acceptedVideo(opts, tasks, 'sync-lipsync', id, signal, ctx => lookupSyncVideo(ctx, id, ffmpeg, durationSec, initial));

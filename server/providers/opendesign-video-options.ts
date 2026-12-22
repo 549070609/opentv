@@ -3,6 +3,7 @@ import type { BeforeVideoDispatch, VideoQueueStateEvent, VideoReceipt } from './
 import type { OpenDesignVideoQueue } from './opendesign-video-queue.ts';
 
 export interface OpenDesignVideoOptions {
+  batchItem?: import('../workflows/media-batches.ts').MediaBatchItem;
   beforeDispatch?: BeforeVideoDispatch;
   onDispatchRejected?: () => void;
   onTerminalError?: (error: unknown) => void;

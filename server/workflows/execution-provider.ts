@@ -3,7 +3,7 @@ import { referenceProtocol } from '../../shared/video-references.ts';
 import { videoUpscaleProtocol } from '../../shared/video-upscale.ts';
 import { syncBindingProvider } from '../../shared/sync-lipsync.ts';
 import type { ExpectedVideoSpecs } from '../../shared/workflow-scope.ts';
-import { usesRunway } from '../../shared/runway.ts';
+import { usesRunway, type UpscaleReview } from '../../shared/runway.ts';
 import type { ProviderGatewayLike } from './executor.ts';
 import { assertValidMediaInputs, type MediaInputCheckItem } from '../media/validate-media.ts';
 import { NodeValidationError } from '../../shared/node-validation.ts';
@@ -83,6 +83,7 @@ export interface VideoEditInputs {
 }
 
 export interface WorkflowVideoInput {
+  batchItem?: import('../workflows/media-batches.ts').MediaBatchItem;
   videoReview?: import('../../shared/video-upscale.ts').VideoUpscaleReview;
   outscale?: number;
   syncBinding?: string;
@@ -157,4 +158,54 @@ export async function validateBindings(gateway: ProviderGatewayLike, nodes: Canv
     }
   }
   return bindings;
+}
+
+export interface GenerationGateway {
+  generateText(input: {
+    beforeDispatch?: () => Promise<void>;
+    model?: string;
+    providerId?: string;
+    conversationKey?: string;
+    prompt: string;
+    systemPrompt?: string;
+    temperature?: number;
+    maxTokens?: number;
+    responseFormatJson?: boolean;
+    signal?: AbortSignal;
+  }): Promise<{
+    text: string;
+    model: string;
+    providerId?: string;
+    costUsd?: number;
+  }>;
+
+  generateImage(input: {
+    batchItem?: import('./media-batches.ts').MediaBatchItem;
+    upscaleReview?: UpscaleReview;
+    beforeDispatch?: () => Promise<void>;
+    requiredProviderId?: string;
+    model?: string;
+    providerId?: string;
+    prompt: string;
+    negativePrompt?: string;
+    aspectRatio?: AspectRatio;
+    resolution?: string;
+    background?: 'auto' | 'opaque' | 'transparent';
+    outscale?: number;
+    resolvedMask?: NodeModelValidationContext['resolvedMask'];
+    imagePaths?: string[];
+    consistencyImagePaths?: string[];
+    seed?: number;
+    mode?: string;
+    idempotencyKey?: string;
+    onProgress?: (progress: number, message?: string) => void;
+    signal?: AbortSignal;
+  }): Promise<{
+    outputs: GeneratedMediaOutput[];
+    model: string;
+    providerId?: string;
+    costUsd?: number;
+    imageEdited?: boolean;
+    imageSizeOmitted?: boolean;
+  }>;
 }

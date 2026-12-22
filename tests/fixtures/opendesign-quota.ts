@@ -24,6 +24,7 @@ interface MockVideoAttempt {
 }
 
 interface QuotaFixtureOptions {
+  mediaBatches?: boolean;
   videoQuota?: number;
   missingAssets?: boolean;
   unpricedDownloadFailure?: boolean;
@@ -71,6 +72,8 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
     uploadInits: [] as Array<{ idempotencyKey?: string; assetId: string }>,
     uploadPuts: 0,
     uploadCommits: 0,
+    requests: [] as { url: string; method: string; body: string; key?: string; workspace?: string; contentType?: string }[],
+    imageFault: undefined as { status: number; body: unknown } | undefined,
     imageTasks: 0,
     imagePollUnauthorized: false,
     onVideoAccepted: undefined as ((taskId: string, prompt: string) => void) | undefined,
@@ -217,7 +220,10 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
     if (opts.missingAssets && url === '/api/v1/media/audio/tasks/sound-1') return json({ status: 'succeeded', actual_cost_usd: 0.03 });
     if (req.method === 'POST' && url === '/api/v1/media/images/generations') {
       if (auth !== `Bearer ${controlKey}`) return json({ error: 'unauthorized' }, 401);
-      for await (const _chunk of req) { /* drain */ }
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      state.requests.push({ url, method: req.method, body, key: idempotencyKey, workspace: wsHeader, contentType: req.headers['content-type'] });
+      if (state.imageFault) return json(state.imageFault.body, state.imageFault.status);
       const id = `img-${++state.imageTasks}`;
       state.onImageSubmitted?.();
       return json({ task_id: id });
@@ -245,6 +251,7 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
       if (auth !== `Bearer ${controlKey}`) return json({ error: 'unauthorized' }, 401);
       let raw = '';
       for await (const chunk of req) raw += chunk;
+      state.requests.push({ url, method: req.method, body: raw, key: idempotencyKey, workspace: wsHeader, contentType: req.headers["content-type"] });
       const body = JSON.parse(raw) as {
         model?: string;
         prompt?: string;
@@ -347,6 +354,7 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
 
   runtime.setEnvironment({
     HOME: home,
+    ...(opts.mediaBatches && { OPENTV_MEDIA_BATCHES: '1' }),
     PATH: '',
     AMR_HOME: amr,
     OPENTV_VELA_BIN: path.join(home, 'missing-vela'),

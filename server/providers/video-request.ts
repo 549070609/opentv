@@ -9,6 +9,7 @@ import type { BeforeVideoDispatch, VideoQueueStateEvent } from './opendesign.ts'
 import type { VideoReceipt } from './media-recovery.ts';
 
 export interface VideoGenerationRequest {
+  batchItem?: import('../workflows/media-batches.ts').MediaBatchItem;
   videoReview?: import('../../shared/video-upscale.ts').VideoUpscaleReview;
   outscale?: number;
   syncBinding?: string;
