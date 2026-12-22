@@ -87,8 +87,8 @@ async function smoke(installer) {
   for (const dir of [dirname(config), env.APPDATA, env.LOCALAPPDATA]) await mkdir(dir, { recursive: true });
   await writeFile(config, JSON.stringify({ settings: { locale: 'en-US', ...telemetryOff } }));
   let seed;
-  async function launch(overwriteRunning = false) {
-    const { child, page, close } = await launchPackaged(options);
+  async function launch(overwriteRunning = false, launchEnv = env, check) {
+    const { child, page, close } = await launchPackaged({ ...options, env: launchEnv });
     try {
       await verifyInstalledWindow(page, {
         version, projectsDir: env.OPENTV_PROJECTS_DIR,
@@ -100,6 +100,7 @@ async function smoke(installer) {
       const { apiToken } = runtime;
       seed ??= await seedProject(origin, apiToken);
       await verifyProject(seed, config, origin, apiToken);
+      await check?.(runtime, seed.project, page.request);
       if (overwriteRunning) {
         const { pid } = await readRuntime(env.OPENTV_RUNTIME_PATH, origin);
         await install(true);
@@ -123,7 +124,10 @@ async function smoke(installer) {
       await security.verify(win ? executable : target.root);
       if (win) target.windows('Rollback');
     }
-    await launch();
+    if (win && !isPublic) {
+      const { offlineSculta } = await import('./sculta.mjs');
+      await offlineSculta(target, installer, reports, version, env, (clean, check) => launch(false, clean, check));
+    } else await launch();
     await install(true);
     await launch(win);
     if (win) await launch();
