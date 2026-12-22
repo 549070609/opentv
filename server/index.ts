@@ -88,7 +88,7 @@ import {
 import { confirmRun, reviewRun } from './workflows/run-review.ts';
 import type { RunConfirmation } from '../shared/run-review.ts';
 import { type ExpectedVideoSpecs, parseWorkflowScope } from '../shared/workflow-scope.ts';
-import type { CreateSessionInput, UpdateAgentSessionPatch } from '../shared/agent-session-utils.ts';
+import { validFirstTurn, type CreateSessionInput, type UpdateAgentSessionPatch } from '../shared/agent-session-utils.ts';
 import { AgentRuntime, readSwitchedAgentModel, type SendAgentMessageInput } from './agents/runtime.ts';
 import { closeEventStreamOnAbort, emitEvent, eventBus } from './events.ts';
 import { managedSessionRecovery, syncStartupIntegrations, waitForStartupMcpReady } from './mcp/startup.ts';
@@ -2859,16 +2859,14 @@ export async function createServer(
 
   api.get('/projects/:id/agent/sessions', async (c) => {
     const canvasId = c.req.query('canvasId')?.trim() || undefined;
-    const sessions = await agentRuntime.listSessions(
-      c.req.param('id'),
-      canvasId ? { canvasId } : undefined,
-    );
+    const sessions = await agentRuntime.listSessions(c.req.param('id'), canvasId ? { canvasId } : undefined);
     return c.json({ sessions });
   });
 
   api.post('/projects/:id/agent/sessions', async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as CreateSessionInput;
-    const session = await agentRuntime.createSession(c.req.param('id'), body);
+    if (!body || !validFirstTurn(body.firstTurn)) return c.json({ error: 'Invalid first turn.' }, 400);
+    const session = await agentRuntime.createSession(c.req.param('id'), body, c.req.header('X-OpenTV-Account-Scope'));
     return c.json({ session }, 201);
   });
 
@@ -2920,7 +2918,7 @@ export async function createServer(
     const body = readAgentInput(await c.req.json(), c.req.param('id'));
     if (!body) return c.json({ error: 'Invalid agent request.' }, 400);
     const result = await agentRuntime.startTurn(projectId, sessionId, {
-      ...body,
+      ...body, fundingPreview: { scope: c.req.header('X-OpenTV-Account-Scope') },
       ...turnTelemetry(c.req.raw),
     });
     return c.json(result);
