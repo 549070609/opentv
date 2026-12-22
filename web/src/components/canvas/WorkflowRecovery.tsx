@@ -21,7 +21,9 @@ export function WorkflowRecovery() {
   // result. Keep the last recovery until a run actually supersedes it.
   const job = local.find(j => j.kind === 'workflow' && (j.workflowFailures?.length || j.status === 'completed'));
   if (!job?.workflowFailures?.length || job.id === dismissed || !job.finishedAt) return null;
-  const { groups, retry, orders } = workflowRecovery(canvas, project, job.workflowFailures);
+  const { groups, orders } = workflowRecovery(canvas, project, job.workflowFailures);
+  const retry = job.retryRevision && job.retryRevision === canvas.revision && !orders.size
+    ? job.workflowFailures.map(row => row.nodeId) : [];
   if (!groups.size) return null;
   const disabled = busy || local.some(j => !j.finishedAt && j.cancellable) ||
     canvas.nodes.some(n => n.data.status === 'running' || n.data.status === 'queued');
@@ -50,7 +52,7 @@ export function WorkflowRecovery() {
             {[...orders].map(([id, order]) => (
               <Button key={order} type="button" size="xs" variant="secondary" disabled={disabled}
                 onClick={() => void run(() => useAppStore.getState().recoverVideoOrder(order))}>
-                {copy.query} · {canvas.nodes.find(n => n.id === id)?.data.label}
+                {copy.query} · {canvas.nodes.find(n => n.id === id)?.data.label || id}
               </Button>
             ))}
             {retry.length > 0 && (

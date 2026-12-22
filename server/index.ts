@@ -1697,7 +1697,7 @@ export async function createServer(
         checkAccount: accountCheck(c.req.header('X-OpenTV-Account-Scope')),
         jobId,
         idempotencyKey,
-        ...scope, ...(checked ? { all: undefined, nodeIds: checked.nodeIds, reviewedOverrides: checked.overrides, upscales: checked.upscales, referenceReviews: checked.referenceReviews } : {}),
+        ...(checked ? { nodeIds: checked.nodeIds, reviewedOverrides: checked.overrides, upscales: checked.upscales, referenceReviews: checked.referenceReviews } : scope),
         expectedRevision: body.expectedRevision,
         expectedVideoSpecs: body.expectedVideoSpecs,
         concurrency: body.concurrency,

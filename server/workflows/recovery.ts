@@ -2,10 +2,12 @@ import { classifyTrackingError } from '../../shared/tracking-config.ts';
 import type { CanvasNode, CanvasDocument, WorkflowJob, ProjectMetadata, VideoOrder } from '../../shared/types.ts';
 import type { WorkflowFailure } from '../../shared/workflow-scope.ts';
 import { OpenDesignMediaError, VideoSubmissionUnknownError } from '../providers/opendesign.ts';
-import { workflowRecovery } from '../../shared/workflow-recovery.ts';
+import { reviewRow } from '../../shared/run-review.ts';
+import { unchangedRejectedImage } from '../../shared/rejected-image.ts';
 import { NodeValidationError } from '../../shared/node-validation.ts';
 import { outstandingVideoOrder } from '../../shared/video-order-inputs.ts';
-import { settledIdleStatus } from './node-status.ts';
+import type { ProjectStore } from '../projects/store.ts';
+import type { ProviderGatewayLike } from './executor.ts';
 import { VideoPendingError } from '../providers/errors.ts';
 
 export function failureReason(error: unknown): WorkflowFailure['reason'] {
@@ -42,51 +44,40 @@ export class WorkflowAttempts {
       reason: lastJobId ? failureReason(error) : 'order' });
   }
 
-  settleChild(job: WorkflowJob, nodeId: string, cancelled: string): WorkflowJob {
-    const failed = this.failed.has(nodeId);
-    return {
-      ...job, status: failed ? 'error' : 'cancelled', progress: 100,
-      queueAhead: undefined, queueReason: undefined, videoDispatch: undefined,
-      message: failed ? undefined : cancelled, finishedAt: new Date().toISOString(),
-    };
-  }
-
-  cleanup(nodeId: string, expectedJobId: string) {
-    const failure = this.failed.get(nodeId);
-    return {
-      status: failure ? () => 'error' as const : settledIdleStatus,
-      extra: { errorMessage: undefined, errorCode: undefined },
-      expectedJobId,
-    };
+  async result(levels: CanvasNode[][], store: ProjectStore, providers: ProviderGatewayLike,
+    projectId: string, canvasId: string, simple: boolean) {
+    if (!this.failed.size) return {};
+    const workflowFailures = levels.flat().filter(n => !this.completed.has(n.id)).map(n =>
+      this.failed.get(n.id) ?? { nodeId: n.id, reason: 'skipped' as const, lastJobId: this.queued.get(n.id) ?? n.data.lastJobId });
+    if (simple && !workflowFailures.some(row => row.reason === 'order')) {
+      try {
+        const project = await store.getProject(projectId);
+        const canvas = await store.getCanvas(projectId, canvasId);
+        if (await simpleRetry(workflowFailures, project, canvas, providers)) return { workflowFailures, retryRevision: canvas.revision };
+      } catch {
+        // A failed metadata or model lookup must not mask the execution error.
+        return { workflowFailures };
+      }
+    }
+    return { workflowFailures };
   }
 }
 
-export function workflowFailures(levels: CanvasNode[][], incoming: Map<string, string[]>,
-  active: Set<string>, completed: Set<string>, failed: Map<string, WorkflowFailure>, previous?: WorkflowFailure[],
-  queued = new Map<string, string>()) {
-  if (!failed.size && !previous) return undefined;
-  const prior = new Map(previous?.map(row => [row.nodeId, row]));
-  const unfinished = new Map<string, WorkflowFailure>();
-  for (const level of levels) for (const node of level) {
-    const nodeId = node.id;
-    const failure = failed.get(nodeId) ?? prior.get(nodeId);
-    prior.delete(nodeId);
-    if (!active.has(nodeId) || completed.has(nodeId)) continue;
-    unfinished.set(nodeId, {
-      ...failure, nodeId, reason: failure?.reason ?? 'skipped',
-      lastJobId: failed.get(nodeId)?.lastJobId ?? queued.get(nodeId) ?? node.data.lastJobId,
-    });
-  }
-  // Keep pending branches outside this selection. Their joins can depend on
-  // both newly failed and previously blocked nodes.
-  for (const row of prior.values()) {
-    if (!completed.has(row.nodeId)) unfinished.set(row.nodeId, { ...row });
-  }
-  for (const row of unfinished.values()) {
-    const sources = incoming.get(row.nodeId) ?? row.sources;
-    if (sources) row.sources = sources.filter(id => unfinished.has(id));
-  }
-  return unfinished.size ? [...unfinished.values()] : undefined;
+// Reuse requires a completed take. Exclude all such candidates without
+// opening assets or running the confirmation flow to verify fingerprints.
+async function simpleRetry(rows: WorkflowFailure[], project: ProjectMetadata, canvas: CanvasDocument, providers: ProviderGatewayLike) {
+  if (project.tags?.includes('adaptation') || project.videoOrders?.some(o => o.canvasId === canvas.id &&
+      !o.supersededBy && (o.waitTimedOut || o.status === 'pending' || o.status === 'succeeded'))) return false;
+  const targets = new Set(rows.map(row => row.nodeId));
+  const models = await providers.listModels?.({ refresh: true });
+  if (!models) return false;
+  return rows.every(({ nodeId, lastJobId, reason }) => {
+    const node = canvas.nodes.find(n => n.id === nodeId);
+    return node && node.data.lastJobId === lastJobId && reason !== 'order' &&
+      !['completed', 'queued', 'running', 'waiting'].includes(node.data.status) &&
+      !unchangedRejectedImage(canvas, node, project.entities) &&
+      reviewRow(canvas, node, models, targets, project.aspectRatio).state === 'run';
+  });
 }
 
 export function workflowEdges(canvas: CanvasDocument, direction: 'incoming' | 'outgoing') {
@@ -100,16 +91,12 @@ export function workflowEdges(canvas: CanvasDocument, direction: 'incoming' | 'o
   return edges;
 }
 
-// Re-evaluate the exact selection against authoritative receipts, including
-// changes made while the user was reviewing models or confirming the run.
-export function checkRetry(job: WorkflowJob | undefined, ids: string[], project: ProjectMetadata, canvas: CanvasDocument) {
-  if (job?.kind === 'workflow' && job.finishedAt && job.projectId === project.id &&
-      job.canvasId === canvas.id && job.workflowFailures) {
-    const allowed = new Set(workflowRecovery(canvas, project, job.workflowFailures).retry);
-    const selected = new Set(ids);
-    const complete = job.workflowFailures.every(row => !selected.has(row.nodeId) ||
-      !row.sources?.some(id => allowed.has(id) && !selected.has(id)));
-    if (complete && ids.every(id => allowed.has(id))) return job.workflowFailures;
-  }
+export async function checkRetry(job: WorkflowJob | undefined, ids: string[], project: ProjectMetadata,
+  canvas: CanvasDocument, providers: ProviderGatewayLike, revision?: string) {
+  const selected = new Set(ids);
+  if (job?.kind === 'workflow' && job.finishedAt && job.projectId === project.id && job.canvasId === canvas.id &&
+      revision && job.retryRevision === revision && canvas.revision === revision &&
+      job.workflowFailures?.length === selected.size && job.workflowFailures.every(row => selected.has(row.nodeId)) &&
+      await simpleRetry(job.workflowFailures, project, canvas, providers)) return;
   throw new NodeValidationError('The workflow changed or expired. Check the latest results before retrying.');
 }

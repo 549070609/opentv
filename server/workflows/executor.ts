@@ -1,4 +1,4 @@
-import { checkRetry, pendingOwner, WorkflowAttempts, workflowFailures, workflowEdges } from './recovery.ts';
+import { checkRetry, pendingOwner, WorkflowAttempts, workflowEdges } from './recovery.ts';
 import { classifyNodeStatusPatch, settledIdleStatus } from './node-status.ts';
 import { inputImageMessage, inputImageCode } from '../../shared/content-policy.ts';
 import { imageInputSnapshot, sameImageInputs } from '../../shared/rejected-image.ts';
@@ -3795,8 +3795,6 @@ export class WorkflowExecutor {
     const initialCanvas = await this.store.getCanvas(projectId, canvasId);
     // Validate the scope before any deduplication. Never expand a missing selection.
     const scope = parseWorkflowScope(options);
-    const previous = 'nodeIds' in scope && scope.retryOf
-      ? checkRetry(this.getJob(scope.retryOf), scope.nodeIds, project, initialCanvas) : undefined;
     const isAdaptation = project.tags?.includes('adaptation');
     const guarded = isGuarded(options);
     const direct = isAdaptation && initialCanvas.nodes.some(n =>
@@ -3863,6 +3861,9 @@ export class WorkflowExecutor {
     const scheduled = isAdaptation && !guarded && project.adaptationMeta && this.providers.reviewVideo
       ? shootingSchedule(initialCanvas, targetIds) : initialCanvas;
     const dependencies = withReferenceDependencies(scheduled, project.entities);
+    const simple = dependencies === initialCanvas && !options.reviewedOverrides && !options.upscales && !options.referenceReviews && !guarded;
+    if ('nodeIds' in scope && scope.retryOf) await checkRetry(simple ? this.getJob(scope.retryOf) : undefined,
+      scope.nodeIds, project, initialCanvas, this.providers, options.expectedRevision);
     const levels = this.computeTopologicalLevels(dependencies, targetIds);
     if (options.referenceReviews?.size) {
       const planned = new Set(levels.flat().map(n => n.id));
@@ -4007,7 +4008,8 @@ export class WorkflowExecutor {
     const failures: string[] = [];
     const attempts = new WorkflowAttempts();
     const incoming = workflowEdges(dependencies, 'incoming');
-    const recovery = () => workflowFailures(levels, incoming, activeWorkflowTargets, attempts.completed, attempts.failed, previous, attempts.queued);
+    const recovery = (cancelled = false) => attempts.result(levels, this.store, this.providers, project.id, initialCanvas.id,
+      simple && !cancelled && activeWorkflowTargets.size === (targetIds ?? known).size);
     let unconfirmedVideo: VideoPendingError | undefined; // Reported after the other shots settle.
     let executedNodes = 0;
     let succeededNodes = 0, failedNodes = 0, heldNodes = 0;
@@ -4210,7 +4212,6 @@ export class WorkflowExecutor {
           };
           childController.signal.addEventListener('abort', entry.onPreCancel, { once: true });
           preRegistered.set(node.id, entry);
-          attempts.queued.set(node.id, childJobId);
           queuePatch.set(node.id, {
             status: 'queued',
             extra: {
@@ -4225,6 +4226,7 @@ export class WorkflowExecutor {
         }
         if (queuePatch.size > 0) {
           await this.setNodesTransientStatus(project.id, initialCanvas.id, queuePatch, revision, jobId);
+          for (const [id, entry] of preRegistered) attempts.queued.set(id, entry.jobId);
         }
 
         const stopQueuedController = new AbortController();
@@ -4465,9 +4467,17 @@ export class WorkflowExecutor {
               this.abortControllers.delete(entry.jobId);
               const existingJob = this.jobs.get(entry.jobId);
               if (existingJob && !existingJob.finishedAt) {
-                this.upsertJob(attempts.settleChild(existingJob, entry.node.id, cancellationMessage(existingJob)));
+                this.upsertJob({
+                  ...existingJob, status: 'cancelled', progress: 100,
+                  queueAhead: undefined, queueReason: undefined, videoDispatch: undefined,
+                  message: '已取消', finishedAt: new Date().toISOString(),
+                });
               }
-              cleanupPatch.set(entry.node.id, attempts.cleanup(entry.node.id, entry.jobId));
+              cleanupPatch.set(entry.node.id, {
+                status: settledIdleStatus,
+                extra: { errorMessage: undefined, errorCode: undefined },
+                expectedJobId: entry.jobId,
+              });
             }
           }
           if (cleanupPatch.size > 0) {
@@ -4484,7 +4494,7 @@ export class WorkflowExecutor {
 
       let finalCanvas = await this.store.getCanvas(project.id, initialCanvas.id);
       await revision.check(async () => finalCanvas);
-      if (!previous && !failures.length && !guarded && isAdaptation && project.adaptationMeta && options.expectedRevision &&
+      if (!failures.length && !guarded && isAdaptation && project.adaptationMeta && options.expectedRevision &&
           initialCanvas.nodes.find(n => n.id === 'adapt-editor')?.data.adaptProduction?.autoRetake) {
         const check = async () => {
           await options.checkAccount?.();
@@ -4537,7 +4547,7 @@ export class WorkflowExecutor {
         : undefined;
       job = this.upsertJob({
         ...job,
-        workflowFailures: recovery(),
+        ...await recovery(),
         status: error ? 'error' : 'completed',
         progress: Math.round((succeededNodes / totalNodes) * 100),
         error,
@@ -4572,7 +4582,7 @@ export class WorkflowExecutor {
           : String(error);
       this.upsertJob({
         ...job,
-        workflowFailures: isCancelled && !previous ? undefined : recovery(),
+        ...await recovery(isCancelled),
         status: isCancelled ? 'cancelled' : error instanceof VideoPendingError ? 'waiting' : 'error',
         progress: Math.round((succeededNodes / totalNodes) * 100),
         ...(isCancelled || error instanceof VideoPendingError ? {} : { error: msg }),

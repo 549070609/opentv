@@ -4,10 +4,10 @@ export type VideoSpec = { durationSec: number; resolution: string; syncBinding?:
 export type ExpectedVideoSpecs = Record<string, VideoSpec>;
 
 // A lost, malformed or empty selection must never turn into a full-canvas run.
-export function parseWorkflowScope(raw: { nodeIds?: unknown; all?: unknown; retryOf?: unknown }): WorkflowScope {
+export function parseWorkflowScope(raw: { nodeIds?: unknown; all?: unknown; retryOf?: unknown; confirmation?: unknown }): WorkflowScope {
   const ids = raw?.nodeIds;
   const retryOf = raw?.retryOf;
-  if (retryOf !== undefined && (typeof retryOf !== 'string' || !retryOf.trim() || raw.all !== undefined)) {
+  if (retryOf !== undefined && (typeof retryOf !== 'string' || !retryOf.trim() || raw.all !== undefined || raw.confirmation !== undefined)) {
     throw new Error('A retry requires a previous workflow and explicit node IDs.');
   }
   if (raw?.all === true && ids === undefined) return { all: true };
@@ -23,5 +23,4 @@ export interface WorkflowFailure {
   nodeId: string;
   lastJobId?: string;
   reason: 'input' | 'balance' | 'login' | 'network' | 'policy' | 'provider' | 'order' | 'skipped';
-  sources?: string[];
 }

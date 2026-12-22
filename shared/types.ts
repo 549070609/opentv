@@ -9,8 +9,7 @@ import type {
   AgentErrorCode,
   AgentFileOperation,
   AgentFollowUpMode,
-  AgentMessagePhase,
-  AgentModelOption,
+  AgentMessagePhase, AgentModelOption,
   AgentPermissionMode, AgentSessionState,
   AgentToolEvent, AgentTurnActivity, AgentTurnFeedback,
   AgentUsage,
@@ -946,6 +945,7 @@ export interface AgentSession {
 }
 
 export interface WorkflowJob {
+  retryRevision?: string;
   workflowFailures?: import('./workflow-scope.ts').WorkflowFailure[];
   workflowJobId?: string;
   videoDispatch?: { status: 'submitting' | 'stopped'; workspaceId?: string };
