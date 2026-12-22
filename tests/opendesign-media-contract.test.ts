@@ -174,6 +174,35 @@ describe('OpenDesign AMR media model contracts & wire parameter mapping', () => 
     assert.equal(payload.generate_audio, true);
   });
 
+  for (const modelId of ['doubao-seedance-2-6-261215', 'doubao-seedance-2-6-flash-261215']) {
+    for (const [mode, roles, ratio] of [
+      ['image-to-video', ['first_frame'], 'adaptive'],
+      ['first-last-frame-to-video', ['first_frame', 'last_frame'], 'adaptive'],
+      ['reference-to-video', ['reference'], '9:16'],
+      ['text-to-video', [], '9:16'],
+    ] as const) {
+      it(`sends the ${modelId} ratio, duration and audio fields for ${mode}`, () => {
+        const descriptor = normalizeOpenDesignRow({
+          model: modelId,
+          kind: 'video',
+          display_name: 'Seedance 2.6',
+          recommended_capabilities: ['MULTI_REFERENCE'],
+          capabilities: { ...SEEDANCE_FLASH_ROW.capabilities, max_input_images: 30 },
+        })!;
+        const images = roles.map(role => ({ asset_id: 'asset-' + role, role }));
+        const payload = buildOpenDesignVideoPayload({
+          modelId, mode, prompt: 'Waves', images, aspectRatio: '9:16',
+          resolution: '720p', duration: 4, generateAudio: false,
+        }, descriptor);
+        assert.equal(payload.ratio, ratio);
+        assert.deepEqual(payload, {
+          model: modelId, prompt: 'Waves', ...(images.length ? { images } : {}),
+          resolution: '720p', duration: 4, ratio, generate_audio: false,
+        });
+      });
+    }
+  }
+
   it('uses ratio="adaptive" when first_frame is attached on first-frame-ratio video models', () => {
     const seedance = normalizeOpenDesignRow(SEEDANCE_FLASH_ROW)!;
     const payload = buildOpenDesignVideoPayload(

@@ -1759,14 +1759,13 @@ function parseOpenDesignCapabilities(
   };
 }
 
-// Video models whose output geometry follows the input first_frame/last_frame image;
-// AMR enforces omitting `ratio` or setting `ratio: "adaptive"` when frame inputs are attached.
-const FIRST_FRAME_RATIO_VIDEO_MODELS = new Set([
-  'wan-2.7',
-  'doubao-seedance-2-5-260628',
-  'doubao-seedance-2-5-flash-261115',
-  'kling-4.5-preview',
-]);
+const SEEDANCE_FRAME_AUDIO_MODELS = [
+  'doubao-seedance-2-5-260628', 'doubao-seedance-2-5-flash-261115',
+  'doubao-seedance-2-6-261215', 'doubao-seedance-2-6-flash-261215',
+];
+
+// AMR requires adaptive or omitted ratio for first_frame/last_frame inputs on these models.
+const FIRST_FRAME_RATIO_VIDEO_MODELS = new Set(['wan-2.7', ...SEEDANCE_FRAME_AUDIO_MODELS, 'kling-4.5-preview']);
 
 // Video models that always generate native audio and reject `generate_audio: false`.
 const ALWAYS_ON_AUDIO_VIDEO_MODELS = new Set(['magi-2']);
@@ -1776,8 +1775,7 @@ const NO_AUDIO_PARAM_VIDEO_MODELS = new Set(['wan-2.7']);
 
 // Video models known to produce native audio output.
 const NATIVE_AUDIO_VIDEO_MODELS = new Set([
-  'doubao-seedance-2-5-260628',
-  'doubao-seedance-2-5-flash-261115',
+  ...SEEDANCE_FRAME_AUDIO_MODELS,
   'magi-2',
   'wan-2.7',
   'happywan',
