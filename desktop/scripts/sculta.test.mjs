@@ -12,6 +12,8 @@ import { test } from 'node:test';
 import { ProjectStore } from '../../server/projects/store.ts';
 import { buildScultaAsset, getScultaStatus, renderScultaGlbView } from '../../server/media/sculta.ts';
 import { prepareScultaFolders, probeBundledSculta } from '../../server/media/sculta-bundled.ts';
+import { PNG } from 'pngjs';
+import { checkModel, checkRender } from '../e2e/sculta.mjs';
 import { stageSculta } from './sculta.mjs';
 
 test('desktop Sculta builds offline, diagnoses damaged installs and retries without partial assets', async t => {
@@ -65,6 +67,16 @@ test('desktop Sculta builds offline, diagnoses damaged installs and retries with
   assert.equal((await readFile(path.join(project.rootDir, result.glbAsset.relativePath))).toString('ascii', 0, 4), 'glTF');
   const view = await renderScultaGlbView(store, project.id, { glbRelativePath: result.glbAsset.relativePath, views: 'iso' }, env);
   assert.ok(view.previewAsset);
+  checkModel(await readFile(path.join(project.rootDir, result.glbAsset.relativePath)));
+  checkRender(await readFile(path.join(project.rootDir, view.previewAsset.relativePath)));
+});
+
+test('candidate evidence rejects empty files and solid PNGs', () => {
+  assert.throws(() => checkModel(Buffer.alloc(0)));
+  assert.throws(() => checkRender(Buffer.alloc(0)));
+  const blank = new PNG({ width: 128, height: 128 });
+  blank.data.fill(255);
+  assert.throws(() => checkRender(PNG.sync.write(blank)), /uniform/);
 });
 
 test('version probes are optional and native selection depends on a working eval', async t => {
