@@ -409,3 +409,18 @@ test('a legacy output receipt without a matching image take still requires a loo
   assert.equal(recovered.data.takeHistory?.length, 1);
   assert.notEqual(recovered.data.outputAssets?.[0].id, node.data.outputAssets?.[0].id);
 });
+
+test('a platform VideoOrder without a batch still takes priority over an invalid edited model', async t => {
+  const { studio, args, file, state, run, batches } = await fixture(t, 'video');
+  state.pollFailure = { status: 401, body: {} };
+  await assert.rejects(run());
+  const [batch] = await batches();
+  await rm(file);
+  state.pollFailure = undefined;
+  await studio.store.updateNode(...args, { data: { prompt: 'draft', providerId: 'custom', model: 'unavailable' } });
+  const { node } = await run();
+  assert.equal(node.data.status, 'completed');
+  assert.equal(node.data.outputAssets?.length, 1);
+  assert.deepEqual(state.requests.map(r => r.key), [batch.items[0].key]);
+  assert.deepEqual(await batches(), []);
+});

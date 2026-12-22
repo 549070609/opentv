@@ -2114,10 +2114,12 @@ export class WorkflowExecutor {
     const upscale = pending ? undefined : options.upscales?.get(nodeId);
     // A pending edit is bound to its submitted take, independent of the current draft or catalog.
     const outstanding = targetNode.type === 'video' ? outstandingVideoOrder(project, canvas.id, nodeId) : undefined;
-    const switched = Boolean(outstanding && videoOrderInputsChanged(outstanding, project, canvas, requestedNode));
+    // A pre-ledger platform order has the same recovery priority as a journaled task.
+    const restoreOnly = pending || (media && outstanding && !outstanding.compatible);
+    const switched = Boolean(!restoreOnly && outstanding && videoOrderInputsChanged(outstanding, project, canvas, requestedNode));
     const replace = outstanding?.status === 'pending' && !guarded && options.confirmedVideoOrderId === outstanding.id;
     const accepted = pending?.order ?? (switched && (!isVideoEditOrder(outstanding) || replace) ? undefined : outstanding);
-    const { node: effectiveNode, requiredProviderId } = pending || (!guarded && isVideoEditOrder(accepted))
+    const { node: effectiveNode, requiredProviderId } = restoreOnly || (!guarded && isVideoEditOrder(accepted))
       ? { node: requestedNode, requiredProviderId: undefined } : bindExecutionProvider(requestedNode, options);
     if (!pending && !accepted) requireUpscaleReview(effectiveNode, options);
     const requestedCount = !(replace && switched) && (effectiveNode.type === 'image' || effectiveNode.type === 'video')
@@ -2159,7 +2161,7 @@ export class WorkflowExecutor {
       ? input => this.providers.reviewVideo!({ ...input, checkAccount: options.checkAccount }) : undefined;
     const state = reader && (effectiveNode.type === 'video' || effectiveNode.type === 'image')
       ? priorState(canvas, nodeId) : undefined;
-    const plannedPrompt = inputs?.combinedPrompt ?? accepted?.take.prompt ?? '';
+    const plannedPrompt = inputs?.combinedPrompt ?? accepted?.take.prompt ?? (pending ? requestedNode.data.prompt : undefined) ?? '';
     const combinedPrompt = state ? plannedPrompt + '\n' + state.prompt : plannedPrompt;
     const validationContext: NodeModelValidationContext = inputs?.context ?? {};
     if (requiredProviderId) validationContext.requireProvider = true;
@@ -2306,7 +2308,7 @@ export class WorkflowExecutor {
         throw options.queueAbortSignal.reason ?? new Error('Job cancelled');
       }
       let lockedNode = targetNode;
-      if (media && !options.mediaReservations?.has(nodeId) && (pending || media.needsReservation(effectiveNode, requiredProviderId, options.confirmedVideoOrderId))) {
+      if (media && !options.mediaReservations?.has(nodeId) && (restoreOnly || media.needsReservation(effectiveNode, requiredProviderId, options.confirmedVideoOrderId))) {
         releaseMedia = media.reserveMediaNode(project.rootDir, canvas.id, nodeId);
         const current = (await readCanvas()).nodes.find(n => n.id === nodeId);
         media.checkMediaSnapshot(targetNode, current);
@@ -2339,7 +2341,7 @@ export class WorkflowExecutor {
         }
         // The user confirmed one new order for changed settings. Once it is accepted, the
         // original order stays recoverable, but its result never replaces the new one.
-        const supersede = !recovery && order?.status === 'pending' && switched && !guarded && options.confirmedVideoOrderId === order.id;
+        const supersede = order?.status === 'pending' && switched && !guarded && options.confirmedVideoOrderId === order.id;
         if (supersede) supersededOrder = order;
         recheck: if (order && !supersede) {
           recovering = true;
@@ -2354,7 +2356,7 @@ export class WorkflowExecutor {
             }
             rejectedImage = order.imageInputs;
           }
-          if (!recovery && result.status === 'failed' && switched && !guarded && !order.compatible) { // Final: submit the changed settings once.
+          if (result.status === 'failed' && switched && !guarded && !order.compatible) { // Final: submit the changed settings once.
             job = this.upsertJob({ ...job, videoTask: undefined });
             recovering = false;
             break recheck;
@@ -2362,7 +2364,7 @@ export class WorkflowExecutor {
           if (result.status === 'failed') {
             throw new NodeValidationError(`Cloud task ${taskId} failed. No new order placed. / 云端任务（${taskId}）未成功，未重复下单。`);
           }
-          if (!result.canvas) throw new VideoPendingError(taskId, order.waitTimedOut ?? false, switched && !recovery ? { orderId: order.id, nodeId } : undefined);
+          if (!result.canvas) throw new VideoPendingError(taskId, order.waitTimedOut ?? false, switched ? { orderId: order.id, nodeId } : undefined);
           if (guarded) await receipt.rememberRecovery(jobId);
           canvas = result.canvas;
           const node = canvas.nodes.find(n => n.id === nodeId)!;
