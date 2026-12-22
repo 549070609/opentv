@@ -1,5 +1,5 @@
 import { classifyTrackingError } from '../../shared/tracking-config.ts';
-import type { CanvasNode, CanvasDocument, WorkflowJob, ProjectMetadata } from '../../shared/types.ts';
+import type { CanvasNode, CanvasDocument, WorkflowJob, ProjectMetadata, VideoOrder } from '../../shared/types.ts';
 import type { WorkflowFailure } from '../../shared/workflow-scope.ts';
 import { OpenDesignMediaError, VideoSubmissionUnknownError } from '../providers/opendesign.ts';
 import { workflowRecovery } from '../../shared/workflow-recovery.ts';
@@ -21,6 +21,12 @@ export function failureReason(error: unknown): WorkflowFailure['reason'] {
   }
 }
 
+// A check of a pending order does not own the take. Restore the original
+// attempt ID so a later provider result can update the waiting node safely.
+export function pendingOwner(error: unknown, original?: VideoOrder) {
+  if (error instanceof VideoPendingError && original?.taskId === error.taskId) return original.jobId ?? original.id;
+}
+
 // The scheduler owns the attempt IDs. Queuing writes a new ID even for a
 // sibling that never starts, while later levels retain their old output IDs.
 export class WorkflowAttempts {
@@ -32,9 +38,17 @@ export class WorkflowAttempts {
     const nodeId = node.id;
     const lastJobId = this.queued.get(nodeId);
     const original = outstandingVideoOrder(project, canvasId, nodeId);
-    const orderId = error instanceof VideoPendingError && original?.taskId === error.taskId ? original.id : undefined;
-    this.failed.set(nodeId, { nodeId, lastJobId: lastJobId ?? node.data.lastJobId, orderId,
+    this.failed.set(nodeId, { nodeId, lastJobId: pendingOwner(error, original) ?? lastJobId ?? node.data.lastJobId,
       reason: lastJobId ? failureReason(error) : 'order' });
+  }
+
+  settleChild(job: WorkflowJob, nodeId: string, cancelled: string): WorkflowJob {
+    const failed = this.failed.has(nodeId);
+    return {
+      ...job, status: failed ? 'error' : 'cancelled', progress: 100,
+      queueAhead: undefined, queueReason: undefined, videoDispatch: undefined,
+      message: failed ? undefined : cancelled, finishedAt: new Date().toISOString(),
+    };
   }
 
   cleanup(nodeId: string, expectedJobId: string) {
@@ -55,19 +69,18 @@ export function workflowFailures(levels: CanvasNode[][], incoming: Map<string, s
   const unfinished = new Map<string, WorkflowFailure>();
   for (const level of levels) for (const node of level) {
     const nodeId = node.id;
-    if (!active.has(nodeId) || completed.has(nodeId)) continue;
     const failure = failed.get(nodeId) ?? prior.get(nodeId);
+    prior.delete(nodeId);
+    if (!active.has(nodeId) || completed.has(nodeId)) continue;
     unfinished.set(nodeId, {
       ...failure, nodeId, reason: failure?.reason ?? 'skipped',
-      lastJobId: queued.get(nodeId) ?? failure?.lastJobId ?? node.data.lastJobId,
+      lastJobId: failed.get(nodeId)?.lastJobId ?? queued.get(nodeId) ?? node.data.lastJobId,
     });
   }
   // Keep pending branches outside this selection. Their joins can depend on
   // both newly failed and previously blocked nodes.
-  for (const row of previous ?? []) {
-    if (!active.has(row.nodeId) && !unfinished.has(row.nodeId) && !completed.has(row.nodeId)) {
-      unfinished.set(row.nodeId, { ...row });
-    }
+  for (const row of prior.values()) {
+    if (!completed.has(row.nodeId)) unfinished.set(row.nodeId, { ...row });
   }
   for (const row of unfinished.values()) {
     const sources = incoming.get(row.nodeId) ?? row.sources;
@@ -95,7 +108,7 @@ export function checkRetry(job: WorkflowJob | undefined, ids: string[], project:
     const allowed = new Set(workflowRecovery(canvas, project, job.workflowFailures).retry);
     const selected = new Set(ids);
     const complete = job.workflowFailures.every(row => !selected.has(row.nodeId) ||
-      row.sources?.every(id => !allowed.has(id) || selected.has(id)) !== false);
+      !row.sources?.some(id => allowed.has(id) && !selected.has(id)));
     if (complete && ids.every(id => allowed.has(id))) return job.workflowFailures;
   }
   throw new NodeValidationError('The workflow changed or expired. Check the latest results before retrying.');

@@ -503,6 +503,7 @@ test('a validation failure before child startup replaces queued status even with
   const { job } = await executor.runWorkflow(...ids, { nodeIds: ['a'], stopOnError: false });
   const canvas = await store.getCanvas(...ids);
   assert.equal(canvas.nodes.find(n => n.id === 'a')?.data.status, 'error');
+  assert.equal(executor.listJobs().find(j => j.workflowJobId === job.id && j.nodeId === 'a')?.status, 'error');
   const { workflowRecovery } = await import('../shared/workflow-recovery.ts');
   assert.deepEqual(workflowRecovery(canvas, await store.getProject(ids[0]), job.workflowFailures!).retry, ['a']);
 });
@@ -525,7 +526,9 @@ test('checking an earlier pending video never strands the new workflow child in 
   assert.equal(plan.orders.get('clip'), 'order');
   providers.recoverVideo = async (_order, update) => { await update('failed'); return undefined; };
   await executor.recoverVideoOrder(ids[0], 'order');
-  const latest = workflowRecovery(await store.getCanvas(...ids), await store.getProject(ids[0]), job.workflowFailures!);
+  const resolved = await store.getCanvas(...ids);
+  assert.equal(resolved.nodes.find(n => n.id === 'clip')?.data.status, 'error');
+  const latest = workflowRecovery(resolved, await store.getProject(ids[0]), job.workflowFailures!);
   assert.deepEqual(latest.retry, ['clip']);
 });
 

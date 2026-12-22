@@ -30,6 +30,14 @@ for (const locale of ['zh-CN', 'en-US'] as const) test('workflow failures ' + lo
     });
   }
   await store.updateCanvas(project.id, canvas.id, { edges: [{ id: 'next', source: 'image-0', target: 'image-2' }] });
+  await store.addNode(project.id, canvas.id, {
+    id: 'pending', type: 'video', position: { x: 50, y: 600 },
+    data: { label: 'Final shot', prompt: 'Train departs', mode: 'text-to-video', status: 'waiting' },
+  });
+  await store.addProjectCost(project.id, 0, {
+    id: 'order', taskId: 'task', accountHash: 'fixture', canvasId: canvas.id, nodeId: 'pending',
+    status: 'pending', take: { id: 'take', createdAt: new Date().toISOString(), prompt: 'Train departs' },
+  });
   const { url } = await studio.listen(0, '127.0.0.1');
   const browser = await fixture.launchBrowser({ executablePath, args: ['--no-sandbox', '--disable-gpu'] });
   const page = await browser.newPage();
@@ -41,7 +49,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) test('workflow failures ' + lo
   studio.executor.finishJob({ id: 'run', projectId: project.id, canvasId: canvas.id, kind: 'workflow',
     status: 'error', progress: 0, startedAt: now, finishedAt: now, error: 'Network timeout',
     workflowFailures: [{ nodeId: 'image-0', reason: 'network' }, { nodeId: 'image-1', reason: 'policy' },
-      { nodeId: 'image-2', reason: 'skipped', sources: ['image-0'] }] });
+      { nodeId: 'image-2', reason: 'skipped', sources: ['image-0'] }, { nodeId: 'pending', reason: 'order' }] });
   await page.evaluate(() => document.fonts.ready);
   await page.waitForSelector('.otv-recovery');
   assert.match(await page.$eval('.otv-recovery', el => el.textContent ?? ''), /\(3\)/);
@@ -50,6 +58,9 @@ for (const locale of ['zh-CN', 'en-US'] as const) test('workflow failures ' + lo
   await page.waitForSelector('.react-flow__node.selected[data-id="image-0"]');
   await page.setViewport({ width: 640, height: 800 });
   assert.ok(await page.$eval('.otv-recovery', el => el.scrollWidth <= el.clientWidth));
+  const orderButton = () => page.$eval('.otv-recovery-list', el =>
+    [...el.querySelectorAll('button')].some(button => button.textContent?.includes('Final shot') && !button.disabled));
+  assert.ok(await orderButton());
   for (const status of ['error', 'cancelled'] as const) {
     const refreshed = page.waitForResponse(res => res.url().endsWith('/canvases/' + canvas.id));
     studio.executor.finishJob({ id: status, projectId: project.id, canvasId: canvas.id, kind: 'workflow',
@@ -60,7 +71,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) test('workflow failures ' + lo
     }
     await refreshed;
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    assert.ok(await page.$('.otv-recovery'), status);
+    assert.ok(await orderButton(), status);
   }
   await page.close();
 });

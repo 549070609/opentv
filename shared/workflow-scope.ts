@@ -22,7 +22,6 @@ export function parseWorkflowScope(raw: { nodeIds?: unknown; all?: unknown; retr
 export interface WorkflowFailure {
   nodeId: string;
   lastJobId?: string;
-  orderId?: string;
   reason: 'input' | 'balance' | 'login' | 'network' | 'policy' | 'provider' | 'order' | 'skipped';
   sources?: string[];
 }

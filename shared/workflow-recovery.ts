@@ -10,7 +10,7 @@ export function workflowRecovery(canvas: CanvasDocument, project: ProjectMetadat
   const candidates: string[] = [];
   const groups = new Map<WorkflowFailure['reason'], string[]>();
   const orders = new Map<string, string>();
-  for (const { nodeId, lastJobId, reason, sources, orderId } of failures) {
+  for (const { nodeId, lastJobId, reason, sources } of failures) {
     for (const source of sources ?? []) {
       const children = dependents.get(source) ?? [];
       children.push(nodeId);
@@ -26,9 +26,9 @@ export function workflowRecovery(canvas: CanvasDocument, project: ProjectMetadat
     if (!order && replaced && node.data.status === 'completed') continue;
     // Skipped nodes may still display an old successful take, including its
     // paid receipt. Only a receipt for the failed attempt can resolve it.
-    const receipt = reason === 'skipped' ? undefined : project.videoOrders?.findLast(o =>
+    const receipt = reason === 'skipped' || !lastJobId ? undefined : project.videoOrders?.findLast(o =>
       o.canvasId === canvas.id && o.nodeId === nodeId &&
-      (orderId ? o.id === orderId : lastJobId && (o.jobId ?? o.id) === lastJobId));
+      (o.jobId ?? o.id) === lastJobId);
     if (!order && receipt?.status === 'saved') continue;
     const pending = order || replaced ||
       ((node.data.status === 'waiting' || reason === 'order') && receipt?.status !== 'failed');

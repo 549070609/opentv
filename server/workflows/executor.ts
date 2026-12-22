@@ -1,4 +1,4 @@
-import { checkRetry, WorkflowAttempts, workflowFailures, workflowEdges } from './recovery.ts';
+import { checkRetry, pendingOwner, WorkflowAttempts, workflowFailures, workflowEdges } from './recovery.ts';
 import { classifyNodeStatusPatch, settledIdleStatus } from './node-status.ts';
 import { inputImageMessage, inputImageCode } from '../../shared/content-policy.ts';
 import { imageInputSnapshot, sameImageInputs } from '../../shared/rejected-image.ts';
@@ -3362,6 +3362,7 @@ export class WorkflowExecutor {
           nodeId,
           isCancelled ? settledIdleStatus : error instanceof VideoPendingError ? 'waiting' : 'error',
           {
+            ...(preRegisteredOwned && { lastJobId: pendingOwner(error, outstanding) ?? jobId }),
             errorMessage: isCancelled || error instanceof VideoPendingError ? undefined : msg,
             errorCode: isCancelled ? undefined : imageRejection ? inputImageCode : rejectionCode,
             ...(refreshImage && { rejectedImage: imageInputs }),
@@ -3810,7 +3811,7 @@ export class WorkflowExecutor {
     let activeWorkflowProtected = this.computeProtectedNodeIds(initialCanvas, activeWorkflowTargets);
     const releaseCancelledChildFromScope = (cancelledId: string) => {
       if (!activeWorkflowTargets.has(cancelledId)) return;
-      const outgoing = workflowEdges(initialCanvas, 'outgoing');
+      const outgoing = workflowEdges(dependencies, 'outgoing');
       const stack = [cancelledId];
       while (stack.length > 0) {
         const cur = stack.pop()!;
@@ -4464,16 +4465,7 @@ export class WorkflowExecutor {
               this.abortControllers.delete(entry.jobId);
               const existingJob = this.jobs.get(entry.jobId);
               if (existingJob && !existingJob.finishedAt) {
-                this.upsertJob({
-                  ...existingJob,
-                  status: 'cancelled',
-                  progress: 100,
-                  queueAhead: undefined,
-                  queueReason: undefined,
-                  videoDispatch: undefined,
-                  message: '已取消',
-                  finishedAt: new Date().toISOString(),
-                });
+                this.upsertJob(attempts.settleChild(existingJob, entry.node.id, cancellationMessage(existingJob)));
               }
               cleanupPatch.set(entry.node.id, attempts.cleanup(entry.node.id, entry.jobId));
             }
