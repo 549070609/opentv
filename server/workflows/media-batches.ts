@@ -1,11 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { readLedger, recordedOperation, saveLedger } from './media-ledger.ts';
+import { applyNodeOverrides } from '../../shared/node-validation.ts';
+import type { RunChoice } from '../../shared/run-review.ts';
 import type { ExecutionOptions } from './execution-guard.ts';
 import type { AssetRef, CanvasDocument, CanvasNode, ProjectMetadata, VideoOrder } from '../../shared/types.ts';
 
 type Scope = { accountHash: string; workspaceId?: string };
+type Frame = { asset_id: string; role: string };
 type Attempt = {
   key: string;
   attempt: number;
@@ -15,6 +19,8 @@ type Attempt = {
   firstSubmittedAt?: number;
   taskId?: string;
   orderId?: string;
+  supersededBy?: string;
+  uploads?: { images?: string[]; frames?: Frame[]; videos?: Frame[] };
 };
 type Item = Attempt & { index: number; previous: Attempt[]; outputs?: Pick<AssetRef, 'id' | 'relativePath'>[] };
 type BatchInput = {
@@ -22,6 +28,7 @@ type BatchInput = {
   replacementOf?: string; operation?: string;
 };
 export type MediaBatch = BatchInput & Scope & {
+  revision?: number; warnedFor?: string;
   id: string; canvasId: string; nodeId: string; items: Item[];
 };
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -38,9 +45,9 @@ export class MediaNodeBusyError extends Error {
 
 export function needsReservation(node: CanvasNode, required?: string, replacement?: string) {
   if (node.type !== 'image' && node.type !== 'video') return false;
-  const provider = required ?? node.data.providerId;
+  const provider = (required ?? node.data.providerId)?.trim();
   return !provider || provider === 'opendesign' || provider === 'opendesign-account' ||
-    node.data.model?.startsWith('opendesign:') || Boolean(replacement);
+    (!required && provider === 'atlascloud') || node.data.model?.trim().startsWith('opendesign:') || Boolean(replacement);
 }
 
 // A separate SQLite reservation holds the node through provider waits and local saves.
@@ -54,9 +61,11 @@ export function reserveMediaNode(root: string, canvasId: string, nodeId: string)
     guard.exec('BEGIN IMMEDIATE');
   } catch (error) {
     guard.close();
+    const code = Number((error as { errcode?: number }).errcode) & 255;
+    if (code !== 5 && code !== 6) throw error;
     throw new MediaNodeBusyError(error);
   }
-  return () => guard.close();
+  return () => { if (guard.isOpen) guard.close(); };
 }
 
 export function checkMediaSnapshot(previous: CanvasNode, current?: CanvasNode) {
@@ -71,8 +80,10 @@ export function checkMediaSnapshot(previous: CanvasNode, current?: CanvasNode) {
 export class WorkflowReservations {
   private readonly held = new Map<string, { node: CanvasNode; release: () => void }>();
 
-  claim(root: string, canvasId: string, nodes: CanvasNode[], options: ExecutionOptions) {
-    for (const node of nodes) {
+  claim(root: string, canvasId: string, nodes: CanvasNode[], options: ExecutionOptions & { reviewedOverrides?: ReadonlyMap<string, RunChoice> }) {
+    for (const original of nodes) {
+      const override = options.reviewedOverrides?.get(original.id);
+      const node = applyNodeOverrides(original, { ...override });
       if (node.type !== 'video' && node.type !== 'image') continue;
       const required = options.requiredProviderIds?.[node.type] ?? options.requiredProviderId;
       if (needsReservation(node, required)) {
@@ -89,32 +100,24 @@ export class WorkflowReservations {
   has(id: string) { return this.held.has(id); }
 
   release(id: string) {
-    this.held.get(id)?.release();
+    const entry = this.held.get(id);
     this.held.delete(id);
+    entry?.release();
   }
 
   close() {
-    for (const id of this.held.keys()) this.release(id);
+    const failures = [];
+    for (const id of this.held.keys()) {
+      try { this.release(id); } catch (error) { failures.push(error); }
+    }
+    if (failures.length) throw new AggregateError(failures, 'Media reservation close failed.');
   }
-}
-
-function rows(db: DatabaseSync, limit?: number): MediaBatch[] {
-  return db.prepare('SELECT body FROM batches ORDER BY rowid DESC LIMIT ?').all(limit ?? -1)
-    .map(row => JSON.parse(String(row.body)) as MediaBatch);
 }
 
 export function readMediaBatches(project: ProjectMetadata, canvasId: string, nodeId: string) {
-  const file = location(project.rootDir, canvasId, nodeId);
-  if (!existsSync(file)) return [];
-  const db = new DatabaseSync(file, { readOnly: true });
-  try {
-    const batches = rows(db);
-    // A recovered receipt may have settled after the process that wrote the batch exited.
-    for (const batch of batches) reconcile(batch, project.videoOrders);
-    return batches;
-  } finally {
-    db.close();
-  }
+  const batches = readLedger(location(project.rootDir, canvasId, nodeId));
+  for (const batch of batches) reconcile(batch, project.videoOrders);
+  return batches;
 }
 
 function reconcile(batch: MediaBatch, orders?: VideoOrder[]) {
@@ -124,6 +127,7 @@ function reconcile(batch: MediaBatch, orders?: VideoOrder[]) {
       o.accountHash === batch.accountHash && o.workspaceId === batch.workspaceId && (!item.taskId || o.taskId === item.taskId));
     if (!order || item.status === 'unsubmitted') continue;
     item.taskId = order.taskId;
+    item.supersededBy = order.supersededBy;
     item.status = order.status === 'pending' ? 'submitted' : order.status === 'failed' ? 'failed' : 'succeeded';
     if (order.take.outputAssets?.length && !item.outputs) item.outputs = refs(order.take.outputAssets);
   }
@@ -157,23 +161,48 @@ function advance(batch: MediaBatch, index: number) {
   return next;
 }
 
+function unknownOrder() {
+  return new Error('Media submission outcome unknown. Check the original order before retrying. It may have been charged.');
+}
+
 export class MediaBatchRun {
   private batch?: MediaBatch;
   private readonly file: string;
   private readonly canvasId: string;
   private readonly nodeId: string;
   private readonly input: BatchInput;
-  private readonly orders?: VideoOrder[];
+  private readonly last?: MediaBatch;
+  readonly resumeIndex?: number;
   private readonly reserved: boolean;
   private readonly local = new Map<number, AssetRef[]>();
 
-  constructor(project: ProjectMetadata, canvasId: string, nodeId: string, input: BatchInput, reserved: boolean) {
+  constructor(project: ProjectMetadata, canvasId: string, nodeId: string, input: BatchInput, reserved: boolean, manual = false) {
     this.reserved = reserved;
     this.file = location(project.rootDir, canvasId, nodeId);
     this.canvasId = canvasId;
     this.nodeId = nodeId;
     this.input = input;
-    this.orders = project.videoOrders;
+    if (!reserved) return;
+    const [last] = readLedger(this.file, true);
+    if (!last) return;
+    reconcile(last, project.videoOrders);
+    this.last = last;
+    const pending = last.items.find(i => !i.supersededBy && (i.status === 'unknown' ||
+      (i.status === 'submitted' && !(i.orderId && i.orderId === input.replacementOf && i.taskId)) ||
+      (last.kind === 'image' && i.status === 'succeeded' && i.taskId && !i.outputs?.length)));
+    if (!pending) return;
+    if (!manual || pending.endpoint === 'sync/generate') throw unknownOrder();
+    if (last.inputFingerprint === input.inputFingerprint && last.kind === input.kind &&
+        last.total === input.total && last.replacementOf === input.replacementOf) {
+      this.resumeIndex = pending.index;
+    } else {
+      const warning = digest(JSON.stringify([input.inputFingerprint, input.kind, input.total, input.replacementOf]));
+      if (!input.inputFingerprint || last.warnedFor !== warning) {
+        last.warnedFor = warning;
+        saveLedger(this.file, last);
+        throw new Error('The previous order may have been charged. Check it before running again to place a new order.');
+      }
+    }
   }
 
   // Only the resolved account provider (and confirmed Sync replacements) enter here.
@@ -185,83 +214,71 @@ export class MediaBatchRun {
       if (!sameScope(this.batch, scope)) throw new Error('Media account or workspace changed.');
       return this.batch;
     }
-    const db = new DatabaseSync(this.file);
-    try {
-      db.exec('PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS batches (id TEXT PRIMARY KEY, body TEXT NOT NULL)');
-      const [last] = rows(db, 1);
-      const { input, canvasId, nodeId } = this;
-      if (last) {
-        reconcile(last, this.orders);
-        if (last.items.some(i => i.status === 'unknown' || (i.status === 'submitted' &&
-            !(i.orderId && i.orderId === input.replacementOf && i.taskId)))) {
-          throw new Error('Media submission outcome unknown. Check the original order before retrying.');
-        }
-        // Only an entirely unpaid batch can be restarted without changing the full-run count.
-        if (sameScope(last, scope) && last.inputFingerprint === input.inputFingerprint && last.kind === input.kind &&
-            last.total === input.total && last.replacementOf === input.replacementOf && last.operation === input.operation &&
-            last.items.every(i => i.status === 'failed' || i.status === 'unsubmitted')) {
-          for (const item of last.items) if (item.status === 'failed') advance(last, item.index);
-          last.jobId = input.jobId;
-          this.batch = last;
-          return last;
-        }
-      }
-      if (input.operation && db.prepare("SELECT 1 FROM batches WHERE json_extract(body, '$.operation') = ?").get(input.operation)) {
-        throw new Error('Media operation already recorded. Check its orders before retrying.');
-      }
-      if (!Number.isInteger(input.total) || input.total < 1 || input.total > 4) throw new Error('Invalid media count.');
-      const id = randomUUID();
-      const items = Array.from({ length: input.total }, (_, index) => ({ index, ...fresh(id, index), previous: [] }));
-      this.batch = { ...input, ...scope, canvasId, nodeId, id, items };
-      // A continuity frame can be extracted locally before the first paid item.
-      for (const [index, outputs] of this.local) {
-        Object.assign(this.batch.items[index], { status: 'succeeded', outputs: refs(outputs) });
-      }
-      return this.batch;
-    } finally {
-      db.close();
+    const { last, input, canvasId, nodeId } = this;
+    if (last && this.resumeIndex !== undefined) {
+      const item = last.items[this.resumeIndex];
+      if (!sameScope(last, scope) || (!item.taskId && inspectSubmission(last, item.index, scope) !== 'verify-request')) throw unknownOrder();
+      this.batch = last;
+      return last;
     }
-  }
-
-  private save() {
-    const batch = this.batch!;
-    const db = new DatabaseSync(this.file);
-    try {
-      db.exec('PRAGMA synchronous=FULL');
-      db.prepare('INSERT INTO batches VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET body=excluded.body')
-        .run(batch.id, JSON.stringify(batch));
-    } finally {
-      db.close();
+    if (last && sameScope(last, scope) && last.inputFingerprint === input.inputFingerprint && last.kind === input.kind &&
+        last.total === input.total && last.replacementOf === input.replacementOf && last.operation === input.operation &&
+        last.items.every(i => i.status === 'failed' || i.status === 'unsubmitted')) {
+      for (const item of last.items) if (item.status === 'failed') advance(last, item.index);
+      last.jobId = input.jobId;
+      this.batch = last;
+      return last;
     }
+    if (input.operation && recordedOperation(this.file, input.operation)) {
+      throw new Error('Media operation already recorded. Check its orders before retrying.');
+    }
+    if (!Number.isInteger(input.total) || input.total < 1 || input.total > 4) throw new Error('Invalid media count.');
+    const id = randomUUID();
+    const items = Array.from({ length: input.total }, (_, index) => ({ index, ...fresh(id, index), previous: [] }));
+    this.batch = { ...input, ...scope, canvasId, nodeId, id, items };
+    for (const [index, outputs] of this.local) {
+      Object.assign(this.batch.items[index], { status: 'succeeded', outputs: refs(outputs) });
+    }
+    return this.batch;
   }
 
   item(index: number, orderId?: string) {
+    const resume = this.resumeIndex === index ? this.last?.items[index] : undefined;
     return {
+      resume,
       prepare: (scope: Scope) => {
         const item = this.start(scope).items[index];
-        if (item.status !== 'unsubmitted' || item.key !== fresh(this.batch!.id, index, item.attempt).key) {
+        if ((!resume && item.status !== 'unsubmitted') || item.key !== fresh(this.batch!.id, index, item.attempt).key) {
           throw new Error('Invalid media submission.');
         }
+        if (resume?.taskId) return item.key;
         item.orderId = orderId;
-        this.save();
+        saveLedger(this.file, this.batch!);
         return item.key;
       },
-      dispatch: (scope: Scope, endpoint: string, body: string, retry = false) => {
+      dispatch: (scope: Scope, endpoint: string, body: string, retry = false, uploads?: Attempt['uploads']) => {
         const batch = this.start(scope);
-        const item = retry ? advance(batch, index) : batch.items[index];
         const requestFingerprint = digest(body);
+        if (resume) {
+          if (retry || resume.taskId || resume.endpoint !== endpoint || resume.requestFingerprint !== requestFingerprint ||
+              inspectSubmission(batch, index, scope) !== 'verify-request') throw unknownOrder();
+          return resume.key;
+        }
+        const item = retry ? advance(batch, index) : batch.items[index];
         if (item.status !== 'unsubmitted') throw new Error('Media order already submitted.');
-        Object.assign(item, { endpoint, requestFingerprint, orderId, firstSubmittedAt: Date.now(), status: 'unknown' });
-        this.save();
+        Object.assign(item, { endpoint, requestFingerprint, uploads, orderId, firstSubmittedAt: Date.now(), status: 'unknown' });
+        saveLedger(this.file, batch);
         return item.key;
       },
       receipt: (status: 'failed' | 'submitted' | 'succeeded', taskId?: string) => {
         const item = this.batch!.items[index];
         if (status === 'submitted' && (typeof taskId !== 'string' || !taskId.trim())) throw new Error('Missing media task ID.');
+        if (resume && status === 'failed' && !item.taskId) throw unknownOrder();
+        if (item.status === 'succeeded' && status === 'succeeded') return;
         if (item.status !== 'unknown' && item.status !== 'submitted') throw new Error('Media order already settled.');
         if (taskId) item.taskId = taskId;
         item.status = status;
-        this.save();
+        saveLedger(this.file, this.batch!, item);
       },
     };
   }
@@ -273,7 +290,7 @@ export class MediaBatchRun {
     }
     const item = this.batch.items[index];
     item.outputs = refs(assets);
-    this.save();
+    saveLedger(this.file, this.batch, item);
   }
 }
 

@@ -21,7 +21,8 @@ import { agentInvocation } from '../agents/invocation.ts';
 import { runCommand as execFileAsync, spawnManaged as spawn } from '../child-processes.ts';
 import { API_ENV, desktopEnvironment, endpoints } from '../../shared/api-environment.ts';
 import type { VideoPollState } from './media-recovery.ts';
-import { isUnconfirmedVideoTask, mediaLimitCode, NEEDS_RECONCILIATION } from './media-status.ts';
+export { resolveUpstreamPollProgress } from './media-status.ts';
+import { elapsedSeconds, resolveUpstreamPollProgress, mediaLimitCode, NEEDS_RECONCILIATION } from './media-status.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { checkChargeAccount } from '../agents/charge.ts';
 import { createHash, randomUUID } from 'node:crypto';
@@ -2631,42 +2632,6 @@ export function createOpenDesignTaskFailureError(
   return new Error(`OpenDesign task ${taskStatus}: ${rawSerialized}${taskRef ?? ''}`);
 }
 
-function elapsedSeconds(elapsedMs: number): number {
-  return Math.max(1, Math.round(elapsedMs / 1000));
-}
-
-export function resolveUpstreamPollProgress(
-  task: Record<string, any>,
-  elapsedMs: number,
-  pollCount: number,
-): { progress: number; message: string } | undefined {
-  if (isUnconfirmedVideoTask(task)) return undefined; // Unconfirmed: no real progress, so no time-based estimate.
-  const rawStatus = String(task.status ?? '').toLowerCase();
-  const stageLabel =
-    rawStatus === 'queued' || rawStatus === 'pending' || rawStatus === 'submitted'
-      ? 'cloudQueue'
-      : rawStatus === 'downloading' || rawStatus === 'uploading'
-        ? 'cloudProcess'
-        : 'cloudGenerate';
-
-  const rawProg = task.progress ?? task.percent ?? task.percentage;
-  let pct: number | undefined;
-  if (typeof rawProg === 'number' && Number.isFinite(rawProg) && rawProg > 0) {
-    pct = rawProg <= 1 ? Math.round(rawProg * 100) : Math.round(rawProg);
-  }
-  if (pct === undefined) {
-    const elapsedSec = Math.max(0, elapsedMs / 1000);
-    // Asymptotic curve: starts at 15%, rises steadily during multi-minute video jobs, caps at 88% until download.
-    const timePct = 15 + Math.round(73 * (1 - Math.exp(-elapsedSec / 90)));
-    pct = Math.min(88, Math.max(15 + Math.min(pollCount, 5), timePct));
-  }
-  pct = Math.max(12, Math.min(90, pct));
-  return {
-    progress: pct,
-    message: `progress.${stageLabel}:${elapsedSeconds(elapsedMs)}`,
-  };
-}
-
 async function pollOpenDesignTask(
   taskUrl: string,
   token: string,
@@ -2676,7 +2641,7 @@ async function pollOpenDesignTask(
   modality: 'image' | 'video' | 'audio' = 'image',
   onFailed?: () => Promise<void>,
   onProgress?: (progress: number, message?: string) => void,
-  videoTaskId?: string, recoverable = false, // Stop early on an unconfirmed task only with a recoverable order.
+  videoTaskId?: string, recoverable = false, once = false, // Stop early on an unconfirmed task only with a recoverable order.
 ): Promise<Record<string, any>> {
   const startedAt = Date.now();
   const { mediaPollDelay, mediaTaskError, pollMediaResponse, videoPollState } = await import('./media-recovery.ts');
@@ -2690,7 +2655,8 @@ async function pollOpenDesignTask(
     signal?.throwIfAborted();
     const wait = mediaPollDelay(Date.now() - startedAt, timeoutMs, live.lastRunningMs, recoverable ? live.unconfirmedPolls : 0);
     if (!wait) break;
-    await delay(wait, undefined, { signal });
+    if (once && pollCount) throw new Error('Image order is still processing. Please wait and check again.');
+    if (!once) await delay(wait, undefined, { signal });
     pollCount += 1;
     const res = await pollMediaResponse(taskUrl, pollHeaders, signal, onFailed,
       (status, text) => new OpenDesignMediaError(modality, status, text, workspaceId, undefined, 'poll'));
@@ -2831,79 +2797,86 @@ export async function generateOpenDesignImage(opts: import('./image-request.ts')
   if (!auth) throw new MissingProviderCredentialsError('OpenDesign account is not signed in');
   const modelId = stripProviderPrefix(opts.model);
   const taskKey = opts.batchItem?.prepare(batchScope(auth)) ?? (opts.idempotencyKey?.trim() || randomUUID());
-  const headers = {
-    Authorization: `Bearer ${auth.token}`,
-    'Content-Type': 'application/json',
-    'Idempotency-Key': taskKey,
-    ...buildOpenDesignWorkspaceHeaders(auth.workspaceId),
-  };
+  const existing = opts.batchItem?.resume?.taskId;
+  let resolution = opts.resolution;
+  const submit = async () => {
+    const headers = {
+      Authorization: `Bearer ${auth.token}`,
+      'Content-Type': 'application/json',
+      'Idempotency-Key': taskKey,
+      ...buildOpenDesignWorkspaceHeaders(auth.workspaceId),
+    };
 
-  const uploaded = opts.referenceImages?.length
-    ? await Promise.all(
-        opts.referenceImages.map((r, idx) =>
-          uploadOpenDesignReference(
-            auth.apiUrl,
-            auth.token,
-            r,
-            opts.signal,
-            taskKey,
-            `ref-${idx}`,
-            auth.workspaceId,
-            'image',
+    const uploaded = opts.batchItem?.resume?.uploads?.images ?? (opts.referenceImages?.length
+      ? await Promise.all(
+          opts.referenceImages.map((r, idx) =>
+            uploadOpenDesignReference(
+              auth.apiUrl,
+              auth.token,
+              r,
+              opts.signal,
+              taskKey,
+              `ref-${idx}`,
+              auth.workspaceId,
+              'image',
+            ),
           ),
-        ),
-      )
-    : [];
+        )
+      : []);
 
-  const endpoint = uploaded.length > 0 ? '/api/v1/media/images/edits' : '/api/v1/media/images/generations';
-  const catalog = await listOpenDesignMediaModels(false, scopeOpts).catch(() => []);
-  const modelDesc = catalog.find((m) => m.id === `opendesign:${modelId}`);
-  const payload = buildOpenDesignImagePayload(
-    {
-      modelId,
-      prompt: opts.prompt,
-      aspectRatio: opts.aspectRatio,
-      resolution: opts.resolution,
-      background: opts.background,
-      uploadedAssetIds: uploaded,
-    },
-    modelDesc,
-  );
+    const endpoint = uploaded.length > 0 ? '/api/v1/media/images/edits' : '/api/v1/media/images/generations';
+    const catalog = await listOpenDesignMediaModels(false, scopeOpts).catch(() => []);
+    const modelDesc = catalog.find((m) => m.id === `opendesign:${modelId}`);
+    const payload = buildOpenDesignImagePayload(
+      {
+        modelId,
+        prompt: opts.prompt,
+        aspectRatio: opts.aspectRatio,
+        resolution: opts.resolution,
+        background: opts.background,
+        uploadedAssetIds: uploaded,
+      },
+      modelDesc,
+    );
 
-  currentGeneration()?.move('submit');
-  const { submitImageWithRecovery } = await import('./media-recovery.ts');
-  const body = JSON.stringify(payload);
-  let retry = false;
-  const submitRes = await submitImageWithRecovery(
-    `${auth.apiUrl}${endpoint}`, headers, body,
-    async () => {
-      await opts.beforeDispatch?.();
-      checkChargeAccount(cachedStatus?.status, auth.workspaceId);
-      if (opts.batchItem) headers['Idempotency-Key'] = opts.batchItem.dispatch(batchScope(auth), endpoint, body, retry);
-    },
-    opts.signal, () => {
-      opts.batchItem?.receipt('failed');
-      retry = true;
-      opts.onProgress?.(12, 'progress.retryImage');
-    },
-  );
-  let imageTaskId: string | undefined;
-  if (!submitRes.ok) {
-    const errText = await submitRes.text().catch(() => '');
-    const parsed409 = submitRes.status === 409 ? parseUnknownRequestState(errText) : undefined;
-    if (parsed409?.isUnknownState && parsed409.taskId) {
-      imageTaskId = parsed409.taskId;
+    currentGeneration()?.move('submit');
+    const { submitImageWithRecovery } = await import('./media-recovery.ts');
+    const body = JSON.stringify(payload);
+    let retry = false;
+    const submitRes = await submitImageWithRecovery(
+      `${auth.apiUrl}${endpoint}`, headers, body,
+      async () => {
+        await opts.beforeDispatch?.();
+        checkChargeAccount(cachedStatus?.status, auth.workspaceId);
+        if (opts.batchItem) headers['Idempotency-Key'] = opts.batchItem.dispatch(batchScope(auth), endpoint, body, retry, { images: uploaded });
+      },
+      opts.signal, () => {
+        opts.batchItem?.receipt('failed');
+        retry = true;
+        opts.onProgress?.(12, 'progress.retryImage');
+      },
+    );
+    let imageTaskId: string | undefined;
+    if (!submitRes.ok) {
+      const errText = await submitRes.text().catch(() => '');
+      const parsed409 = submitRes.status === 409 ? parseUnknownRequestState(errText) : undefined;
+      if (parsed409?.isUnknownState && parsed409.taskId) {
+        imageTaskId = parsed409.taskId;
+      } else {
+        if ([400, 401, 402, 403, 413, 415, 422, 429].includes(submitRes.status)) opts.batchItem?.receipt('failed');
+        throw new OpenDesignMediaError('image', submitRes.status, errText, auth.workspaceId);
+      }
     } else {
-      if ([400, 401, 402, 403, 413, 415, 422, 429].includes(submitRes.status)) opts.batchItem?.receipt('failed');
-      throw new OpenDesignMediaError('image', submitRes.status, errText, auth.workspaceId);
+      const submitted = (await submitRes.json()) as { task_id?: string };
+      imageTaskId = submitted.task_id;
     }
-  } else {
-    const submitted = (await submitRes.json()) as { task_id?: string };
-    imageTaskId = submitted.task_id;
-  }
-  if (!imageTaskId) throw new Error('OpenDesign did not return task_id');
+    if (!imageTaskId) throw new Error('OpenDesign did not return task_id');
 
-  opts.batchItem?.receipt('submitted', imageTaskId);
+    opts.batchItem?.receipt('submitted', imageTaskId);
+    resolution = payload.output?.resolution ?? payload.size;
+    return imageTaskId;
+  };
+  const imageTaskId = existing ?? await submit();
   currentGeneration()?.accepted(imageTaskId);
   opts.onProgress?.(18, 'progress.submitImage');
   const task = await pollOpenDesignTask(
@@ -2914,7 +2887,7 @@ export async function generateOpenDesignImage(opts: import('./image-request.ts')
     auth.workspaceId,
     'image',
     opts.batchItem ? async () => opts.batchItem?.receipt('failed') : undefined,
-    opts.onProgress,
+    opts.onProgress, undefined, false, Boolean(existing),
   );
   opts.batchItem?.receipt('succeeded');
   const actualCostUsd = extractUpstreamCostUsd(task);
@@ -2928,7 +2901,7 @@ export async function generateOpenDesignImage(opts: import('./image-request.ts')
   return {
     urls,
     taskId: imageTaskId,
-    resolution: payload.output?.resolution ?? payload.size,
+    resolution,
     ...(actualCostUsd !== undefined ? { actualCostUsd } : {}),
   };
 }
@@ -3251,7 +3224,11 @@ export async function generateOpenDesignVideo(opts: OpenDesignVideoOptions): Pro
         accountHash: videoAccountHash(activeAuth),
       });
 
-      if (!uploadedImages || !uploadedVideos || uploadedScopeKey !== currentScopeKey) {
+      const uploads = opts.batchItem?.resume?.uploads;
+      if (uploads?.frames && uploads.videos) {
+        uploadedImages = uploads.frames;
+        uploadedVideos = uploads.videos;
+      } else if (!uploadedImages || !uploadedVideos || uploadedScopeKey !== currentScopeKey) {
         const videos: Array<{ asset_id: string; role: string }> = [];
         if (opts.video) {
           const vidId = await uploadOpenDesignReference(
@@ -3346,10 +3323,18 @@ export async function generateOpenDesignVideo(opts: OpenDesignVideoOptions): Pro
 
       const body = JSON.stringify(payload);
       const submitUrl = `${activeAuth.apiUrl}/api/v1/media/videos/tasks`;
+      if (opts.batchItem?.resume?.taskId) {
+        submittedTaskId = opts.batchItem.resume.taskId;
+        activePayload = payload;
+        activeSpec = spec;
+        permit.markAccepted();
+        break;
+      }
       const postHeaders = {
         Authorization: `Bearer ${activeAuth.token}`,
         'Content-Type': 'application/json',
-        'Idempotency-Key': opts.batchItem?.dispatch(batchScope(activeAuth), new URL(submitUrl).pathname, body, attempt > 0)
+        'Idempotency-Key': opts.batchItem?.dispatch(batchScope(activeAuth), new URL(submitUrl).pathname, body, attempt > 0,
+          { frames: uploadedImages, videos: uploadedVideos })
           ?? buildRetryIdempotencyKey(baseTaskKey, attempt),
         ...buildOpenDesignWorkspaceHeaders(activeAuth.workspaceId),
       };
@@ -3438,7 +3423,7 @@ export async function generateOpenDesignVideo(opts: OpenDesignVideoOptions): Pro
     try {
       await opts.onReceipt?.({ ...receipt, status: 'pending' }, activeSpec!);
     } finally {
-      opts.batchItem?.receipt('submitted', submittedTaskId);
+      if (!opts.batchItem?.resume?.taskId) opts.batchItem?.receipt('submitted', submittedTaskId);
     }
     await opts.onQueueState?.({ status: 'running', reason: 'accepted' });
     opts.onProgress?.(

@@ -91,7 +91,6 @@ async function request(url: string, key: string, signal: AbortSignal, upload?: {
     if (!response.ok) {
       if (upload && [400, 401, 402, 403, 413, 415, 422, 429].includes(response.status)) {
         rejection = response.status;
-        upload.rejected();
       }
       await response.body?.cancel();
       throw new Error();
@@ -100,6 +99,7 @@ async function request(url: string, key: string, signal: AbortSignal, upload?: {
     if (typeof job?.id !== 'string' || !ids.test(job.id)) throw new Error();
     return job as { id: string; status?: string; model?: string; outputUrl?: unknown; error?: unknown };
   } catch {
+    if (rejection) upload?.rejected();
     signal.throwIfAborted();
     if (rejection) throw new Error('Sync submission rejected (HTTP ' + rejection + ').');
     throw new Error(upload ? 'Sync submission not confirmed. Check Sync before submitting again.' : 'Could not check the Sync task.');

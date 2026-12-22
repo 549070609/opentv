@@ -1999,10 +1999,10 @@ export class WorkflowExecutor {
     }
     const key = this.nodeExecutionKey(project.id, canvasId, nodeId);
     if (this.activeNodeJobs.has(key)) throw new NodeValidationError('Video node busy / 视频节点正在运行');
-    const release = this.store.mediaBatches
-      ? (await import('./media-batches.ts')).reserveMediaNode(project.rootDir, canvasId, nodeId) : undefined;
     this.activeNodeJobs.set(key, order.id);
+    let release: (() => void) | undefined;
     try {
+      if (this.store.mediaBatches) release = (await import('./media-batches.ts')).reserveMediaNode(project.rootDir, canvasId, nodeId);
       if (!release) return await this.restoreVideoOrder(project, order, new ExecutionRevision());
       const latest = await this.store.getProject(projectId);
       const current = latest.videoOrders?.find(o => o.id === orderId && o.taskId === order.taskId);
@@ -2010,8 +2010,8 @@ export class WorkflowExecutor {
       if (current.status === 'failed' || current.status === 'saved') return { status: current.status };
       return await this.restoreVideoOrder(latest, current, new ExecutionRevision());
     } finally {
+      if (this.activeNodeJobs.get(key) === order.id) this.activeNodeJobs.delete(key);
       release?.();
-      this.activeNodeJobs.delete(key);
     }
   }
 
@@ -2062,7 +2062,7 @@ export class WorkflowExecutor {
       emitEvent({ type: 'canvas:updated', projectId, canvasId, payload: { canvas } });
     }
     await receipt.finishRecovered(order.jobId ?? order.id, order.completionDigest);
-    if (this.store.mediaBatches && !order.compatible) {
+    if (this.store.mediaBatches && (!order.compatible || order.compatible.protocol === 'sync-lipsync')) {
       const take = canvas.nodes.find(n => n.id === nodeId)?.data.takeHistory?.find(t => t.id === order.take.id);
       if (take?.outputAssets) order.take.outputAssets = take.outputAssets;
     }
@@ -2473,7 +2473,9 @@ export class WorkflowExecutor {
           kind: effectiveNode.type, jobId, total: supersededOrder ? 1 : requestedCount,
           inputFingerprint: reviewInputs ? reviewFingerprint(reviewInputs) : '',
           replacementOf: supersededOrder?.id, operation: receipt.completionDigest,
-        }, Boolean(releaseMedia || options.mediaReservations?.has(nodeId))) : undefined;
+        }, Boolean(releaseMedia || options.mediaReservations?.has(nodeId)),
+          !guarded && !workflowRevision && !options.externalMcp && (!options.tracking?.caller || options.tracking.caller === 'ui')) : undefined;
+      const startIndex = batch?.resumeIndex ?? 0;
       const mediaRoute = { requiredProviderId, providerId: effectiveNode.data.providerId };
       await checkCurrent();
       trace.move('generate');
@@ -2623,7 +2625,7 @@ export class WorkflowExecutor {
           effectiveNode.data.imageScenarioId,
           effectiveNode.data.imageBackground,
         );
-        const batchCount = Math.max(1, Math.min(4, Math.round(effectiveNode.data.batchCount ?? 1)));
+        const batchCount = batch?.resumeIndex === undefined ? requestedCount : startIndex + 1;
         // Only an unpainted, director-designated continuous action can
         // inherit pixels. Manual redraws, resets and reverse angles keep their inputs.
         let tail: Buffer | undefined;
@@ -2646,7 +2648,7 @@ export class WorkflowExecutor {
         let hasProviderCost = false;
         let anyResultOutputs = 0;
 
-        for (let batchIdx = 0; batchIdx < batchCount; batchIdx++) {
+        for (let batchIdx = startIndex; batchIdx < batchCount; batchIdx++) {
           priorDispatch ||= !!options.externalMcp && dispatched;
           trace.move('generate');
           dispatched = !(batchIdx === 0 && tail) && !this.providers.checksDispatch;
@@ -2664,7 +2666,7 @@ export class WorkflowExecutor {
               : await this.providers.generateImage({
                   ...(batch && { batchItem: batch.item(batchIdx) }),
                   upscaleReview: upscale && !('kind' in upscale) ? upscale : undefined,
-                  beforeDispatch: batchIdx === 0 || options.externalMcp || validationContext.resolvedMask ? beforeDispatch : undefined,
+                  beforeDispatch: batchIdx === startIndex || options.externalMcp || validationContext.resolvedMask ? beforeDispatch : undefined,
                   model: requestedModel,
                   ...mediaRoute,
                   prompt: imagePrompt,
@@ -2767,13 +2769,13 @@ export class WorkflowExecutor {
               'smooth cinematic camera movement, natural atmospheric motion';
 
         const inputKey = videoOrderInputKey(project, canvas, requestedNode, Boolean(editModel));
-        const batchCount = supersededOrder ? 1 : Math.max(1, Math.min(4, Math.round(effectiveNode.data.batchCount ?? 1)));
+        const batchCount = supersededOrder ? 1 : batch?.resumeIndex === undefined ? requestedCount : startIndex + 1;
         const savedRefs: AssetRef[] = [];
         let totalVideoCost = 0;
         let hasVideoProviderCost = false;
         const sharedQueueTicket =
           options.queueTicket ?? (batchCount > 1 ? getOpenDesignVideoQueue().allocateTicket() : undefined);
-        for (let batchIdx = 0; batchIdx < batchCount; batchIdx++) {
+        for (let batchIdx = startIndex; batchIdx < batchCount; batchIdx++) {
           priorDispatch ||= !!options.externalMcp && dispatched;
           trace.move('generate');
           priorVideoTake ||= savedBatchTake;
@@ -2922,7 +2924,7 @@ export class WorkflowExecutor {
             queueTicket: sharedQueueTicket,
             queueMaxConcurrency: options.queueMaxConcurrency,
             queueAbortSignal: options.queueAbortSignal,
-            onQueueEntered: batchIdx === 0 ? options.onQueueEntered : undefined,
+            onQueueEntered: batchIdx === startIndex ? options.onQueueEntered : undefined,
             onProgress: (pct, msg) => {
               job = this.upsertJob({
                 ...job,
@@ -3379,12 +3381,12 @@ export class WorkflowExecutor {
       }
       throw terminalError;
     } finally {
-      releaseMedia?.();
       releaseStitchCommit?.();
       if (this.activeNodeJobs.get(nodeExecKey) === jobId) {
         this.activeNodeJobs.delete(nodeExecKey);
       }
       this.abortControllers.delete(jobId);
+      releaseMedia?.();
       if (options.signal) {
         options.signal.removeEventListener('abort', onParentAbort);
       }

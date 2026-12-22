@@ -91,7 +91,7 @@ for (const type of ['image', 'video'] as const) {
       if (code === 'with-task') await run();
       else {
         await assert.rejects(run);
-        await assert.rejects(reopen().runNode(...args), /outcome unknown/);
+        await assert.rejects(reopen().runNode(...args, { guarded: true }), /outcome unknown/);
       }
       const [batch] = await batches();
       const [item] = batch.items;
@@ -193,7 +193,7 @@ test('a later unknown item stays visible after an earlier saved order and blocks
   const [batch] = await batches();
   assert.deepEqual(batch.items.map(i => i.status), ['succeeded', 'unknown', 'unsubmitted']);
   assert.equal(batch.items[0].outputs?.length, 1);
-  await assert.rejects(reopen().runNode(...args), /outcome unknown/);
+  await assert.rejects(reopen().runNode(...args, { guarded: true }), /outcome unknown/);
   assert.deepEqual(state.requests.map(r => r.key), batch.items.slice(0, 2).map(i => i.key));
 });
 

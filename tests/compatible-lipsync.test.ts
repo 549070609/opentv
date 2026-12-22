@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { readMediaBatches } from '../server/workflows/media-batches.ts';
+import { MediaBatchRun, readMediaBatches, reserveMediaNode } from '../server/workflows/media-batches.ts';
 import { syncBuiltinESMExports } from 'node:module';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -653,4 +653,46 @@ test('Sync replacement advances its hashed key only after an explicit rejection'
   const [batch] = readMediaBatches(await store.getProject(project.id), canvas.id, node.id);
   assert.equal(batch.items[0].status, 'succeeded');
   assert.deepEqual(state.keys, [0, 1].map(i => createHash('sha256').update(batch.id + '-b0-r' + i).digest('hex')));
+});
+
+test('Sync rejection reports a failed ledger write instead of hiding it behind HTTP 422', async t => {
+  const { state, req, dir } = await setup(t);
+  state.http = 422;
+  const store = new ProjectStore(dir);
+  const { project, canvas } = await store.createProject({ name: 'Sync rejection' });
+  t.after(reserveMediaNode(project.rootDir, canvas.id, 'shot'));
+  const batch = new MediaBatchRun(project, canvas.id, 'shot', {
+    jobId: 'job', total: 1, inputFingerprint: 'input', kind: 'video', replacementOf: 'original',
+  }, true);
+  const batchItem = batch.item(0, 'order');
+  t.mock.method(batchItem, 'receipt', () => { throw new Error('Receipt storage failed'); });
+  await assert.rejects(generateSyncVideo({ ...req, baseUrl, descriptor, apiKey, batchItem,
+    editReplacement: { attempts: undefined, rejected: async () => {} } }, new Map()), /Receipt storage failed/);
+  assert.equal(state.keys.length, 1);
+});
+
+test('Sync replacement recovered by order ID reconciles its saved file with the ledger', async t => {
+  const { dir, service, state, calls } = await setup(t);
+  const store = new ProjectStore(dir, {}, { OPENTV_MEDIA_BATCHES: '1' });
+  const { project, canvas } = await store.createProject({ name: 'Sync recovery' });
+  const { node } = await store.addNode(project.id, canvas.id, { type: 'video', data: { model, providerId, mode: 'lipsync' } });
+  const scope = { accountHash: videoChannelHash(providerId, protocol, baseUrl, apiKey) };
+  const release = reserveMediaNode(project.rootDir, canvas.id, node.id);
+  const batch = new MediaBatchRun(project, canvas.id, node.id, {
+    jobId: 'job', total: 1, inputFingerprint: 'input', kind: 'video', replacementOf: 'original',
+  }, true);
+  const item = batch.item(0, 'order');
+  item.prepare(scope);
+  item.dispatch(scope, 'sync/generate', 'identity');
+  item.receipt('submitted', state.id);
+  release();
+  await store.addProjectCost(project.id, 0, {
+    id: 'order', taskId: state.id, canvasId: canvas.id, nodeId: node.id, compatible: { providerId, protocol },
+    ...scope, status: 'pending', take: { id: 'take', createdAt: '', modelId: model, mode: 'lipsync', providerId, prompt: '' },
+  });
+  const executor = new WorkflowExecutor(store, createWorkflowProviderAdapter(service));
+  assert.equal((await executor.recoverVideoOrder(project.id, 'order')).status, 'saved');
+  const [record] = readMediaBatches(await store.getProject(project.id), canvas.id, node.id);
+  assert.equal(record.items[0].outputs?.length, 1);
+  assert.deepEqual(calls, ['GET ' + baseUrl + 'generate/job_1']);
 });

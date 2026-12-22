@@ -19,3 +19,39 @@ export function mediaLimitCode(body: string): MediaLimit {
   }
   return 'rate_limited';
 }
+
+export function elapsedSeconds(elapsedMs: number): number {
+  return Math.max(1, Math.round(elapsedMs / 1000));
+}
+
+export function resolveUpstreamPollProgress(
+  task: Record<string, any>,
+  elapsedMs: number,
+  pollCount: number,
+): { progress: number; message: string } | undefined {
+  if (isUnconfirmedVideoTask(task)) return undefined; // Unconfirmed: no real progress, so no time-based estimate.
+  const rawStatus = String(task.status ?? '').toLowerCase();
+  const stageLabel =
+    rawStatus === 'queued' || rawStatus === 'pending' || rawStatus === 'submitted'
+      ? 'cloudQueue'
+      : rawStatus === 'downloading' || rawStatus === 'uploading'
+        ? 'cloudProcess'
+        : 'cloudGenerate';
+
+  const rawProg = task.progress ?? task.percent ?? task.percentage;
+  let pct: number | undefined;
+  if (typeof rawProg === 'number' && Number.isFinite(rawProg) && rawProg > 0) {
+    pct = rawProg <= 1 ? Math.round(rawProg * 100) : Math.round(rawProg);
+  }
+  if (pct === undefined) {
+    const elapsedSec = Math.max(0, elapsedMs / 1000);
+    // Asymptotic curve: starts at 15%, rises steadily during multi-minute video jobs, caps at 88% until download.
+    const timePct = 15 + Math.round(73 * (1 - Math.exp(-elapsedSec / 90)));
+    pct = Math.min(88, Math.max(15 + Math.min(pollCount, 5), timePct));
+  }
+  pct = Math.max(12, Math.min(90, pct));
+  return {
+    progress: pct,
+    message: `progress.${stageLabel}:${elapsedSeconds(elapsedMs)}`,
+  };
+}
