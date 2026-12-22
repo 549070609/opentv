@@ -1,7 +1,7 @@
 import { initializeUpscale, upscalePatch } from './upscalePatch';
 import { createConfirmationRequest, type ConfirmationState } from './appConfirmation';
 import { BRAND } from '../../../shared/brand.ts';
-import { safeAuthorizationUrl, type LoginError } from '../../../shared/account-login.ts';
+import type { LoginError } from '../../../shared/account-login.ts';
 import { initialRuntimeConfig, type RuntimeConfig } from '@shared/runtime-config';
 import type { RunConfirmation, RunReview } from '@shared/run-review';
 import type { MediaHealthMap } from '@shared/media-refs';
@@ -31,7 +31,8 @@ import {
 import { defaultAgentId, normalizeAgentId, selectableAgents, selectCliModels } from '@shared/agent-selection';
 import type { WorkflowScope } from '@shared/workflow-scope';
 import type { planCheckout } from './checkout-refresh';
-import { checkBrowserLoginOnce, loginFailure, pollBrowserLogin, shareLogin } from './login-poll';
+import { accountAccessChanged, accountUpdate } from './account-update';
+import { LOGIN_CHANGE_KEY, createLoginFallback, checkBrowserLoginOnce, loginFailure, loginOutcome, pollBrowserLogin, shareLogin } from './login-poll';
 declare const __OPENTV_MOUNTED__: boolean;
 const mountedBuild = typeof __OPENTV_MOUNTED__ !== 'undefined' && __OPENTV_MOUNTED__;
 import { readLastAgentSelection, writeLastAgentSelection, type RememberedAgentSelection } from '../utils/agentSelectionMemory';
@@ -787,6 +788,7 @@ export interface AppState extends ConfirmationState {
   loginNotice?: 'starting' | 'pending' | 'create_failed' | LoginError;
   cancelLogin: (restart?: boolean) => Promise<void>;
   dismissLoginNotice: () => void;
+  beginPeerLogin: () => boolean;
   retryLogin: () => Promise<boolean>;
   loginIncomplete: boolean;
   billing: BillingSummary;
@@ -994,7 +996,7 @@ export interface AppState extends ConfirmationState {
   deleteProvider: (providerId: string) => Promise<void>;
   testProvider: typeof api.testProvider;
   refreshModels: (opts?: { manual?: true | string; modality?: ModelDescriptor['modality']; providerId?: string; q?: string; refresh?: boolean }) => Promise<boolean>;
-  refreshAccount: (refresh?: boolean, opts?: { skipModels?: boolean }) => Promise<AccountStatus | null>;
+  refreshAccount: (refresh?: boolean, opts?: { skipModels?: boolean; fromOtherTab?: boolean }) => Promise<AccountStatus | null>;
   selectOpenDesignWorkspace: (workspaceId: string) => Promise<AccountStatus | null>;
   loginOpenDesign: (opts?: { hookId?: OpenTvHookId; entryId?: string; inlineError?: boolean }) => Promise<boolean>;
   logoutOpenDesign: () => Promise<void>;
@@ -1151,29 +1153,6 @@ export function homeDraftKey(account: AccountStatus | null) {
   return account.userId || account.email ? 'homeDraft.' + agentDraftScope(account) : undefined;
 }
 
-function accountAccessChanged(prev: AccountStatus | null, next: AccountStatus) {
-  return prev?.accountScope !== next.accountScope || prev?.signedIn !== next.signedIn || prev?.userId !== next.userId ||
-    prev?.email !== next.email || prev?.workspaceId !== next.workspaceId ||
-    prev?.workspaceRole !== next.workspaceRole || prev?.plan !== next.plan ||
-    prev?.billing?.planStatus !== next.billing?.planStatus;
-}
-
-function accountUpdate(state: AppState, accountStatus: AccountStatus) {
-  const changed = accountAccessChanged(state.accountStatus, accountStatus);
-  return {
-    accountStatus,
-    ...(accountStatus.signedIn ? { loginNotice: undefined } : {}),
-    loginIncomplete: false,
-    sessionExpired: accountStatus.signedIn || changed ? false : state.sessionExpired,
-    ...(changed ? {
-      models: state.models.filter((model) => model.providerKind !== 'opendesign-account'),
-      modelWarnings: state.modelWarnings.filter((warning) => warning.providerId !== 'opendesign-account'),
-      modelsLoaded: false,
-      modelsStatus: 'loading' as const,
-    } : {}),
-  };
-}
-
 function productLocale(locale: string): Locale {
   return matchLanguage(locale) ?? 'en-US';
 }
@@ -1266,9 +1245,10 @@ function createAppStore(
 
   const { hasUnsavedChanges } = canvasSaves;
   let pendingAccountChange: Promise<unknown> | undefined;
-  function notifyAccountChange() {
+  let changeSequence = 0;
+  function notifyAccountChange(key = ACCOUNT_CHANGE_KEY, phase = 'updated') {
     if (capabilities !== standalone || signal.aborted) return;
-    try { localStorage.setItem(ACCOUNT_CHANGE_KEY, String(Date.now())); } catch { return; }
+    try { localStorage.setItem(key, `${phase}:${clientSaveId}:${++changeSequence}`); } catch { return; }
   }
 
   function changingAccount<T>(request: Promise<T>) {
@@ -1583,15 +1563,7 @@ function createAppStore(
   let accountRequest = 0;
   let loginAttempt = 0;
   let lastLoginHook: OpenTvHookId = 'settings_account_signin';
-  let fallbackLoginId: string | undefined;
-  function openAuthorization(status: AccountStatus) {
-    // Vela opens the browser first. A later poll may already describe another tab's login.
-    if (!fallbackLoginId || status.loginId !== fallbackLoginId || !status.loginPending || !status.browserOpenFailed) return;
-    const url = safeAuthorizationUrl(status.authUrl);
-    if (!url || getHost().surface !== 'web') return;
-    fallbackLoginId = undefined;
-    try { window.open(url, '_blank', 'noopener,noreferrer'); } catch { /* blocked */ }
-  }
+  const fallback = createLoginFallback(() => getHost().surface === 'web');
   let stopLoginPoll: ReturnType<typeof pollBrowserLogin> | undefined;
 
   // A reload loses the timer, but the local Vela process can still be authorizing.
@@ -1613,11 +1585,12 @@ function createAppStore(
           return result.ok ? { ...result.data.accountStatus, summary: result.data.billing } : null;
         },
         onPending: ({ summary, ...status }) => {
-          openAuthorization(status);
+          fallback.open(status);
           set({ accountStatus: status, billing: summary, loginNotice: 'pending' });
         },
         onIncomplete: ({ summary, ...status }) => {
-          set(state => ({ ...accountUpdate(state, status), billing: summary, loginIncomplete: true, loginNotice: loginFailure(status) }));
+          notifyAccountChange(LOGIN_CHANGE_KEY);
+          set(state => ({ ...accountUpdate(state, status), billing: summary, ...loginOutcome(status) }));
         },
         onSignedIn: async ({ summary, ...status }) => {
           set(state => ({ ...accountUpdate(state, status), billing: summary }));
@@ -1626,12 +1599,13 @@ function createAppStore(
           await get().refreshModels({ refresh: true });
         },
       }),
-      window, document, expired => set({
-        loginPolling: false,
-        ...(expired && attempt === loginAttempt ? { loginNotice: 'timeout' as const, loginIncomplete: true } : {}),
-      }),
+      window, document, expired => {
+        const timedOut = expired && attempt === loginAttempt;
+        if (timedOut) notifyAccountChange(LOGIN_CHANGE_KEY);
+        set({ loginPolling: false, ...(timedOut ? { loginNotice: 'timeout' as const, loginIncomplete: true } : {}) });
+      },
     );
-    openAuthorization(status);
+    fallback.open(status);
     set({ loginPolling: true, loginIncomplete: false, loginNotice: 'pending' });
   }
 
@@ -3799,15 +3773,19 @@ function createAppStore(
     const summary = billingVersion;
     const result = await accountSnapshot(capabilities, refresh);
     if (version !== accountRequest) return get().accountStatus;
-    if (!result.ok) return null;
+    if (!result.ok) {
+      if (opts?.fromOtherTab && get().loginNotice === 'starting') set({ loginNotice: undefined });
+      return null;
+    }
     const { accountStatus, billing } = result.data;
     const changed = accountAccessChanged(get().accountStatus, accountStatus);
+    if (opts?.fromOtherTab && (!accountStatus.loginPending || get().accountStatus?.loginId !== accountStatus.loginId)) stopLoginPoll?.();
     set(state => ({
       ...accountUpdate(state, accountStatus),
+      ...(opts?.fromOtherTab && !accountStatus.loginPending ? loginOutcome(accountStatus) : {}),
       billing: summary === billingVersion ? billing : state.billing,
     }));
     syncTrackingIdentity(accountStatus);
-    // A focus refresh may have superseded the bootstrap snapshot.
     if (accountStatus.loginPending) startLoginPoll(accountStatus);
     if (changed || !opts?.skipModels) await get().refreshModels({ refresh });
     return version === accountRequest ? accountStatus : get().accountStatus;
@@ -3842,19 +3820,23 @@ function createAppStore(
   syncAccountOnReturn: async (fromOtherTab) => {
     // The shell owns account changes. Only a checkout return needs a host refresh.
     if (!get().standalone && (fromOtherTab || !pendingCheckout)) return;
-    if (fromOtherTab) {
-      ++accountRequest;
-      stopLoginPoll?.();
-    }
+    if (fromOtherTab) ++accountRequest;
     if (pendingAccountChange) await pendingAccountChange.catch(() => null);
     if (signal.aborted) return;
-    if (stopLoginPoll?.isActive() && !get().accountStatus?.signedIn) return;
+    if (!fromOtherTab && stopLoginPoll?.isActive() && !get().accountStatus?.signedIn) return;
     const returning = pendingCheckout;
     pendingCheckout = false;
     if (returning && checkout) await checkout.sync();
-    else await get().refreshAccount(true, { skipModels: !returning });
+    else await get().refreshAccount(true, { skipModels: !returning, fromOtherTab });
   },
 
+  beginPeerLogin: () => {
+    if (mountedBuild || !get().standalone || pendingAccountChange || get().accountStatus?.signedIn) return false;
+    ++accountRequest;
+    set({ loginNotice: 'starting', loginIncomplete: false });
+    stopLoginPoll?.();
+    return true;
+  },
   retryLogin: () => get().loginOpenDesign({ hookId: lastLoginHook }),
   dismissLoginNotice: () => set({ loginNotice: undefined }),
   cancelLogin: async (restart = false) => {
@@ -3863,9 +3845,11 @@ function createAppStore(
     const attempt = ++loginAttempt;
     ++accountRequest;
     stopLoginPoll?.();
-    fallbackLoginId = undefined;
+    fallback.id = undefined;
     set({ loginNotice: 'starting' });
+    if (restart) notifyAccountChange(LOGIN_CHANGE_KEY, 'starting');
     const cancelled = await api.cancelAccountLogin(id).then(() => true, () => false);
+    if (!restart || !cancelled) notifyAccountChange(LOGIN_CHANGE_KEY);
     if (attempt !== loginAttempt) return;
     const current = get().accountStatus;
     if (current?.loginPending && current.loginId && current.loginId !== id) return;
@@ -3881,7 +3865,7 @@ function createAppStore(
     } else {
       const accountStatus = current?.loginId === id
         ? { ...current, loginPending: false, loginId: undefined, authUrl: undefined } : current;
-      set({ accountStatus, loginNotice: 'cancelled', loginIncomplete: true });
+      set({ accountStatus, loginNotice: restart ? undefined : 'cancelled', loginIncomplete: !restart });
       if (restart) await get().loginOpenDesign({ hookId: lastLoginHook });
     }
   },
@@ -3900,12 +3884,13 @@ function createAppStore(
     const version = ++accountRequest;
     if (localLogin) {
       lastLoginHook = hookId;
+      notifyAccountChange(LOGIN_CHANGE_KEY, 'starting');
       set({ loginNotice: 'starting', loginIncomplete: false });
     }
     const result = await changingAccount(capabilities.auth.login(
       localLogin ? { hookId, entryId, entryOccurredAt } : undefined,
     ));
-    if (result.ok && result.data.account?.state === 'signed-in') notifyAccountChange();
+    if (localLogin) notifyAccountChange(result.ok && result.data.account?.state === 'signed-in' ? ACCOUNT_CHANGE_KEY : LOGIN_CHANGE_KEY);
     if (attempt !== loginAttempt) return false;
     if (!result.ok) {
       if (localLogin) set({ loginNotice: opts?.inlineError ? undefined : 'network_error' });
@@ -3914,7 +3899,7 @@ function createAppStore(
     }
     const { account, started } = result.data;
     const loginId = account?.local?.loginId;
-    if (localLogin && loginId !== get().accountStatus?.loginId) fallbackLoginId = loginId;
+    if (localLogin && loginId !== get().accountStatus?.loginId) fallback.id = loginId;
     if (localLogin && version !== accountRequest) {
       if (get().loginNotice === 'starting') set({ loginNotice: undefined });
       await get().refreshAccount(true, { skipModels: true });
@@ -3949,7 +3934,7 @@ function createAppStore(
     ++loginAttempt;
     const version = ++accountRequest;
     cancelCheckout();
-    fallbackLoginId = undefined;
+    fallback.id = undefined;
     set({ sessionExpired: false, loginNotice: undefined, loginIncomplete: false });
     trackUiClick('account', 'signout_click');
     const result = await changingAccount(capabilities.auth.logout());
