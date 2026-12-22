@@ -50,5 +50,17 @@ for (const locale of ['zh-CN', 'en-US'] as const) test('workflow failures ' + lo
   await page.waitForSelector('.react-flow__node.selected[data-id="image-0"]');
   await page.setViewport({ width: 640, height: 800 });
   assert.ok(await page.$eval('.otv-recovery', el => el.scrollWidth <= el.clientWidth));
+  for (const status of ['error', 'cancelled'] as const) {
+    const refreshed = page.waitForResponse(res => res.url().endsWith('/canvases/' + canvas.id));
+    studio.executor.finishJob({ id: status, projectId: project.id, canvasId: canvas.id, kind: 'workflow',
+      status, progress: 0, startedAt: now, finishedAt: now });
+    if (status === 'cancelled') {
+      studio.executor.finishJob({ id: 'refresh', projectId: project.id, canvasId: canvas.id, kind: 'node',
+        status: 'completed', progress: 100, startedAt: now, finishedAt: now });
+    }
+    await refreshed;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.ok(await page.$('.otv-recovery'), status);
+  }
   await page.close();
 });

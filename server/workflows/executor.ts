@@ -1,4 +1,4 @@
-import { checkRetry, failureReason, workflowFailures, workflowEdges } from './recovery.ts';
+import { checkRetry, WorkflowAttempts, workflowFailures, workflowEdges } from './recovery.ts';
 import { classifyNodeStatusPatch, settledIdleStatus } from './node-status.ts';
 import { inputImageMessage, inputImageCode } from '../../shared/content-policy.ts';
 import { imageInputSnapshot, sameImageInputs } from '../../shared/rejected-image.ts';
@@ -20,7 +20,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
-import { type ExpectedVideoSpecs, type VideoSpec, type WorkflowFailure, parseWorkflowScope } from '../../shared/workflow-scope.ts';
+import { type ExpectedVideoSpecs, type VideoSpec, parseWorkflowScope } from '../../shared/workflow-scope.ts';
 import { editorRenderSettings } from './editor-render.ts';
 import { repairOnce } from '../remake/retake.ts';
 import { captureEnding, filmSequence, noteEnding, priorState, productionSequence, reviewFilm, shootingSchedule } from '../remake/production-review.ts';
@@ -203,6 +203,7 @@ export interface RunNodeOptions extends ExecutionOptions {
   expectedVideoSpecs?: ExpectedVideoSpecs;
   workflowJobId?: string;
   preRegistered?: boolean;
+  onInterruptedDispatch?: () => void;
   queueTicket?: number;
   queueMaxConcurrency?: number;
   queueAbortSignal?: AbortSignal;
@@ -725,7 +726,9 @@ export class WorkflowExecutor {
     if (outcome && this.managed.has(job.id)) this.managed.set(job.id, outcome);
     if (job.finishedAt && this.managed.has(job.id)) return this.settled.set(job.id, job), job;
     const current = this.jobs.get(job.id);
-    if (current?.status === 'cancelled') {
+    if (current?.status === 'cancelled' && job.status === 'cancelled' && job.workflowFailures) {
+      job = { ...current, workflowFailures: job.workflowFailures };
+    } else if (current?.status === 'cancelled') {
       if (job.finishedAt) this.retain(job.id);
       return current;
     }
@@ -3331,6 +3334,7 @@ export class WorkflowExecutor {
         !videoOrder,
       );
       const isCancelled = this.cancelledJobs.has(jobId) || controller.signal.aborted || queueStopped;
+      if (isCancelled && dispatched) options.onInterruptedDispatch?.();
       if (job.videoDispatch) {
         job = this.upsertJob({ ...job, videoDispatch: isCancelled ? { ...job.videoDispatch, status: 'stopped' } : undefined });
       }
@@ -4000,11 +4004,10 @@ export class WorkflowExecutor {
     const unavailable = new Set<string>();
     const recoveredVideos = new Set<string>();
     const failures: string[] = [];
-    const failed = new Map<string, WorkflowFailure>();
-    const completed = new Set<string>();
-    const recovery = () => workflowFailures(levels, incoming, activeWorkflowTargets, completed, failed, previous);
+    const attempts = new WorkflowAttempts();
+    const incoming = workflowEdges(dependencies, 'incoming');
+    const recovery = () => workflowFailures(levels, incoming, activeWorkflowTargets, attempts.completed, attempts.failed, previous, attempts.queued);
     let unconfirmedVideo: VideoPendingError | undefined; // Reported after the other shots settle.
-    const incoming = workflowEdges(scheduled, 'incoming');
     let executedNodes = 0;
     let succeededNodes = 0, failedNodes = 0, heldNodes = 0;
     let cancelledNodes = 0;
@@ -4082,7 +4085,7 @@ export class WorkflowExecutor {
             }
             const problem = message || '请先核对这一镜的首帧与相邻镜头。';
             unavailable.add(id);
-            failed.set(id, { nodeId: id, reason: 'input', lastJobId: current.nodes.find(n => n.id === id)?.data.lastJobId });
+            attempts.failed.set(id, { nodeId: id, reason: 'input', lastJobId: current.nodes.find(n => n.id === id)?.data.lastJobId });
             heldNodes++;
             failures.push(problem);
             await this.setNodeStatus(project.id, initialCanvas.id, id, 'error', {
@@ -4206,6 +4209,7 @@ export class WorkflowExecutor {
           };
           childController.signal.addEventListener('abort', entry.onPreCancel, { once: true });
           preRegistered.set(node.id, entry);
+          attempts.queued.set(node.id, childJobId);
           queuePatch.set(node.id, {
             status: 'queued',
             extra: {
@@ -4275,6 +4279,7 @@ export class WorkflowExecutor {
                 reportDirection: message => { job = this.upsertJob({ ...job, message }); },
                 jobId: preReg?.jobId,
                 preRegistered: Boolean(preReg),
+                onInterruptedDispatch: () => attempts.failed.set(node.id, { nodeId: node.id, reason: 'order', lastJobId: preReg?.jobId }),
                 signal: preReg ? preReg.controller.signal : signal,
                 queueAbortSignal: stopQueuedController.signal,
                 onQueueEntered,
@@ -4307,7 +4312,7 @@ export class WorkflowExecutor {
               revision, trace,
             );
             executedNodes += 1;
-            completed.add(node.id);
+            attempts.completed.add(node.id);
             succeededNodes += 1;
             if (res.job.videoTask?.status === 'saved') recoveredVideos.add(res.node.id);
             totalCostUsd += res.job.totalCostUsd ?? res.node.data.lastCostUsd ?? 0;
@@ -4353,7 +4358,7 @@ export class WorkflowExecutor {
               return;
             }
             executedNodes += 1;
-            failed.set(node.id, { nodeId: node.id, reason: failureReason(reason), lastJobId: preReg?.jobId ?? node.data.lastJobId });
+            attempts.reject(node, reason, project, initialCanvas.id);
             failedNodes += 1;
             const detail = { error: reason, ...trace.failureDetails(node.type) };
             firstFailure ??= detail;
@@ -4470,11 +4475,7 @@ export class WorkflowExecutor {
                   finishedAt: new Date().toISOString(),
                 });
               }
-              cleanupPatch.set(entry.node.id, {
-                status: settledIdleStatus,
-                extra: { errorMessage: undefined, errorCode: undefined },
-                expectedJobId: entry.jobId,
-              });
+              cleanupPatch.set(entry.node.id, attempts.cleanup(entry.node.id, entry.jobId));
             }
           }
           if (cleanupPatch.size > 0) {
@@ -4579,7 +4580,7 @@ export class WorkflowExecutor {
           : String(error);
       this.upsertJob({
         ...job,
-        workflowFailures: isCancelled ? undefined : recovery(),
+        workflowFailures: isCancelled && !previous ? undefined : recovery(),
         status: isCancelled ? 'cancelled' : error instanceof VideoPendingError ? 'waiting' : 'error',
         progress: Math.round((succeededNodes / totalNodes) * 100),
         ...(isCancelled || error instanceof VideoPendingError ? {} : { error: msg }),

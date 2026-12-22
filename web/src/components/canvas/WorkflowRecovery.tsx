@@ -17,7 +17,9 @@ export function WorkflowRecovery() {
   const cursor = useRef(new Map<string, number>());
   if (!canvas || !project) return null;
   const local = jobs.filter(j => j.projectId === project.id && j.canvasId === canvas.id);
-  const job = local.find(j => j.kind === 'workflow');
+  // A rejected launch (including a stale revision) has no execution
+  // result. Keep the last recovery until a run actually supersedes it.
+  const job = local.find(j => j.kind === 'workflow' && (j.workflowFailures?.length || j.status === 'completed'));
   if (!job?.workflowFailures?.length || job.id === dismissed || !job.finishedAt) return null;
   const { groups, retry, orders } = workflowRecovery(canvas, project, job.workflowFailures);
   if (!groups.size) return null;

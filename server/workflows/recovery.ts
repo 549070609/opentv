@@ -4,6 +4,8 @@ import type { WorkflowFailure } from '../../shared/workflow-scope.ts';
 import { OpenDesignMediaError, VideoSubmissionUnknownError } from '../providers/opendesign.ts';
 import { workflowRecovery } from '../../shared/workflow-recovery.ts';
 import { NodeValidationError } from '../../shared/node-validation.ts';
+import { outstandingVideoOrder } from '../../shared/video-order-inputs.ts';
+import { settledIdleStatus } from './node-status.ts';
 import { VideoPendingError } from '../providers/errors.ts';
 
 export function failureReason(error: unknown): WorkflowFailure['reason'] {
@@ -19,27 +21,59 @@ export function failureReason(error: unknown): WorkflowFailure['reason'] {
   }
 }
 
-// Stop-on-error can exit before the executor visits the skipped levels. Walk
-// only this run's targets, never unrelated queued siblings or cancelled paths.
+// The scheduler owns the attempt IDs. Queuing writes a new ID even for a
+// sibling that never starts, while later levels retain their old output IDs.
+export class WorkflowAttempts {
+  queued = new Map<string, string>();
+  completed = new Set<string>();
+  failed = new Map<string, WorkflowFailure>();
+
+  reject(node: CanvasNode, error: unknown, project: ProjectMetadata, canvasId: string) {
+    const nodeId = node.id;
+    const lastJobId = this.queued.get(nodeId);
+    const original = outstandingVideoOrder(project, canvasId, nodeId);
+    const orderId = error instanceof VideoPendingError && original?.taskId === error.taskId ? original.id : undefined;
+    this.failed.set(nodeId, { nodeId, lastJobId: lastJobId ?? node.data.lastJobId, orderId,
+      reason: lastJobId ? failureReason(error) : 'order' });
+  }
+
+  cleanup(nodeId: string, expectedJobId: string) {
+    const failure = this.failed.get(nodeId);
+    return {
+      status: failure ? () => 'error' as const : settledIdleStatus,
+      extra: { errorMessage: undefined, errorCode: undefined },
+      expectedJobId,
+    };
+  }
+}
+
 export function workflowFailures(levels: CanvasNode[][], incoming: Map<string, string[]>,
-  active: Set<string>, completed: Set<string>, failed: Map<string, WorkflowFailure>, previous?: WorkflowFailure[]) {
+  active: Set<string>, completed: Set<string>, failed: Map<string, WorkflowFailure>, previous?: WorkflowFailure[],
+  queued = new Map<string, string>()) {
   if (!failed.size && !previous) return undefined;
-  const affected = new Set<string>();
-  const results: WorkflowFailure[] = [];
+  const prior = new Map(previous?.map(row => [row.nodeId, row]));
+  const unfinished = new Map<string, WorkflowFailure>();
   for (const level of levels) for (const node of level) {
     const nodeId = node.id;
     if (!active.has(nodeId) || completed.has(nodeId)) continue;
-    const failure = failed.get(nodeId);
-    const sources = incoming.get(nodeId)?.filter(id => affected.has(id));
-    if (!failure && !sources?.length) continue;
-    affected.add(nodeId);
-    results.push(failure ?? { nodeId, reason: 'skipped', sources, lastJobId: node.data.lastJobId });
+    const failure = failed.get(nodeId) ?? prior.get(nodeId);
+    unfinished.set(nodeId, {
+      ...failure, nodeId, reason: failure?.reason ?? 'skipped',
+      lastJobId: queued.get(nodeId) ?? failure?.lastJobId ?? node.data.lastJobId,
+    });
   }
-  // Keep unresolved orders and other branches available after a partial retry.
-  for (const failure of previous ?? []) {
-    if (!affected.has(failure.nodeId) && !completed.has(failure.nodeId)) results.push(failure);
+  // Keep pending branches outside this selection. Their joins can depend on
+  // both newly failed and previously blocked nodes.
+  for (const row of previous ?? []) {
+    if (!active.has(row.nodeId) && !unfinished.has(row.nodeId) && !completed.has(row.nodeId)) {
+      unfinished.set(row.nodeId, { ...row });
+    }
   }
-  return results.length ? results : undefined;
+  for (const row of unfinished.values()) {
+    const sources = incoming.get(row.nodeId) ?? row.sources;
+    if (sources) row.sources = sources.filter(id => unfinished.has(id));
+  }
+  return unfinished.size ? [...unfinished.values()] : undefined;
 }
 
 export function workflowEdges(canvas: CanvasDocument, direction: 'incoming' | 'outgoing') {
@@ -59,7 +93,10 @@ export function checkRetry(job: WorkflowJob | undefined, ids: string[], project:
   if (job?.kind === 'workflow' && job.finishedAt && job.projectId === project.id &&
       job.canvasId === canvas.id && job.workflowFailures) {
     const allowed = new Set(workflowRecovery(canvas, project, job.workflowFailures).retry);
-    if (ids.every(id => allowed.has(id))) return job.workflowFailures;
+    const selected = new Set(ids);
+    const complete = job.workflowFailures.every(row => !selected.has(row.nodeId) ||
+      row.sources?.every(id => !allowed.has(id) || selected.has(id)) !== false);
+    if (complete && ids.every(id => allowed.has(id))) return job.workflowFailures;
   }
   throw new NodeValidationError('The workflow changed or expired. Check the latest results before retrying.');
 }

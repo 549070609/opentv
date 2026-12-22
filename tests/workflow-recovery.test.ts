@@ -58,3 +58,25 @@ test('pending and paid orders block the entire branch until recovery, independen
   canvas.nodes[0].data.lastJobId = 'newer';
   assert.deepEqual(plan().retry, ['other']);
 });
+
+test('a saved take from an earlier run cannot satisfy a skipped dependency or break an order block', () => {
+  const canvas: CanvasDocument = {
+    id: 'c', projectId: 'p', name: 'Recovery', createdAt: '', updatedAt: '', edges: [],
+    nodes: ['source', 'middle', 'end'].map(id => ({
+      id, type: 'video', position: { x: 0, y: 0 },
+      data: { label: id, nodeType: 'video', status: id === 'middle' ? 'completed' : 'idle', lastJobId: id },
+    })),
+  };
+  const project = { id: 'p', videoOrders: [
+    { canvasId: 'c', nodeId: 'middle', jobId: 'middle', status: 'saved' } as VideoOrder,
+  ] } as ProjectMetadata;
+  const failures: WorkflowFailure[] = [
+    { nodeId: 'source', lastJobId: 'source', reason: 'network' },
+    { nodeId: 'middle', lastJobId: 'middle', reason: 'skipped', sources: ['source'] },
+    { nodeId: 'end', lastJobId: 'end', reason: 'skipped', sources: ['middle'] },
+  ];
+  assert.deepEqual(workflowRecovery(canvas, project, failures).retry, ['source', 'middle', 'end']);
+  failures[0].reason = 'order';
+  assert.deepEqual(workflowRecovery(canvas, project, failures).retry, []);
+  assert.deepEqual(workflowRecovery(canvas, project, [...failures].reverse()).retry, []);
+});

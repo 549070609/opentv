@@ -470,3 +470,89 @@ test('workflow recovery retries a failure and its blocked descendants without re
   await assert.rejects(executor.runWorkflow(...ids, { nodeIds: plan.retry, retryOf: job.id }));
   assert.deepEqual(workflowRecovery(await store.getCanvas(...ids), await store.getProject(ids[0]), job.workflowFailures!).retry, []);
 });
+
+test('an early stop keeps a queued sibling required by a join and excludes unrelated successful work', async t => {
+  const { store, executor, ids, providers } = await setup(t);
+  providers.generateImage = async () => { throw new OpenDesignMediaError('image', 409, 'request_state_unknown'); };
+  await assert.rejects(executor.runWorkflow(...ids, { all: true, concurrency: 1 }));
+  const job = executor.listJobs().find(j => j.kind === 'workflow')!;
+  const { workflowRecovery } = await import('../shared/workflow-recovery.ts');
+  const plan = workflowRecovery(await store.getCanvas(...ids), await store.getProject(ids[0]), job.workflowFailures!);
+  assert.deepEqual(plan.retry, ['b']);
+  assert.deepEqual(job.workflowFailures?.find(row => row.nodeId === 'c')?.sources, ['a', 'b']);
+});
+
+test('locked character failures block implicit reference shots before dispatch', async t => {
+  const { store, executor, ids, providers } = await setup(t);
+  await store.addNode(...ids, { id: 'shot', type: 'video', data: { mode: 'reference-to-video', prompt: 'Waves' } });
+  await store.updateProject(ids[0], { entities: [
+    { id: 'hero', name: 'Hero', kind: 'character', description: '', visualPrompt: '', refNodeId: 'a' },
+  ] });
+  await store.updateCanvas(...ids, { consistencyLock: { locked: true, characterIds: ['hero'] } });
+  providers.generateImage = async () => { throw new OpenDesignMediaError('image', 409, 'request_state_unknown'); };
+  const { job } = await executor.runWorkflow(...ids, { nodeIds: ['a', 'shot'], stopOnError: false });
+  assert.deepEqual(job.workflowFailures?.find(row => row.nodeId === 'shot')?.sources, ['a']);
+  const { workflowRecovery } = await import('../shared/workflow-recovery.ts');
+  assert.deepEqual(workflowRecovery(await store.getCanvas(...ids), await store.getProject(ids[0]), job.workflowFailures!).retry, []);
+});
+
+test('a validation failure before child startup replaces queued status even with an older output', async t => {
+  const { store, executor, ids, providers } = await setup(t);
+  await store.updateNode(...ids, 'a', { data: { outputText: 'previous take', status: 'completed' } });
+  providers.validateMediaBindings = async () => { throw new Error('network timeout'); };
+  const { job } = await executor.runWorkflow(...ids, { nodeIds: ['a'], stopOnError: false });
+  const canvas = await store.getCanvas(...ids);
+  assert.equal(canvas.nodes.find(n => n.id === 'a')?.data.status, 'error');
+  const { workflowRecovery } = await import('../shared/workflow-recovery.ts');
+  assert.deepEqual(workflowRecovery(canvas, await store.getProject(ids[0]), job.workflowFailures!).retry, ['a']);
+});
+
+test('checking an earlier pending video never strands the new workflow child in the queue', async t => {
+  const { store, executor, ids, providers } = await setup(t);
+  await store.addNode(...ids, { id: 'clip', type: 'video', data: { mode: 'text-to-video', prompt: 'Rail' } });
+  await store.addProjectCost(ids[0], 0, {
+    id: 'order', jobId: 'old', taskId: 'task', canvasId: ids[1], nodeId: 'clip', status: 'pending',
+    accountHash: 'acct', take: { id: 'take', createdAt: 'now', prompt: 'Rail', mode: 'text-to-video' },
+  });
+  providers.recoverVideo = async () => undefined;
+  await assert.rejects(executor.runWorkflow(...ids, { nodeIds: ['clip'] }));
+  const canvas = await store.getCanvas(...ids);
+  assert.equal(canvas.nodes.find(n => n.id === 'clip')?.data.status, 'waiting');
+  const job = executor.listJobs().find(j => j.kind === 'workflow')!;
+  const { workflowRecovery } = await import('../shared/workflow-recovery.ts');
+  const plan = workflowRecovery(canvas, await store.getProject(ids[0]), job.workflowFailures!);
+  assert.deepEqual(plan.retry, []);
+  assert.equal(plan.orders.get('clip'), 'order');
+  providers.recoverVideo = async (_order, update) => { await update('failed'); return undefined; };
+  await executor.recoverVideoOrder(ids[0], 'order');
+  const latest = workflowRecovery(await store.getCanvas(...ids), await store.getProject(ids[0]), job.workflowFailures!);
+  assert.deepEqual(latest.retry, ['clip']);
+});
+
+test('a cancelled retry retains unstarted nodes and fences the interrupted dispatch', async t => {
+  const { store, executor, ids, providers } = await setup(t);
+  providers.generateImage = async () => { throw new Error('network timeout'); };
+  await assert.rejects(executor.runWorkflow(...ids, { all: true, concurrency: 1 }));
+  const original = executor.listJobs().find(j => j.kind === 'workflow')!;
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  providers.generateImage = async () => {
+    entered.resolve();
+    await release.promise;
+    throw new Error('Interrupted dispatch');
+  };
+  let retryId = '';
+  const retry = executor.runWorkflow(...ids, { nodeIds: ['a'], retryOf: original.id, concurrency: 1,
+    onWorkflowStarted: id => { retryId = id; } });
+  await entered.promise;
+  assert.equal(executor.cancelJob(retryId), true);
+  release.resolve();
+  await assert.rejects(retry);
+  const job = executor.getJob(retryId)!;
+  assert.equal(job.status, 'cancelled');
+  assert.ok(job.workflowFailures);
+  const { workflowRecovery } = await import('../shared/workflow-recovery.ts');
+  const plan = workflowRecovery(await store.getCanvas(...ids), await store.getProject(ids[0]), job.workflowFailures);
+  assert.deepEqual(plan.groups.get('order'), ['a']);
+  assert.deepEqual(plan.retry, ['b']);
+});
