@@ -1,3 +1,6 @@
+import { classifyNodeStatusPatch, settledIdleStatus } from './node-status.ts';
+import { inputImageMessage, inputImageCode } from '../../shared/content-policy.ts';
+import { imageInputSnapshot, sameImageInputs } from '../../shared/rejected-image.ts';
 import type { ReferenceReview } from '../../shared/video-references.ts';
 import { workflowLevels, referencePlan, withReferenceDependencies } from '../../shared/canvas-inputs.ts';
 import { usesRunway, type UpscaleReview } from '../../shared/runway.ts';
@@ -432,17 +435,6 @@ function cancellationMessage(job?: WorkflowJob) {
     : '已取消';
 }
 
-function hasNodeOutput(node: CanvasNode): boolean {
-  return Boolean(
-    (node.data.outputAssets && node.data.outputAssets.length > 0) ||
-      (typeof node.data.outputText === 'string' && node.data.outputText.length > 0),
-  );
-}
-
-function settledIdleStatus(node: CanvasNode): NodeStatus {
-  return hasNodeOutput(node) ? 'completed' : 'idle';
-}
-
 type CanvasTransitionKind = 'transient' | 'reconcile' | 'node_output' | 'graph_mutation';
 
 interface CanvasTransition {
@@ -450,25 +442,6 @@ interface CanvasTransition {
   kind: CanvasTransitionKind;
   touchedNodeIds: ReadonlySet<string>;
   runId?: string;
-}
-
-const TRANSIENT_NODE_DATA_KEYS = new Set([
-  'status',
-  'lastJobId',
-  'lastDurationMs',
-  'errorMessage',
-  'errorCode',
-  'stale',
-  'staleReason',
-  'staleSince',
-  'adaptFrameReview',
-]);
-
-function classifyNodeStatusPatch(_status: NodeStatus, extra: Partial<CanvasNode['data']>): CanvasTransitionKind {
-  for (const key of Object.keys(extra)) {
-    if (!TRANSIENT_NODE_DATA_KEYS.has(key)) return 'node_output';
-  }
-  return 'transient';
 }
 
 export interface JobRetention { ttlMs?: number; maxFinished?: number }
@@ -789,6 +762,7 @@ export class WorkflowExecutor {
     return incomingNodes.map((incoming) => {
       const prev = existingById.get(incoming.id);
       if (!prev) return incoming;
+      if (prev.data.rejectedImage) incoming = { ...incoming, data: { ...incoming.data, rejectedImage: prev.data.rejectedImage } };
       const incomingClaimsActive =
         incoming.data.status === 'running' || incoming.data.status === 'queued';
       if (incomingClaimsActive && !this.isNodeRunning(existing.projectId, existing.id, incoming.id)) {
@@ -935,7 +909,7 @@ export class WorkflowExecutor {
               return { patch: {}, meta: { updatedNode: null } };
             }
             const resolvedStatus = typeof status === 'function' ? status(existing) : status;
-            transitionKind = classifyNodeStatusPatch(resolvedStatus, extra);
+            transitionKind = classifyNodeStatusPatch(extra);
             const merged: CanvasNode = {
               ...existing,
               data: {
@@ -2084,6 +2058,7 @@ export class WorkflowExecutor {
     const buffer = await this.providers.recoverVideo(order, async (status, cost, upscaleNeedsReview, message) => {
       if (upscaleNeedsReview) order.take.upscaleNeedsReview = true;
       failureMessage = message;
+      if (message === inputImageCode) order.waitTimedOut = undefined;
       order.status = status;
       order.actualCostUsd = cost;
       order.take.costUsd = cost ?? order.take.costUsd;
@@ -2091,9 +2066,10 @@ export class WorkflowExecutor {
     }, signal);
     if (!buffer && order.status === 'failed') {
       const canvas = await this.setNodeStatus(projectId, canvasId, nodeId, 'error', {
-        errorMessage: failureMessage ?? `Cloud video task ${order.taskId} failed. / 云端视频任务（${order.taskId}）未成功。`,
+        ...(failureMessage === inputImageCode && { errorCode: inputImageCode, rejectedImage: order.imageInputs }),
+        errorMessage: failureMessage === inputImageCode ? inputImageMessage : failureMessage ?? `Cloud video task ${order.taskId} failed. / 云端视频任务（${order.taskId}）未成功。`,
       }, order.jobId ?? order.id, revision);
-      return { status: order.status, canvas };
+      return { status: order.status, canvas, code: failureMessage === inputImageCode ? inputImageCode : undefined };
     }
     if (!buffer) return { status: order.status, waitTimedOut: order.waitTimedOut };
     signal?.throwIfAborted();
@@ -2274,6 +2250,9 @@ export class WorkflowExecutor {
     const reviewInputs = !accepted && (effectiveNode.type === 'image' || effectiveNode.type === 'video')
       ? await captureRunInputs(this.store, project, canvas, effectiveNode, options.canAccessProject, undefined, editModel).catch(() => undefined)
       : undefined;
+    const imageInputs = !accepted && (effectiveNode.type === 'video' || effectiveNode.type === 'image')
+      ? imageInputSnapshot(canvas, effectiveNode, project.entities, reviewInputs?.imageDigest) : undefined;
+    let rejectedImage = targetNode.data.rejectedImage;
     const jobId = options.jobId ?? `job-${randomUUID()}`;
     const nodeExecKey = this.nodeExecutionKey(project.id, canvas.id, nodeId);
     const receipt = new ExecutionReceipt(project.rootDir, canvas.id, nodeId, options.idempotencyKey?.trim());
@@ -2381,6 +2360,12 @@ export class WorkflowExecutor {
           const { taskId, workspaceId, status, actualCostUsd } = order;
           job = this.upsertJob({ ...job, videoTask: { taskId, workspaceId, status, actualCostUsd } });
           const result = await this.restoreVideoOrder(latest, order, revision, controller.signal);
+          if (result.code === inputImageCode) {
+            if (!switched || guarded || order.compatible) {
+              throw new OpenDesignMediaError('video', 200, inputImageMessage, undefined, undefined, 'poll');
+            }
+            rejectedImage = order.imageInputs;
+          }
           if (result.status === 'failed' && switched && !guarded && !order.compatible) { // Final: submit the changed settings once.
             job = this.upsertJob({ ...job, videoTask: undefined });
             recovering = false;
@@ -2416,6 +2401,9 @@ export class WorkflowExecutor {
       if (!inputs && invalidInputs) throw invalidInputs;
       if (!inputs) throw new NodeValidationError('Video order unavailable / 视频订单不可用');
       const { upstream, videoMode } = inputs;
+      if (sameImageInputs(rejectedImage, imageInputs)) {
+        throw new OpenDesignMediaError(effectiveNode.type === 'video' ? 'video' : 'image', 400, inputImageMessage);
+      }
       if (guarded) {
         await receipt.check();
         await receipt.claim(jobId);
@@ -2879,7 +2867,7 @@ export class WorkflowExecutor {
               job = this.upsertJob({ ...job, videoDispatch: undefined, videoTask: { taskId, workspaceId, status, actualCostUsd } });
               await markSuperseded();
               await setVideoOrder({
-                ...task, id: orderId, jobId, canvasId: canvas.id, nodeId, take, inputKey,
+                ...task, id: orderId, jobId, canvasId: canvas.id, nodeId, take, inputKey, imageInputs,
                 completionDigest: guarded ? receipt.completionDigest : undefined,
               });
             },
@@ -3265,6 +3253,7 @@ export class WorkflowExecutor {
         'completed',
         {
           ...updatePatch,
+          rejectedImage: undefined,
           lastCostUsd: videoOrder ? take.costUsd : costUsd,
           lastDurationMs: durationMs,
           errorMessage: undefined,
@@ -3353,8 +3342,8 @@ export class WorkflowExecutor {
         : error instanceof Error
           ? error.message
           : String(error);
-      // Only definite submit rejections can release a dispatched operation.
-      const rejected = ((error instanceof OpenDesignMediaError && error.phase === 'submit') || error instanceof LinkError)
+      const imageRejection = error instanceof OpenDesignMediaError && error.code === inputImageCode;
+      const rejected = imageRejection || ((error instanceof OpenDesignMediaError && error.phase === 'submit') || error instanceof LinkError)
         && [400, 401, 402, 403, 429].includes(error.status ?? 0);
       const rejectionCode = rejected || (error instanceof OpenDesignMediaError && (error.phase === 'download' || error.authExpired))
         ? (error instanceof OpenDesignMediaError ? error.limitCode : undefined) ?? error.billing?.code
@@ -3363,7 +3352,9 @@ export class WorkflowExecutor {
       if (claimed && !priorDispatch && !priorVideoTake && ((!dispatched && !videoOrder) || error instanceof MissingProviderCredentialsError || rejected)) {
         await receipt.release();
       }
-      if (started && !(error instanceof CanvasRevisionConflictError)) {
+      // A digest match can reject a reimport before a new job owns the node.
+      const refreshImage = imageRejection && !isCancelled && !recovering && imageInputs;
+      if ((started || refreshImage) && !(error instanceof CanvasRevisionConflictError)) {
         const failed = await this.setNodeStatus(
           project.id,
           canvas.id,
@@ -3371,13 +3362,14 @@ export class WorkflowExecutor {
           isCancelled ? settledIdleStatus : error instanceof VideoPendingError ? 'waiting' : 'error',
           {
             errorMessage: isCancelled || error instanceof VideoPendingError ? undefined : msg,
-            errorCode: isCancelled ? undefined : rejectionCode,
+            errorCode: isCancelled ? undefined : imageRejection ? inputImageCode : rejectionCode,
+            ...(refreshImage && { rejectedImage: imageInputs }),
             lastDurationMs: Date.now() - startMs,
             stale: false,
             staleReason: undefined,
             staleSince: undefined,
           },
-          jobId,
+          started ? jobId : targetNode.data.lastJobId,
           revision,
           runId,
         ).catch(() => undefined);
@@ -3394,7 +3386,7 @@ export class WorkflowExecutor {
         finishedAt: new Date().toISOString(),
       });
       const terminalError = options.externalMcp && isCancelled ? new CancelledNodeRun('Node run cancelled', { cause: error }) : error;
-      if (trace.started || (!recovering && !(error instanceof NodeValidationError) && !(error instanceof CanvasRevisionConflictError))) {
+      if (trace.started || (!recovering && !imageRejection && !(error instanceof NodeValidationError) && !(error instanceof CanvasRevisionConflictError))) {
         emitGenerationFinished({
           model: usedModel ?? effectiveNode.data.model,
           modelProvider: usedProviderId ?? effectiveNode.data.providerId,
