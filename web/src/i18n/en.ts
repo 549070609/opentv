@@ -1,3 +1,4 @@
+import { scultaSetup } from './sculta-setup.ts';
 import referenceLinkCopy from '../../../shared/reference-link-copy.json' with { type: 'json' };
 import { compatibleFailureCopy } from '../../../shared/compatible-failure.ts';
 import { modelAdviceCopy } from '../../../shared/model-advice-copy.ts';
@@ -64,6 +65,7 @@ export const en = {
     restart: 'Restart sign-in',
   },
   modelAdvice: modelAdviceCopy['en-US'],
+  scultaSetup: scultaSetup['en-US'],
   invalidScultaOutput: (format: string) => `The modeling tool produced an invalid ${format} file. Nothing was saved. Check the tool version and try again.`,
   emptyScultaOutput: (format: string) => `The generated ${format} file is empty. Nothing was saved. Check the model and try again.`,
   videoReferences: {

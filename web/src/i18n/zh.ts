@@ -1,3 +1,4 @@
+import { scultaSetup } from './sculta-setup.ts';
 import referenceLinkCopy from '../../../shared/reference-link-copy.json' with { type: 'json' };
 import { compatibleFailureCopy } from '../../../shared/compatible-failure.ts';
 import { modelAdviceCopy } from '../../../shared/model-advice-copy.ts';
@@ -64,6 +65,7 @@ export const zh = {
     restart: '重新开始登录',
   },
   modelAdvice: modelAdviceCopy['zh-CN'],
+  scultaSetup: scultaSetup['zh-CN'],
   invalidScultaOutput: (format: string) => `生成的 ${format} 文件格式无效，未保存。请检查建模工具版本后重试。`,
   emptyScultaOutput: (format: string) => `生成的 ${format} 文件为空，未保存。请检查模型后重试。`,
   videoReferences: {

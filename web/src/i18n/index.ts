@@ -1,3 +1,4 @@
+import { scultaSetup } from './sculta-setup.ts';
 import referenceLinkCopy from '../../../shared/reference-link-copy.json' with { type: 'json' };
 import { transcriptionEn, transcriptionZh, transcriptionJa, transcriptionKo } from './file-transcription.ts';
 import { jaStageActors, koStageActors } from './stage3d.ts';
@@ -79,6 +80,7 @@ const ja = { ...en, fileSeparator: '、', skillCatalog: { overwrite: '上書き�
     invalid: '透明部分のある 4 MiB 未満、1600 万画素以下の PNG を選択してください。',
     summary: (refs: number, masks: number) => `先頭画像 1 · 参照 ${refs} · マスク ${masks} · プロンプト 1`,
   },
+  scultaSetup: scultaSetup['ja-JP'],
   invalidScultaOutput: (format: string) => `生成された ${format} ファイルの形式が無効なため保存されませんでした。モデリングツールのバージョンを確認して再試行してください。`,
   emptyScultaOutput: (format: string) => `生成された ${format} ファイルが空のため保存されませんでした。モデルを確認して再試行してください。`,
   plugins: { ...en.plugins, repair: '修復', staleSession: 'HTTP セッションの認証情報またはアドレスが無効です。「修復」を選んでこのアプリに再接続してください。' },
@@ -141,6 +143,7 @@ const ko = { ...en, skillCatalog: { overwrite: '덮어쓰고 업데이트', warn
     invalid: '투명 영역이 있는 4 MiB 미만, 1600만 화소 이하의 PNG를 선택하세요.',
     summary: (refs: number, masks: number) => `원본 1 · 참조 ${refs} · 마스크 ${masks} · 프롬프트 1`,
   },
+  scultaSetup: scultaSetup['ko-KR'],
   invalidScultaOutput: (format: string) => `생성된 ${format} 파일 형식이 잘못되어 저장되지 않았습니다. 모델링 도구 버전을 확인하고 다시 시도하세요.`,
   emptyScultaOutput: (format: string) => `생성된 ${format} 파일이 비어 있어 저장되지 않았습니다. 모델을 확인하고 다시 시도하세요.`,
   plugins: { ...en.plugins, repair: '복구', staleSession: 'HTTP 세션 인증 정보 또는 주소가 유효하지 않습니다. ‘복구’를 선택해 이 앱에 다시 연결하세요.' },
