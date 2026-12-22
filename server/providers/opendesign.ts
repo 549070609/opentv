@@ -3323,13 +3323,6 @@ export async function generateOpenDesignVideo(opts: OpenDesignVideoOptions): Pro
 
       const body = JSON.stringify(payload);
       const submitUrl = `${activeAuth.apiUrl}/api/v1/media/videos/tasks`;
-      if (opts.batchItem?.resume?.taskId) {
-        submittedTaskId = opts.batchItem.resume.taskId;
-        activePayload = payload;
-        activeSpec = spec;
-        permit.markAccepted();
-        break;
-      }
       const postHeaders = {
         Authorization: `Bearer ${activeAuth.token}`,
         'Content-Type': 'application/json',
@@ -3421,9 +3414,9 @@ export async function generateOpenDesignVideo(opts: OpenDesignVideoOptions): Pro
   let task: Record<string, any>;
   try {
     try {
-      await opts.onReceipt?.({ ...receipt, status: 'pending' }, activeSpec!);
+      opts.batchItem?.receipt('submitted', submittedTaskId);
     } finally {
-      if (!opts.batchItem?.resume?.taskId) opts.batchItem?.receipt('submitted', submittedTaskId);
+      await opts.onReceipt?.({ ...receipt, status: 'pending' }, activeSpec!);
     }
     await opts.onQueueState?.({ status: 'running', reason: 'accepted' });
     opts.onProgress?.(

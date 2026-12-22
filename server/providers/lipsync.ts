@@ -139,7 +139,7 @@ export async function generateSyncVideo(opts: Options, tasks: VideoSubmissions) 
     const scope = { accountHash: videoChannelHash(providerId, 'sync-lipsync', opts.baseUrl, apiKey) };
     let key = idempotencyKey;
     try {
-      item?.prepare(scope);
+      item?.prepare(scope, providerId);
       key = item?.dispatch(scope, 'sync/generate', identity) ?? idempotencyKey;
     } catch (error) {
       rejected();

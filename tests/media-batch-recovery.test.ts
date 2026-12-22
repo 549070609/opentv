@@ -307,3 +307,105 @@ test('a changed wire fingerprint prevents a same-key replay, including after a n
   const [batch] = await batches();
   assert.deepEqual(state.requests.map(r => r.key), [batch.id + '-b0-r0']);
 });
+
+for (const type of ['image', 'video'] as const) {
+  test(type + ' remote success without a take can expire and release the next explicit attempt', async t => {
+    const { state, studio, args, run, batches } = await fixture(t, type);
+    t.mock.method(studio.store, 'saveAssetBuffer', async () => { throw new Error('disk full'); });
+    await assert.rejects(studio.executor.runNode(...args), /disk full/);
+    t.mock.restoreAll();
+    const [first] = await batches();
+    assert.equal(first.items[0].status, 'succeeded');
+    assert.equal(first.items[0].outputs, undefined);
+    state.imageFailed = true;
+    state.pollHandler = () => ({ status: 'expired' });
+    await assert.rejects(run(), /failed/i);
+    assert.deepEqual(state.requests.map(r => r.key), [first.id + '-b0-r0']);
+    assert.equal((await batches())[0].items[0].status, 'failed');
+    state.imageFailed = false;
+    state.pollHandler = undefined;
+    assert.equal((await run()).node.data.status, 'completed');
+    assert.deepEqual(state.requests.map(r => r.key), [first.id + '-b0-r0', first.id + '-b0-r1']);
+  });
+
+  test(type + ' a failed final ledger commit keeps the completed take and reconciles on click', async t => {
+    const { state, sql, run, batches } = await fixture(t, type);
+    const fail = () => sql("CREATE TRIGGER fail BEFORE UPDATE ON batches WHEN json_extract(NEW.body,'$.items[0].outputs') IS NOT NULL BEGIN SELECT RAISE(ABORT,'full'); END");
+    state.onImageSubmitted = fail;
+    state.faultHandler = () => { fail(); return undefined; };
+    const { node } = await run();
+    assert.equal(node.data.status, 'completed');
+    const [first] = await batches();
+    assert.deepEqual(first.items[0].outputs?.map(o => o.id), node.data.outputAssets?.map(o => o.id));
+    sql('DROP TRIGGER fail');
+    state.onImageSubmitted = state.faultHandler = undefined;
+    const recovered = (await run()).node;
+    assert.deepEqual(state.requests.map(r => r.key), [first.id + '-b0-r0']);
+    assert.deepEqual(recovered.data.takeHistory, JSON.parse(JSON.stringify(node.data.takeHistory)));
+    assert.equal(recovered.data.status, 'completed');
+    await run();
+    assert.equal(state.requests.length, 2);
+  });
+
+  test(type + ' a paid task survives missing project receipts and a changed provider, model and count', async t => {
+    const { state, studio, project, args, run, batches } = await fixture(t, type);
+    t.mock.method(studio.store, 'addProjectCost', async () => { throw Object.assign(new Error('read-only'), { code: 'EROFS' }); });
+    state.imagePollUnauthorized = true;
+    await assert.rejects(studio.executor.runNode(...args));
+    t.mock.restoreAll();
+    const [first] = await batches();
+    assert.ok(first.items[0].taskId);
+    assert.equal((await studio.store.getProject(project.id)).videoOrders?.length ?? 0, 0);
+    await studio.store.updateNode(...args, { data: { prompt: 'new draft', batchCount: 4, providerId: 'custom', model: 'unavailable' } });
+    state.imagePollUnauthorized = false;
+    const { node } = await run();
+    assert.equal(node.data.status, 'completed');
+    assert.equal(node.data.prompt, 'new draft');
+    assert.notEqual(node.data.takeHistory?.at(-1)?.prompt, 'new draft');
+    assert.equal(node.data.outputAssets?.length, 1);
+    assert.deepEqual(state.requests.map(r => r.key), [first.id + '-b0-r0']);
+    assert.equal((await batches())[0].items[0].outputs?.[0].id, node.data.outputAssets?.[0].id);
+    if (type === 'video') {
+      const [order] = (await studio.store.getProject(project.id)).videoOrders!;
+      assert.equal(order.taskId, first.items[0].taskId);
+      assert.equal(order.id, first.items[0].orderId);
+      assert.equal(order.status, 'saved');
+    }
+  });
+}
+
+test('an edited video with a lost project receipt stays on the paid task across two clicks', async t => {
+  const { state, studio, args, run, batches } = await fixture(t, 'video');
+  t.mock.method(studio.store, 'addProjectCost', async () => { throw Object.assign(new Error('read-only'), { code: 'EROFS' }); });
+  await assert.rejects(studio.executor.runNode(...args), /receipt.*task_id/i);
+  t.mock.restoreAll();
+  const [batch] = await batches();
+  const { taskId, key } = batch.items[0];
+  await studio.store.updateNode(...args, { data: { prompt: 'changed', batchCount: 3 } });
+  const lookups: string[] = [];
+  state.pollHandler = id => {
+    lookups.push(id);
+    return { status: lookups.length === 1 ? 'running' : 'succeeded' };
+  };
+  await assert.rejects(run(), /processing/);
+  assert.deepEqual(state.requests.map(r => r.key), [key]);
+  const { node } = await run();
+  assert.deepEqual(lookups, [taskId, taskId]);
+  assert.deepEqual(state.requests.map(r => r.key), [key]);
+  assert.equal(node.data.takeHistory?.length, 1);
+  assert.equal(node.data.batchCount, 3);
+  assert.equal(node.data.prompt, 'changed');
+});
+
+test('a legacy output receipt without a matching image take still requires a lookup', async t => {
+  const { studio, args, sql, state, run, batches } = await fixture(t);
+  const { node } = await run();
+  const [first] = await batches();
+  sql("UPDATE batches SET body=json_remove(body, '$.delivered')");
+  await studio.store.updateNode(...args, { data: { takeHistory: [], outputAssets: [], status: 'error' } });
+  const recovered = (await run()).node;
+  assert.deepEqual(state.requests.map(r => r.key), [first.items[0].key]);
+  assert.deepEqual(state.imageLookups, ['img-1', 'img-1']);
+  assert.equal(recovered.data.takeHistory?.length, 1);
+  assert.notEqual(recovered.data.outputAssets?.[0].id, node.data.outputAssets?.[0].id);
+});

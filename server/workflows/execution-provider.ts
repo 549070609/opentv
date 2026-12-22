@@ -1,3 +1,8 @@
+import type { NodeModelBindingInput, NodeModelBindingResult } from '../providers/store.ts';
+import type { FrameReviewer } from '../remake/keyframe-review.ts';
+import type { TakeReviewer } from '../remake/take-observer.ts';
+import type { CanvasDocument, ModelDescriptor, VideoOrder } from '../../shared/types.ts';
+import type { VideoOrderUpdate } from '../providers/media-recovery.ts';
 import { canonicalizeVideoMode } from '../../shared/model-capabilities.ts';
 import { referenceProtocol } from '../../shared/video-references.ts';
 import { videoUpscaleProtocol } from '../../shared/video-upscale.ts';
@@ -161,6 +166,32 @@ export async function validateBindings(gateway: ProviderGatewayLike, nodes: Canv
 }
 
 export interface GenerationGateway {
+  /** Adapters with asynchronous discovery check again immediately before submission. */
+  checksDispatch?: boolean;
+  withWorkflowAccount?<T>(run: () => Promise<T>): Promise<T>;
+  reviewFrames?: FrameReviewer;
+  reviewVideo?: TakeReviewer;
+  preflightSyncVideo?(node: CanvasNode, context: NodeModelValidationContext, signal?: AbortSignal): Promise<void>;
+  preflightAdaptationMedia?(nodes: CanvasNode[], signal?: AbortSignal): Promise<void>;
+  validateMediaBindings?(
+    nodes: CanvasNode[],
+    signal?: AbortSignal,
+    contexts?: ReadonlyMap<string, NodeModelValidationContext>,
+    workflowPreflight?: boolean,
+  ): Promise<void | ReadonlyMap<string, ModelDescriptor>>;
+  resolveNodeModelBinding?(input: NodeModelBindingInput): Promise<NodeModelBindingResult>;
+
+  recoverVideo?(order: VideoOrder, update: VideoOrderUpdate, signal?: AbortSignal): Promise<Buffer | undefined>;
+  implicitVideoModel?(node: CanvasNode, canvas: CanvasDocument, planned?: ReadonlySet<string>): Promise<ModelDescriptor | undefined>;
+  usesCompatibleVideo?(node: CanvasNode): Promise<boolean>;
+  isOpenDesignVideo?(node: CanvasNode, signal?: AbortSignal): Promise<boolean>;
+  generateVideo(input: WorkflowVideoInput): Promise<{
+    outputs: GeneratedMediaOutput[];
+    model: string;
+    providerId?: string;
+    costUsd?: number;
+  }>;
+
   generateText(input: {
     beforeDispatch?: () => Promise<void>;
     model?: string;

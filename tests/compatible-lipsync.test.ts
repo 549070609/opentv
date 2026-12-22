@@ -696,3 +696,27 @@ test('Sync replacement recovered by order ID reconciles its saved file with the 
   assert.equal(record.items[0].outputs?.length, 1);
   assert.deepEqual(calls, ['GET ' + baseUrl + 'generate/job_1']);
 });
+
+test('a lost Sync replacement receipt restores the original channel after a model change', async t => {
+  const { dir, service, state, calls, req } = await setup(t);
+  const store = new ProjectStore(dir, {}, { OPENTV_MEDIA_BATCHES: '1' });
+  const { project, canvas } = await store.createProject({ name: 'Interrupted replacement' });
+  const { node } = await store.addNode(project.id, canvas.id, { type: 'video', data: { model: 'new', providerId: 'other' } });
+  const release = reserveMediaNode(project.rootDir, canvas.id, node.id);
+  try {
+    const batch = new MediaBatchRun(project, canvas.id, node.id, {
+      jobId: 'job', model, total: 1, inputFingerprint: 'input', kind: 'video', replacementOf: 'original',
+    }, true);
+    await assert.rejects(generateSyncVideo({ ...req, baseUrl, descriptor, apiKey, batchItem: batch.item(0, 'order'),
+      onReceipt: async () => { throw new Error('disk full'); },
+      editReplacement: { attempts: undefined, rejected: async () => {} } }, new Map()), /disk full/);
+  } finally {
+    release();
+  }
+  const executor = new WorkflowExecutor(store, createWorkflowProviderAdapter(service));
+  const saved = await executor.runNode(project.id, canvas.id, node.id);
+  assert.equal(saved.node.data.outputAssets?.length, 1);
+  assert.equal(saved.node.data.model, 'new');
+  assert.equal(state.keys.length, 1);
+  assert.deepEqual(calls, ['POST ' + baseUrl + 'generate', 'GET ' + baseUrl + 'generate/job_1']);
+});

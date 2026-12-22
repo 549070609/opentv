@@ -17,6 +17,13 @@ function crash(checkpoint: string, index: number) {
   if (phase === checkpoint && index === Number(slot)) process.exit(42);
 }
 
+const saveAsset = store.saveAssetBuffer.bind(store);
+store.saveAssetBuffer = async (...args) => {
+  const asset = await saveAsset(...args);
+  crash('file', sequence - 1);
+  return asset;
+};
+
 const saved = MediaBatchRun.prototype.saved;
 MediaBatchRun.prototype.saved = function (index, assets) {
   saved.call(this, index, assets);
@@ -26,10 +33,16 @@ MediaBatchRun.prototype.saved = function (index, assets) {
 async function generate({ batchItem, onReceipt }: {
   batchItem?: MediaBatchItem; onReceipt?: (receipt: VideoReceipt) => Promise<void>;
 }) {
+  if (!batchItem) throw new Error('Missing batch item');
   const index = sequence++;
-  batchItem!.prepare(scope);
+  batchItem.prepare(scope);
   crash('before', index);
-  const key = batchItem!.dispatch(scope, 'generate', JSON.stringify({ index }));
+  if (batchItem.resume?.taskId) {
+    if (batchItem.resume.taskId !== 'task-' + index || onReceipt) throw new Error('Unexpected task lookup');
+    batchItem.receipt('succeeded');
+    return { model: 'fixture', outputs: [{ buffer: makeValidPng(index), mimeType: 'image/png' }] };
+  }
+  const key = batchItem.dispatch(scope, 'generate', JSON.stringify({ index }));
   appendFileSync(path.join(root, 'posts'), key + '\n');
   crash('posted', index);
   if (phase === 'hold' && !index) {
@@ -37,12 +50,13 @@ async function generate({ batchItem, onReceipt }: {
     process.send!('submitted');
     await release;
   }
-  const taskId = 'task-' + index;
-  batchItem!.receipt('submitted', taskId);
+  const taskId = (phase === 'fresh' ? 'fresh-' : 'task-') + index;
+  batchItem.receipt('submitted', taskId);
+  crash('accepted', index);
   const event = { taskId, ...scope, modelId: 'fixture' };
   await onReceipt?.({ ...event, status: 'pending' });
   await onReceipt?.({ ...event, status: 'succeeded' });
-  batchItem!.receipt('succeeded');
+  batchItem.receipt('succeeded');
   crash('saving', index);
   const output = onReceipt ? { buffer: VALID_MP4_BUFFER, mimeType: 'video/mp4' }
     : { buffer: makeValidPng(index), mimeType: 'image/png' };
@@ -50,7 +64,18 @@ async function generate({ batchItem, onReceipt }: {
 }
 
 const executor = new WorkflowExecutor(store, {
+  async recoverVideo(order, update) {
+    if (order.taskId !== 'task-0' || order.accountHash !== scope.accountHash) throw new Error('Unexpected video lookup');
+    await update('succeeded');
+    return VALID_MP4_BUFFER;
+  },
   generateImage: generate, generateVideo: generate, generateText: unexpected, generateAudio: unexpected,
+});
+const write = Reflect.get(executor, 'setNodeStatus').bind(executor);
+Reflect.set(executor, 'setNodeStatus', async (...args: unknown[]) => {
+  const canvas = await write(...args);
+  if (args[3] === 'completed') crash('canvas', sequence - 1);
+  return canvas;
 });
 try {
   await executor.runNode(projectId, canvasId, nodeId);

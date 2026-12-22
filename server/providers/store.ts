@@ -2690,6 +2690,17 @@ export class ProviderService {
   async generateImage(req: ImageGenerationRequest): Promise<MediaGenerationResult> {
     currentGeneration()?.move('prepare');
     req.signal?.throwIfAborted();
+    // Lookup is bound to the paid account task. A changed draft, catalog or BYOK
+    // binding must never select a new destination or validate new upload inputs.
+    if (req.batchItem?.resume?.taskId) {
+      const model = req.batchItem.model ?? '';
+      const res = await generateOpenDesignImage({
+        batchItem: req.batchItem, model, prompt: '', signal: req.signal, ...await this.getOpenDesignScopeOptions(),
+      });
+      const outputs = await Promise.all(res.urls.map(url => downloadMediaOutput(url, { signal: req.signal })));
+      return { modelId: model, providerId: 'opendesign-account', predictionId: res.taskId,
+        estimatedCostUsd: res.actualCostUsd ?? computeEstimatedCostUsd(model, { count: outputs.length }), outputs };
+    }
     const { model, provider } = await this.resolveModel(req.model, 'image', req.requiredProviderId ?? req.providerId, req.signal, {
       requireProvider: req.requiredProviderId !== undefined,
       mode: req.mode,
