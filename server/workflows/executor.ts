@@ -9,7 +9,7 @@ import { workflowLevels, referencePlan, withReferenceDependencies } from '../../
 import { usesRunway } from '../../shared/runway.ts';
 import { imageAspectRatio } from '../../shared/image-ratios.ts';
 import { resolveImageMask } from './image-inputs.ts';
-import { deliveredVideoTake, extFromMime, loadVideoResult, recordVideoOrder, saveVideoOutputs } from './video-output.ts';
+import { restoredVideoPatch, deliveredVideoTake, extFromMime, loadVideoResult, recordVideoOrder, saveVideoOutputs } from './video-output.ts';
 import { visibleVideoOrder } from '../projects/video-order.ts';
 import { toAssetRef } from '../projects/asset-paths.ts';
 import { GenerationTrace, generationStep } from '../generation-tracking.ts';
@@ -1899,7 +1899,7 @@ export class WorkflowExecutor {
   private async restoreVideoOrder(project: ProjectMetadata, order: VideoOrder, revision: ExecutionRevision,
     canAccessProject?: ProjectAccess, signal?: AbortSignal, workflow?: { jobId?: string; continueAfterFailure: boolean; manual: boolean; locale?: string }) {
     if (!this.providers.recoverVideo) throw new NodeValidationError('Video recovery unavailable / 暂时无法查询视频订单');
-    const { canvasId, nodeId, take: { durationSec, resolution } } = order;
+    const { canvasId, nodeId } = order;
     const projectId = project.id;
     const receipt = new ExecutionReceipt(project.rootDir, canvasId, nodeId);
     const currentOrder = outstandingVideoOrder(project, canvasId, nodeId)?.id === order.id;
@@ -1919,17 +1919,9 @@ export class WorkflowExecutor {
     if (index < 0 || (attached && !order.supersededBy)) {
       const { outputAssets, outputMetadataSource } = attached ?? await saveVideoOutputs(this.store, projectId, canvasId, nodeId, order.take,
         [{ buffer: buffer!, mimeType: 'video/mp4' }]);
-      const takeHistory = index < 0 ? [...history, { ...order.take, outputMetadataSource, outputAssets }] : history;
-      // A superseded order adds a version without replacing the active order or its settings.
-      canvas = order.supersededBy
-        ? await this.setNodeStatus(projectId, canvasId, nodeId, existing => existing.data.status ?? 'idle',
-          existing => ({ takeHistory, errorCode: existing.data.errorCode, batchWarning: existing.data.batchWarning }), undefined, revision)
-        : await this.setNodeStatus(projectId, canvasId, nodeId, 'completed', {
-          ...(!order.compatible?.protocol.endsWith('-upscale') && durationSec !== undefined ? { durationSec } : {}),
-          ...(resolution !== undefined ? { resolution } : {}),
-          outputAssets, takeHistory, activeTakeIndex: index < 0 ? history.length : index, lastCostUsd: order.take.costUsd, videoOrderCheck: undefined,
-          errorMessage: undefined, stale: false, staleReason: undefined, staleSince: undefined,
-        }, undefined, revision);
+      canvas = await this.setNodeStatus(projectId, canvasId, nodeId,
+        order.supersededBy ? existing => existing.data.status ?? 'idle' : 'completed',
+        existing => restoredVideoPatch(existing.data, order, outputAssets, outputMetadataSource), undefined, revision);
       if (!order.supersededBy) canvas = (await this.propagateDownstreamStale(projectId, canvas, nodeId, '上游视频已更新', revision)).canvas;
       emitEvent({ type: 'canvas:updated', projectId, canvasId, payload: { canvas } });
     }
@@ -2226,7 +2218,7 @@ export class WorkflowExecutor {
         if (this.store.mediaBatches && !options.videoReservations?.has(nodeId)) {
           const guard = await import('./video-reservation.ts');
           await this.store.claimVideoNodes(project.id, current => {
-            releaseVideo = guard.reserveVideoNode(current, canvas.id, effectiveNode, requiredProviderId, options.confirmedVideoOrderId);
+            releaseVideo = guard.reserveMediaNode(current.rootDir, canvas.id, nodeId);
           });
           if (releaseVideo) guard.checkMediaSnapshot(targetNode, (await readCanvas()).nodes.find(n => n.id === nodeId));
         }
@@ -3972,7 +3964,7 @@ export class WorkflowExecutor {
     try {
       if (this.store.mediaBatches && levels.flat().some(n => n.type === 'video')) {
         videoReservations = new (await import('./video-reservation.ts')).WorkflowReservations();
-        await this.store.claimVideoNodes(project.id, current => videoReservations!.claim(current, initialCanvas.id, levels.flat(), options));
+        await this.store.claimVideoNodes(project.id, current => videoReservations!.claim(current, initialCanvas.id, levels.flat()));
       }
       if (imageReservations) await imageReservations.claim(project.rootDir, initialCanvas, levels.flat(), options, this.providers, validationContexts);
       // Upfront stale-error clearing across all target levels so waiting downstream
