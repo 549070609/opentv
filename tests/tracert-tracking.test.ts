@@ -677,7 +677,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
       { file: 'README.md', expectedContent: 'readme_en' },
       { file: 'README.zh-CN.md', expectedContent: 'readme_zh' },
       { file: 'README.ja.md', expectedContent: 'readme_ja' },
-      { file: 'README.ko.md', expectedContent: 'readme_ko' },
+      { file: 'README.ko.md', expectedContent: 'readme_ko' }, { file: 'README.id.md', expectedContent: 'readme_id' },
       { file: 'install.md', expectedContent: 'install_md' },
     ];
 
