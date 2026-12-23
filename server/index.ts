@@ -122,7 +122,9 @@ import {
 } from './media/ffmpeg.ts';
 import { reviewCaptions } from './media/review-captions.ts';
 import { assetThumbnail } from './media/thumbnails.ts';
-import { assertValidMediaInputs, inspectCanvasMediaHealth } from './media/validate-media.ts';
+import { isAssetAccessFailure, resolveStitchAsset } from './media/asset-access.ts';
+import { validateStitchInputs } from './media/stitch-inputs.ts';
+import { inspectCanvasMediaHealth } from './media/validate-media.ts';
 import type { ConsumedMediaRef, MediaInputKind } from '../shared/node-validation.ts';
 import { hostedApiPrefix, standaloneApiPrefix } from '../shared/api-prefix.ts';
 import { assetResponse, serializeAssets } from './asset-response.ts';
@@ -1740,6 +1742,7 @@ export async function createServer(
       const stitchStartedMs = Date.now();
       const finishExport = tracker.startExport({ workId: projectId, exportKind: 'video_stitch', ctx: stitchCtx });
       let stitchTracked = false;
+      let inputsResolved = false;
       const absClips: StitchClipInput[] = [];
       const sourceProbes = new Map<string, MediaProbeResult>();
       let resolvedSrt = body.subtitlesSrt;
@@ -1779,7 +1782,7 @@ export async function createServer(
         };
 
         for (const cl of videoTimelineClips) {
-          const abs = await resolveClipPath(cl);
+          const abs = await resolveStitchAsset(() => resolveClipPath(cl));
           absClips.push({
             path: abs,
             trimStartSec: cl.trimStartSec,
@@ -1799,7 +1802,7 @@ export async function createServer(
 
         for (const cl of timeline.clips) {
           if (cl.track === 'video' || cl.muted) continue;
-          const abs = await resolveClipPath(cl);
+          const abs = await resolveStitchAsset(() => resolveClipPath(cl));
           const role: 'voiceover' | 'bgm' | 'sfx' =
             cl.track === 'audio-bgm' ? 'bgm' : cl.track === 'audio-sfx' ? 'sfx' : 'voiceover';
           absAudios.push({
@@ -1923,7 +1926,7 @@ export async function createServer(
         for (const rel of clipRelPaths) {
           const abs = !options.canAccessProject && path.isAbsolute(rel)
             ? rel
-            : await store.resolveAssetAbsolutePath(projectId, rel);
+            : await resolveStitchAsset(() => store.resolveAssetAbsolutePath(projectId, rel));
           absClips.push({ path: abs });
         }
 
@@ -1936,7 +1939,7 @@ export async function createServer(
         for (const entry of audioRelPaths) {
           const abs = !options.canAccessProject && path.isAbsolute(entry.path)
             ? entry.path
-            : await store.resolveAssetAbsolutePath(projectId, entry.path);
+            : await resolveStitchAsset(() => store.resolveAssetAbsolutePath(projectId, entry.path));
           rawAudios.push({
             path: abs,
             role: entry.role,
@@ -1953,24 +1956,8 @@ export async function createServer(
       }
 
       signal?.throwIfAborted();
-      const imageExts = new Set(['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif', '.avif']);
-      await assertValidMediaInputs(
-        [
-          ...absClips.map((clip) => ({
-            absPath: clip.path,
-            kind: (imageExts.has(path.extname(clip.path).toLowerCase()) ? 'image' : 'video') as MediaInputKind,
-            label: path.basename(clip.path),
-            relativePath: path.relative(project.rootDir, clip.path) || path.basename(clip.path),
-          })),
-          ...absAudios.map((track) => ({
-            absPath: track.path,
-            kind: 'audio' as const,
-            label: path.basename(track.path),
-            relativePath: path.relative(project.rootDir, track.path) || path.basename(track.path),
-          })),
-        ],
-        { signal },
-      );
+      inputsResolved = true;
+      await validateStitchInputs(project.rootDir, absClips, absAudios, signal);
 
       const effectiveAspectRatio = timeline?.aspectRatio ?? body.aspectRatio ?? editorSettings?.aspectRatio ?? project.aspectRatio;
       const effectiveResolution = timeline?.resolution ?? body.resolution;
@@ -2197,7 +2184,12 @@ export async function createServer(
       return { job: completedJob, asset, canvas, downloadName: body.downloadName };
       } catch (error) {
         if (!stitchTracked) {
-          finishExport({ outcome: signal.aborted ? 'cancelled' : 'failure', clipCount: absClips.length, hasSubtitles: Boolean(resolvedSrt || body.subtitles?.length), error });
+          finishExport({
+            outcome: signal.aborted ? 'cancelled' : 'failure', error,
+            assetReadFailed: !signal.aborted && isAssetAccessFailure(error),
+            clipCount: isAssetAccessFailure(error) && !inputsResolved ? undefined : absClips.length,
+            hasSubtitles: Boolean(resolvedSrt || body.subtitles?.length),
+          });
         }
         throw error;
       }
