@@ -504,7 +504,7 @@ export async function createServer(
     const failure = operationFailure(err);
     if (failure) {
       const { status, ...details } = failure;
-      recordServerError(status, (details as { code?: unknown }).code);
+      if (details.code !== 'media_node_busy') recordServerError(status, details.code);
       return c.json({ error: err.message, ...details }, status);
     }
     if (err instanceof ProjectSchemaError) {
@@ -947,8 +947,8 @@ export async function createServer(
   api.delete('/projects/:id', async (c) => {
     const projectId = c.req.param('id');
     const deleteFiles = c.req.query('deleteFiles') === 'true';
-    watcher.unwatchProject(projectId);
-    await store.deleteProject(projectId, { deleteFiles });
+    const resume = watcher.unwatchProject(projectId);
+    await store.deleteProject(projectId, { deleteFiles }).catch(error => { resume?.(); throw error; });
     emitEvent({
       type: 'project:updated',
       projectId,
