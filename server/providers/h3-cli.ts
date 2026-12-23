@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { runCommand } from '../child-processes.ts';
 import { localFileFailure } from './local-diagnostics.ts';
 import { requireVideoBytes } from './local-video-output.ts';
@@ -8,6 +8,21 @@ import { requireVideoBytes } from './local-video-output.ts';
 export function resolveH3cExecutable(bin: string, baseDir = process.cwd()): string {
   if (path.isAbsolute(bin) || path.basename(bin) === bin) return bin;
   return path.resolve(baseDir, bin);
+}
+
+// The canvas also includes the first frame in its ordered references. Keep
+// those picture numbers intact, and prepend a separately supplied image only once.
+export function h3ReferenceImages(image?: string | Buffer, references: Array<string | Buffer> = []) {
+  return image && !references.includes(image) ? [image, ...references] : references;
+}
+
+// Different source directories can contain the same filename. Both CLIs read all inputs after staging.
+export async function writeH3Input(
+  dir: string, slot: 'first' | 'last' | `ref-${number}`, media: { filename: string; buffer: Buffer },
+) {
+  const file = path.join(dir, slot + path.extname(media.filename));
+  await writeFile(file, media.buffer);
+  return file;
 }
 
 // Unbundled installations may use their own layout. Let the selected CLI validate it.
