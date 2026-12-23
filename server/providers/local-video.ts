@@ -1,6 +1,7 @@
 import { detectLocalVideoEngine, parseLocalVideoNotes, type LocalVideoEngine } from '../../shared/local-video-engine.ts';
 import { h3ReferenceImages, probeH3cWeights, readH3Output, resolveH3cExecutable, writeH3Input } from './h3-cli.ts';
 import { checkLocalImageEndpoint, LocalImageError, localImageFetch } from './local-image.ts';
+import { withComfyPromptCancellation } from './comfy-cancel.ts';
 import { localFailure, localFileFailure, localResponseError } from './local-diagnostics.ts';
 import { BRAND } from '../../shared/brand.ts';
 import { comfySystemStats, localModelCount } from './local-probe.ts';
@@ -543,9 +544,10 @@ async function runComfyPromptAndDownload(opts: {
   await opts.onProgress?.('Submitting workflow to local server...');
 
   const request = opts.preferImages ? localImageFetch : fetch;
+  const headers = buildAuthHeaders(opts.apiKey, { 'Content-Type': 'application/json' });
   const promptRes = await request(`${opts.baseUrl}/prompt`, {
     method: 'POST',
-    headers: buildAuthHeaders(opts.apiKey, { 'Content-Type': 'application/json' }),
+    headers,
     body: JSON.stringify({ prompt: opts.workflow, client_id: clientId }),
     signal: withTimeout(opts.signal, 30_000),
   });
@@ -568,42 +570,40 @@ async function runComfyPromptAndDownload(opts: {
     throw new Error('Local server /prompt response missing prompt_id');
   }
 
-  await opts.onProgress?.(`Queued local job ${promptId}...`);
+  // Cancellation needs the raw 404/405 status even for image jobs.
+  const job = { baseUrl: opts.baseUrl, promptId, headers, signal: opts.signal, request: fetch };
+  let outputItems: ComfyHistoryOutputItem[] = await withComfyPromptCancellation(job, async () => {
+    await opts.onProgress?.(`Queued local job ${promptId}...`);
 
-  const deadline = Date.now() + 15 * 60_000;
-  let pollDelayMs = 150;
-  let outputItems: ComfyHistoryOutputItem[] | undefined;
+    const deadline = Date.now() + 15 * 60_000;
+    let pollDelayMs = 150;
 
-  while (Date.now() < deadline) {
-    if (opts.signal?.aborted) {
-      throw new Error('Local generation cancelled by user');
-    }
+    while (Date.now() < deadline) {
+      opts.signal?.throwIfAborted();
 
-    const histRes = await request(`${opts.baseUrl}/history/${encodeURIComponent(promptId)}`, {
-      method: 'GET',
-      headers: buildAuthHeaders(opts.apiKey, { Accept: 'application/json' }),
-      signal: withTimeout(opts.signal, 15_000),
-    });
+      const histRes = await request(`${opts.baseUrl}/history/${encodeURIComponent(promptId)}`, {
+        method: 'GET',
+        headers: buildAuthHeaders(opts.apiKey, { Accept: 'application/json' }),
+        signal: withTimeout(opts.signal, 15_000),
+      });
 
-    const history = await readComfyHistoryEntry(histRes, promptId);
-    if (history) {
-      const items = extractComfyOutputs(history.entry, opts.preferImages);
-      if (history.completed || items.length > 0) {
-        outputItems = items;
-        break;
+      const history = await readComfyHistoryEntry(histRes, promptId);
+      if (history) {
+        const items = extractComfyOutputs(history.entry, opts.preferImages);
+        if (history.completed || items.length > 0) return items;
       }
+
+      // An interrupted history body also looks like an incomplete response.
+      opts.signal?.throwIfAborted();
+      await opts.onProgress?.(`Generating locally (${promptId})...`);
+      await delay(pollDelayMs, undefined, { signal: opts.signal }).catch(error => {
+        opts.signal?.throwIfAborted();
+        throw error;
+      });
+      pollDelayMs = Math.min(1500, Math.round(pollDelayMs * 1.6));
     }
-
-    await opts.onProgress?.(`Generating locally (${promptId})...`);
-    await delay(pollDelayMs, undefined, { signal: opts.signal }).catch(() => {
-      throw new Error('Local generation cancelled');
-    });
-    pollDelayMs = Math.min(1500, Math.round(pollDelayMs * 1.6));
-  }
-
-  if (!outputItems) {
     throw new Error(`Local generation timed out waiting for job ${promptId}`);
-  }
+  });
 
   // LoadVideo echoes the source and edit nodes emit intermediate MP4s.
   // Try saved clips first, keeping the original order within each group.
