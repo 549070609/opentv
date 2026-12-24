@@ -35,6 +35,7 @@ export interface TelaVideoGenerationOptions {
   height: number;
   seed?: number;
   signal?: AbortSignal;
+  beforeDispatch?: () => Promise<void>;
   onProgress?: (status: string) => void | Promise<void>;
   resolveMedia: (
     input: string | Buffer,
@@ -296,6 +297,8 @@ export async function generateViaTelaVideo(
   // Tela can use Ref2VA for text-only jobs even when FL2VA is absent.
   const resolvedModel = availableModels.includes(opts.model) ? opts.model
     : pickTelaCheckpointId(availableModels, opts.model, 'video') ?? resolveVideoModel(availableModels, opts.model);
+  opts.signal?.throwIfAborted();
+  await opts.beforeDispatch?.();
   const duration = opts.duration ?? 5;
   const frames = Math.min(362, Math.max(5, Math.round(duration * 24)));
 
