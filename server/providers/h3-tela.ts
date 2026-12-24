@@ -339,6 +339,7 @@ export async function generateViaTelaVideo(
   const extractDirectOutput = async (body: TelaVideoJobResponse): Promise<TelaMediaOutput[] | null> => {
     const videos = readVideoItems(body.data);
     if (videos.length) {
+      opts.signal?.throwIfAborted();
       const outs: TelaMediaOutput[] = [];
       for (const video of videos) {
         if (typeof video === 'string') {
@@ -357,6 +358,7 @@ export async function generateViaTelaVideo(
     }
     const singleUrl = body.url || body.video_url || body.output_url || body.outputs?.[0];
     if (singleUrl) {
+      opts.signal?.throwIfAborted();
       const resolvedUrl = new URL(singleUrl, `${rootUrl}/`).toString();
       const dl = await fetch(resolvedUrl, {
         headers: buildHeaders(opts.apiKey),
@@ -368,23 +370,26 @@ export async function generateViaTelaVideo(
     return null;
   };
 
-  const cleanupJob = async (id?: string) => {
-    if (!id) return;
-    await fetch(`${videosUrl}/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      headers: buildHeaders(opts.apiKey),
-      signal: AbortSignal.timeout(5_000),
-    }).catch(() => undefined); // fail-open: temp file cleanup is best-effort after video download
+  const cleanupJob = async (id?: string, timeoutMs = 5_000) => {
+    if (typeof id !== 'string' || !id.trim() || id === '.' || id === '..') return;
+    try {
+      const response = await fetch(`${videosUrl}/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: buildHeaders(opts.apiKey),
+        signal: AbortSignal.timeout(timeoutMs),
+        redirect: 'error',
+      });
+      await response.body?.cancel();
+    } catch {
+      // fail-open: cleanup must not replace a successful download or the caller's cancellation.
+    }
   };
 
   const deadline = Date.now() + 15 * 60_000;
   let pollDelayMs = 250;
 
-  while (Date.now() < deadline) {
-    if (opts.signal?.aborted) {
-      throw new Error('Tela video generation cancelled');
-    }
-
+  while (true) {
+    // A final poll can return a terminal state just as the wait budget expires.
     const state = localVideoJobState('Tela', job.status, phase);
     if (state !== 'pending') {
       const outputs = await extractDirectOutput(job);
@@ -397,6 +402,7 @@ export async function generateViaTelaVideo(
       throw new Error('Tela /v1/videos returned neither video outputs nor a job id');
     }
     if (state === 'completed') {
+      opts.signal?.throwIfAborted();
       const contentUrl = `${videosUrl}/${encodeURIComponent(jobId)}/content`;
       const contentRes = await fetch(contentUrl, {
         method: 'GET',
@@ -414,28 +420,39 @@ export async function generateViaTelaVideo(
       };
     }
 
+    if (Date.now() >= deadline) break;
     const pct = typeof job.progress === 'number' && Number.isFinite(job.progress)
       ? ` ${Math.round(job.progress)}%`
       : '';
     const status = typeof job.status === 'string' ? job.status.trim() : '';
-    await opts.onProgress?.(`Tela rendering${pct} (${status || 'queued'})...`);
-    await delay(pollDelayMs, undefined, { signal: opts.signal }).catch(() => {
-      throw new Error('Tela video generation cancelled');
-    });
-    pollDelayMs = Math.min(1_200, Math.round(pollDelayMs * 1.5));
+    let pollSignal = opts.signal;
+    try {
+      opts.signal?.throwIfAborted();
+      await opts.onProgress?.(`Tela rendering${pct} (${status || 'queued'})...`);
+      await delay(pollDelayMs, undefined, { signal: opts.signal });
+      pollDelayMs = Math.min(1_200, Math.round(pollDelayMs * 1.5));
 
-    const pollRes = await fetch(`${videosUrl}/${encodeURIComponent(jobId)}`, {
-      method: 'GET',
-      headers: buildHeaders(opts.apiKey, { Accept: 'application/json' }),
-      signal: withTimeout(opts.signal, 15_000),
-    });
-    if (!pollRes.ok) {
-      throw localResponseError(pollRes.status, `Tela video poll failed (HTTP ${pollRes.status})`);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      pollSignal = withTimeout(opts.signal, Math.min(15_000, remaining));
+      const pollRes = await fetch(`${videosUrl}/${encodeURIComponent(jobId)}`, {
+        method: 'GET',
+        headers: buildHeaders(opts.apiKey, { Accept: 'application/json' }),
+        signal: pollSignal,
+      });
+      if (!pollRes.ok) {
+        throw localResponseError(pollRes.status, `Tela video poll failed (HTTP ${pollRes.status})`);
+      }
+      phase = 'poll';
+      job = (await pollRes.json()) as TelaVideoJobResponse;
+    } catch (error) {
+      // DELETE cancels a pending render. Leave completed jobs available if downloading fails.
+      if (pollSignal?.aborted) await cleanupJob(jobId, 2_000);
+      throw error;
     }
-    phase = 'poll';
-    job = (await pollRes.json()) as TelaVideoJobResponse;
   }
 
+  await cleanupJob(jobId, 2_000);
   throw new Error(`Tela video job ${jobId} timed out`);
 }
 
