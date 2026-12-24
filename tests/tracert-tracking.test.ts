@@ -400,7 +400,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     const sanitized = sanitizeTrackingProperties({
       product: 'opentv',
       duration_ms: 120, install_evidence: 'reported_error', error_category: 'file_busy', check_failure: 'manifest_404',
-      node_id: 'private node label', requested_count: 5, succeeded_count: -1, failed_count: 'private',
+      local_missing_resource: 'private.safetensors', node_id: 'private node label', requested_count: 5, succeeded_count: -1, failed_count: 'private',
       badNum: Number.NaN,
       undefKey: undefined,
       prompt: 'secret story prompt',
@@ -421,11 +421,11 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     const nullProto = Object.assign(Object.create(null), {
       product: 'opentv',
       prompt: 'secret',
-      source: 'blank',
+      source: 'blank', local_missing_resource: 'node',
     }) as Record<string, unknown>;
     assert.deepEqual(sanitizeTrackingProperties(nullProto), {
       product: 'opentv',
-      source: 'blank',
+      source: 'blank', local_missing_resource: 'node',
     });
 
     const runtimeCfg = parseBrowserTrackingRuntimeConfig({
@@ -2850,16 +2850,15 @@ exec sleep 30`);
     assert.equal(normalizeTrackingTemplateId('my-private-drama', false), 'custom');
     assert.equal(normalizeTrackingHostId('cursor'), 'cursor');
     assert.equal(normalizeTrackingHostId('private-host-name'), 'other');
-    assert.deepEqual(
-      normalizeFeedbackReasons(['off_target', '不合预期', 'too_slow', 'off_target', 'free text']),
-      ['off_target', 'too_slow'],
-    );
+    const reasons = normalizeFeedbackReasons(['off_target', '不合预期', 'too_slow', 'off_target', 'free text']);
+    assert.deepEqual(reasons, ['off_target', 'too_slow']);
     assert.equal(classifyTrackingError({ billing: { code: 'insufficient_balance' } }), 'insufficient_balance');
-    assert.equal(classifyTrackingError({ status: 402 }), 'insufficient_balance');
+    const statuses = [401, 402, 403];
+    const local = statuses.map(status => classifyTrackingError({ code: 'local_video_backend_response', status }));
+    assert.deepEqual(local, ['auth', 'runtime', 'auth']);
+    assert.deepEqual(statuses.map(status => classifyTrackingError({ status })), ['auth_expired', 'insufficient_balance', 'tier_limit_exceeded']);
     assert.equal(classifyTrackingError({ billing: { code: 'tier_limit_exceeded' } }), 'tier_limit_exceeded');
-    assert.equal(classifyTrackingError({ status: 403 }), 'tier_limit_exceeded');
     assert.equal(classifyTrackingError({ authExpired: true }), 'auth_expired');
-    assert.equal(classifyTrackingError({ status: 401 }), 'auth_expired');
     assert.equal(classifyTrackingError({ code: 'input_image_rejected' }), 'content_policy');
     assert.equal(classifyTrackingError(new Error('InputImageSensitiveContentDetected.PrivacyInformation')), 'content_policy');
   });

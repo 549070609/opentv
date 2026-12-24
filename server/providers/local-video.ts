@@ -351,8 +351,8 @@ async function uploadComfyImage(
     signal: withTimeout(signal, 60_000),
   });
   if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw localResponseError(res.status, `ComfyUI /upload/image failed (HTTP ${res.status}): ${errText.slice(0, 300)}`);
+    await res.body?.cancel();
+    throw localResponseError(res.status, `ComfyUI /upload/image failed (HTTP ${res.status})`, 'input');
   }
   const json = (await res.json().catch(() => null)) as { name?: string; subfolder?: string } | null;
   if (!json?.name) {
@@ -361,27 +361,9 @@ async function uploadComfyImage(
   return json.subfolder ? `${json.subfolder}/${json.name}` : json.name;
 }
 
-async function loadCustomWorkflowTemplate(vars: Record<string, string | number>): Promise<Record<string, unknown> | null> {
-  const spec = process.env.OPENTV_LOCAL_H3_WORKFLOW?.trim();
-  if (!spec) return null;
-
-  let rawText = spec;
-  if (!spec.startsWith('{') && existsSync(spec)) {
-    rawText = await readFile(spec, 'utf8');
-  }
-
-  let substituted = rawText;
-  for (const [key, val] of Object.entries(vars)) {
-    const token = `{{${key}}}`;
-    const replacement = typeof val === 'number' ? String(val) : JSON.stringify(val).slice(1, -1);
-    substituted = substituted.split(token).join(replacement);
-  }
-  return JSON.parse(substituted) as Record<string, unknown>;
-}
-
 async function buildComfyVideoWorkflow(opts: {
-  baseUrl: string;
-  apiKey?: string;
+  spec?: string;
+  plan?: Awaited<ReturnType<typeof import('./local-video-preflight.ts').comfyVideoPlan>>;
   model: string;
   prompt: string;
   width: number;
@@ -392,9 +374,9 @@ async function buildComfyVideoWorkflow(opts: {
   firstFrameName?: string;
   lastFrameName?: string;
   refImageNames: string[];
-  signal?: AbortSignal;
 }): Promise<Record<string, unknown>> {
-  const custom = await loadCustomWorkflowTemplate({
+  const { LocalVideoError, loadCustomWorkflowTemplate } = await import('./local-video-preflight.ts');
+  const custom = await loadCustomWorkflowTemplate(opts.spec, {
     PROMPT: opts.prompt,
     MODEL: opts.model,
     WIDTH: opts.width,
@@ -408,28 +390,8 @@ async function buildComfyVideoWorkflow(opts: {
   });
   if (custom) return custom;
 
-  // Probe /object_info softly to adapt to FreeVideo custom nodes if registered
-  let objectInfoKeys: string[] = [];
-  try {
-    const infoRes = await fetch(`${opts.baseUrl}/object_info`, {
-      method: 'GET',
-      headers: buildAuthHeaders(opts.apiKey, { Accept: 'application/json' }),
-      signal: withTimeout(opts.signal, 3_000),
-    });
-    if (infoRes.ok) {
-      const infoJson = (await infoRes.json().catch(() => null)) as Record<string, unknown> | null;
-      if (infoJson && typeof infoJson === 'object') {
-        objectInfoKeys = Object.keys(infoJson);
-      }
-    }
-  } catch {
-    /* fail soft and use default workflow graph */
-  }
-
-  const freeVideoNode = objectInfoKeys.find((k) =>
-    /^(FreeVideoMiniMaxH3|FreeVideoGenerate|MiniMaxH3Generate)$/i.test(k),
-  );
-
+  if (!opts.plan) throw new LocalVideoError('invalid_request');
+  const { freeVideoNode, checkpoint, saveNode } = opts.plan;
   const workflow: Record<string, unknown> = {};
   let nextId = 1;
   const allocId = () => String(nextId++);
@@ -469,7 +431,7 @@ async function buildComfyVideoWorkflow(opts: {
     workflow[genId] = {
       class_type: freeVideoNode,
       inputs: {
-        model: opts.model,
+        model: checkpoint,
         prompt: opts.prompt,
         width: opts.width,
         height: opts.height,
@@ -482,7 +444,7 @@ async function buildComfyVideoWorkflow(opts: {
       },
     };
     workflow[saveId] = {
-      class_type: objectInfoKeys.includes('SaveVideo') ? 'SaveVideo' : 'VHS_VideoCombine',
+      class_type: saveNode,
       inputs: {
         images: [genId, 0],
         frame_rate: opts.fps,
@@ -501,7 +463,7 @@ async function buildComfyVideoWorkflow(opts: {
   workflow[loaderId] = {
     class_type: 'MiniMaxH3Loader',
     inputs: {
-      model_name: opts.model.includes('ref2va') ? 'minimax-h3-ref2va' : 'minimax-h3-fl2va',
+      model_name: checkpoint,
     },
   };
   workflow[samplerId] = {
@@ -520,7 +482,7 @@ async function buildComfyVideoWorkflow(opts: {
     },
   };
   workflow[saveId] = {
-    class_type: objectInfoKeys.includes('SaveVideo') ? 'SaveVideo' : 'VHS_VideoCombine',
+    class_type: saveNode,
     inputs: {
       images: [samplerId, 0],
       frame_rate: opts.fps,
@@ -544,26 +506,23 @@ async function runComfyPromptAndDownload(opts: {
   await opts.onProgress?.('Submitting workflow to local server...');
 
   const request = opts.preferImages ? localImageFetch : fetch;
+  const video = opts.preferImages ? undefined : await import('./local-video-preflight.ts');
+  const submit = video?.submitLocalVideo ?? localImageFetch;
   const headers = buildAuthHeaders(opts.apiKey, { 'Content-Type': 'application/json' });
-  const promptRes = await request(`${opts.baseUrl}/prompt`, {
+  const promptRes = await submit(`${opts.baseUrl}/prompt`, {
     method: 'POST',
     headers,
     body: JSON.stringify({ prompt: opts.workflow, client_id: clientId }),
     signal: withTimeout(opts.signal, 30_000),
   });
-  if (!promptRes.ok) {
-    const errText = await promptRes.text().catch(() => '');
-    throw localResponseError(promptRes.status, `Local ComfyUI/FreeVideo /prompt failed (HTTP ${promptRes.status}): ${errText.slice(0, 400)}`);
-  }
-
   const promptJson = (await promptRes.json()) as {
     prompt_id?: string;
     error?: unknown;
     node_errors?: Record<string, unknown>;
   };
-  if (promptJson.error) {
-    if (opts.preferImages) throw new LocalImageError('invalid_request');
-    throw new Error(`Local server rejected prompt: ${JSON.stringify(promptJson.error)}`);
+  if (promptJson.error || (!promptJson.prompt_id && Object.keys(promptJson.node_errors ?? {}).length)) {
+    if (!video) throw new LocalImageError('invalid_request');
+    throw new video.LocalVideoError('invalid_request');
   }
   const promptId = promptJson.prompt_id;
   if (!promptId) {
@@ -660,11 +619,15 @@ async function runComfyPromptAndDownload(opts: {
 
 async function generateViaSglangVideo(opts: LocalVideoGenerationOptions): Promise<LocalGenerationResult> {
   const baseUrl = cleanHttpBaseUrl(opts.baseUrl);
-  const videosUrl = baseUrl.endsWith('/v1') ? `${baseUrl}/videos` : `${baseUrl}/v1/videos`;
+  const v1 = baseUrl.endsWith('/v1') ? baseUrl : baseUrl + '/v1';
+  const videosUrl = v1 + '/videos';
   const { width, height } = computeDimensions(opts.aspectRatio, opts.resolution);
 
+  const { builtInVideoVariant, resolveVideoModel, submitLocalVideo, videoModelIds } = await import('./local-video-preflight.ts');
+  const ids = builtInVideoVariant(opts.model) ? await videoModelIds(v1, buildAuthHeaders(opts.apiKey), opts.signal) : [];
+  const checkpoint = resolveVideoModel(ids, opts.model);
   const payload: Record<string, unknown> = {
-    model: opts.model,
+    model: checkpoint ?? opts.model,
     prompt: opts.prompt,
     size: `${width}x${height}`,
     seconds: String(opts.duration ?? 5),
@@ -682,17 +645,12 @@ async function generateViaSglangVideo(opts: LocalVideoGenerationOptions): Promis
   }
 
   await opts.onProgress?.('Submitting video job to SGLang server...');
-  const createRes = await fetch(videosUrl, {
+  const createRes = await submitLocalVideo(videosUrl, {
     method: 'POST',
     headers: buildAuthHeaders(opts.apiKey, { 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
     signal: withTimeout(opts.signal, 60_000),
   });
-  if (!createRes.ok) {
-    const errText = await createRes.text().catch(() => '');
-    throw localResponseError(createRes.status, `SGLang /v1/videos failed (HTTP ${createRes.status}): ${errText.slice(0, 400)}`);
-  }
-
   let job = (await createRes.json()) as {
     id?: string;
     status?: unknown;
@@ -949,6 +907,10 @@ export async function generateLocalVideo(opts: LocalVideoGenerationOptions): Pro
   const frames = Math.max(24, Math.round((opts.duration ?? 5) * fps));
   const seed = opts.seed ?? Math.floor(Math.random() * 2_147_483_647);
 
+  const spec = process.env.OPENTV_LOCAL_H3_WORKFLOW?.trim();
+  const { comfyVideoPlan } = await import('./local-video-preflight.ts');
+  const plan = spec ? undefined : await comfyVideoPlan(baseUrl, buildAuthHeaders(opts.apiKey), opts.model,
+    Boolean(opts.image || opts.lastImage || opts.referenceImages?.length), opts.signal);
   let firstFrameName: string | undefined;
   let lastFrameName: string | undefined;
   const refImageNames: string[] = [];
@@ -968,8 +930,7 @@ export async function generateLocalVideo(opts: LocalVideoGenerationOptions): Pro
   }
 
   const workflow = await buildComfyVideoWorkflow({
-    baseUrl,
-    apiKey: opts.apiKey,
+    spec, plan,
     model: opts.model,
     prompt: opts.prompt,
     width,
@@ -980,7 +941,6 @@ export async function generateLocalVideo(opts: LocalVideoGenerationOptions): Pro
     firstFrameName,
     lastFrameName,
     refImageNames,
-    signal: opts.signal,
   });
 
   return runComfyPromptAndDownload({

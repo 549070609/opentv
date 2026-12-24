@@ -13,7 +13,7 @@ function backend(t: TestContext, reply: (path: string, init: RequestInit) => Res
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     assert.ok(url.startsWith(baseUrl + '/'));
     const path = url.slice(baseUrl.length);
-    if (path === '/object_info') return Response.json({});
+    if (path === '/object_info') return Response.json({ MiniMaxH3Loader: {}, MiniMaxH3Sampler: {}, SaveVideo: {} });
     calls.push(path);
     return reply(path, init);
   });

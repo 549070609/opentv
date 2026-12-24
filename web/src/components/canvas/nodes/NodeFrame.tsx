@@ -24,7 +24,7 @@ import {
 import { validateCanvasNodeMediaHealth } from '@shared/node-validation';
 import { isOpenDesignVideoDownloadError } from '@shared/video-download-error';
 import type { CanvasNodeData, NodeType } from '@shared/types';
-import { localImageMessage } from '@/i18n/local-image';
+import { localMediaMessage } from '@/i18n/local-media';
 import { membership } from '@/i18n/membership';
 import { isPaidMultimodalPlan, nodeErrorHookId } from '@/utils/monetization';
 import { planLabel, useAppStore } from '@/store/useAppStore';
@@ -156,7 +156,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
     ? membership[locale].tierFailure
     : isVideoDownloadFailure
       ? sanitizeUserErrorMessage(data.errorMessage, isZh)
-      : mediaLimitMessage(data.errorCode, isZh) ?? localImageMessage(data.errorMessage, locale) ?? sanitizeUserErrorMessage(data.errorMessage, isZh);
+      : mediaLimitMessage(data.errorCode, isZh) ?? localMediaMessage(data.errorMessage, locale) ?? sanitizeUserErrorMessage(data.errorMessage, isZh);
   const rejectedInput = isError && (!data.errorCode || data.errorCode === 'input_image_rejected') && (nodeType === 'video' || nodeType === 'image') &&
     !!errorMessage && isContentSafetyError(errorMessage);
   const hasOpenOrder = useAppStore(s => rejectedInput && nodeType === 'video' &&
@@ -490,7 +490,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
         const isOtherWorkspaceTierFailure =
           data.errorCode === 'tier_limit_exceeded' && !showTierUpgrade && Boolean(errorMessage);
         const mediaLimitErr = isOtherWorkspaceTierFailure ? undefined : mediaLimitMessage(data.errorCode, isZh);
-        const wrapError = !!orderMessage || data.errorCode === 'input_image_rejected' || !!imagineArtFailure(errorMessage || errorSummary);
+        const wrapError = !!orderMessage || data.errorCode === 'input_image_rejected' || !!imagineArtFailure(errorMessage || errorSummary) || !!localMediaMessage(data.errorMessage, locale);
         const displayError = orderMessage ?? (
           data.errorCode === 'auth_expired'
             ? errorSummary

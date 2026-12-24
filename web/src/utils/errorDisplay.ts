@@ -3,7 +3,8 @@ import imagineArtCopy from '../../../shared/imagineart-copy.json' with { type: '
 import { localVideoJobMessage } from '../i18n/local-video-job.ts';
 import { byok } from '../i18n/byok.ts';
 import { failureGuide, localizeWorkflowSummary } from '../i18n/workflow-failure.ts';
-import { localImageMessage } from '../i18n/local-image.ts';
+import videoErrors from '../../../shared/local-video-errors.json' with { type: 'json' };
+import { localVideoHttpFailure, localMediaMessage } from '../i18n/local-media.ts';
 import { extractRequiredCredits, localH3WeightMessage, requiredCreditsLabel } from '../../../shared/media-limit.ts';
 import { scultaSetup } from '../i18n/sculta-setup.ts';
 import type { TranslationDict } from '../i18n/index.ts';
@@ -56,6 +57,11 @@ export function humanizeVideoDownloadErrorForAdaptation(raw: string): string | u
   return isOpenDesignVideoDownloadAuthExpiredMessage(raw)
     ? videoDownloadAuthExpiredMessage(true)
     : videoDownloadAdaptRecoveryMessage(true);
+}
+
+export function adaptationMediaError(raw: string, locale: Locale) {
+  return localMediaMessage(raw, locale) ?? humanizeVideoDownloadErrorForAdaptation(raw)
+    ?? (localVideoHttpFailure(raw) ? videoErrors.response[locale] : undefined);
 }
 
 function extractRawMessage(input: unknown): string {
@@ -229,7 +235,7 @@ export function formatUserError(
   if (raw.endsWith(mediaHint['en-US'])) return raw.slice(0, -mediaHint['en-US'].length) + mediaHint[locale];
   const issue = scultaSetupIssue(raw);
   if (issue) return scultaSetup[locale][issue];
-  const weights = localImageMessage(raw, locale) ?? localH3WeightMessage(raw, isZh);
+  const weights = localMediaMessage(raw, locale) ?? localH3WeightMessage(raw, isZh);
   if (weights) return weights;
   const context = opts?.context ?? 'general';
 
@@ -292,6 +298,9 @@ export function formatUserError(
       : 'Enable and configure a model provider in Settings → Model Providers first.';
   }
 
+  const localFailure = localVideoHttpFailure(raw);
+  if (localFailure === 'submit' || (localFailure && /\bHTTP (?:402|429)\b/i.test(raw))) return videoErrors.response[locale];
+
   // 1. Billing / Credits / Quota (402)
   if (byokProvider && /insufficient[_\s]*quota/i.test(raw)) return byok[locale].balance;
   if (balanceFailure.test(raw)) {
@@ -339,7 +348,7 @@ export function formatUserError(
   }
   const jobMessage = localVideoJobMessage(raw, locale);
   if (jobMessage) return jobMessage;
-  if (/comfyui|sglang|local\s+server|system_stats|ECONNREFUSED/i.test(raw)) {
+  if (!/\bHTTP\s*4\d\d\b/i.test(raw) && /comfyui|sglang|local\s+server|system_stats|ECONNREFUSED/i.test(raw)) {
     return isZh
       ? '无法连接本地模型服务，请确认服务已启动后重试'
       : 'Could not connect to the local model service. Make sure it is running and try again.';

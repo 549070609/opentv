@@ -290,8 +290,11 @@ export async function generateViaTelaVideo(
   const { rootUrl, v1Url } = normalizeTelaEndpoints(opts.baseUrl);
   const videosUrl = `${v1Url}/videos`;
 
-  const availableModels = await fetchTelaModelIds(v1Url, opts.apiKey, opts.signal);
-  const resolvedModel = pickTelaCheckpointId(availableModels, opts.model, 'video');
+  const { resolveVideoModel, submitLocalVideo, videoModelIds } = await import('./local-video-preflight.ts');
+  const availableModels = await videoModelIds(v1Url, buildHeaders(opts.apiKey), opts.signal);
+  // Tela can use Ref2VA for text-only jobs even when FL2VA is absent.
+  const resolvedModel = availableModels.includes(opts.model) ? opts.model
+    : pickTelaCheckpointId(availableModels, opts.model, 'video') ?? resolveVideoModel(availableModels, opts.model);
   const duration = opts.duration ?? 5;
   const frames = Math.min(362, Math.max(5, Math.round(duration * 24)));
 
@@ -321,20 +324,12 @@ export async function generateViaTelaVideo(
   }
 
   await opts.onProgress?.('Submitting video job to Tela server...');
-  const createRes = await fetch(videosUrl, {
+  const createRes = await submitLocalVideo(videosUrl, {
     method: 'POST',
     headers: buildHeaders(opts.apiKey, { 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
     signal: withTimeout(opts.signal, 60_000),
   });
-  if (!createRes.ok) {
-    const errText = await createRes.text().catch(() => {
-      // fail-open: response body is diagnostic-only when throwing HTTP error
-      return '';
-    });
-    throw localResponseError(createRes.status, `Tela /v1/videos failed (HTTP ${createRes.status}): ${errText.slice(0, 400)}`);
-  }
-
   let job = (await createRes.json()) as TelaVideoJobResponse;
   const jobId = job.id;
   let phase: 'submit' | 'poll' = 'submit';
