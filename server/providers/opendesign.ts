@@ -758,6 +758,11 @@ async function fetchWorkspaceAndBillingState(params: {
   };
 }
 
+export function cachedFundingSnapshot(token?: string, workspaceId?: string) {
+  if (token !== undefined && (cachedStatus?.token !== token || cachedStatus.status.workspaceId !== workspaceId)) return;
+  return cachedStatus?.status.billing;
+}
+
 export function getCachedAccountUserId(): string | null {
   if (!cachedStatus?.status.signedIn) return null;
   return cachedStatus.status.userId ?? null;
@@ -1040,14 +1045,8 @@ export async function getAccountBalanceUsd(
   const account = await getAccountStatus(false, options);
   if (!account.signedIn) return null;
   if (expectedScope !== undefined && account.accountScope !== expectedScope) return null;
-  if (
-    account.billing &&
-    typeof account.billing.balanceUsd === 'number' &&
-    Number.isFinite(account.billing.balanceUsd) &&
-    account.billing.balanceUsd >= 0
-  ) {
-    return account.billing.balanceUsd;
-  }
+  const balance = account.billing?.balanceUsd;
+  if (typeof balance === 'number' && Number.isFinite(balance) && balance >= 0) return balance;
   if (!account.connectorInstalled || !canUsePersonalSummary(account)) return null;
   if (pendingBalance?.account !== account) {
     pendingBalance = { account, result: readAvailableBalance(account) };
