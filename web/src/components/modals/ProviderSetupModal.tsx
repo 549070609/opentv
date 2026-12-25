@@ -1,4 +1,5 @@
 import { LoginButton } from '../common/LoginButton';
+import { LOCAL_ONLY } from '../../../../shared/local-only-mode';
 import { ModalDialog, ModalTitle } from './ModalDialog';
 import { useEffect, useState } from 'react';
 import RiCloseLine from 'open-design-ui/icons/close-line';
@@ -473,7 +474,7 @@ export function ProviderSetupModal({ pendingAction }: ProviderSetupModalProps) {
           ) : (
             <>
               {/* Primary Path: OpenDesign Account (flat on modal surface, no nested box) */}
-              {!ark && <div
+              {!ark && !LOCAL_ONLY && <div
                 className="otv-setup-primary"
                 data-testid="provider-setup-opendesign-card"
               >
@@ -501,7 +502,7 @@ export function ProviderSetupModal({ pendingAction }: ProviderSetupModalProps) {
               </div>}
 
               {/* Secondary Paths */}
-              {!ark && <div className="otv-setup-divider" role="separator">
+              {!ark && !LOCAL_ONLY && <div className="otv-setup-divider" role="separator">
                 <span>{isZh ? '或其他方法' : 'Or use another option'}</span>
               </div>}
 

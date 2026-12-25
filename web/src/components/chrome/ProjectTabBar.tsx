@@ -1,4 +1,5 @@
 import { usePricingSurface } from '../../store/usePricingSurface';
+import { LOCAL_ONLY } from '../../../../shared/local-only-mode';
 import { BRAND } from '@shared/brand';
 import { visibleInterval } from '@/utils/visibleInterval';
 import { API_ENV } from '@shared/api-environment';
@@ -298,7 +299,7 @@ export function ProjectTabBar() {
       </div>
 
       <div className="otv-row1-right">
-        {isHome && (
+        {!LOCAL_ONLY && isHome && (
           <>
             <CommunityChat header />
             <GitHubStarLink />
@@ -319,8 +320,8 @@ export function ProjectTabBar() {
               aria-label={t.app.feedback}
               icon={<RiChat3Line size={14} aria-hidden="true" />}
             />
-            <Divider orientation="vertical" style={{ height: 14, margin: '0 var(--od-space-2)' }} />
-            <GlobalAccountMenu />
+            {!LOCAL_ONLY && <Divider orientation="vertical" style={{ height: 14, margin: '0 var(--od-space-2)' }} />}
+            {!LOCAL_ONLY && <GlobalAccountMenu />}
           </>
         )}
       </div>

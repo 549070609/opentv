@@ -1,4 +1,5 @@
 import { ProviderKeyField } from './ProviderKeyField';
+import { LOCAL_ONLY } from '../../../../shared/local-only-mode';
 import { byok } from '../../i18n/byok';
 import { cleanEndpoint, endpointHint, matchesCatalogId, probeHint, suggestedModel } from './byok';
 import { BRAND } from '@shared/brand';
@@ -70,7 +71,7 @@ export function ModelProvidersSection() {
   const [modelLimit, setModelLimit] = useState(MODEL_BATCH_SIZE);
   const [providerQuery, setProviderQuery] = useState('');
   const [onlyConfigured, setOnlyConfigured] = useState(false);
-  const [selectedId, setSelectedId] = useState<string>(() => providers[0]?.id ?? 'opendesign-account');
+  const [selectedId, setSelectedId] = useState<string>(() => (LOCAL_ONLY ? (providers.find(p => p.id === 'local-ollama') ?? providers[0])?.id ?? 'local-ollama' : providers[0]?.id ?? 'opendesign-account'));
   const [creating, setCreating] = useState(false);
   const [creatingSubmitting, setCreatingSubmitting] = useState(false);
   const creatingSubmittingRef = useRef(false);
@@ -555,9 +556,11 @@ export function ModelProvidersSection() {
               <div className="otv-sc-page-header">
                 <h2 className="otv-sc-page-title">{isZh ? '添加模型供应商' : 'Add model provider'}</h2>
                 <p className="otv-sc-page-desc">
-                  {isZh
-                    ? '接入自定义 OpenAI 兼容网关、fal.ai、WaveSpeedAI 或 AtlasCloud。配置后可在任意画布节点与 Agent 中选用。'
-                    : 'Connect an OpenAI-compatible relay, fal.ai, WaveSpeedAI, or AtlasCloud endpoint for canvas nodes and Agents.'}
+                  {LOCAL_ONLY
+                    ? '接入本地或局域网 OpenAI 兼容服务（如 Ollama、vLLM）或本地 ComfyUI / H3 视频服务。'
+                    : isZh
+                      ? '接入自定义 OpenAI 兼容网关、fal.ai、WaveSpeedAI 或 AtlasCloud。配置后可在任意画布节点与 Agent 中选用。'
+                      : 'Connect an OpenAI-compatible relay, fal.ai, WaveSpeedAI, or AtlasCloud endpoint for canvas nodes and Agents.'}
                 </p>
               </div>
               <div className="otv-sc-card">
@@ -582,12 +585,15 @@ export function ModelProvidersSection() {
                         disabled={creatingSubmitting}
                         ariaLabel={isZh ? '协议类型' : 'Protocol'}
                         onValueChange={(val) => setNewKind(val as ProviderKind)}
-                        options={[
+                        options={(LOCAL_ONLY ? [
+                          ['openai-compatible', 'OpenAI-Compatible (本地/局域网)', 'openai'],
+                          ['local-video', 'Local Video (MiniMax H3 / ComfyUI)', 'minimax'],
+                        ] : [
                           ['openai-compatible', 'OpenAI-Compatible', 'openai'],
                           ['local-video', 'Local Video (MiniMax H3 / h3.c / ComfyUI)', 'minimax'],
                           ['atlascloud', 'AtlasCloud'], ['fal', 'fal.ai'],
                           ['wavespeed', 'WaveSpeedAI'], ['imagineart', 'ImagineArt'],
-                        ].map(([value, label, icon]) => ({ value, label, icon: <ProviderAvatar providerId={icon ?? value} size="xs" /> }))}
+                        ]).map(([value, label, icon]) => ({ value, label, icon: <ProviderAvatar providerId={icon ?? value} size="xs" /> }))}
                       />
                     </div>
                     <label className="otv-sc-field">

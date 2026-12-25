@@ -53,6 +53,7 @@ import { requiresSpecializedModel } from '../../shared/account-models.ts';
 import { listNativeModels } from './model-catalog.ts';
 import { isModelAvailable, NODE_RESOLUTIONS } from '../../shared/model-capabilities.ts';
 import { DEFAULT_MODEL_BY_MODALITY, resolveModelAlias } from '../../shared/model-presets.ts';
+import { isLocalOnlyMode, LOCAL_ONLY_DEFAULT_BINDINGS, remapLocalOnlyModel } from '../local-only.ts';
 import type {
   AgentExecutionMode,
   AgentExplicitSettings,
@@ -1538,6 +1539,10 @@ export class AgentRuntime {
       createdAt: now,
       updatedAt: now,
     };
+    if (agentId === NATIVE_AGENT_ID && isLocalOnlyMode()) {
+      const norm = await this.normalizeLocalOnlyModelId(session.modelId);
+      if (norm !== session.modelId) { session.modelId = norm; }
+    }
     const providerId = agentId === NATIVE_AGENT_ID && textProviderId(session.modelId);
     if (providerId) session.textTarget = await currentTextTarget(this.providers, providerId).catch(() => null) ?? undefined;
     if (input.textOnlyTarget !== undefined) {
@@ -1573,6 +1578,20 @@ export class AgentRuntime {
     }
   }
 
+  private async normalizeLocalOnlyModelId(modelId: string | undefined): Promise<string> {
+    if (!isLocalOnlyMode() || !modelId || modelId === 'default' || modelId.startsWith('byok:') || modelId.startsWith('opendesign:')) return modelId || '';
+    const textProvider = (await this.providers.listProviders()).find(p => p.enabled && p.kind === 'openai-compatible' &&
+      p.defaultTextModel === modelId);
+    if (textProvider) return 'byok:' + encodeURIComponent(textProvider.id) + ':' + modelId;
+    // Bare model present in our custom text catalog -> attach its provider so textTarget can be resolved.
+    try {
+      const { models } = await this.providers.listModelsWithWarnings({ modality: 'text' });
+      const owner = models.find(m => m.providerKind === 'openai-compatible' && m.id === modelId && m.available !== false);
+      if (owner) return 'byok:' + encodeURIComponent(owner.providerId) + ':' + modelId;
+    } catch { /* leave bare id */ }
+    return modelId;
+  }
+
   private async applySessionPatch(projectId: string, sessionId: string, patch: UpdateAgentSessionPatch) {
     const session = await this.getMutableSession(projectId, sessionId);
     if (!session) return null;
@@ -1580,7 +1599,8 @@ export class AgentRuntime {
     const modelId = typeof patch.modelId === 'string' ? patch.modelId.trim() : '';
     const agentId = typeof patch.agentId === 'string' ? patch.agentId.trim() : '';
     const nextAgent = agentId ? resolveAgentIdAlias(agentId) : session.agentId;
-    const nextModel = modelId || session.modelId;
+    const normalizedModel = modelId ? await this.normalizeLocalOnlyModelId(modelId) : '';
+    const nextModel = normalizedModel || session.modelId;
     if (session.textOnly && (nextAgent !== NATIVE_AGENT_ID || nextModel !== session.modelId)) {
       throw new SessionProviderMismatchError();
     }
@@ -2394,12 +2414,14 @@ ${choiceHint}
               ? '720p'
               : undefined;
         // A text node created by create_canvas_node defaults to inference so routing treats it as LLM text.
-        const requestedModel =
-          typeof args.model === 'string' && args.model
-            ? typeof args.providerId === 'string' ? args.model : resolveModelAlias(args.model)
-            : type === 'text'
-              ? DEFAULT_MODEL_BY_MODALITY.text
-              : undefined;
+        const localDefaults = isLocalOnlyMode();
+        const rawNodeModel = typeof args.model === 'string' && args.model
+          ? (typeof args.providerId === 'string' || localDefaults ? args.model : resolveModelAlias(args.model))
+          : type === 'text' && !localDefaults ? DEFAULT_MODEL_BY_MODALITY.text : undefined;
+        const remappedNodeModel = localDefaults
+          ? remapLocalOnlyModel(type, rawNodeModel, typeof args.providerId === 'string' ? args.providerId : undefined)
+          : { model: rawNodeModel, providerId: typeof args.providerId === 'string' ? args.providerId : undefined };
+        const requestedModel = remappedNodeModel.model;
         const routing = await loadGraphModels(this.providers, [{ ...args, type, model: requestedModel }]);
         const binding = await this.providers.resolveNodeModelBinding({
           graphMedia: routing?.select,
@@ -2420,7 +2442,7 @@ ${choiceHint}
           dialogueText: typeof args.dialogueText === 'string' ? args.dialogueText : undefined,
           ...(type === 'audio' ? voiceFields(args) : {}),
           ...(requestedModel ? { model: requestedModel } : {}),
-          ...(typeof args.providerId === 'string' ? { providerId: args.providerId } : {}),
+          ...(remappedNodeModel.providerId ? { providerId: remappedNodeModel.providerId } : {}),
           ...(typeof args.mode === 'string' ? { mode: args.mode as any } : {}),
           ...(typeof args.audioTrackKind === 'string'
             ? { audioTrackKind: args.audioTrackKind as 'voiceover' | 'bgm' | 'sfx' }
@@ -2457,7 +2479,9 @@ ${choiceHint}
             modeLower !== 't2i');
         // Let account defaults win and leave dedicated/non-default sub-modes to the executor.
         if (!nodeData.model && !(type === 'audio' && nodeData.providerId) && modality && !requiresSpecializedModel(nodeData) && !hasNonDefaultSubMode) {
-          nodeData.model = DEFAULT_MODEL_BY_MODALITY[modality];
+          const fb = isLocalOnlyMode() ? LOCAL_ONLY_DEFAULT_BINDINGS[modality] : undefined;
+          nodeData.model = fb ? fb.model : DEFAULT_MODEL_BY_MODALITY[modality];
+          if (fb && !nodeData.providerId) nodeData.providerId = fb.providerId;
         }
         const { node, canvas: updated } = await this.projectStore.addNode(projectId, defaultCanvasId, {
           locale, type, position: {

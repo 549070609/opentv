@@ -129,7 +129,10 @@ export function localSeed(value: unknown) {
 }
 
 export function listLocalVideoModels(provider: ProviderConfig, env?: NodeJS.ProcessEnv): ModelDescriptor[] {
-  return buildLocalVideoModels(provider, detectLocalVideoEngine(provider), Boolean(workflowSpec('edit', env)));
+  const models = buildLocalVideoModels(provider, detectLocalVideoEngine(provider), Boolean(workflowSpec('edit', env)));
+  // Custom workflow template currently targets MiniMaxH3ImageToVideo (FL2VA: T2V / I2V / first-last frame).
+  if (workflowSpec('video', env)) return models.filter(m => m.id === 'local/minimax-h3-fl2va');
+  return models;
 }
 
 function resolveH3cPaths(baseUrl?: string, notes?: string): { bin: string; modelDir: string } {
@@ -906,6 +909,7 @@ export async function generateLocalVideo(
     refImageNames,
   });
 
+  if (custom) pruneUnboundLoadImages(workflow);
   return runComfyPromptAndDownload({
     baseUrl,
     apiKey: opts.apiKey,
@@ -1055,5 +1059,23 @@ export async function verifyLocalH3Engine(report: LocalH3DoctorReport, targetEng
     return true;
   } catch {
     return false;
+  }
+}
+
+
+function pruneUnboundLoadImages(workflow: Record<string, { class_type?: string; inputs?: Record<string, unknown> }>): void {
+  const dead = new Set<string>();
+  for (const [id, node] of Object.entries(workflow)) {
+    if (node?.class_type === 'LoadImage' && !String(node.inputs?.image ?? '').trim()) {
+      dead.add(id);
+      delete workflow[id];
+    }
+  }
+  if (!dead.size) return;
+  for (const node of Object.values(workflow)) {
+    if (!node?.inputs) continue;
+    for (const [k, v] of Object.entries(node.inputs)) {
+      if (Array.isArray(v) && dead.has(String(v[0]))) delete node.inputs[k];
+    }
   }
 }

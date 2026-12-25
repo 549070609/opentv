@@ -1,3 +1,4 @@
+import { LOCAL_ONLY } from '../../../shared/local-only-mode.ts';
 import type {
   BillingSummary, BillingV1, HostInvokeResult, ModelCatalog, ModelInfo, ModelsV1, SessionAccount, SessionV1,
 } from '@opendesignai/contracts';
@@ -81,7 +82,7 @@ export function createStandaloneCapabilities(
   showPricing: (hookId?: string) => void,
   getDefaults: () => UserSettingsConfig['defaultModels'],
 ): Capabilities {
-  return {
+  const base: Capabilities = {
     session: {
       getAccount: (params) => localResult(async () => {
         const started = loginClock();
@@ -128,6 +129,10 @@ export function createStandaloneCapabilities(
       }),
     },
   };
+  if (LOCAL_ONLY) {
+    return { ...base, auth: undefined };
+  }
+  return base;
 }
 
 export function catalogModels(catalog: Catalog): ModelDescriptor[] {

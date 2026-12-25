@@ -13,6 +13,7 @@ import { ChildProcessRegistry, withJobSignal } from './child-processes.ts';
 import { fileValidator } from './file-cache.ts';
 import { desktopRuntimeConfig, type RuntimeConfigStore } from './signed-config/store.ts';
 import { defaultRuntimeConfig } from '../shared/runtime-config.ts';
+import { isLocalOnlyMode } from './local-only.ts';
 import { guardApiRequests, hasEmptyBody, localRequestPort, mediaType, peerSocket } from './request-guard.ts';
 import { monitorDesktopStalls, monitorHeap } from './desktop-watchdog.ts';
 import { membershipRoutes } from './tv-membership.ts';
@@ -334,7 +335,17 @@ export async function createServer(
   const mcpToken = desktopApp ? sessionToken() : undefined;
   const templateStore = new TemplateStore(options.templatesPath, options.prismCatalog);
   const runtime = options.canAccessProject ? undefined : options.runtimeConfig ?? desktopRuntimeConfig();
-  const config = () => runtime?.current() ?? defaultRuntimeConfig;
+  const localOnly = isLocalOnlyMode(env);
+  const config = () => {
+    const base = runtime?.current() ?? defaultRuntimeConfig;
+    if (!localOnly) return base;
+    return {
+      ...base,
+      featureFlags: { ...base.featureFlags, pricingPageEnabled: false, communityContentReady: false, hostedSkillsCatalogEnabled: false },
+      killSwitches: { ...base.killSwitches, openSkydive: false },
+      notices: [],
+    };
+  };
   const skillStore =
     options.skillStore ??
     new SkillStore({
@@ -3414,6 +3425,10 @@ export async function createServer(
     if (c.req.query('wake') === '1') await runtime?.refresh();
     return c.json(config());
   });
+  if (localOnly) {
+    app.all(standaloneApiPrefix + '/account/login', c => c.json({ error: 'Local-only mode: sign-in is disabled' }, 403));
+    app.all(standaloneApiPrefix + '/billing/*', c => c.json({ error: 'wallet_unavailable' }, 503));
+  }
   app.use(standaloneApiPrefix + '/billing/*', async (c, next) => {
     const unavailable = () => c.json({ error: 'wallet_unavailable' }, 503, { 'Cache-Control': 'no-store' });
     if (!config().featureFlags.pricingPageEnabled) return unavailable();
@@ -3597,7 +3612,7 @@ export async function createServer(
     const uiPreferencesBootstrap = await providers.getBootstrappedUiPreferences();
     preferences?.();
     // Bootstrap the same public snapshot before the first route or promo can mount.
-    if (runtime) html = html.replace('<html ', `<html data-runtime-config="${encodeURIComponent(JSON.stringify(config()))}" `);
+    if (runtime || localOnly) html = html.replace('<html ', `<html data-runtime-config="${encodeURIComponent(JSON.stringify(config()))}" `);
     html = injectUiPreferencesIntoHtml(markPending(html), uiPreferencesBootstrap);
     html = injectTrackingRuntimeConfigIntoHtml(injectPrismBootstrapIntoHtml(withApiEnvironment(html), undefined, templateStore.prismCatalog.mode === 'off'), trackingConfig);
     return new Response(html, {

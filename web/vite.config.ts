@@ -20,7 +20,7 @@ const apiOrigin = `http://127.0.0.1:${apiPort}`;
 const buildEnv = process.env;
 export default defineConfig({
   root: rootDir,
-  define: { ...testEndpointDefine(buildEnv), ...brandViteDefine(buildEnv) },
+  define: { ...testEndpointDefine(buildEnv), ...brandViteDefine(buildEnv), __OPENTV_LOCAL_ONLY__: JSON.stringify(buildEnv.OPENTV_LOCAL_ONLY === '1' || buildEnv.OPENTV_LOCAL_ONLY === 'true') },
   base: '/',
   plugins: [
     react(),

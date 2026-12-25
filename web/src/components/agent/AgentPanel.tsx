@@ -94,6 +94,7 @@ import {
   type AgentChoiceCardDraft,
 } from './ExecutionTimeline';
 import { TextService, textServiceId, useTextTarget } from './TextService';
+import { LOCAL_ONLY } from '../../../../shared/local-only-mode';
 import { FilePreviewModal } from './FilePreviewModal';
 import { SessionDrawer } from './SessionDrawer';
 import { useReadTaskResults } from './useReadTaskResults';
@@ -273,12 +274,12 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
   const setActiveSession = useAppStore(s => s.setActiveSession);
   const bound = currentAgentId === 'opentv-native' ? activeSession?.textTarget : undefined;
   const liveTarget = useTextTarget(bound?.providerId);
-  const paused = currentAgentId === 'opentv-native' && !!activeSession && (
+  const paused = !LOCAL_ONLY && currentAgentId === 'opentv-native' && !!activeSession && (
     bound ? liveTarget !== undefined && liveTarget?.id !== bound.id
       : !!(activeSession.textOnly || activeSession.state !== 'running' && hasTextHistory(activeSession))
   );
   const switching = !!serviceChoice && serviceChoice.sessionId === activeSession?.id;
-  const isolated = !!activeSession?.textOnly || paused || switching;
+  const isolated = (activeSession?.textOnly && !LOCAL_ONLY) || paused || switching;
   const signedIn = useAppStore((s) => s.accountStatus?.signedIn);
   const needsSelection = currentAgentId === 'opentv-native' && !!activeSession?.modelId && !currentModelId;
   const previewModelId =

@@ -1,4 +1,5 @@
 import { LoginButton } from '../common/LoginButton';
+import { LOCAL_ONLY } from '../../../../shared/local-only-mode';
 import { mcpConfigPreview } from '../../utils/mcpConfigPreview';
 import { OPENTV_GITHUB_REPOSITORY } from '../../utils/githubRepository';
 import { BRAND } from '@shared/brand';
@@ -67,7 +68,8 @@ export function SettingsCenter() {
   const t = useI18n();
   const isZh = locale === 'zh-CN';
   const theme = useAppStore((s) => s.theme);
-  const section = useAppStore(s => s.settingsSection === 'openskydive' && s.runtimeConfig.killSwitches?.openSkydive === false ? 'account' : s.settingsSection);
+  const rawSection = useAppStore(s => s.settingsSection);
+  const section = LOCAL_ONLY && ['account', 'usage', 'openskydive', 'help'].includes(rawSection) ? 'providers' : (rawSection === 'openskydive' && useAppStore.getState().runtimeConfig.killSwitches?.openSkydive === false ? (LOCAL_ONLY ? 'providers' : 'account') : rawSection);
   const setSettingsSection = useAppStore((s) => s.setSettingsSection);
   const closeSettings = useAppStore((s) => s.closeSettings);
 

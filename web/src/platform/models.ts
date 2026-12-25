@@ -1,3 +1,4 @@
+import { LOCAL_ONLY } from '../../../shared/local-only-mode.ts';
 import { videoUpscaleProtocol } from '../../../shared/video-upscale.ts';
 import { agentProviderModelId } from '../../../shared/agent-model-id.ts';
 import { DEFAULT_MODEL_BY_MODALITY } from '../../../shared/model-presets.ts';
@@ -121,7 +122,7 @@ export function selectTextModels(
   choice?: string,
   options: { hostDefaults?: Record<string, string>; native?: boolean; agentSession?: boolean } = {},
 ) {
-  const text = models.filter((m) => m.modality === 'text' && (signedIn || m.providerKind !== 'opendesign-account'));
+  const text = models.filter((m) => m.modality === 'text' && (signedIn || m.providerKind !== 'opendesign-account') && (!LOCAL_ONLY || m.providerKind !== 'opendesign-account'));
   const atlas = providers.find((p) => p.kind === 'atlascloud' && p.enabled && p.hasApiKey);
   const scoped = signedIn && !atlas ? text.filter((m) => m.providerKind !== 'atlascloud') : text;
   // Keep host/default pins and canvas bindings on their catalog keys. A pi
@@ -132,7 +133,7 @@ export function selectTextModels(
     const name = providers.find(p => p.id === m.providerId)?.name ?? m.providerId;
     return { ...m, id: agentProviderModelId(m.providerId, m.id), displayName: m.displayName + ' · ' + name };
   }) : scoped;
-  const pinned = rawPin && scoped.findIndex(m => modelKey(m) === rawPin);
+  const pinned = rawPin && scoped.findIndex(m => modelKey(m) === rawPin || (LOCAL_ONLY && m.id === rawPin));
   const pin = typeof pinned === 'number' && pinned >= 0 ? modelKey(rows[pinned]) : rawPin;
   const usable = rows.filter(isModelAvailable);
   // Standalone setup previews keyless presets. Execution still checks credentials.
@@ -141,7 +142,7 @@ export function selectTextModels(
   const textModels = preview ? available : [...available, ...rows.filter(m => !isModelAvailable(m))];
   const account = available.find(m => m.providerKind === 'opendesign-account' && m.isDefault)
     ?? available.find(m => m.providerKind === 'opendesign-account');
-  const session = available.find((m) => m.id === selected);
+  const session = available.find((m) => m.id === selected || (LOCAL_ONLY && options.agentSession && selected && m.id === 'byok:' + encodeURIComponent(m.providerId) + ':' + selected));
   if (options.agentSession && selected && selected !== 'default' && (!session || preview)) {
     return { textModels, selectedKey: '', selectedModelId: '', unavailable: true };
   }

@@ -214,8 +214,14 @@ const lockPrefix = 'opentv-canvas:';
 let writer: string | undefined;
 let ownership: Promise<void> | undefined;
 
+function makeDraftId() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+}
+
 export function draftWriter() {
-  return writer ??= crypto.randomUUID();
+  return writer ??= makeDraftId();
 }
 
 function ownWriter() {
@@ -270,6 +276,7 @@ export async function claimDraft(key: DraftKey, apply: (draft: CanvasDraft) => b
     await native({ action: 'claim', key, writer: draftWriter() });
     return true;
   }
+  if (!navigator.locks?.request) return transferDraft(key, apply);
   await ownWriter();
   return navigator.locks.request(lockPrefix + key[4], { ifAvailable: true }, lock =>
     lock ? transferDraft(key, apply) : false);
@@ -300,14 +307,14 @@ async function transferDraft(key: DraftKey, apply: (draft: CanvasDraft) => boole
 export function captureDraft(
   key: DraftKey, draft: CanvasDraft, warn: () => void,
 ) {
-  if (!desktopCanvasDrafts() && !navigator.locks?.query) {
+  if (typeof indexedDB === 'undefined' && !desktopCanvasDrafts()) {
     warn();
     return;
   }
   // Enqueue allocates fresh key arrays. Keep one marker until the whole
   // pending cycle retires, including a previous durable but superseded write.
   const slot = JSON.stringify(key);
-  const pending: PendingDraft = writes.get(slot) ?? { key, writeId: crypto.randomUUID(), writing: false };
+  const pending: PendingDraft = writes.get(slot) ?? { key, writeId: makeDraftId(), writing: false };
   writes.set(slot, pending);
   clearTimeout(pending.retry);
   pending.latest = draft;
@@ -340,7 +347,7 @@ async function drainDraft(key: DraftKey, pending: PendingDraft, warn: () => void
   pending.writing = true;
   try {
     const native = desktopCanvasDrafts();
-    await (native ? undefined : ownWriter());
+    if (!native && typeof navigator.locks?.request === 'function') await ownWriter();
     while (pending.latest) {
       const draft = pending.latest;
       pending.latest = undefined;

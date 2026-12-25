@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { LOCAL_ONLY } from '../../../../shared/local-only-mode';
 import RiArchiveStackLine from 'open-design-ui/icons/archive-stack-line';
 import RiArrowLeftLine from 'open-design-ui/icons/arrow-left-line';
 import RiBankCardLine from 'open-design-ui/icons/bank-card-line';
@@ -86,8 +87,13 @@ export function SettingsNavRail({ windowsUpdates, section, onSelectSection, onCl
 
   const filteredGroups = useMemo(() => {
     const q = navSearch.trim().toLowerCase();
-    const groups = voiceEnabled ? NAV_GROUPS : NAV_GROUPS.map(group => ({
-      ...group, items: group.items.filter(item => item.id !== 'openskydive'),
+    const groups = NAV_GROUPS.map(group => ({
+      ...group,
+      items: group.items.filter(item => {
+        if (!voiceEnabled && item.id === 'openskydive') return false;
+        if (LOCAL_ONLY && ['account', 'usage', 'openskydive', 'help'].includes(item.id)) return false;
+        return true;
+      }),
     }));
     if (!q) return groups;
     return groups.map((g) => {

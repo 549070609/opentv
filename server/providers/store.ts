@@ -1,4 +1,5 @@
 import { videoUpscaleProtocol } from '../../shared/video-upscale.ts';
+import { defaultLocalProviders, isLocalOnlyMode, isLocalProvider, remapLocalOnlyModel, LOCAL_ONLY_DEFAULT_BINDINGS } from '../local-only.ts';
 import { runwayModel, runwayVideoModel, runwayProviderId, runwayUrl, usesRunway } from '../../shared/runway.ts';
 import type { ProviderGatewayLike } from '../workflows/executor.ts';
 import { assertVideoReferenceCount, validateVideoRequest, type VideoGenerationRequest } from './video-request.ts';
@@ -514,6 +515,7 @@ const environmentProviderRevision = new Date().toISOString();
 
 function buildDefaultProviders(): ProviderConfig[] {
   const env = loadLocalEnvOnce();
+  if (isLocalOnlyMode(env)) return defaultLocalProviders();
   const atlasKey = process.env.ATLASCLOUD_API_KEY?.trim() || '';
   const falKey = process.env.FAL_API_KEY?.trim() || '';
   const waveKey = process.env.WAVESPEED_API_KEY?.trim() || '';
@@ -757,15 +759,18 @@ export class ProviderService {
     }
     const defaults = buildDefaultProviders();
     const stored = Array.isArray(cfg.providers) ? cfg.providers : [];
-    if (!stored.length) return defaults;
+    const localOnly = isLocalOnlyMode();
+    const visibleDefaults = localOnly ? defaults.filter(isLocalProvider) : defaults;
+    if (!stored.length) return visibleDefaults;
 
     const opened = await Promise.all(stored.map(p => openProvider(p, this.secrets, allowPartial)));
     const byId = new Map(opened.filter(p => typeof p?.id === 'string').map(p => [p.id, p]));
-    for (const def of defaults) {
+    for (const def of visibleDefaults) {
       const existing = byId.get(def.id);
       byId.set(def.id, existing ? withDefaultKey(existing, def) : def);
     }
-    return [...byId.values()];
+    const list = [...byId.values()];
+    return localOnly ? list.filter(isLocalProvider) : list;
   }
 
   async listProviders(): Promise<ProviderConfig[]> {
@@ -991,6 +996,14 @@ export class ProviderService {
   async upsertProvider(input: ProviderSaveInput): Promise<ProviderConfig> {
     const id = input.id.trim();
     if (!id) throw new Error('Provider id is required');
+    if (isLocalOnlyMode()) {
+      if (input.kind && !isLocalProvider({ id, kind: input.kind, name: input.name ?? id, enabled: true, baseUrl: input.baseUrl })) {
+        throw new Error('Local-only mode: only local OpenAI-compatible (localhost/LAN) and local-video providers are allowed.');
+      }
+      if (id === 'opendesign-account' || id === 'atlascloud') {
+        throw new Error('Local-only mode: cloud providers are disabled.');
+      }
+    }
 
     let updatedRecord: ProviderConfig | null = null;
     await this.writeConfigFile((cfg, { unreadable }) => {
@@ -1087,6 +1100,7 @@ export class ProviderService {
   }
 
   async getAccountStatus(refresh = false): Promise<AccountStatus> {
+    if (isLocalOnlyMode()) return { mode: 'byok', signedIn: false, connectorInstalled: false, checkedAt: new Date().toISOString() };
     const scope = await this.getOpenDesignScopeOptions();
     const status = await getOpenDesignAccountStatus(refresh, scope).catch(async (error): Promise<AccountStatus> => {
       if (error instanceof KeychainUnavailableError) return { mode: 'byok', signedIn: false, connectorInstalled: false, checkedAt: new Date().toISOString(), credentialError: error.code, error: error.message };
@@ -1121,6 +1135,7 @@ export class ProviderService {
   }
 
   async getAccountBalanceUsd(expectedScope?: string): Promise<number | null> {
+    if (isLocalOnlyMode()) return null;
     const scope = await this.getOpenDesignScopeOptions();
     return getOpenDesignAccountBalanceUsd(scope, expectedScope);
   }
@@ -1164,6 +1179,7 @@ export class ProviderService {
   }
 
   async startAccountLogin(options?: StartLoginOptions): Promise<AccountStatus> {
+    if (isLocalOnlyMode()) throw new Error('Local-only mode: OpenDesign account sign-in is disabled.');
     this.clearModelCatalogCache();
     const scope = await this.getOpenDesignScopeOptions();
     const status = await startOpenDesignLogin({ ...options, accountScope: scope });
@@ -1337,7 +1353,7 @@ export class ProviderService {
   async listModelsWithWarnings(opts: CatalogQuery = {}): Promise<ModelCatalog> {
     if (hasWorkflowAccount()) {
       const providers = await this.loadInternalProviders();
-      return this.collectModelsWithWarnings(providers.filter(p => p.enabled && (!opts.providerId || p.id === opts.providerId)), opts);
+      return this.collectModelsWithWarnings(providers.filter(p => p.enabled && (!isLocalOnlyMode() || isLocalProvider(p)) && (!opts.providerId || p.id === opts.providerId)), opts);
     }
     const odEpoch = getOpenDesignCacheEpoch();
     if (this.lastOpenDesignCacheEpoch !== odEpoch) {
@@ -1346,7 +1362,7 @@ export class ProviderService {
     }
     return this.modelCatalogCache.load(opts, async retries => {
       const providers = (await this.loadInternalProviders(true)).filter(p => !opts.providerId || p.id === opts.providerId);
-      const result = await this.collectModelsWithWarnings(providers.filter(p => p.enabled), opts,
+      const result = await this.collectModelsWithWarnings(providers.filter(p => p.enabled && (!isLocalOnlyMode() || isLocalProvider(p))), opts,
         deadline => { if (deadline) retries.push(deadline); });
       result.warnings.push(...credentialWarnings(providers));
       return result;
@@ -1379,13 +1395,14 @@ export class ProviderService {
       }
       return cached.result.models;
     }
-    const fetchPromise = this.listModels({}).catch(() => CURATED_MODELS);
+    const fallbackModels = () => isLocalOnlyMode() ? [] : CURATED_MODELS;
+    const fetchPromise = this.listModels({}).catch(fallbackModels);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
         fetchPromise,
         new Promise<ModelDescriptor[]>((resolve) => {
-          timer = setTimeout(() => resolve(CURATED_MODELS), timeoutMs);
+          timer = setTimeout(() => resolve(fallbackModels()), timeoutMs);
           timer.unref?.();
         }),
       ]);
@@ -1428,7 +1445,7 @@ export class ProviderService {
             apiKey: p.apiKey,
             forceRefresh: opts.refresh,
             signal: opts.signal && AbortSignal.any([opts.signal, AbortSignal.timeout(15_000)]),
-          }).catch(() => { opts.signal?.throwIfAborted(); return CURATED_MODELS; });
+          }).catch(() => { opts.signal?.throwIfAborted(); return isLocalOnlyMode() ? [] : CURATED_MODELS; });
           return annotateProviderModels(p, models);
         }
         if (p.kind === 'openai-compatible' && p.baseUrl) {
@@ -1568,10 +1585,25 @@ export class ProviderService {
         }
       }
     }
+    const pureLocal = isLocalOnlyMode();
+    if (pureLocal) {
+      const rem = remapLocalOnlyModel(fallbackModality, rawId, explicitProviderId);
+      if (rem.remapped && rem.providerId) {
+        explicitProviderId = rem.providerId;
+        rawId = rem.model ?? rawId;
+      } else if (!explicitProviderId && !rawId) {
+        const fb = LOCAL_ONLY_DEFAULT_BINDINGS[fallbackModality];
+        if (fb?.model && fallbackModality !== 'audio') {
+          explicitProviderId = fb.providerId;
+          rawId = fb.model;
+        }
+      }
+    }
     const defaultAtlasId = resolveDefaultAtlasModel(fallbackModality, context);
     const localModel = routedH3Model(providers, rawId, explicitProviderId, fallbackModality);
     if (localModel?.ownerId && !requireProvider) explicitProviderId = localModel.ownerId;
-    let resolvedId = localModel?.id ?? (rawId ? resolveModelAlias(rawId) : defaultAtlasId);
+    const pureDefaultId = pureLocal && !rawId ? (LOCAL_ONLY_DEFAULT_BINDINGS[fallbackModality]?.model || defaultAtlasId) : defaultAtlasId;
+    let resolvedId = localModel?.id ?? (rawId ? (pureLocal ? rawId : resolveModelAlias(rawId)) : pureDefaultId);
 
     // local/ is an explicit route even without a separate GUI provider choice.
     const localOnly = !!localModel || (resolvedId.startsWith('local/') && !localH3Model(rawId));
@@ -1734,7 +1766,7 @@ export class ProviderService {
       (!text || p.kind !== 'opendesign-account'),
     );
     // An explicit BYOK session can use a local ID with the account prefix.
-    const accountModel = resolvedId.startsWith('opendesign:') &&
+    const accountModel = !pureLocal && resolvedId.startsWith('opendesign:') &&
       (!context?.requireTextModel || !explicitProviderId || requestedOpenDesign);
     const allModels = accountModel
       ? []
@@ -2269,8 +2301,26 @@ export class ProviderService {
     }
 
     // Plain text nodes without an explicit model or mode='llm' are static prompt passthrough nodes.
-    if (input.nodeType === 'text' && !rawModel && modeLower !== 'llm') {
+    if (input.nodeType === 'text' && !rawModel && modeLower !== 'llm' && !isLocalOnlyMode()) {
       return {};
+    }
+
+    if (isLocalOnlyMode() && modality !== 'audio') {
+      const rem = remapLocalOnlyModel(modality, rawModel, rawProviderId || undefined);
+      if (rem.remapped) {
+        return { model: rem.model, providerId: rem.providerId };
+      }
+      // Prefer user's configured default for the modality when node has no explicit pin.
+      if (!rawProviderId || rawProviderId === 'opendesign-account' || rawProviderId === 'atlascloud') {
+        const userDefaults = (await this.getUserSettings()).defaultModels;
+        const prefModel = userDefaults?.[modality]?.trim();
+        if (prefModel) {
+          try {
+            const picked = await this.resolveModel(prefModel, modality, undefined, undefined, { ...input, requireProvider: false });
+            if (picked.model.available !== false) return { model: picked.model.id, providerId: picked.provider.id };
+          } catch { /* fall through to catalog match */ }
+        }
+      }
     }
 
     const providers = await this.loadInternalProviders();

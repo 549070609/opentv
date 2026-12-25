@@ -1,4 +1,5 @@
 import { LoginButton } from '../components/common/LoginButton';
+import { LOCAL_ONLY } from '../../../shared/local-only-mode';
 import { PortalContainer } from '../productRoot';
 import { Suspense, lazy, use, useCallback, useEffect, useRef, useState } from 'react';
 import { createTrackingEntryId, trackUiClick } from '../tracking/tracert';
@@ -467,7 +468,7 @@ export function RootLayout() {
         <BillingProvider>
           {!hostChrome && <ProjectTabBar />}
 
-          {sessionExpired && (
+          {!LOCAL_ONLY && sessionExpired && (
             <div
               role="status"
               data-testid="session-expired-bar"
@@ -547,13 +548,13 @@ export function RootLayout() {
         />
       )}
       {!mountedBuild && !hosted && <CanvasDraftRecovery />}
-      {!mountedBuild && !hosted && <LoginNotice />}
+      {!LOCAL_ONLY && !mountedBuild && !hosted && <LoginNotice />}
       {!hosted && updateReady && (!updateReady.dismissed || updateReady.exhausted) && (
         <Suspense fallback={null}>
           <LazyUpdateReadyNotice key={updateReady.version} update={updateReady} />
         </Suspense>
       )}
-      {!hosted && voiceEnabled && <VoiceEntry />}
+      {!LOCAL_ONLY && !hosted && voiceEnabled && <VoiceEntry />}
 
       {(draftNotice || toasts.length > 0) && (
         <div

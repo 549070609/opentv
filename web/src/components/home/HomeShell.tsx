@@ -1,4 +1,5 @@
 import { LoginButton } from '../common/LoginButton';
+import { LOCAL_ONLY } from '../../../../shared/local-only-mode';
 import { PortalContainer } from '../../productRoot';
 import { use, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import RiKanbanView from 'open-design-ui/icons/kanban-view';
@@ -77,7 +78,7 @@ function SidebarUsage({ balance }: { balance?: number }) {
           {firstWord}{rest.length > 0 && <> <span>{rest.join(' ')}</span></>}{' '}
         </span>
         {value}
-      </> : t.app.usageDetails}
+      </> : (LOCAL_ONLY ? '本地模式' : t.app.usageDetails)}
     </span>
   );
 }
@@ -129,8 +130,10 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
     { id: 'interactive', label: t.app.interactiveFilm, icon: RiGitBranchLine },
     { id: 'projects', label: t.app.projects, icon: RiKanbanView },
     { id: 'assets', label: t.app.assets, icon: RiMultiImageLine },
-    { id: 'mcp', label: t.app.mcp, icon: RiPlugLine },
-    { id: 'plugins', label: t.app.plugins, icon: RiPuzzleLine },
+    ...(!LOCAL_ONLY ? [
+      { id: 'mcp' as const, label: t.app.mcp, icon: RiPlugLine },
+      { id: 'plugins' as const, label: t.app.plugins, icon: RiPuzzleLine },
+    ] : []),
   ];
 
   const communityNav: Array<{ id: HomeTab; label: string; icon: typeof RiBookOpenLine }> = [
@@ -149,15 +152,17 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
   const avatarInitial = accountStatus?.signedIn
     ? (accountStatus.displayName || accountStatus.email || 'O').slice(0, 1).toUpperCase()
     : 'L';
-  const userLabel = accountStatus?.signedIn
-    ? accountStatus.displayName || accountStatus.email || 'OpenDesign'
-    : standalone
-      ? hasLocalByokKey
-        ? t.app.byokMode
-        : isZh
-          ? '未登录 / 配置模型'
-          : 'Not signed in · Connect models'
-      : t.app.signIn;
+  const userLabel = LOCAL_ONLY
+    ? t.app.settings
+    : accountStatus?.signedIn
+      ? accountStatus.displayName || accountStatus.email || 'OpenDesign'
+      : standalone
+        ? hasLocalByokKey
+          ? t.app.byokMode
+          : isZh
+            ? '未登录 / 配置模型'
+            : 'Not signed in · Connect models'
+        : t.app.signIn;
 
   return (
     <div className="otv-home-shell" data-testid="home-shell">
@@ -190,8 +195,8 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
             );
           })}
 
-          <div className="otv-nav-section-label">{t.app.community}</div>
-          {communityNav.map((item) => {
+          {!LOCAL_ONLY && <div className="otv-nav-section-label">{t.app.community}</div>}
+          {!LOCAL_ONLY && communityNav.map((item) => {
             const Icon = item.icon;
             return (
               <NavLink
@@ -216,7 +221,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
         </div>
 
         <div className="otv-sidebar-footer" style={{ position: 'relative' }}>
-          {(!standalone || pricing) && (showWallet ? (
+          {!LOCAL_ONLY && (!standalone || pricing) && (showWallet ? (
             <NavLink
               to={homeTabToPath('pricing')}
               className={({ isActive }) => `otv-nav-item ${isActive ? 'active' : ''}`}
@@ -249,7 +254,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
             </Button>
           ))}
 
-          {!accountStatus?.signedIn && (
+          {!LOCAL_ONLY && !accountStatus?.signedIn && (
             <LoginButton
               type="button"
               variant="primary"
@@ -286,13 +291,15 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                     <Avatar className="otv-sidebar-avatar" size={28} variant="accent" fallback={avatarInitial} alt="" />
                     <span className="otv-sidebar-identity">
                       <span className="otv-sidebar-name" title={userLabel}>
-                        {accountStatus?.signedIn
-                          ? userLabel
-                          : standalone
-                            ? hasLocalByokKey
-                              ? t.app.localKeys
-                              : t.app.connectModels
-                            : userLabel}
+                        {LOCAL_ONLY
+                          ? t.app.settings
+                          : accountStatus?.signedIn
+                            ? userLabel
+                            : standalone
+                              ? hasLocalByokKey
+                                ? t.app.localKeys
+                                : t.app.connectModels
+                              : userLabel}
                       </span>
                       {accountPlan && <span className="otv-sidebar-plan" title={accountPlan}>{accountPlan}</span>}
                     </span>
@@ -310,7 +317,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
               positionerClassName="otv-od-positioner"
               className="otv-user-popover"
             >
-              {accountStatus?.signedIn && (
+              {!LOCAL_ONLY && accountStatus?.signedIn && (
                 <>
                   <div className="otv-user-pref-row">
                     <span className="otv-user-pref-title">
@@ -387,7 +394,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
 
               <Divider hairline="subtle" />
 
-              {pricing && (
+              {!LOCAL_ONLY && pricing && (
                 <Button
                   type="button"
                   variant="plain"
@@ -432,7 +439,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
                 <RiKeyboardBoxLine size={14} aria-hidden="true" />
                 <span>{t.app.shortcuts}</span>
               </Button>
-              <Button
+              {!LOCAL_ONLY && <Button
                 type="button"
                 variant="plain"
                 className="otv-nav-item"
@@ -445,9 +452,9 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
               >
                 <RiChat3Line size={14} aria-hidden="true" />
                 <span>{t.app.feedback}</span>
-              </Button>
-              <Divider hairline="subtle" />
-              {accountAction && (accountStatus?.signedIn ? (
+              </Button>}
+              {!LOCAL_ONLY && <Divider hairline="subtle" />}
+              {!LOCAL_ONLY && accountAction && (accountStatus?.signedIn ? (
                 <Button
                   type="button"
                   variant="plain"

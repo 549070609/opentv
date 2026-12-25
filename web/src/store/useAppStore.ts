@@ -13,6 +13,7 @@ import {
   createStandaloneCapabilities, snapshotFor, type Capabilities,
 } from '../platform/capabilities';
 import { modelDefaults, modelKey, rememberProvider, selectTextModels } from '../platform/models';
+import { LOCAL_ONLY } from '../../../shared/local-only-mode';
 import { useSyncExternalStore } from 'react';
 import type { Preferences } from './preferences';
 import { createUiPreferencesSync } from './uiPreferencesSync';
@@ -142,6 +143,7 @@ export type SettingsSection =
   | 'help'
   | 'about';
 export function normalizeSettingsSection(section?: string): SettingsSection {
+  if (LOCAL_ONLY && (section === 'account' || section === 'usage' || section === 'pricing' || section === 'subscription')) return 'providers';
   switch (section) {
     case 'account':
       return 'account';
@@ -691,7 +693,7 @@ function makeDefaultNodeData(
     if (pickedTextId) {
       base.model = pickedTextId;
     } else if (!keepAccountScoped) {
-      base.model = DEFAULT_MODEL_BY_MODALITY.text;
+      if (!LOCAL_ONLY) base.model = DEFAULT_MODEL_BY_MODALITY.text;
     }
     if (requestedMode) base.mode = requestedMode;
   } else if (nodeType === 'image') {
@@ -699,7 +701,7 @@ function makeDefaultNodeData(
     const picked = selectMediaModel(
       models, providers, accountStatus?.signedIn, 'image', userSettings.defaultModels?.image, mode,
     );
-    const modelId = picked?.id || (keepAccountScoped ? undefined : DEFAULT_MODEL_BY_MODALITY.image);
+    const modelId = picked?.id || (keepAccountScoped || LOCAL_ONLY ? undefined : DEFAULT_MODEL_BY_MODALITY.image);
     if (modelId) base.model = modelId;
     if (picked?.providerId) base.providerId = picked.providerId;
     base.mode = mode;
@@ -717,14 +719,14 @@ function makeDefaultNodeData(
     const picked = selectMediaModel(
       models, providers, accountStatus?.signedIn, 'video', preferred, mode,
     );
-    const modelId = picked?.id || (keepAccountScoped ? undefined : DEFAULT_MODEL_BY_MODALITY.video);
+    const modelId = picked?.id || (keepAccountScoped || LOCAL_ONLY ? undefined : DEFAULT_MODEL_BY_MODALITY.video);
     if (modelId) base.model = modelId;
     if (picked?.providerId) base.providerId = picked.providerId;
     Object.assign(base, reconcileNodeParamsForModel('video', base, picked));
   } else if (nodeType === 'audio') {
     const mode = requestedMode || 'text-to-speech';
     const picked = selectDefaultAudioModel(state, mode);
-    const modelId = picked?.id || (!keepAccountScoped && mode === 'text-to-speech' ? DEFAULT_MODEL_BY_MODALITY.audio : undefined);
+    const modelId = picked?.id || (!keepAccountScoped && !LOCAL_ONLY && mode === 'text-to-speech' ? DEFAULT_MODEL_BY_MODALITY.audio : undefined);
     if (modelId) base.model = modelId;
     if (picked?.providerId) base.providerId = picked.providerId;
     base.mode = mode;
@@ -1516,9 +1518,10 @@ function createAppStore(
   let permissionVersion = 0;
   function settingsSnapshot(settings: UserSettingsConfig, version: number) {
     const state = store.getState();
-    return state.savingPermission || version !== permissionVersion
+    const base = state.savingPermission || version !== permissionVersion
       ? { ...settings, permissionMode: state.userSettings.permissionMode }
       : settings;
+    return LOCAL_ONLY ? { ...base, defaultModels: { text: base.defaultModels?.text, image: base.defaultModels?.image, video: base.defaultModels?.video, audio: base.defaultModels?.audio } as UserSettingsConfig['defaultModels'] } : base;
   }
 
   // Mounted builds delegate UI preferences to the host shell and omit local config persistence.
@@ -1663,7 +1666,12 @@ function createAppStore(
   savingPermission: false,
   userSettings: {
     defaultAgent: { agentId: 'opentv-native' },
-    defaultModels: {
+    defaultModels: LOCAL_ONLY ? {
+      text: 'workbuddy-deepseek-v4.1-flash',
+      image: 'gpt-image-2.6',
+      video: '',
+      audio: '',
+    } : {
       text: DEFAULT_MODEL_BY_MODALITY.text,
       image: DEFAULT_MODEL_BY_MODALITY.image,
       video: DEFAULT_MODEL_BY_MODALITY.video,
@@ -1671,7 +1679,7 @@ function createAppStore(
     },
     followUpBehavior: 'steer',
     autoGenerateMultimodal: true,
-    telemetryEnabled: true,
+    telemetryEnabled: !LOCAL_ONLY,
     defaultAspectRatio: '16:9',
     defaultResolution: '720p',
     customAgentModels: {},
